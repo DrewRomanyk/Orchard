@@ -611,6 +611,7 @@ impl OwnerDesk for Orchard {
     async fn look_again(&self, _owner: &str, artifact: &str, _look: LookAgain) -> Reply<Artifact> {
         let all = self.all_kinds().await?;
         self.look_now(&all, artifact).await?;
+        self.rules_soon(Some(artifact));
         self.show_artifact(&all, artifact).await
     }
 
@@ -646,6 +647,18 @@ impl OwnerDesk for Orchard {
 
     async fn handle_news(&self, owner: &str, link: &str, handle: HandleNews) -> Reply<Artifact> {
         self.handle(owner, link, handle).await
+    }
+
+    async fn rules(&self, project: &str) -> Reply<Rules> {
+        self.show_rules(project).await
+    }
+
+    async fn set_rule(&self, owner: &str, project: &str, new: SetRule) -> Reply<Rules> {
+        self.keep_rule(owner, project, new).await
+    }
+
+    async fn end_rules(&self, owner: &str, project: &str, end: EndRules) -> Reply<Rules> {
+        self.stop_rules(owner, project, end).await
     }
 
     async fn panel(&self, address: &str) -> Reply<String> {

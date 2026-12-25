@@ -195,7 +195,11 @@ async fn a_worker_reads_saves_and_asks_and_then_its_run_is_over() {
             "request_help",
             "attach_evidence",
             "submit_feedback",
-            "finish_phase"
+            "finish_phase",
+            "read_artifact",
+            "link_artifact",
+            "wait_for",
+            "propose_action"
         ]
     );
     let (brief, problem) = bridge.call("get_brief", json!({})).await;
@@ -270,6 +274,9 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "answer_result",
             "reply_to_owner",
             "submit_feedback",
+            "read_artifact",
+            "link_artifact",
+            "propose_action",
             "finish"
         ]
     );
@@ -354,7 +361,7 @@ async fn the_current_revision_needs_no_handshake() {
     let versions = json!(["2026-07-28", "2025-11-25", "2025-06-18"]);
     assert_eq!(found["result"]["supportedVersions"], versions);
     let list = bridge.ask(json!(1), "tools/list", meta.clone()).await;
-    assert_eq!(names(&list).len(), 7);
+    assert_eq!(names(&list).len(), 11);
     for result in [&found["result"], &list["result"]] {
         assert_eq!(result["resultType"], "complete");
         assert_eq!(result["cacheScope"], "private");
@@ -422,7 +429,7 @@ async fn a_client_that_probes_first_still_gets_the_tools() {
         let unknown = bridge.ask(json!(1), method, json!({})).await;
         assert_eq!(unknown["error"]["code"], -32601, "{unknown}");
         let list = bridge.ask(json!(2), "tools/list", json!({})).await;
-        assert_eq!(names(&list).len(), 7);
+        assert_eq!(names(&list).len(), 11);
         assert!(!bridge.call("get_brief", json!({})).await.1);
     }
     // A probe that is answered leaves both ways open.
@@ -433,7 +440,7 @@ async fn a_client_that_probes_first_still_gets_the_tools() {
     assert_eq!(found["result"]["resultType"], "complete");
     bridge.greet("2025-11-25").await;
     let list = bridge.ask(json!(1), "tools/list", json!({})).await;
-    assert_eq!(names(&list).len(), 7);
+    assert_eq!(names(&list).len(), 11);
 }
 
 #[tokio::test]

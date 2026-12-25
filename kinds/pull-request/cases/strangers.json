@@ -63,6 +63,7 @@
                   ]
                 },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -98,7 +99,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "<b>src</b>/a.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -146,6 +148,7 @@
               "state": "open",
               "draft": false,
               "checks": "failed",
+              "not_passed": "<svg onload=alert(3)>",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -193,6 +196,7 @@
               "checks": [
                 {
                   "name": "<svg onload=alert(3)>",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "failed",

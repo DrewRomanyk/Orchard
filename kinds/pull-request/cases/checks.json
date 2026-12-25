@@ -58,6 +58,12 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "SKIPPED", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -105,7 +111,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -130,6 +137,7 @@
               "state": "open",
               "draft": false,
               "checks": "waiting",
+              "not_passed": "safety",
               "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
@@ -159,6 +167,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "missing",
@@ -170,6 +179,7 @@
                 },
                 {
                   "name": "lint",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "skipped",
@@ -181,6 +191,7 @@
                 },
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
@@ -192,6 +203,7 @@
                 },
                 {
                   "name": "deploy/preview",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "passed",
@@ -283,6 +295,12 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -316,7 +334,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -341,6 +360,7 @@
               "state": "open",
               "draft": false,
               "checks": "waiting",
+              "not_passed": "safety",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -370,6 +390,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "running",
@@ -381,6 +402,7 @@
                 },
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
@@ -472,6 +494,15 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [
+                        { "conclusion": "CANCELLED", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } },
+                        { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7 } } }
+                      ]
+                    }
+                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -519,7 +550,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -544,6 +576,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed",
+              "not_passed": null,
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -573,6 +606,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
@@ -584,6 +618,7 @@
                 },
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "passed",
@@ -675,6 +710,12 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -719,7 +760,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -744,6 +786,7 @@
               "state": "open",
               "draft": false,
               "checks": "failed",
+              "not_passed": "safety",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -773,6 +816,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "failed",
@@ -784,6 +828,7 @@
                 },
                 {
                   "name": "scan",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "skipped",
@@ -795,6 +840,7 @@
                 },
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
@@ -881,7 +927,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -906,6 +953,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
@@ -1009,7 +1057,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             },
             "errors": [{ "type": "FORBIDDEN", "path": ["node", "statusCheckRollup"], "message": "Resource not accessible by personal access token" }]
@@ -1035,6 +1084,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
@@ -1133,6 +1183,12 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -1158,7 +1214,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             },
             "errors": [{ "type": "FORBIDDEN", "path": ["node", "baseRef", "rules"], "message": "Resource not accessible by personal access token" }]
@@ -1184,6 +1241,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
@@ -1213,6 +1271,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",

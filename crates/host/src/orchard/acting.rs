@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
-use orchard_core::artifact::{Value, Values, check_input, filled};
-use orchard_packs::{Act, Acted, Kind as OfPacks, KindAction as OfAction, is_plain};
+use orchard_core::artifact::{Values, check_input, filled};
+use orchard_packs::{Act, Acted, Kind as OfPacks, KindAction as OfAction};
 use orchard_store::{self as store, ActionEnd, ActionView, ActionWords, MadeArtifact, NewAction};
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use super::{
     Orchard, Reply, SPACE,
-    kinds::scalar,
+    kinds::{self, scalar},
     nothing_here,
     owner::{Did, did, outdated, tap},
     runs::now,
@@ -19,13 +19,18 @@ use super::{
 use crate::{secret, types::*};
 
 /// One yes, on its way to the program.
-struct Asked {
-    id: String,
-    theirs: String,
-    version: String,
-    action: String,
-    input: Values,
-    operation: String,
+pub(super) struct Asked {
+    pub id: String,
+    pub theirs: String,
+    pub version: String,
+    pub action: String,
+    pub input: Values,
+    pub operation: String,
+}
+
+/// The source can recognize a second try of the same action by this.
+pub(super) fn operation() -> String {
+    format!("orchard-{}", secret::random::<16>())
 }
 
 impl Asked {
@@ -66,7 +71,7 @@ impl Orchard {
         // Nobody looks and nobody else acts until it is known how this one ended.
         let turn = self.artifacts.turn(artifact).await;
         let words = words(action, &input, there.acts_as.clone());
-        let operation = format!("orchard-{}", secret::random::<16>());
+        let operation = operation();
         let begun = self.store.begin_action(
             tap,
             NewAction {
@@ -86,7 +91,6 @@ impl Orchard {
             Did::Before(id) => return self.show_action(&id).await,
             Did::Now(id) => id,
         };
-        self.changed();
         let asked = Asked {
             id: id.clone(),
             theirs: there.theirs,
@@ -95,9 +99,22 @@ impl Orchard {
             input,
             operation,
         };
-        // It goes on if the page goes away.
+        self.carry_out(&known.kind, asked, artifact, turn).await;
+        self.show_action(&id).await
+    }
+
+    /// Runs one that is saved as running, and answers once it is known how it ended. It goes on if
+    /// whoever asked goes away.
+    pub(super) async fn carry_out(
+        &self,
+        kind: &Arc<OfPacks>,
+        asked: Asked,
+        artifact: &str,
+        turn: OwnedMutexGuard<()>,
+    ) {
+        self.changed();
         let (ended, end) = oneshot::channel();
-        let (kind, artifact) = (known.kind.clone(), artifact.to_owned());
+        let (kind, artifact) = (kind.clone(), artifact.to_owned());
         self.spawn(|orchard| async move {
             let kept = orchard.run_action(&kind, asked).await;
             drop(turn);
@@ -118,7 +135,6 @@ impl Orchard {
             let _: Result<(), ()> = ended.send(());
         });
         let _: Result<(), _> = end.await;
-        self.show_action(&id).await
     }
 
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
@@ -139,7 +155,7 @@ impl Orchard {
                 acted => acted,
             }
         });
-        // Without a token its program did not start.
+        // Then its program did not start.
         let acted = ran.await.unwrap_or_else(Acted::Refused);
         self.keep_end(&id, acted).await
     }
@@ -275,19 +291,7 @@ pub(super) fn read_input(action: &OfAction, given: Vec<InputValue>) -> Reply<Val
     let mut input = Values::new();
     let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
     for InputValue { name, value } in given {
-        let value = match value {
-            Scalar::YesNo(yes) => Value::YesNo(yes),
-            Scalar::Number(n) => match n.as_f64() {
-                Some(n) => Value::Number(n),
-                None => return refuse(format!("{name} is no number that Orchard can hold.")),
-            },
-            Scalar::Text(text) => {
-                if !is_plain(&text) {
-                    return refuse(format!("{name} has characters that nobody can see."));
-                }
-                Value::Text(text)
-            }
-        };
+        let value = kinds::value(&name, &value)?;
         if input.insert(name.clone(), value).is_some() {
             return refuse(format!("{name} is there twice."));
         }

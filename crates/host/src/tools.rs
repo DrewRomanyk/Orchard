@@ -316,8 +316,8 @@ impl Tool {
                 name: "propose_action",
                 roles: BOTH,
                 description: "Propose something that is done outside, with one of the `actions` of an \
-                    artifact, such as a comment. Nothing happens by this: the owner reads exactly this \
-                    input, and sends it, changes it or declines it. Read the artifact with `look`: true \
+                    artifact, such as a comment. The owner reads exactly this input, and sends it, changes \
+                    it or declines it. If a rule of theirs lets you do it, it happens at once. Read the artifact with `look`: true \
                     first and name its `reading`. If the artifact changes before the owner answers, \
                     the proposal goes away. Write what people read there in full, because it appears \
                     under the name of an account. The answer has `state`, and read_artifact shows it \

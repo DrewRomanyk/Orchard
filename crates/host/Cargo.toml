@@ -71,6 +71,10 @@ name = "act-on-an-artifact"
 path = "../../journeys/act-on-an-artifact.rs"
 
 [[test]]
+name = "act-without-asking"
+path = "../../journeys/act-without-asking.rs"
+
+[[test]]
 name = "plugin-runs"
 path = "../../journeys/plugin-runs.rs"
 

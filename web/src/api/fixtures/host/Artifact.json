@@ -1,0 +1,276 @@
+[
+  {
+    "actions": [
+      {
+        "action": "set_percent",
+        "actsAs": "kim",
+        "againOf": "action-0",
+        "artifact": "New menu",
+        "artifactId": "artifact-1",
+        "at": "2026-12-21T22:20:00Z",
+        "by": "agent",
+        "canBeUndone": true,
+        "changes": "25 % of the people get it.",
+        "decidedAt": "2026-12-21T22:20:00Z",
+        "decidedBy": "Drew",
+        "endedAt": "2026-12-21T22:20:00Z",
+        "id": "action-1",
+        "input": [
+          {
+            "name": "percent",
+            "value": 25
+          }
+        ],
+        "made": "artifact-2",
+        "protects": "The switch still says what it said when you looked.",
+        "risk": "If another program writes the file, one change is lost.",
+        "rule": "By itself: Change how many people get it.",
+        "says": "25 % of the people get it now.",
+        "seenByOthers": true,
+        "state": "did",
+        "taskId": "t-1",
+        "title": "Change how many people get it",
+        "version": "9c1d",
+        "why": "The test passed."
+      }
+    ],
+    "actsAs": "kim",
+    "asks": 1,
+    "beganAgainAt": "2026-12-21T22:20:00Z",
+    "data": "{\"history\":[5,10]}",
+    "entries": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Kim",
+        "byId": "kim",
+        "edited": false,
+        "id": "r1",
+        "link": "https://shop.test/new-menu#r1",
+        "olderVersion": "8b0c",
+        "ours": false,
+        "place": "src/menu.ts:12",
+        "replyTo": "r0",
+        "sort": "Remark",
+        "text": "Why so slow?"
+      }
+    ],
+    "fields": [
+      {
+        "name": "test",
+        "title": "Test",
+        "tone": "good",
+        "type": "choice",
+        "value": "passed",
+        "valueTitle": "went well"
+      }
+    ],
+    "icon": "switch",
+    "id": "artifact-1",
+    "kind": "Switch in a file",
+    "kindId": "example/switch-file",
+    "link": "https://shop.test/new-menu",
+    "links": [
+      {
+        "by": "agent",
+        "confirmed": false,
+        "id": "link-1",
+        "number": 1,
+        "phaseId": "p-1",
+        "role": "The switch of the new menu",
+        "taskId": "t-1",
+        "wants": [
+          {
+            "event": "test_failed",
+            "how": "wake"
+          }
+        ]
+      }
+    ],
+    "more": true,
+    "news": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "entry": {
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Kim",
+          "byId": "kim",
+          "edited": false,
+          "id": "r1",
+          "link": "https://shop.test/new-menu#r1",
+          "olderVersion": "8b0c",
+          "ours": false,
+          "place": "src/menu.ts:12",
+          "replyTo": "r0",
+          "sort": "Remark",
+          "text": "Why so slow?"
+        },
+        "event": "test_failed",
+        "id": 7,
+        "is": "failed",
+        "reading": 3,
+        "says": "The test failed",
+        "version": "9c1d",
+        "was": "went well"
+      }
+    ],
+    "panel": {
+      "address": "p1",
+      "version": "f1"
+    },
+    "readAt": "2026-12-21T22:20:00Z",
+    "reading": 3,
+    "rules": [
+      {
+        "action": "set_percent",
+        "conditions": [
+          {
+            "holds": true,
+            "says": "Test is passed"
+          }
+        ],
+        "number": 1,
+        "projectId": "pr-1",
+        "rests": "The files of its kind have changed.",
+        "says": "By itself: Change how many people get it, if Test is passed.",
+        "who": "by_itself"
+      }
+    ],
+    "state": "known",
+    "title": "New menu",
+    "unseen": 2,
+    "version": "9c1d",
+    "why": "The file cannot be read as JSON.",
+    "whySince": "2026-12-21T22:20:00Z"
+  },
+  {
+    "actions": [
+      {
+        "action": "set_percent",
+        "actsAs": "kim",
+        "againOf": "action-0",
+        "artifact": "New menu",
+        "artifactId": "artifact-1",
+        "at": "2026-12-21T22:20:00Z",
+        "by": "agent",
+        "canBeUndone": true,
+        "changes": "25 % of the people get it.",
+        "decidedAt": "2026-12-21T22:20:00Z",
+        "decidedBy": "Drew",
+        "endedAt": "2026-12-21T22:20:00Z",
+        "id": "action-1",
+        "input": [
+          {
+            "name": "percent",
+            "value": 25
+          }
+        ],
+        "made": "artifact-2",
+        "protects": "The switch still says what it said when you looked.",
+        "risk": "If another program writes the file, one change is lost.",
+        "rule": "By itself: Change how many people get it.",
+        "says": "25 % of the people get it now.",
+        "seenByOthers": true,
+        "state": "did",
+        "taskId": "t-1",
+        "title": "Change how many people get it",
+        "version": "9c1d",
+        "why": "The test passed."
+      }
+    ],
+    "asks": 1,
+    "data": "{\"history\":[5,10]}",
+    "entries": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Kim",
+        "byId": "kim",
+        "edited": false,
+        "id": "r1",
+        "link": "https://shop.test/new-menu#r1",
+        "olderVersion": "8b0c",
+        "ours": false,
+        "place": "src/menu.ts:12",
+        "replyTo": "r0",
+        "sort": "Remark",
+        "text": "Why so slow?"
+      }
+    ],
+    "fields": [
+      {
+        "name": "test",
+        "title": "Test",
+        "tone": "good",
+        "type": "choice",
+        "value": "passed",
+        "valueTitle": "went well"
+      }
+    ],
+    "id": "artifact-1",
+    "kind": "Switch in a file",
+    "kindId": "example/switch-file",
+    "links": [
+      {
+        "by": "agent",
+        "confirmed": false,
+        "id": "link-1",
+        "number": 1,
+        "phaseId": "p-1",
+        "role": "The switch of the new menu",
+        "taskId": "t-1",
+        "wants": [
+          {
+            "event": "test_failed",
+            "how": "wake"
+          }
+        ]
+      }
+    ],
+    "more": true,
+    "news": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "entry": {
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Kim",
+          "byId": "kim",
+          "edited": false,
+          "id": "r1",
+          "link": "https://shop.test/new-menu#r1",
+          "olderVersion": "8b0c",
+          "ours": false,
+          "place": "src/menu.ts:12",
+          "replyTo": "r0",
+          "sort": "Remark",
+          "text": "Why so slow?"
+        },
+        "event": "test_failed",
+        "id": 7,
+        "is": "failed",
+        "reading": 3,
+        "says": "The test failed",
+        "version": "9c1d",
+        "was": "went well"
+      }
+    ],
+    "reading": 3,
+    "rules": [
+      {
+        "action": "set_percent",
+        "conditions": [
+          {
+            "holds": true,
+            "says": "Test is passed"
+          }
+        ],
+        "number": 1,
+        "projectId": "pr-1",
+        "rests": "The files of its kind have changed.",
+        "says": "By itself: Change how many people get it, if Test is passed.",
+        "who": "by_itself"
+      }
+    ],
+    "state": "new",
+    "title": "New menu",
+    "unseen": 2
+  }
+]

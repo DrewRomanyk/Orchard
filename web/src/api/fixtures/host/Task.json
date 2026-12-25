@@ -1,5 +1,6 @@
 [
   {
+    "artifacts": [],
     "design": {
       "id": "d-1",
       "latest": {
@@ -69,6 +70,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "left_out"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "waits"
       }
     ],
     "plan": {
@@ -96,6 +102,108 @@
     "workflow": "Build a change"
   },
   {
+    "artifacts": [
+      {
+        "artifact": {
+          "actsAs": "kim",
+          "asks": 1,
+          "fields": [
+            {
+              "name": "test",
+              "title": "Test",
+              "tone": "good",
+              "type": "choice",
+              "value": "passed",
+              "valueTitle": "went well"
+            }
+          ],
+          "icon": "switch",
+          "id": "artifact-1",
+          "kind": "Switch in a file",
+          "kindId": "example/switch-file",
+          "link": "https://shop.test/new-menu",
+          "links": [
+            {
+              "by": "agent",
+              "confirmed": false,
+              "id": "link-1",
+              "number": 1,
+              "phaseId": "p-1",
+              "role": "The switch of the new menu",
+              "taskId": "t-1",
+              "wants": [
+                {
+                  "event": "test_failed",
+                  "how": "wake"
+                }
+              ]
+            }
+          ],
+          "readAt": "2026-12-21T22:20:00Z",
+          "reading": 3,
+          "state": "known",
+          "title": "New menu",
+          "unseen": 2,
+          "version": "9c1d",
+          "why": "The file cannot be read as JSON.",
+          "whySince": "2026-12-21T22:20:00Z"
+        },
+        "asksAgain": true,
+        "held": [
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "entry": {
+              "at": "2026-12-21T22:20:00Z",
+              "by": "Kim",
+              "byId": "kim",
+              "edited": false,
+              "id": "r1",
+              "link": "https://shop.test/new-menu#r1",
+              "olderVersion": "8b0c",
+              "ours": false,
+              "place": "src/menu.ts:12",
+              "replyTo": "r0",
+              "sort": "Remark",
+              "text": "Why so slow?"
+            },
+            "event": "test_failed",
+            "id": 7,
+            "is": "failed",
+            "reading": 3,
+            "says": "The test failed",
+            "version": "9c1d",
+            "was": "went well"
+          }
+        ],
+        "linkId": "link-1",
+        "waiting": [
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "entry": {
+              "at": "2026-12-21T22:20:00Z",
+              "by": "Kim",
+              "byId": "kim",
+              "edited": false,
+              "id": "r1",
+              "link": "https://shop.test/new-menu#r1",
+              "olderVersion": "8b0c",
+              "ours": false,
+              "place": "src/menu.ts:12",
+              "replyTo": "r0",
+              "sort": "Remark",
+              "text": "Why so slow?"
+            },
+            "event": "test_failed",
+            "id": 7,
+            "is": "failed",
+            "reading": 3,
+            "says": "The test failed",
+            "version": "9c1d",
+            "was": "went well"
+          }
+        ]
+      }
+    ],
     "cameFrom": {
       "begins": "Why is the export slow?",
       "threadId": "h-1"
@@ -388,8 +496,30 @@
             "id": "m-1",
             "kind": "question",
             "text": "Keep it."
+          },
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "id": "m-1",
+            "kind": "artifact",
+            "text": "Keep it."
           }
         ],
+        "waitsFor": {
+          "ended": "New menu is gone.",
+          "endsAt": "2026-12-21T22:20:00Z",
+          "needsTap": "Codex starts nothing by itself.",
+          "on": [
+            {
+              "artifactId": "artifact-1",
+              "events": [
+                "test_failed"
+              ],
+              "title": "New menu"
+            }
+          ],
+          "since": "2026-12-21T22:20:00Z",
+          "until": "2026-12-21T22:20:00Z"
+        },
         "wentAhead": false
       }
     ],
@@ -442,6 +572,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "left_out"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "waits"
       }
     ],
     "plan": {

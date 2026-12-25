@@ -491,6 +491,14 @@
               "$ref": "#/$defs/condition"
             }
           },
+          "always": {
+            "description": "Conditions that stand in every rule. The owner sees them and cannot take them away. Their own tap does not need them.",
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/$defs/condition"
+            }
+          },
           "seenByOthers": {
             "description": "Other people can see what it does, such as a comment.",
             "type": "boolean"

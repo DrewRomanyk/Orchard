@@ -113,15 +113,23 @@ const FAULTS = [
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
   ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
   ["many-files.json", "look.mjs", "MOST_FILES = 300", "MOST_FILES = 100"],
-  ["skipped.json", "look.mjs", '? "passed" : "passed_some_skipped"', '? "passed" : "passed"'],
-  ["whose-check.json", "look.mjs", "(app === null || check.checkSuite?.app?.databaseId === app)", "true"],
-  ["whose-check.json", "look.mjs", "if (!known) return null;", ""],
+  ["skipped.json", "checks.mjs", '? "passed" : "passed_some_skipped"', '? "passed" : "passed"'],
+  ["whose-check.json", "checks.mjs", "(app === null || check.checkSuite?.app?.databaseId === app)", "true"],
+  ["whose-check.json", "checks.mjs", "if (!known) return null;", ""],
   ["apps-review.json", "look.mjs", ' && author?.__typename === "User"', ""],
   ["ask-review.json", "act.mjs", "organization.toLowerCase() !== owner.toLowerCase() || ", ""],
   ["ask-review.json", "act.mjs", "if (!names.some(", "if (false && !names.some("],
   ["merge-unsure.json", "act.mjs", " || pr.timelineItems.nodes.length > 0", ""],
   ["make-ready.json", "act.mjs", 'make_ready: (pr) => pr.state === "OPEN" && ', "make_ready: (pr) => "],
   ["accepted.json", "act.mjs", "|| commit !== version", "|| (commit && commit !== version)"],
+  ["test-merge.json", "look.mjs", "checksOf(head.checks, test.checks,", "checksOf(head.checks, [],"],
+  ["test-merge.json", "look.mjs", " && !unsettled", ""],
+  ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
+  ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
+  ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
+  ["old-run.json", "checks.mjs", "check.current && ", ""],
+  ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
+  ["old-run.json", "checks.mjs", "whole: !silent && ", "whole: "],
   ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
   ["token.json", "github.mjs", 'redirect: "manual",', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
@@ -198,6 +206,11 @@ async function strangers() {
   const words = panel(read("skipped.json").steps[0].answers[0].reading);
   assert.match(words, /was skipped, and is required/);
   assert.doesNotMatch(words, /All \d+ checks passed/);
+  const [failed, , unknown] = read("test-merge.json").steps.map(({ answers }) => panel(answers[0].reading));
+  assert.match(failed, /failed on GitHub's test merge/);
+  assert.match(unknown, /2 of 2 checks that can be seen passed/);
+  assert.match(unknown, /Nobody can tell which ones are required/);
+  assert.doesNotMatch(unknown, /All 2 checks passed/);
 }
 
 async function fourAtOnce(all, run) {

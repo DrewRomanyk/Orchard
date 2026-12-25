@@ -1,0 +1,31 @@
+[
+  {
+    "ended": "New menu is gone.",
+    "endsAt": "2026-12-21T22:20:00Z",
+    "needsTap": "Codex starts nothing by itself.",
+    "on": [
+      {
+        "artifactId": "artifact-1",
+        "events": [
+          "test_failed"
+        ],
+        "title": "New menu"
+      }
+    ],
+    "since": "2026-12-21T22:20:00Z",
+    "until": "2026-12-21T22:20:00Z"
+  },
+  {
+    "on": [
+      {
+        "artifactId": "artifact-1",
+        "events": [
+          "test_failed"
+        ],
+        "title": "New menu"
+      }
+    ],
+    "since": "2026-12-21T22:20:00Z",
+    "until": "2026-12-21T22:20:00Z"
+  }
+]

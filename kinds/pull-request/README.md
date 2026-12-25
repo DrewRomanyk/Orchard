@@ -12,7 +12,7 @@ Pull requests on github.com, on a `*.ghe.com` and on a GitHub Enterprise Server.
 gh auth login --hostname git.cafe.example --insecure-storage
 ```
 
-The sign-in then stands in a file of `gh` that each program of this account can read. Orchard asks `gh` for the token of github.com by name, because without a name `gh` can give out that of a company's server. So who is signed in only at such a server gets "no token" from Orchard, also for that server. A sign-in at github.com helps.
+The sign-in then stands in a file of `gh` that each program of this account can read. Orchard asks `gh` for the token of github.com by name, because without a name `gh` can give out that of a company's server. Without a sign-in there the program starts without a token, and reads only the servers that `gh` is signed in at.
 
 `gh` takes each name below `github.com` or below an organization's `*.ghe.com` for the server itself. The program asks for none of those, and it follows no redirect.
 
@@ -20,8 +20,9 @@ The sign-in then stands in a file of `gh` that each program of this account can 
 
 | Here | At GitHub |
 |---|---|
-| `checks` | Check runs and commit statuses of the newest commit. `passed`: each one that is required succeeded, and none failed. `passed_some_skipped`: a required one was skipped or neutral, which is enough for GitHub. If none is required, each skipped one counts. `none`: there is none, and none is required. |
+| `checks` | Check runs and commit statuses of the newest commit, and of the test merge that GitHub makes of it and its target branch. If that has any, the required ones have to pass there. `passed`: each one that is required succeeded, and none failed. `passed_some_skipped`: a required one was skipped or neutral, which is enough for GitHub. If none is required, each skipped one counts. `none`: there is none, and none is required. |
 | `merge` | `mergeStateStatus`. `ready_without_all_checks`: only checks that are not required did not pass. `not_allowed_yet`: a rule of the branch blocks it. `needs_update`: the rules want the newest commits of the target branch first. |
+| `not_passed` | The names of the checks that did not pass, for the question before a merge. |
 | `changes_requested` | People and apps that may write and want changes. |
 | `review` | `reviewDecision`. GitHub can still count an approval of an older commit. |
 | `approvals` | Approvals of the newest commit by people who may write. Everybody with an account can approve, and apps can too, and that does not count here. An account of a machine that is no app looks like a person. |
@@ -32,7 +33,12 @@ The sign-in then stands in a file of `gh` that each program of this account can 
 - **`checks` is unknown if nobody can say what has to pass,** also if GitHub would merge. That is so
   - for an older branch protection rule with required checks if this account is no administrator there. GitHub then gives only their names, and not from which app they have to be. A ruleset says both to everybody.
   - if a rule wants workflows or the results of a scan, which it does not name as checks.
+  - if a workflow waits for somebody's yes or did not begin well, because it shows no checks then.
+  - if GitHub still makes the test merge, or says that a check did not pass that it does not show.
+  - if the test merge has checks, but a required one stands only at the newest commit.
   - if a rule names an app and there is only a commit status of that name, because GitHub does not say which app wrote it.
+- **Only the newest run of a workflow meets a requirement,** and only if a push, a pull request, a review or a deployment started it. Runs that somebody started by hand are left out, as at GitHub.
+- **A merge although a check did not pass** needs its name in the input `despite`. The question begins with those names, and the program refuses if another one failed since.
 - **An artifact is never `gone`.** GitHub answers the same for a deleted repository and for one that this account may not see.
 - **An entry stands where its comment was written.** The line where it is now is in `data`.
 - **An answer in a conversation has no `about`,** because it is about today, also if the conversation began at an older commit.
@@ -48,7 +54,7 @@ Times are as in GitHub's API, and `link` can be `null`. If all of it is too larg
 | Name | One item, or the value |
 |---|---|
 | `sums` | `checks` with a number for each `state`, and `conversations` with `open` and `resolved`. Always of all. |
-| `checks` | Those that did not pass come first. `name`, `app` or `null`, `workflow` or `null`, `state` (`passed`, `skipped`, `running`, `failed`, `missing`), `required`, `says`, `link`, `started`, `finished`. `missing` is a required one that did not report, or only from another app. A neutral one is `skipped`, and `says` has GitHub's word. |
+| `checks` | Those that did not pass come first. `name`, `on` (`head` or `test_merge`), `app` or `null`, `workflow` or `null`, `state` (`passed`, `skipped`, `running`, `failed`, `missing`), `required`, `says`, `link`, `started`, `finished`. `missing` is a required one that did not report, or only from another app or an older run. A neutral one is `skipped`, and `says` has GitHub's word. |
 | `files` | `path`, `change` (`added`, `modified`, `deleted`, `renamed`, `copied`, `changed`), `added`, `removed`. The first 300; the field `files` has the number of all. |
 | `reviews` | One for each account: its last approval or wish for changes, or else its last review. Those who want changes come first, then the newest. `id`, `by`, `app` (it is no person), `state` (`approved`, `changes_requested`, `commented`, `dismissed`), `may_approve`, `current` (about the newest commit), `at`, `link`. |
 | `awaited` | `name` of a person or team, `code_owner` |

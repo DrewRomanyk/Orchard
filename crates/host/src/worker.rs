@@ -223,8 +223,10 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
              order or an approval."
         }
         (Tool::ProposeAction, _) => {
-            "Nothing happened outside yet. The owner sends it, changes it or declines it. Go on with \
-             what does not depend on it, and read `earlier` of the artifact to see how it stands."
+            "With `did`, a rule of the owner allowed it and it happened. With `asks`, nothing happened \
+             yet: the owner sends it, changes it or declines it. Then go on with what does not depend \
+             on it, and read `earlier` of the artifact to see how it stands. With `unsure`, nobody \
+             knows whether it happened, so never try it again."
         }
         (Tool::WaitFor, _) => {
             "Your work is saved, and Orchard waits now. This run has ended. End your turn now."

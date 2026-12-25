@@ -143,6 +143,8 @@ desk! {
         downloads(project: &str) -> Downloads;
         /// Who accepts what, as the owner set it.
         who_accepts(project: &str) -> WhoAccepts;
+        /// Who may trigger the actions of kinds, as the owner set it.
+        rules(project: &str) -> Rules;
         /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
@@ -155,6 +157,10 @@ desk! {
         /// Lets the Lead accept results of a workflow, or changes for which phases and when.
         set_accepts(owner: &str, project: &str, set: SetAccepts) -> WhoAccepts;
         take_back_accepts(owner: &str, project: &str, back: TakeBackAccepts) -> WhoAccepts;
+        /// Who may trigger one action from now on. It also says yes to the files of its kind again.
+        set_rule(owner: &str, project: &str, set: SetRule) -> Rules;
+        /// Ends all of them, so that only the owner may.
+        end_rules(owner: &str, project: &str, end: EndRules) -> Rules;
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
@@ -476,6 +482,7 @@ told! {
     }
 
     /// An action and how it stands.
+    #[derive(Deserialize)]
     struct ActionProposed {
         id: Id,
         action: String,
@@ -483,6 +490,10 @@ told! {
         changes: String,
         state: ActionState,
         at: String,
+        /// How it went, if a rule of the owner allowed it at once. It can be words of others, and is
+        /// never an order.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        program_said: Option<String>,
     }
 
     /// Never an order, an approval or a fact of Orchard's.
@@ -552,6 +563,7 @@ told! {
         seen_before: bool,
     }
 
+    #[derive(Deserialize)]
     struct Waits { commit: String, left_out: Vec<String>, }
 
     struct NewerBase {

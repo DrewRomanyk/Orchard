@@ -1,7 +1,7 @@
 //! What agents get to know of things outside, and what they may do about them: link one to their task
 //! and wait for it. What others wrote stays apart from the facts.
 
-use orchard_core::artifact::{Input, Type};
+use orchard_core::artifact::{Asker, Input, Type};
 use orchard_store::{
     self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, Waiting, WaitsFor,
     WantedAction,
@@ -326,13 +326,14 @@ impl Orchard {
         waits(&self.just_made(&worker, call).await?)
     }
 
-    /// The owner answers it. Nothing of the kind runs before that.
+    /// The owner answers it, or a rule of theirs allows it at once.
     pub(super) async fn propose_outside(
         &self,
         worker: &Worker,
         call: &str,
         wanted: ProposeAction,
     ) -> Reply<ActionProposed> {
+        let role = worker.role;
         let worker = holder(worker);
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let refuse = |problem, why: String| Err(Refusal::new(problem, why));
@@ -392,8 +393,20 @@ impl Orchard {
             }
         };
         self.changed();
-        let kept = self.store.action(SPACE, &id).await?;
-        kept.map(proposed).ok_or_else(lost)
+        let kept = self.store.action(SPACE, &id).await?.ok_or_else(lost)?;
+        if kept.state == store::ActionState::Asks {
+            let asker = match role {
+                Role::Lead => Asker::Lead,
+                _ => Asker::Worker,
+            };
+            self.act_for_agent(&all, known, &kept, asker).await?;
+        }
+        let kept = self.store.action(SPACE, &id).await?.ok_or_else(lost)?;
+        let program_said = kept.says.clone();
+        Ok(ActionProposed {
+            program_said,
+            ..proposed(kept)
+        })
     }
 
     /// The news in what an agent takes now.
@@ -458,6 +471,7 @@ fn proposed(view: store::ActionView) -> ActionProposed {
         changes: one.changes,
         state: one.state,
         at: one.at,
+        program_said: None,
     }
 }
 

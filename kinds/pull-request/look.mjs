@@ -1,17 +1,23 @@
 // Reads one pull request, with everything that is so now.
-import { methods, unmark } from "./act.mjs";
+import { checksOf, countedOn, notPassed, ORDER, outcome, requirementsOf } from "./checks.mjs";
 import { graphql } from "./github.mjs";
 
 const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository commit { oid } author { ${WHO} }`;
 
+const contexts = (after) => `statusCheckRollup {
+    ${after ? "" : "commit { checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion workflowRun { runNumber event workflow { databaseId } } } } }"}
+    contexts(first: 100${after}) { ${PAGE} nodes {
+      ... on CheckRun { name status conclusion isRequired(pullRequestId: $id) detailsUrl url startedAt completedAt
+        checkSuite { app { databaseId name } workflowRun { runNumber event workflow { databaseId name } } } }
+      ... on StatusContext { context state isRequired(pullRequestId: $id) targetUrl description createdAt } } } }`;
+
 /** Lists that have to be complete, because a field says something about all of them. */
 const LISTS = {
-  checks: (after) => `statusCheckRollup { contexts(first: 100${after}) { ${PAGE} nodes {
-    ... on CheckRun { name status conclusion isRequired(pullRequestId: $id) detailsUrl url startedAt completedAt
-      checkSuite { app { databaseId name } workflowRun { runNumber event workflow { databaseId name } } } }
-    ... on StatusContext { context state isRequired(pullRequestId: $id) targetUrl description createdAt } } } }`,
+  checks: contexts,
+  // The commit that GitHub makes to try the merge. Some services check that one.
+  testChecks: (after) => `potentialMergeCommit { oid ${contexts(after)} }`,
   threads: (after) => `threads: reviewThreads(first: 100${after}) { ${PAGE} nodes {
     id isResolved isOutdated path line originalLine originalStartLine diffSide
     comments(last: 50) { pageInfo { hasPreviousPage } nodes {
@@ -44,7 +50,8 @@ const ALL = `query($id: ID!) {
   } }
 }`;
 
-const listIn = (pr, name) => (name === "checks" ? pr.statusCheckRollup?.contexts : pr[name]);
+const listIn = (pr, name) => ({ checks: pr.statusCheckRollup, testChecks: pr.potentialMergeCommit?.statusCheckRollup }[name]?.contexts ?? pr[name]);
+const isSame = (pr, now) => now.headRefOid === pr.headRefOid && (!now.potentialMergeCommit || now.potentialMergeCommit.oid === pr.potentialMergeCommit.oid);
 
 async function whole(host, id, pr, hidden, name, most = Infinity) {
   let page = listIn(pr, name);
@@ -56,83 +63,10 @@ async function whole(host, id, pr, hidden, name, most = Infinity) {
     });
     also.forEach((name) => hidden.add(name));
     page = listIn(node, name);
-    if (node.headRefOid !== pr.headRefOid || !page) throw new Error("It got other commits while this program read it.");
+    if (!isSame(pr, node) || !page) throw new Error("It changed while this program read it.");
     nodes.push(...page.nodes);
   }
   return nodes.filter(Boolean);
-}
-
-const OUTCOMES = { SUCCESS: "passed", NEUTRAL: "skipped", SKIPPED: "skipped", PENDING: "running", EXPECTED: "running" };
-
-/** Rules that want results of checks without saying here which ones. */
-const UNNAMED = ["WORKFLOWS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "CODE_SCANNING", "CODE_QUALITY", "CODE_COVERAGE", "SECRET_SCANNING", "LICENSE_COMPLIANCE_SCANNING", "UNKNOWN"];
-
-/** The checks that have to pass, and from which app if a rule names one. `whole` only if there can be no other. */
-function requirementsOf(baseRef, hidden) {
-  const { branchProtectionRule, refUpdateRule, rules } = baseRef ?? {};
-  const older = branchProtectionRule?.requiredStatusChecks;
-  // Who is no administrator gets only names from an older rule, and not whose checks they have to be.
-  const names = refUpdateRule?.requiredStatusCheckContexts ?? [];
-  const all = [
-    ...(older ?? names.map((context) => ({ context }))).map(({ context, app }) => ({ name: context, app: app?.databaseId ?? null })),
-    ...(rules?.nodes ?? []).flatMap(({ parameters }) => parameters?.requiredStatusChecks ?? []).map(({ context, integrationId }) => ({ name: context, app: integrationId ?? null })),
-  ];
-  return {
-    required: [...new Map(all.map((one) => [JSON.stringify(one), one])).values()],
-    whole: Boolean(rules) && !rules.pageInfo.hasNextPage && !rules.nodes.some(({ type }) => UNNAMED.includes(type))
-      && Boolean(older || !names.length) && !(hidden.has("branchProtectionRule") && !refUpdateRule)
-      && !["refUpdateRule", "rules", "requiredStatusChecks"].some((name) => hidden.has(name)),
-  };
-}
-
-const ORDER = ["failed", "missing", "running", "skipped", "passed"];
-const web = (link) => (/^https?:\/\//i.test(link ?? "") ? link : null);
-
-/** Check runs and commit statuses, without runs that a newer one of the same workflow replaced, and with required ones that are missing. */
-function checksOf(contexts, required) {
-  const run = (check) => check.checkSuite?.workflowRun;
-  const called = (check) => check.context ?? check.name;
-  const meets = (check, { name, app }) => called(check) === name && (app === null || check.checkSuite?.app?.databaseId === app);
-  const replaced = (check) => contexts.some((other) => run(check) && run(other) && other.name === check.name
-    && run(other).event === run(check).event && run(other).workflow.databaseId === run(check).workflow.databaseId && run(other).runNumber > run(check).runNumber);
-  const checks = contexts.filter((check) => !replaced(check)).map((check) => {
-    const done = check.context ? check.state : check.status === "COMPLETED" ? check.conclusion : "PENDING";
-    const wanted = required.filter(({ name }) => name === called(check));
-    return {
-      name: called(check),
-      app: check.checkSuite?.app?.name ?? null,
-      workflow: run(check)?.workflow.name ?? null,
-      state: OUTCOMES[done] ?? "failed",
-      // GitHub does not say if its own answer looks at the app.
-      required: wanted.length && !check.context ? wanted.some((one) => meets(check, one)) : check.isRequired,
-      says: check.description ?? done.toLowerCase(),
-      link: web(check.context ? check.targetUrl : check.detailsUrl ?? check.url),
-      started: check.startedAt ?? check.createdAt ?? null,
-      finished: check.completedAt ?? null,
-    };
-  });
-  const open = required.filter((one) => !contexts.some((check) => meets(check, one)));
-  // GitHub does not say which app wrote a commit status, so one of this name may be the right one.
-  const unclear = open.filter(({ name }) => contexts.some(({ context }) => context === name));
-  const missing = open.filter((one) => !unclear.includes(one)).map(({ name }) => ({
-    name, app: null, workflow: null, state: "missing", required: true,
-    says: checks.some((check) => check.name === name) ? "Only another app reported under this name." : "It did not report yet.",
-    link: null, started: null, finished: null,
-  }));
-  return {
-    checks: [...checks, ...missing].sort((one, other) => ORDER.indexOf(one.state) - ORDER.indexOf(other.state) || other.required - one.required),
-    clear: !unclear.length,
-  };
-}
-
-/** `known` is whether these are all that have to pass. */
-function outcome(checks, known) {
-  if (checks.some(({ state }) => state === "failed")) return "failed";
-  if (checks.some(({ state }) => state === "running" || state === "missing")) return "waiting";
-  if (!known) return null;
-  if (!checks.length) return "none";
-  const required = checks.filter((check) => check.required);
-  return (required.length ? required : checks).every(({ state }) => state === "passed") ? "passed" : "passed_some_skipped";
 }
 
 /** The word of each account that counts, or else its last one. Those who want changes come first, then the newest. */
@@ -149,6 +83,14 @@ function reviewsOf(pr, opinions) {
 
 /** Anybody with an account can approve, and an app too. Only the word of people who may write counts. */
 const mayApprove = ({ author, authorCanPushToRepository }) => authorCanPushToRepository && author?.__typename === "User";
+
+export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAllowed }) {
+  return [squashMergeAllowed && "squash", mergeCommitAllowed && "merge", rebaseMergeAllowed && "rebase"].filter(Boolean);
+}
+
+/** Stands before each comment. GitHub shows it to nobody, and it proves later which operation wrote the comment. */
+export const mark = (operation) => `<!-- orchard:${operation} -->\n`;
+const unmark = (text) => text.replace(/^<!-- orchard:[\w.-]+ -->\n/, "");
 
 const REVIEWS = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", COMMENTED: "Reviewed", DISMISSED: "This review was dismissed" };
 
@@ -253,9 +195,13 @@ export async function look(host, id, room) {
   const threads = (await whole(host, id, pr, hidden, "threads")).filter(({ comments }) => comments.nodes.some(({ state }) => state !== "PENDING"));
   const opinions = await whole(host, id, pr, hidden, "opinions");
   const files = await whole(host, id, pr, hidden, "files", MOST_FILES);
-  const contexts = await whole(host, id, pr, hidden, "checks");
+  const head = countedOn(pr.statusCheckRollup, await whole(host, id, pr, hidden, "checks"));
+  const test = countedOn(pr.potentialMergeCommit?.statusCheckRollup, await whole(host, id, pr, hidden, "testChecks"));
   const requirements = requirementsOf(pr.baseRef, hidden);
-  const { checks, clear } = checksOf(contexts, requirements.required);
+  const { checks, clear } = checksOf(head.checks, test.checks, requirements.required);
+  // GitHub knows of one that did not pass, or still makes the test merge.
+  const unsettled = pr.state === "OPEN" && (pr.mergeStateStatus === "UNSTABLE" || pr.mergeable === "UNKNOWN");
+  const allChecks = outcome(checks, clear && requirements.whole && head.whole && test.whole && !unsettled);
   const { chain, behind, stacked } = await around(host, id, pr);
 
   const approvals = opinions.filter((review) => review.state === "APPROVED" && mayApprove(review));
@@ -289,7 +235,8 @@ export async function look(host, id, room) {
     fields: {
       state: pr.state.toLowerCase(),
       draft: pr.isDraft,
-      checks: known("statusCheckRollup", outcome(checks, clear && requirements.whole)),
+      checks: known("potentialMergeCommit", known("statusCheckRollup", allChecks)),
+      not_passed: notPassed(checks) || (pr.mergeStateStatus === "UNSTABLE" ? "one that GitHub does not show" : null),
       merge: pr.state === "OPEN" ? MERGE[pr.mergeStateStatus] ?? null : null,
       review: known("reviewDecision", DECISIONS[pr.reviewDecision] ?? "not_needed"),
       approvals: known("opinions", current),

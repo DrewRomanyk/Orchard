@@ -55,6 +55,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -88,7 +89,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -113,6 +115,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed_some_skipped",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -142,6 +145,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "skipped",
@@ -153,6 +157,7 @@
                 },
                 {
                   "name": "lint",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "passed",
@@ -241,6 +246,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -274,7 +280,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -299,6 +306,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -328,6 +336,7 @@
               "checks": [
                 {
                   "name": "lint",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "skipped",
@@ -339,6 +348,7 @@
                 },
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "passed",
@@ -427,6 +437,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -449,7 +460,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -474,6 +486,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed_some_skipped",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -503,6 +516,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "skipped",
@@ -584,6 +598,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -617,7 +632,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -642,6 +658,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed_some_skipped",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -671,6 +688,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "skipped",
@@ -682,6 +700,7 @@
                 },
                 {
                   "name": "lint",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "passed",

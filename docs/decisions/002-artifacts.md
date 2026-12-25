@@ -1,12 +1,9 @@
 # 002 · Attach context independently of automation
 
-Proposed. Only the dependency graph algorithm has executable coverage. See the [phase inbox proposal](../phase-inbox.md) for delivery, attention and recovery.
+**[Decision 018](018-artifacts.md) replaces what stands here about artifacts, links and subscriptions,** and that is built. Gates and stacked changes are still proposed. Only the dependency graph algorithm has executable coverage. See the [phase inbox proposal](../phase-inbox.md) for delivery, attention and recovery.
 
-A link answers what matters to a task. A subscription answers which changes deserve attention. A gate answers what must be true before a particular action. Linking an artifact creates neither a subscription nor an execution grant.
+A link answers what matters to a task, and which changes deserve attention. A gate answers what must be true before a particular action. A link allows nothing.
 
-- **Artifact** identifies one resource by space, connection, provider kind and stable external ID. Its URL can change. Store the source revision, observation time and permitted metadata. Fetch sensitive bodies only when needed and authorized.
-- **Task link** joins an artifact to a task or phase with a role such as reference, requirement, implementation or rollout. Pin a reviewed snapshot or follow the latest state. Both may coexist. Never silently replace an approved revision.
-- **Subscription** selects event types, recipient, cursor and expiry. A connector rechecks authoritative state after deduplication. A stale or inaccessible source cannot satisfy a required check.
 - **Gate** evaluates policy on a named revision, environment and action. Show pass, fail, blocked or unknown with evidence. Reevaluate immediately before the effect. Source-system protections still apply.
 
 | Right-hand inspector | Useful context | Optional reaction |
@@ -16,7 +13,7 @@ A link answers what matters to a task. A subscription answers which changes dese
 | Pull request | Dependency graph, head revision, checks and required reviews | Head change invalidates affected proof |
 | Feature flag | Environment, exposure, cohort metrics, window, owner and retirement criteria | Missing data holds expansion and schedules a recheck |
 
-The connector supplies typed data and action descriptions. Start with Orchard-rendered inspector blocks and a fallback card with status, freshness and a source link. Later allow isolated custom panels with scoped capabilities. Never hand provider tokens to panel code. On small screens open the inspector as a full-height detail view and preserve the return position.
+On small screens open the inspector as a full-height detail view and preserve the return position.
 
 ## Stacked changes
 

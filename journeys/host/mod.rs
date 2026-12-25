@@ -240,6 +240,7 @@ impl OwnerDesk for Desk {
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read downloads(project: &str) -> Downloads = samples::downloads();
         read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        read rules(project: &str) -> Rules = samples::rules();
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -281,6 +282,8 @@ impl OwnerDesk for Desk {
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap set_rule(SetRule) -> Rules = samples::rules();
+        tap end_rules(EndRules) -> Rules = samples::rules();
         tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
@@ -495,6 +498,7 @@ impl WorkerDesk for Desk {
             commands: None,
             project_files: None,
             skills: vec![],
+            artifacts: vec![],
         })
     }
 
@@ -703,6 +707,7 @@ impl WorkerDesk for Desk {
             changes: one.changes,
             state: one.state,
             at: one.at,
+            program_said: None,
         };
         self.change(by, call, Tool::ProposeAction, |_| Ok(made))
             .await

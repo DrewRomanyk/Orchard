@@ -1,0 +1,103 @@
+// Which automatic checks count for a pull request, and what they come to.
+
+const OUTCOMES = { SUCCESS: "passed", NEUTRAL: "skipped", SKIPPED: "skipped", PENDING: "running", EXPECTED: "running" };
+
+/** Rules that want results of checks without saying here which ones. */
+const UNNAMED = ["WORKFLOWS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "CODE_SCANNING", "CODE_QUALITY", "CODE_COVERAGE", "SECRET_SCANNING", "LICENSE_COMPLIANCE_SCANNING", "UNKNOWN"];
+
+/** The checks that have to pass, and from which app if a rule names one. `whole` only if there can be no other. */
+export function requirementsOf(baseRef, hidden) {
+  const { branchProtectionRule, refUpdateRule, rules } = baseRef ?? {};
+  const older = branchProtectionRule?.requiredStatusChecks;
+  // Who is no administrator gets only names from an older rule, and not whose checks they have to be.
+  const names = refUpdateRule?.requiredStatusCheckContexts ?? [];
+  const all = [
+    ...(older ?? names.map((context) => ({ context }))).map(({ context, app }) => ({ name: context, app: app?.databaseId ?? null })),
+    ...(rules?.nodes ?? []).flatMap(({ parameters }) => parameters?.requiredStatusChecks ?? []).map(({ context, integrationId }) => ({ name: context, app: integrationId ?? null })),
+  ];
+  return {
+    required: [...new Map(all.map((one) => [JSON.stringify(one), one])).values()],
+    whole: Boolean(rules) && !rules.pageInfo.hasNextPage && !rules.nodes.some(({ type }) => UNNAMED.includes(type))
+      && Boolean(older || !names.length) && !(hidden.has("branchProtectionRule") && !refUpdateRule)
+      && !["refUpdateRule", "rules", "requiredStatusChecks"].some((name) => hidden.has(name)),
+  };
+}
+
+/** GitHub counts the jobs of a workflow only if one of these started it: https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks */
+const EVENTS = ["push", "pull_request", "pull_request_review", "pull_request_target", "deployment", "deployment_status"];
+
+const run = (check) => check.checkSuite?.workflowRun;
+const called = (check) => check.context ?? check.name;
+const sameWorkflow = (one, other) => one.workflow.databaseId === other.workflow.databaseId;
+const newest = (one, all) => !all.some((other) => sameWorkflow(one, other) && other.runNumber > one.runNumber);
+
+/** What counts on one commit. It is not `whole` if a run that counts shows no check, such as one that waits for somebody's yes. */
+export function countedOn(rollup, contexts) {
+  const suites = rollup?.commit.checkSuites;
+  const counted = (suites?.nodes ?? []).filter(({ workflowRun }) => EVENTS.includes(workflowRun?.event));
+  const runs = counted.map(({ workflowRun }) => workflowRun);
+  const silent = counted.some(({ conclusion, workflowRun: one }) => newest(one, runs) && !["passed", "skipped"].includes(OUTCOMES[conclusion])
+    && !contexts.some((check) => run(check) && sameWorkflow(run(check), one) && run(check).runNumber === one.runNumber));
+  return {
+    // A failure for another event stays, but only the newest run of all can meet a requirement.
+    checks: contexts.filter((check) => !run(check) || (EVENTS.includes(run(check).event) && newest(run(check), runs.filter(({ event }) => event === run(check).event))))
+      .map((check) => ({ ...check, current: !run(check) || newest(run(check), runs) })),
+    whole: !silent && !suites?.pageInfo.hasNextPage,
+  };
+}
+
+export const ORDER = ["failed", "missing", "running", "skipped", "passed"];
+const web = (link) => (/^https?:\/\//i.test(link ?? "") ? link : null);
+
+/** Check runs and commit statuses of the newest commit and of GitHub's test merge, with required ones that are missing. */
+export function checksOf(head, test, required) {
+  const meets = (check, { name, app }) => check.current && called(check) === name && (app === null || check.checkSuite?.app?.databaseId === app);
+  const all = [...head.map((check) => ({ ...check, on: "head" })), ...test.map((check) => ({ ...check, on: "test_merge" }))];
+  const checks = all.map((check) => {
+    const done = check.context ? check.state : check.status === "COMPLETED" ? check.conclusion : "PENDING";
+    const wanted = required.filter(({ name }) => name === called(check));
+    return {
+      name: called(check),
+      on: check.on,
+      app: check.checkSuite?.app?.name ?? null,
+      workflow: run(check)?.workflow.name ?? null,
+      state: OUTCOMES[done] ?? "failed",
+      // GitHub does not say if its own answer looks at the app.
+      required: wanted.length && !check.context ? wanted.some((one) => meets(check, one)) : check.isRequired,
+      says: check.description ?? done.toLowerCase(),
+      link: web(check.context ? check.targetUrl : check.detailsUrl ?? check.url),
+      started: check.startedAt ?? check.createdAt ?? null,
+      finished: check.completedAt ?? null,
+    };
+  });
+  // If the test merge has checks at all, GitHub wants the required ones there.
+  const where = test.length ? "test_merge" : "head";
+  const open = required.filter((one) => !all.some((check) => check.on === where && meets(check, one)));
+  // GitHub does not say which app wrote a commit status, so one of this name may be the right one. The same goes for one that is only on the other commit.
+  const unclear = open.filter((one) => all.some((check) => check.context === one.name || (check.on !== where && meets(check, one))));
+  const missing = open.filter((one) => !unclear.includes(one)).map(({ name }) => ({
+    name, on: where, app: null, workflow: null, state: "missing", required: true,
+    says: checks.some((check) => check.name === name) ? "Only another app or an older run reported under this name." : "It did not report yet.",
+    link: null, started: null, finished: null,
+  }));
+  return {
+    checks: [...checks, ...missing].sort((one, other) => ORDER.indexOf(one.state) - ORDER.indexOf(other.state) || other.required - one.required),
+    clear: !unclear.length,
+  };
+}
+
+/** `known` is whether these are all that have to pass. */
+export function outcome(checks, known) {
+  if (checks.some(({ state }) => state === "failed")) return "failed";
+  if (checks.some(({ state }) => state === "running" || state === "missing")) return "waiting";
+  if (!known) return null;
+  if (!checks.length) return "none";
+  const required = checks.filter((check) => check.required);
+  return (required.length ? required : checks).every(({ state }) => state === "passed") ? "passed" : "passed_some_skipped";
+}
+
+/** The names of those that did not pass, for the question before a merge. */
+export function notPassed(checks) {
+  const names = checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(({ name, on }) => `${name.slice(0, 80)}${on === "test_merge" ? " (test merge)" : ""}`);
+  return [...names.slice(0, 20), ...(names.length > 20 ? [`and ${names.length - 20} more`] : [])].join("; ");
+}

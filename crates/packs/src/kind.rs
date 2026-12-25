@@ -143,6 +143,8 @@ pub struct KindAction {
     pub seen_by_others: bool,
     pub can_be_undone: bool,
     pub suggests: Vec<Condition>,
+    /// They stand in every rule, whatever the owner chooses.
+    pub always: Vec<Condition>,
 }
 
 pub fn load_kinds(folders: &[PathBuf]) -> Loaded<Kind> {
@@ -337,6 +339,8 @@ struct ActionFile {
     can_be_undone: bool,
     #[serde(default)]
     suggests: Vec<ConditionFile>,
+    #[serde(default)]
+    always: Vec<ConditionFile>,
 }
 
 #[derive(Deserialize)]
@@ -1223,29 +1227,8 @@ fn action(file: ActionFile, fields: &[Titled]) -> Result<KindAction, String> {
             starts_with: one.starts_with,
         });
     }
-    let mut suggests = vec![];
-    for one in file.suggests {
-        let known = fields.iter().find(|field| field.field.name == one.field);
-        let known = known.filter(|field| field.field.of.is_closed());
-        let known = known
-            .ok_or("suggests names a field that is not there, or that can hold words of others")?;
-        let test = match (one.is, one.at_least, one.at_most) {
-            (Some(value), None, None) if known.field.of != Type::Time => {
-                Test::Is(field_value(known, &value)?)
-            }
-            (None, Some(n), None) if known.field.of == Type::Number => Test::AtLeast(n),
-            (None, None, Some(n)) if known.field.of == Type::Number => Test::AtMost(n),
-            _ => {
-                return Err(
-                    "suggests needs one of is, atLeast and atMost that fits its field".into(),
-                );
-            }
-        };
-        suggests.push(Condition {
-            field: one.field,
-            test,
-        });
-    }
+    let suggests = conditions("suggests", file.suggests, fields)?;
+    let always = conditions("always", file.always, fields)?;
     Ok(KindAction {
         name: file.name,
         title: file.title,
@@ -1258,7 +1241,40 @@ fn action(file: ActionFile, fields: &[Titled]) -> Result<KindAction, String> {
         seen_by_others: file.seen_by_others,
         can_be_undone: file.can_be_undone,
         suggests,
+        always,
     })
+}
+
+fn conditions(
+    what: &str,
+    given: Vec<ConditionFile>,
+    fields: &[Titled],
+) -> Result<Vec<Condition>, String> {
+    count(what, given.len(), 0, 12)?;
+    let one = |one: ConditionFile| {
+        let known = fields.iter().find(|field| field.field.name == one.field);
+        let known = known.filter(|field| field.field.of.is_closed());
+        let known = known.ok_or_else(|| {
+            format!("{what} names a field that is not there, or that can hold words of others")
+        })?;
+        let test = match (one.is, one.at_least, one.at_most) {
+            (Some(value), None, None) if known.field.of != Type::Time => {
+                Test::Is(field_value(known, &value)?)
+            }
+            (None, Some(n), None) if known.field.of == Type::Number => Test::AtLeast(n),
+            (None, None, Some(n)) if known.field.of == Type::Number => Test::AtMost(n),
+            _ => {
+                return Err(format!(
+                    "{what} needs one of is, atLeast and atMost that fits its field"
+                ));
+            }
+        };
+        Ok(Condition {
+            field: one.field,
+            test,
+        })
+    };
+    given.into_iter().map(one).collect()
 }
 
 /// A text that an agent or the owner wrote as an input. Nothing in it may hide.

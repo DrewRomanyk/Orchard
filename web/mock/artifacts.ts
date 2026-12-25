@@ -18,7 +18,7 @@ interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "descript
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
-  actions: (Omit<T.KindAction, "input" | "suggests"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean })[]; suggests?: T.Condition[] })[];
+  actions: (Omit<T.KindAction, "input" | "suggests" | "always"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean })[]; suggests?: T.Condition[] })[];
 }
 const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.json`)) as Manifest;
 
@@ -30,7 +30,7 @@ function own(name: string): T.Kind {
     agreedAt: at(6000), yesAt: at(6000), moments, finds: finds.map(({ says, example }) => ({ says, example })), entries, ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
-    actions: actions.map(({ input, suggests = [], ...rest }) => ({ ...rest, suggests, input: input.map(({ values = [], valueTitles = {}, optional = false, ...one }) => ({ ...one, values, valueTitles, optional })) })),
+    actions: actions.map(({ input, suggests = [], always = [], ...rest }) => ({ ...rest, suggests, always, input: input.map(({ values = [], valueTitles = {}, optional = false, ...one }) => ({ ...one, values, valueTitles, optional })) })),
   };
 }
 
@@ -91,8 +91,8 @@ function pullRequest(): Kept {
     }],
     data: JSON.stringify({
       checks: [
-        { name: "Unit tests", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
-        { name: "Types", workflow: "CI", state: "passed", required: false, says: "success", link: `${HERE}/checks?run=3`, started: at(56), finished: at(55.6) }, { name: "Browser tests", workflow: "CI", state: "running", required: true, says: "pending", link: `${HERE}/checks?run=4`, started: at(4), finished: null },
+        { name: "Unit tests", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
+        { name: "Types", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: false, says: "success", link: `${HERE}/checks?run=3`, started: at(56), finished: at(55.6) }, { name: "Browser tests", on: "head", app: "GitHub Actions", workflow: "CI", state: "running", required: true, says: "pending", link: `${HERE}/checks?run=4`, started: at(4), finished: null },
       ],
       files: [["web/src/screens/Limit.tsx", 92, 21], ["web/tests/browser/limit.spec.ts", 61, 0], ["crates/host/src/data.rs", 34, 9], ["crates/host/src/types/account.rs", 18, 4], ["web/src/ui/words.ts", 7, 4], ["web/AGENTS.md", 2, 0]].map(([path, added, removed]) => ({ path, change: "modified", added, removed })),
       sums: { checks: { failed: 0, missing: 0, running: 1, skipped: 0, passed: 3 }, conversations: { open: 2, resolved: 1 } }, cut: [],
