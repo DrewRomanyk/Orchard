@@ -28,8 +28,9 @@ const GOES_ON_WITHIN = 15_000;
 // How long an archived thread takes at most to end its agent, and how long a stop goes on while no
 // thread closes.
 const ENDS_WITHIN = 3000;
-// How long the last reading of a thread takes at most. Orchard does not wait much longer for a look.
-const READS_WITHIN = 3000;
+// How long the last reading of a thread takes at most, and how old this process may be when it begins.
+// Orchard waits 10 seconds for a look, and how the run ended has to arrive in any case.
+const READS_WITHIN = 3000, READS_BEFORE = 5000;
 // How each agent tool names the effort in T3 Code.
 const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level", claudeAgent: "effort" };
 // Those that Orchard can ask for. T3 Code has more.
@@ -551,9 +552,11 @@ class Runner {
   async isFromNobody(t3, { looks, turn, unclear, helpers, thread, project, over }, { runs }) {
     const isOne = runs.length === 1 && runs[0].runId === turn && runs[0].status !== "rolled_back";
     if (!looks || !isOne || unclear || helpers?.length) return false;
+    if (performance.now() > READS_BEFORE) return false;
+    t3.begin(READS_WITHIN);
     try {
       if (everyThread(project)?.length !== 1) return false;
-      for (let place = -1, until = Date.now() + READS_WITHIN; Date.now() < until;) {
+      for (let place = -1; ;) {
         const { items, hasMore } = await t3.call("t3_thread_read", {
           threadId: thread, view: "activity", afterPosition: place, limit: 100, maxCharsPerItem: 1,
         });
@@ -562,9 +565,8 @@ class Runner {
         if (!items.length) return false;
       }
     } catch {
-      // How the run ended is known all the same.
+      return false; // How the run ended is known all the same.
     }
-    return false;
   }
 
   /** The end of a run without a thread to read. */

@@ -564,6 +564,35 @@ class Answers(unittest.TestCase):
             told = self.t3.look("2")
             self.assertEqual((told["last"], told["facts"]["steered"]), (True, None), how)
 
+    def test_a_last_reading_that_is_slow_hangs_or_is_refused_does_not_hold_up_the_end(self):
+        def last(answer):
+            """Only the last reading asks for no text."""
+            self.t3.instead["t3_thread_read"] = lambda wanted, usual: (
+                answer(wanted, usual) if wanted.get("maxCharsPerItem") == 1 else usual())
+        slow = lambda _, usual: (time.sleep(0.8), usual())[1]  # noqa: E731
+        hangs = lambda _, usual: (time.sleep(7), usual())[1]  # noqa: E731
+        late = lambda wanted, usual: (hangs if wanted["afterPosition"] > 0 else slow)(wanted, usual)  # noqa: E731
+        items = [FIRST, *(item(at) for at in range(1, 450))]
+        self.assertIs(self.after(lambda _: None, items, "449"), False)
+        for name, answer in {
+            "slow": slow, "hangs": hangs, "hangs later": late, "refused": refuse("busy"),
+        }.items():
+            last(answer)
+            began = time.monotonic()
+            told = self.t3.look("449")
+            took = time.monotonic() - began
+            self.assertEqual((told["state"]["end"], told["last"]), ({"is": "completed"}, True), name)
+            self.assertIsNone(told["facts"]["steered"], name)
+            self.assertLess(took, 5, name)
+
+    def test_a_look_that_already_took_long_reads_nothing_more(self):
+        self.assertIs(self.after(lambda _: None), False)
+        self.t3.instead["t3_thread_read"] = lambda _, usual: (time.sleep(2.6), usual())[1]
+        self.t3.called.clear()
+        told = self.t3.look("2")
+        self.assertEqual((told["last"], told["facts"]["steered"]), (True, None))
+        self.assertNotIn(1, [asked.get("maxCharsPerItem") for _, asked in self.t3.called])
+
     def test_nobody_is_said_only_for_a_thread_that_it_read(self):
         thread = self.t3.begin("completed")
         self.assertIsNone(self.t3.look()["facts"]["steered"], "There was nothing to read")
