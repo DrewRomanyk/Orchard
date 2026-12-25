@@ -125,6 +125,8 @@ It always takes the first free number from 21800, so that somebody who opens Orc
 
 **A case that has to fail.** The command listens on 5173, whatever `PORT` says, and another program of the owner answers there outside. No link appears, that program is asked nothing, and the try ends after two minutes with the reason.
 
+**Orchard passes every connection on** and does not look at `Host` or `Origin`. So another page that is open in the owner's browser can reach the program as well, on a Mac too, and the page of the try can use the browser's own network. There is no check of `Host`, because a real page may well use a name of its own.
+
 **Known limits:** in WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And whoever opens Orchard through `ssh` has to know that the port on their own computer is the one of this tunnel.
 
 First planned was a socket with a name in the folder of the try. The program could have found that one, and would have had to be kept from answering there. A pair of sockets that the first process inherits has no name.
