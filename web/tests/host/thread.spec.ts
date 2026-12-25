@@ -27,6 +27,21 @@ test("the owner asks something without any project, reads the answer and asks on
   const row = page.getByRole("main").getByRole("link", { name: /^Why is the export slow\?/ });
   await expect(row).toBeVisible();
   await expect(row).not.toContainText("New answer");
+
+  // Out of the way, until something is written in it again.
+  await row.click();
+  await page.getByRole("button", { name: "Put away" }).click();
+  await expect(page.getByText(/^You put this thread away at/)).toBeVisible();
+  await page.goto(`${real.url}#/threads`);
+  await expect(row).toHaveCount(0);
+  await page.getByText("Put away (1)").click();
+  await row.click();
+  await page.getByRole("textbox", { name: "Write back" }).fill("And then?");
+  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(talk.getByText("Answered.")).toHaveCount(3);
+  await page.goto(`${real.url}#/threads`);
+  await expect(row).toBeVisible();
+  await expect(page.getByText(/^Put away/)).toHaveCount(0);
   await page.goto(`${real.url}#/needs-you`);
   await expect(page.locator("h1")).toHaveText(/Nothing needs you/);
 });

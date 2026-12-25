@@ -200,13 +200,16 @@ function Now({ thread, accounts }: { thread: Thread; accounts: Account[] | undef
 /** Not while an agent is at work: its answer would only bring the thread back. */
 function Away({ thread: { id, newest, away } }: { thread: Thread }) {
   const change = useChange();
-  // Only the owner puts it away or takes it back, so that is no news to them. A new message is, and it brings the thread back.
-  const shown = useShown({ newest, away: away === undefined }, { newest: "the thread, which has a new message", away: () => undefined });
+  const shown = useShown({ tap: { newest, away: away === undefined } }, {
+    // Only the owner puts it away or takes it back, so that is no news to them, and an answer at the end of the page asks for
+    // no word up here: this starts nothing, and one tap undoes it. But a message that brings the thread back turns the button around.
+    tap: (was, now) => (!was.away && now.away && was.newest !== now.newest ? "the thread, which has a new message and is back" : undefined),
+  });
   return (
     <>
       {away !== undefined && <p>You put this thread away at <When at={away} />. It asks for nothing, and the next message brings it back.</p>}
       <Act look="plain" change={change} shown={shown} onAct={(was) =>
-        void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, was, { say: was.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: "title" })}>{away === undefined ? "Put away" : "Take it back"}</Act>
+        void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, was.tap, { say: was.tap.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: "title" })}>{away === undefined ? "Put away" : "Take it back"}</Act>
     </>
   );
 }

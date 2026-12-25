@@ -50,15 +50,15 @@ test("a message without an answer asks for nothing while its thread is away, and
   await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
 });
 
-test("whatever is written in it brings it back, and a tap that did not see that is named first", async ({ page, orchard }) => {
+test("an answer that comes is no reason to ask again, and whatever is written later brings the thread back", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await expect(page.getByRole("button", { name: "Put away" })).toBeVisible();
   orchard.mock.agentReplies("h1", "Or not at all.");
-  await expect(page.getByText(/the thread, which has a new message/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Put away" })).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("button", { name: "I read what changed" }).click();
+  await expect(page.getByRole("log").getByText("Or not at all.")).toBeVisible();
+  await expect(page.getByText("Changed while you were here")).toHaveCount(0);
   await page.getByRole("button", { name: "Put away" }).click();
   await expect(page.getByText(/^You put this thread away at/)).toBeVisible();
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/away")).map(({ body }) => body)).toEqual([expect.objectContaining({ newest: orchard.mock.thread("h1").talk.at(-1)!.n, away: true })]);
   await page.goto(`${orchard.url}#/threads`);
   await expect(page.getByText("Put away (1)")).toBeVisible();
   orchard.mock.agentReplies("h1", "One more thought.");
@@ -72,6 +72,9 @@ test("a message that brings back the open thread is named before it can be put a
   await page.getByRole("button", { name: "Put away" }).click();
   await expect(page.getByRole("button", { name: "Take it back" })).toBeVisible();
   orchard.mock.agentReplies("h1", "Or not at all.");
-  await expect(page.getByText(/the thread, which has a new message/)).toBeVisible();
+  await expect(page.getByText("the thread, which has a new message and is back")).toBeVisible();
   await expect(page.getByRole("button", { name: "Put away" })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Put away" }).click();
+  await expect(page.getByText(/^You put this thread away at/)).toBeVisible();
 });
