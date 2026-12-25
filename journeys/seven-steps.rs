@@ -425,6 +425,45 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
+/// Runs share its open files, and the usual limit is low. A tool that it asks tells which limit it got.
+#[test]
+fn orchard_may_open_more_files_where_the_system_allows_it() {
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+    for (limits, then) in [
+        ("ulimit -S -n 256", "8192"),
+        ("ulimit -S -n 256 && ulimit -H -n 300", "300"),
+        ("ulimit -S -n 9000", "9000"),
+    ] {
+        let place = Place::lasting();
+        let script = |path: &Path, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let (starter, told) = (place.path("starter"), place.path("told"));
+        let start = format!("{limits} && exec '{}' \"$@\"", program.display());
+        script(&starter, &start);
+        let tells = format!("ulimit -S -n >> '{}'", told.display());
+        script(&place.path("tools/claude"), &tells);
+        let orchard = Orchard::start_build(&starter, &place, None);
+        let began = Instant::now();
+        let said = loop {
+            orchard.get("/api/accounts");
+            let said = fs::read_to_string(&told).unwrap_or_default();
+            if said.ends_with('\n') {
+                break said;
+            }
+            assert!(
+                began.elapsed().as_secs() < 30,
+                "no tool was asked: {limits}"
+            );
+            sleep(Duration::from_millis(50));
+        };
+        assert_eq!(said.lines().next(), Some(then), "{limits}");
+        assert!(orchard.stop().success());
+    }
+}
+
 /// The commands of some tools may write to temporary folders, so a worker could leave something in
 /// Orchard's own folder there.
 #[test]
