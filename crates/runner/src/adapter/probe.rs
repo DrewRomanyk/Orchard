@@ -3,7 +3,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,7 +16,7 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process_group};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
-use crate::group::spawning;
+use crate::group::{has_ended, spawning};
 
 pub struct Answer {
     pub success: bool,
@@ -71,7 +71,7 @@ pub fn answer_to(mut command: Command, says: &str, most: u64, limit: Duration) -
         to.write_all(says.as_bytes()).ok()?;
         command.stdin(from);
     }
-    run_up_to(command, limit, &AtomicBool::new(false), most)
+    run_up_to(command, limit, &AtomicBool::new(false), most, false)
         .ok()
         .flatten()
 }
@@ -91,15 +91,92 @@ pub fn run_to_end(
     limit: Duration,
     stop: &AtomicBool,
 ) -> io::Result<Option<Answer>> {
-    run_up_to(command, limit, stop, 256 * 1024)
+    run_up_to(command, limit, stop, 256 * 1024, false)
 }
 
-/// `most` is how many bytes of each output count.
+/// The same, and nothing of what the command started goes on afterwards.
+pub fn answer_alone(command: Command, limit: Duration) -> io::Result<Option<Answer>> {
+    run_up_to(command, limit, &AtomicBool::new(false), 256 * 1024, true)
+}
+
+/// What to do after a line of a tool that talks.
+pub enum Next<T> {
+    Wait,
+    Say(String),
+    Done(T),
+    Stop,
+}
+
+pub enum Talked<T> {
+    Said(T),
+    /// It ended, or said what nobody waits for.
+    Stopped,
+    TooSlow,
+}
+
+/// Talks with a tool that answers in lines and works until its input ends. Nothing of it goes on
+/// afterwards. An error if it did not start.
+pub fn talk<T>(
+    mut command: Command,
+    first: String,
+    limit: Duration,
+    mut hears: impl FnMut(&str) -> Next<T>,
+) -> io::Result<Talked<T>> {
+    let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = spawning(command.stderr(Stdio::null()).process_group(0))?;
+    let mut to = child.stdin.take().expect("it was asked for");
+    let out = collect(child.stdout.take().expect("it was asked for"), 1 << 20);
+    let end = Instant::now() + limit;
+    let mut say = |text: String| to.write_all(text.as_bytes()).is_ok();
+    let mut heard = Vec::new();
+    let mut says = say(first);
+    let talked = 'talk: loop {
+        if !says {
+            break Talked::Stopped;
+        }
+        match out
+            .0
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            Ok(piece) => heard.extend(piece),
+            Err(mpsc::RecvTimeoutError::Timeout) => break Talked::TooSlow,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break Talked::Stopped,
+        }
+        while let Some(line) = heard.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<_> = heard.drain(..=line).collect();
+            match hears(&String::from_utf8_lossy(&line)) {
+                Next::Wait => {}
+                Next::Say(text) => says = says && say(text),
+                Next::Done(said) => break 'talk Talked::Said(said),
+                Next::Stop => break 'talk Talked::Stopped,
+            }
+        }
+    };
+    drop(to);
+    // It may close its own files first.
+    let end = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < end && !has_ended(child.id()).unwrap_or(true) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    end_all(&mut child);
+    Ok(talked)
+}
+
+/// What a program started belongs to its group. Only before anybody collected the program, because
+/// the number of its group can be another one's afterwards.
+fn end_all(child: &mut Child) {
+    let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// `most` is how many bytes of each output count. `alone` also ends what the command leaves behind.
 fn run_up_to(
     mut command: Command,
     limit: Duration,
     stop: &AtomicBool,
     most: u64,
+    alone: bool,
 ) -> io::Result<Option<Answer>> {
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = spawning(command.process_group(0))?;
@@ -107,17 +184,16 @@ fn run_up_to(
     let err = collect(child.stderr.take().expect("it was asked for"), most);
     let end = Instant::now() + limit;
     let status = loop {
+        if alone && has_ended(child.id()).unwrap_or(false) {
+            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < end && !stop.load(Ordering::Relaxed) => {
                 thread::sleep(Duration::from_millis(20))
             }
             _ => {
-                // What it started belongs to its group.
-                let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
-                let _ = group.map(|group| kill_process_group(group, Signal::KILL));
-                let _ = child.kill();
-                let _ = child.wait();
+                end_all(&mut child);
                 return Ok(None);
             }
         }
@@ -181,4 +257,65 @@ pub fn version(program: &Path) -> Option<String> {
         .split_whitespace()
         .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
         .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::runs;
+
+    fn sh(script: &str) -> Command {
+        question(Path::new("/bin/sh"), &["-c", script], &[], &[])
+    }
+
+    fn is_over(pid: &str) {
+        let pid = pid.trim().parse().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while runs(pid) {
+            assert!(Instant::now() < end, "{pid} goes on");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn nothing_goes_on_after_a_question_that_is_asked_alone() {
+        let answer = answer_alone(sh("sleep 60 & echo $!"), Duration::from_secs(10));
+        let answer = answer.unwrap().unwrap();
+        assert!(answer.success);
+        is_over(&answer.out);
+        let slow = answer_alone(sh("sleep 60"), Duration::from_millis(100));
+        assert!(slow.unwrap().is_none());
+        assert!(answer_alone(Command::new("/nowhere"), Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn a_tool_that_talks_is_ended_with_all_that_it_started() {
+        let talks = "sleep 60 & echo $!; read -r said; echo \"$said\"; cat; echo late; sleep 60";
+        let talk = |limit: u64, last: fn() -> Next<()>| {
+            let mut lines = Vec::new();
+            let limit = Duration::from_millis(limit);
+            let talked = talk(sh(talks), "one\n".into(), limit, |line| {
+                lines.push(line.trim().to_owned());
+                match lines.len() {
+                    1 => Next::Wait,
+                    2 => Next::Say("two\nthree\n".into()),
+                    3 => Next::Wait,
+                    _ => last(),
+                }
+            });
+            assert_eq!(lines[1..4], ["one", "two", "three"]);
+            is_over(&lines[0]);
+            talked.unwrap()
+        };
+        assert!(matches!(talk(10_000, || Next::Done(())), Talked::Said(())));
+        assert!(matches!(talk(10_000, || Next::Stop), Talked::Stopped));
+        assert!(matches!(talk(1_000, || Next::Wait), Talked::TooSlow));
+        let ends = talk_once("exit 0");
+        assert!(matches!(ends, Talked::Stopped));
+    }
+
+    fn talk_once(script: &str) -> Talked<()> {
+        let limit = Duration::from_secs(10);
+        talk(sh(script), String::new(), limit, |_| Next::Wait).unwrap()
+    }
 }

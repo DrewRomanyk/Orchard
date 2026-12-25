@@ -4,8 +4,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, folded, installed,
-    instructions_stay_inside, probe, ran, reached_out, spellings,
+    LogLine, Reader, Stream, Trouble, WhatIsLeft, WhyNot, at, check, environment, failure, folded,
+    installed, instructions_stay_inside, left, probe, ran, reached_out, spellings,
     steers::{ANTIGRAVITY, CUSTOM, GEMINI},
     text,
 };
@@ -239,6 +239,19 @@ impl Adapter for Antigravity {
             version: Some(version),
             why_not: self.in_the_way().or_else(|| signed_out(&self.program)),
             who: None,
+        }
+    }
+
+    fn what_is_left(&self) -> std::result::Result<WhatIsLeft, WhyNot> {
+        let command = probe::question(&self.program, &["usage", "--json"], &[], &[]);
+        // Google's service answers this too. Seen with agy 1.6.4.
+        match probe::answer_alone(command, Duration::from_secs(20)) {
+            Err(_) => Err(WhyNot::no_version(&self.program, "Antigravity")),
+            Ok(None) => Err(WhyNot::slow("Antigravity")),
+            Ok(Some(answer)) => Some(answer)
+                .filter(|answer| answer.success)
+                .and_then(|answer| left::of_antigravity(&answer.out))
+                .ok_or_else(|| WhyNot::not_left("Antigravity")),
         }
     }
 

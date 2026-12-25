@@ -2,6 +2,7 @@ mod antigravity;
 mod claude;
 mod codex;
 mod gateway;
+mod left;
 mod models;
 mod probe;
 mod stand_in;
@@ -16,6 +17,7 @@ use std::{
 pub use antigravity::{Antigravity, tool_log_says_why};
 pub use claude::Claude;
 pub use codex::Codex;
+pub use left::{LeftOf, WhatIsLeft};
 pub use models::{Answered, Model, is_a_model};
 pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask_with as asked};
@@ -49,6 +51,13 @@ pub trait Adapter: Send + Sync {
     /// `None` if it does not say.
     fn models(&self) -> Option<Vec<Model>> {
         None
+    }
+    /// Asks the tool what is left of the limits of its account. Takes up to half a minute and makes no
+    /// model call. Only for an account that is ready, because one that is signed out could open a
+    /// browser.
+    fn what_is_left(&self) -> std::result::Result<WhatIsLeft, WhyNot> {
+        let why = "This tool does not say what is left while no run asks";
+        Err(WhyNot::definite(why))
     }
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;
     fn reader(&self) -> Box<dyn Reader>;
@@ -98,6 +107,11 @@ impl WhyNot {
         } else {
             Self::definite(format!("{name} is not installed"))
         }
+    }
+
+    /// `name` answered in another form, or not at all.
+    fn not_left(name: &str) -> Self {
+        Self::passing(format!("Orchard could not read from {name} what is left"))
     }
 
     fn slow(name: &str) -> Self {

@@ -4,13 +4,15 @@ use std::{
     time::Duration,
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind,
-    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at,
-    check, environment, failure, for_commands, gateway, installed, instructions_stay_inside,
-    models, probe, ran, started_by, steers, text,
+    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhatIsLeft,
+    WhyNot, at, check, environment, failure, for_commands, gateway, installed,
+    instructions_stay_inside, left, models,
+    probe::{self, Next, Talked},
+    ran, started_by, steers, text,
 };
 use crate::{
     error::{Result, refused},
@@ -239,6 +241,44 @@ impl Adapter for Codex {
         // Each model comes with all that is told to it, which was 1 MB with 0.180.0.
         let answer = probe::answer_to(command, "", 16 << 20, Duration::from_secs(10))?;
         models::of_codex(&answer.out)
+    }
+
+    /// Its help calls the app server experimental. With 0.179.0 it started no thread for this.
+    fn what_is_left(&self) -> std::result::Result<WhatIsLeft, WhyNot> {
+        if self.by_use.is_some() {
+            let why = "Orchard does not know the limits of an account that is paid by use";
+            return Err(WhyNot::definite(why));
+        }
+        let args = ["app-server", "--listen", "stdio://"];
+        let command = probe::question(&self.program, &args, OWN, &[]);
+        let about =
+            json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
+        let hello = json!({ "id": 1, "method": "initialize",
+            "params": { "clientInfo": about, "capabilities": null } });
+        let begin = json!({ "method": "initialized" });
+        let ask = json!({ "id": 2, "method": "account/rateLimits/read" });
+        let talked = probe::talk(
+            command,
+            format!("{hello}\n"),
+            Duration::from_secs(20),
+            |line| {
+                let said: Value = serde_json::from_str(line).unwrap_or_default();
+                match (said["id"].as_i64(), said.get("result")) {
+                    // It only tells something.
+                    (None, _) if said["id"].is_null() => Next::Wait,
+                    (Some(1), Some(_)) => Next::Say(format!("{begin}\n{ask}\n")),
+                    (Some(2), Some(limits)) => Next::Done(left::of_codex(limits)),
+                    // It wants something, such as a sign-in, or it does not know the question.
+                    _ => Next::Stop,
+                }
+            },
+        );
+        match talked {
+            Err(_) => Err(WhyNot::no_version(&self.program, "Codex")),
+            Ok(Talked::TooSlow) => Err(WhyNot::slow("Codex")),
+            Ok(Talked::Said(Some(left))) => Ok(left),
+            Ok(Talked::Said(None) | Talked::Stopped) => Err(WhyNot::not_left("Codex")),
+        }
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
