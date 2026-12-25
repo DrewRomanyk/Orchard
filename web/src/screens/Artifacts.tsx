@@ -34,9 +34,11 @@ export function ArtifactsPart({ task, chosen, open, to }: { task: Task; chosen: 
 function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
   const { id, icon, title, state, asks, unseen, fields, kind } = artifact;
   const waits = asks + held.length > 0;
-  const tap = (e: MouseEvent) => {
+  const tap = (e: MouseEvent<HTMLElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    // Safari gives a tapped link no focus, and the way back leads to where it was.
+    e.currentTarget.focus({ preventScroll: true });
     open(id);
   };
   return (

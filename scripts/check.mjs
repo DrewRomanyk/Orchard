@@ -119,10 +119,11 @@ if (quiet.length > 0) leftOut.push(`Rust lint and tests of ${quiet.join(", ")}`)
 if (need.web) step("Web", [process.execPath, "web/scripts/check.mjs"]);
 else leftOut.push("Web");
 
-const specs = need.browser.filter(name => name !== "host");
+const specs = need.browser.filter(name => name !== "host" && name !== "panel");
 const browser = [
   ...(specs.length > 0 ? [`pnpm --dir web test:browser ${specs.join(" ")}`] : []),
   ...(need.browser.includes("host") ? ["pnpm --dir web test:host"] : []),
+  ...(need.browser.includes("panel") ? ["pnpm --dir web test:panel"] : []),
 ];
 if (flags.browser) {
   for (const line of browser) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
