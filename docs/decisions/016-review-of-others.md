@@ -6,7 +6,7 @@ The owner pastes the link of a pull request and gets a review of exactly its com
 
 ## Reading it
 
-Only open pull requests at the [place of the project](014-publishing.md#decision) are read, with the owner's `gh`. Orchard asks GitHub for the commit and then fetches exactly that one by its ID, so nothing else can arrive in its place. The fetch runs no hook and follows no submodule. A repository with only a part of its history is refused, because it could show the owner's own work as a stranger's.
+Tested against a folder and a stand-in for `gh`. Only open pull requests at the [place of the project](014-publishing.md#decision) are read, with the owner's `gh`. Orchard asks GitHub for the commit and then fetches exactly that one by its ID, so nothing else can arrive in its place. The fetch runs no hook and follows no submodule. A repository with only a part of its history is refused, because it could show the owner's own work as a stranger's.
 
 **All of it has an end,** because anybody can open a pull request in a public repository: 200 MB, 10,000 new commits, 3,000 changed files, 128 MB of memory for one object, 60 seconds and [some more](../../crates/runner/src/git/incoming.rs). A few MB can unpack to any size, so the fetch goes into a folder of its own and stops as soon as it is too large. Commits written by hand in a way that tools read differently are refused.
 
@@ -27,7 +27,7 @@ A workflow with one phase that only reads. It starts at the commit of the pull r
 - **The reviewer is told not to run it. That is only a sentence.** Its commands have no network and no sign-in, and it gets no `gh`. An agent through a plugin works with all that the owner can reach, so Orchard refuses one for a branch in somebody else's copy.
 - **A text can give orders.** The strongest are files that a coding tool follows by itself, such as `AGENTS.md` or `.claude`. The reviewer's folder has those [as they were](../../crates/runner/src/adapter/steers.rs) where the branch left its base. What the pull request makes of them is only in the diff. So that folder is not exactly the commit, and no save may come from it.
 - **A pull request can hide code from its reviewer,** with `.gitattributes`, a zero byte or `.gitignore`. A setting shows binary files as text, and the skill says to search all files.
-- **Settings for mise can start any command,** so the reviewer's commands never trust that folder.
+- **Settings for mise can start any command,** so the reviewer's commands get two variables with which mise trusts nothing there. An agent through a plugin is only asked to set them. A reviewer who takes them away can still start the author's code.
 - **No Lead and no connected tool reads what such a review says,** if the branch is in somebody else's copy. A question of the reviewer can carry the author's words. It goes to the owner. The title of the task has only the number in it.
 - **Only the owner accepts a review,** whatever they set for other phases, because its author can steer what the reviewer says. Nobody can open it with "Try it", which would run a stranger's program beside the owner's.
 - **What remains.** A comment in the code can still talk a reviewer into something, and an instruction file can point to another file that the pull request changes. So a review stays an opinion, and decides nothing.
@@ -40,7 +40,7 @@ It speaks to others in the owner's name, so it comes in steps, and each later on
 
 Built. Once the owner accepted the review, Orchard prepares a text. They change it, copy it and put it there themselves. **Orchard sends nothing.** The text names the reviewed commit, links each place, and says that a `clear` review is no approval.
 
-**[One function](../../crates/core/src/comment.rs) cleans every word that the reviewer wrote.** It takes out signs that nobody can see and the owner's folders, and breaks apart with a space what GitHub or a bot would act on: `@name`, `#12`, addresses, HTML and a line that begins with `/`. **It is best effort, and the real border is that the owner reads the text.** Still open: a mail address and the ID of a commit become links, no list knows every bot or every spelling of a folder, and Orchard promises nothing about sign-ins in the text. What the owner writes stays as it is.
+**[One function](../../crates/core/src/comment.rs) cleans every word that the reviewer wrote.** It takes out signs that nobody can see and the owner's folders, and breaks apart with a space what GitHub or a bot would act on: `@name`, `#12`, addresses, HTML and a line that begins with `/`. **It is best effort, and the real border is that the owner reads the text.** Still open: a mail address and the ID of a commit become links, a bot that reads the bare text can obey a line in a block of code, no list knows every bot or every spelling of a folder, and Orchard promises nothing about sign-ins in the text. What the owner writes stays as it is.
 
 **From a stranger's copy nothing is chosen beforehand.** The owner reads each part and adds it, and there is no "add all". Above them stands: "A model wrote this after reading what X wrote. It can say what X wanted it to say."
 

@@ -21,6 +21,7 @@ An answer on the port proves nothing: another program can have it first, or take
 
 **On a Mac Orchard asks the system who listens.** That is a look at one moment and no proof. The promise is: **within one look a stranger hides the link and ends the try, and a look that fails gives no link.** Orchard looks before it shows the link, and then every two seconds. Everything that listens on this number has to be a process of this try, at `127.0.0.1` or `::1` only.
 
+- **Between two looks a tab can meet a stranger,** which gets no sign-in that opens anything.
 - `nettop` names the process of each port. `netstat` shows an empty list and no error below a program without a developer's signature.
 - **A server that detaches itself while its parent ends at once is mostly taken for a stranger,** so the command has to stay in the foreground.
 - Two Orchards on one computer can pick the same number at the same moment. Then a try ends.
@@ -55,6 +56,7 @@ A check has a network of its own there, which proves whose program it is without
 - Here it always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on.
 - **A tab of an earlier try goes on using the number,** and after a reload shows the program that has it now. The page says to close such tabs. [Issue 457](https://github.com/DrewRomanyk/Orchard/issues/457) is about letting in only the link of this try.
 - **Orchard does not look at `Host` or `Origin`,** so another page that is open in the browser can reach the program too, on a Mac as well.
+- A program that closes only its sending side, which browsers do not do, is cut off if the server then pauses for more than 10 seconds.
 - In WSL, Orchard cannot see a program of Windows on the same number. If a program on the owner's laptop has it, the browser can meet that one in place of the tunnel. So the [guide](../start-on-linux.md#4-open-it-on-your-laptop) has `ssh` ask for both addresses.
 
 **Not tried:** Safari itself, a current Firefox, and a browser on another computer.

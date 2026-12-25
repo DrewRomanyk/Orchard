@@ -75,12 +75,12 @@ Omnigent's helpers can outlive its host program, so its plugin could never hones
 - **A restart of the computer always settles a room.** A place that nobody can free would be worse. The name of the start is in the store and not in a file beside the notes, because a program that tidies up could remove that. A time would not do, because clocks are set.
 - **The Host builds what the owner confirmed** and takes nothing from a new answer of the plugin.
 - **One session has the tools.** In the trial with Omnigent a second session of the same person started Orchard's tools too. The first idea was one running `orchard mcp` for each session. That takes the tools from an honest run, because a helper of Codex and a return after a long pause each start another one. So the Host goes by `_meta.sessionId`. Codex does not document this field, and a [test with the real Codex](../../crates/runner/tests/long_answers.rs) fails if it goes. What Claude sends is not known yet.
-- **Nothing to write, also no sign-in.** Codex renews its sign-in by putting a new file in the place of the old one. Tried with 0.180.0: if the file is mounted by itself, the renewal uses up the old sign-in and cannot save the new one, and then the owner has to sign in again. To write safely, a room would need the owner's whole `.codex` folder with their history and settings. So the file is there to read, and the server that renews is not among the servers. The price: a run that outlasts the sign-in fails.
+- **Nothing to write, also no sign-in.** Codex renews its sign-in by putting a new file in the place of the old one. Tried with 0.180.0: if the file is mounted by itself, the renewal uses up the old sign-in and cannot save the new one, and then the owner has to sign in again. To write safely, a room would need the owner's whole `.codex` folder with their history and settings. So the file is there to read, and the server that renews is not among the servers. The price: a run that outlasts the sign-in fails. An agent in the room can still read the file, also the part that renews. How long OpenAI lets an old sign-in work after a newer one was given is not known.
 - **One way out, in the Host.** A socket in the room was tried first, and a second sandbox in there still reached it, while it does not reach a port. The proxy does not check the name inside TLS, because encrypted greetings get around that.
 - **A company's proxy is named when Orchard starts** ([issue 328](https://github.com/DrewRomanyk/Orchard/issues/328)), with `--room-proxy`, because a plugin must not choose where everything goes. What is in the own network or on this computer is reached directly. If the name of such a server is not found for a moment, nothing starts, and it never counts as one behind the proxy because of that.
 - **Nothing but printable ASCII in a room.** The owner agrees to what they read, so two rooms must not look the same. The price: a folder with an umlaut in its name cannot be in a room.
 
-**What stays open:** whoever runs a confirmed server can steer the program in the room, and the owner reads that before they confirm. Orchard compares the paths and not what is in them. It names the sign-ins of Codex, Claude and Gemini where it finds them, and says of all other places that a sign-in there can be read too.
+**What stays open:** whoever runs a confirmed server can steer the program in the room, and the owner reads that before they confirm. Orchard compares the paths and not what is in them, and nobody checks what the plugin puts into the home folder of the room. It names the sign-ins of Codex, Claude and Gemini where it finds them, and says of all other places that a sign-in there can be read too.
 
 ## 3. How a plugin is attached
 
@@ -117,7 +117,7 @@ For one account, or for a plugin with all of its accounts ([issue 356](https://g
 
 ## 4. What each runner has today
 
-What [the trials](006-who-runs-agents.md) showed. **Missing** is what keeps a runner from real work. The plugins' own pages have the rest: [T3 Code](../../runners/t3-code/README.md), [Omnigent](../../runners/omnigent/README.md).
+What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `codex-native` only. **T3 Code** was tried on a Mac only, with a stand-in agent and with Antigravity, and its plugin with a stand-in only. Codex and Claude were never started there. The plugins' own pages have the rest: [T3 Code](../../runners/t3-code/README.md), [Omnigent](../../runners/omnigent/README.md).
 
 | | Built-in | Omnigent | T3 Code |
 |---|---|---|---|
