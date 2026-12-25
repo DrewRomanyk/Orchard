@@ -221,8 +221,8 @@ fn a_guard_that_ended_by_itself_is_signalled_no_more() {
     // Stands for a stranger that has the group's number by then.
     let script = format!("{nap} >/dev/null 2>&1 & read go; {FINISHED}");
     let guard = GuardCommand {
-        program: "/bin/sh".into(),
-        args: vec!["-c".into(), script],
+        program: "/usr/bin/setsid".into(),
+        args: ["/bin/sh", "-c", &script].map(Into::into).to_vec(),
     };
     let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
@@ -341,7 +341,7 @@ fn a_guard_that_an_agent_stops_goes_on() {
 fn a_guard_that_ends_after_its_run_is_collected() {
     let stage = Stage::new();
     let (adapter, launch) = stage.shell("");
-    let script = r#"$SIG{TERM} = "IGNORE"; $| = 1; <STDIN>;
+    let script = r#"use POSIX; POSIX::setsid(); $SIG{TERM} = "IGNORE"; $| = 1; <STDIN>;
         print "{\"kind\":\"said\",\"text\":\"ready\"}\n";
         select(undef, undef, undef, 0.1) while -e $ARGV[0]"#;
     let stay = stage.path("stay");

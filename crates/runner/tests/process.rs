@@ -716,7 +716,6 @@ fn the_guard_outlives_what_an_agent_left_running() {
     let (_, launch) = stage.prepare(&script);
     let mut guard = Command::new(guard().program)
         .arg(stage.path("guard"))
-        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -748,6 +747,10 @@ fn host_role() {
     let recorded = serde_json::to_string(waiting.recorded()).unwrap();
     fs::write(record.with_extension("new"), recorded).unwrap();
     fs::rename(record.with_extension("new"), &record).unwrap();
+    if role == "terminal" {
+        // Otherwise the test would prove nothing.
+        fs::File::open("/dev/tty").expect("this Host has a terminal");
+    }
     if role == "before-go" {
         sleep(60 * SECOND);
     }
@@ -768,8 +771,34 @@ struct Host {
 
 impl Host {
     fn start(role: &str, launch: &Launch, record: &Path) -> Self {
-        let child = Command::new(env::current_exe().unwrap())
-            .args(["host_role", "--exact", "--ignored", "--nocapture"])
+        Self::by(
+            &mut Command::new(env::current_exe().unwrap()),
+            role,
+            launch,
+            record,
+        )
+    }
+
+    /// In a terminal of its own, as the owner starts Orchard.
+    fn in_terminal(launch: &Launch, record: &Path) -> Self {
+        let own = env::current_exe().unwrap();
+        let own = own.to_str().unwrap();
+        let mut script = Command::new("/usr/bin/script");
+        if cfg!(target_os = "macos") {
+            script.args(["-q", "/dev/null", own]);
+        } else {
+            // All that follows are arguments of `sh`.
+            let line = format!("exec '{own}' host_role --exact --ignored --nocapture");
+            script.args(["-q", "-c", &line, "/dev/null"]);
+        }
+        Self::by(script.stdin(Stdio::null()), "terminal", launch, record)
+    }
+
+    fn by(host: &mut Command, role: &str, launch: &Launch, record: &Path) -> Self {
+        if role != "terminal" || cfg!(target_os = "macos") {
+            host.args(["host_role", "--exact", "--ignored", "--nocapture"]);
+        }
+        let child = host
             .env("HOST_ROLE", role)
             .env("HOST_LAUNCH", serde_json::to_string(launch).unwrap())
             .env("HOST_RECORD", record)
@@ -786,6 +815,34 @@ impl Host {
         self.child.kill().unwrap();
         self.child.wait().unwrap();
     }
+}
+
+impl Drop for Host {
+    /// A test that fails leaves nothing.
+    fn drop(&mut self) {
+        let _ = (self.child.kill(), self.child.wait());
+    }
+}
+
+/// A program in the terminal of the owner could type a command there. It ends all the same if the
+/// terminal goes.
+#[test]
+fn an_agent_has_no_terminal_and_ends_with_the_one_of_its_host() {
+    let stage = Stage::new();
+    let (_, mut launch) = stage.prepare("");
+    let tries = "(exec 3<>/dev/tty) 2>/dev/null && echo open >new || echo closed >new
+        mv new terminal; exec /bin/sleep 60";
+    launch.program = "/bin/sh".into();
+    launch.args = vec!["-c".into(), tries.into()];
+    let mut host = Host::in_terminal(&launch, &stage.path("record"));
+    let said = stage.path("work/terminal");
+    wait_for("the agent looks for a terminal", || said.exists());
+    assert_eq!(fs::read_to_string(said).unwrap(), "closed\n");
+    assert_eq!(host.recorded.state().unwrap(), State::Running);
+    host.kill();
+    wait_for("the group ends", || {
+        host.recorded.state().unwrap() == State::Gone
+    });
 }
 
 #[test]
