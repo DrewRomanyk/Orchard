@@ -8,13 +8,11 @@ use std::{
     fs,
     os::{
         fd::AsRawFd,
-        unix::{
-            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-            process::CommandExt,
-        },
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output},
+    time::Duration,
 };
 
 use super::{
@@ -23,13 +21,12 @@ use super::{
     leads_elsewhere,
 };
 use crate::{
-    error::{Result, refused},
-    git::{remove, unique},
-    group::spawning,
+    error::{Error, Result, refused},
+    git::{command::output_within, remove, unique},
     in_room::Inside,
     leash::lifeline,
     run::GuardCommand,
-    way_out::{DOOR, SOCKET, WayOut},
+    way_out::{DOOR, Secret, WayOut},
 };
 
 const SHELL: &str = "/bin/sh";
@@ -98,6 +95,9 @@ const OTHERS_SHOW: &str = "This container does not let a check have a process li
     variables or files. To close this, start the container with --security-opt unmask=ALL, and \
     where that is not enough also with --security-opt label=disable.";
 
+/// How long one try may take, also on a busy computer.
+const TRY: Duration = Duration::from_secs(10);
+
 /// How the room was built that worked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct How {
@@ -108,7 +108,7 @@ pub(super) struct How {
 /// Builds an empty room with each bubblewrap and starts a program in it, because no setting and no
 /// file says whether that works.
 ///
-/// It ends by itself, also if Orchard dies meanwhile. So it is not told to die with Orchard: the
+/// It ends by itself or after [`TRY`], also if Orchard dies meanwhile. So it is not told to die with Orchard: the
 /// inner half of bubblewrap waits for a sign from the outer one, and would wait for ever if that
 /// one died right before it. In a group of its own, because Ctrl-C would do the same.
 pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
@@ -130,12 +130,9 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
                 .args(ending(way))
                 .args(["--", "/usr/bin/true"])
                 .env_clear()
-                .current_dir("/")
-                .process_group(0)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped());
-            let output = spawning(&mut command)?.wait_with_output()?;
+                .current_dir("/");
+            let output = output_within("Bubblewrap", command, TRY, &[])
+                .map_err(|error| Error::Refused(format!("Checks cannot run: {error}")))?;
             if output.status.success() {
                 return Ok(Sandbox {
                     program: bwrap.clone(),
@@ -389,42 +386,63 @@ pub(super) fn agent_command(
     Ok((SHELL.into(), args, ids?))
 }
 
+/// For a tool that Orchard runs with its own sandbox, only another network. It keeps the process
+/// list, so the guard goes on seeing everything below it.
+/// In a session of its own, or it could write a command into the terminal that Orchard runs in.
+const TOOL: &str =
+    "--unshare-user --unshare-net --cap-drop ALL --new-session --seccomp 9 --dev-bind / /";
+/// Services that look up a name for whoever asks, so a name could leave the computer with something
+/// in it. They are files, so another network does not close them.
+const LOOK_UP: [&str; 2] = [
+    "/run/systemd/resolve/io.systemd.Resolve",
+    "/run/nscd/socket",
+];
+const SECOND_NETWORK: &str =
+    "--unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev -- /usr/bin/true";
+
+/// The program that builds that network, and its arguments up to the program in it.
+pub(super) fn tool_command(sandbox: &Sandbox, folder: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let mut all: Vec<PathBuf> = ["-c", OPEN_FILTER_AND_STAY, "sh"].map(Into::into).into();
+    let filter = &sandbox.how.written.agents_filter;
+    all.extend([filter.clone(), sandbox.program.clone()]);
+    all.extend(TOOL.split(' ').map(PathBuf::from));
+    for service in LOOK_UP.iter().filter(|path| Path::new(path).exists()) {
+        all.extend(["--ro-bind", "/dev/null", service].map(PathBuf::from));
+    }
+    all.extend(["--chdir".into(), folder.into(), "--".into()]);
+    (SHELL.into(), all)
+}
+
 /// Builds such a room and a second one in it, as an agent does. `helper` starts the program in every
-/// room, once somebody has taken over its ports. Here they lead nowhere. It ends by itself, like [`try_out`].
+/// room, once somebody has taken over its ports. Here they lead nowhere. It ends by itself, like
+/// [`try_out`].
 pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
     if sandbox.how.way != Way::Whole {
         return refused("this container does not let it have a process list of its own.");
     }
-    let bwrap = &sandbox.program;
     let program = helper.program.canonicalize()?;
-    let files = WayOut::files(&BTreeMap::new(), None)?;
+    let shown = [sandbox.program.as_path(), &program].map(|path| ("--ro-bind", path));
+    let around = |door: &Path| agent(&shown, door, sandbox, Path::new("/"), None);
+    try_inside(sandbox, helper, around, Some(DOOR), SECOND_ROOM)
+}
+
+/// The same for the network of [`tool_command`].
+pub(super) fn try_tool(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
+    let around = |_: &Path| tool_command(sandbox, Path::new("/")).1;
+    try_inside(sandbox, helper, around, None, SECOND_NETWORK)
+}
+
+/// `door` is where the folder with the socket is in there, if not at its own path.
+fn try_inside(
+    sandbox: &Sandbox,
+    helper: &GuardCommand,
+    around: impl Fn(&Path) -> Vec<PathBuf>,
+    door_inside: Option<&str>,
+    second: &str,
+) -> Result<()> {
     let door = sandbox.private.join(format!("door-{}", unique()));
     fs::create_dir(&door)?;
-    let way_out = WayOut::open(&door, BTreeMap::new(), None, files);
-    let shown = [bwrap.as_path(), &program].map(|path| ("--ro-bind", path));
-    let inside = Inside {
-        made_of: vec![],
-        door: Path::new(DOOR).join(SOCKET),
-        ports: vec![],
-    };
-    let mut command = Command::new(SHELL);
-    command
-        .args(agent(&shown, &door, sandbox, Path::new("/"), None))
-        .arg(&program)
-        .args(&helper.args)
-        .arg(serde_json::to_string(&inside).unwrap_or_default())
-        .arg(bwrap)
-        .args(SECOND_ROOM.split(' '))
-        .env_clear()
-        .current_dir("/")
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let output = way_out.and_then(|_way_out| {
-        let _held = lifeline(&mut command)?;
-        Ok(spawning(&mut command)?.wait_with_output()?)
-    });
+    let output = ask_inside(sandbox, helper, around(&door), &door, door_inside, second);
     remove(&door)?;
     let output = output?;
     if output.status.success() {
@@ -436,6 +454,40 @@ pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> 
         "it has to hand over its ports, and an agent has to close in its own commands there. This \
          system does not let it. It said: {said}"
     ))
+}
+
+fn ask_inside(
+    sandbox: &Sandbox,
+    helper: &GuardCommand,
+    around: Vec<PathBuf>,
+    door: &Path,
+    door_inside: Option<&str>,
+    second: &str,
+) -> Result<Output> {
+    let secret = Secret::new()?;
+    let inside = Inside {
+        made_of: vec![],
+        door: door_inside.map_or(door, Path::new).into(),
+        ports: vec![],
+        reads: false,
+    };
+    let (name, value) = secret.variable();
+    let mut command = Command::new(SHELL);
+    command
+        .args(around)
+        .arg(helper.program.canonicalize()?)
+        .args(&helper.args)
+        .arg(serde_json::to_string(&inside).unwrap_or_default())
+        .arg(&sandbox.program)
+        .args(second.split(' '))
+        .env_clear()
+        .env(name, value)
+        .current_dir("/");
+    let files = WayOut::files(&BTreeMap::new(), None)?;
+    let _way_out = WayOut::open(door, BTreeMap::new(), None, files, secret)?;
+    // If it takes too long, dropping this ends the inner half with all that is in there.
+    let _held = lifeline(&mut command)?;
+    output_within("Bubblewrap", command, TRY, &[])
 }
 
 /// How to close a folder in memory once it is filled.

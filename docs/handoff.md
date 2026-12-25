@@ -152,7 +152,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 4. **Accepting a result adds a branch to your repository**, `orchard/<task>-<phase>`, and touches nothing else. You merge it yourself.
 5. **A worker's question ends its run.** Continuing takes a tap, because an answer must never start work.
 6. **No automatic revive of a worker in the MVP**, not even once. You had agreed to one on ChatGPT and Google plans. The store could not yet prove who had started the failed worker, so for tonight every restart is your tap. The rule stays in the design.
-7. **Orchard's own checks inside Orchard leave out 31 test files**, because a check runs in a sandbox and those need to start one, open a port, lock files or see other processes. [First tasks](first-tasks/README.md#orchards-own-checks-inside-orchard) names each with its reason. Run `scripts/check.mjs` yourself before you merge anything.
+7. **Orchard's own checks inside Orchard leave out 32 test files**, because a check runs in a sandbox and those need to start one, open a port, lock files or see other processes. [First tasks](first-tasks/README.md#orchards-own-checks-inside-orchard) names each with its reason. Run `scripts/check.mjs` yourself before you merge anything.
 
 ## Known limits
 
