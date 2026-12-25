@@ -1934,8 +1934,12 @@ fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
 }
 
 /// The owner begins a thread, writes to its agent at work, stops it and has read it.
-fn tap_a_thread(taps: &mut Taps) {
-    let begin = json!({ "text": "Why is it slow?", "accountId": STAND_IN, "signedIn": STAND_IN });
+fn tap_a_thread(taps: &mut Taps, place: &Place) {
+    let begin = json!({
+        "text": "Why is it slow?", "accountId": STAND_IN, "signedIn": STAND_IN,
+        "folder": place.repo(), "git": place.repo().join(".git"),
+        "commit": place.git(&["rev-parse", "HEAD"]).trim(),
+    });
     let thread = taps.tap("POST /api/threads", "/api/threads", &begin);
     let path = format!("/api/threads/{}", text(&thread["id"]));
     let write = json!({
@@ -2240,7 +2244,7 @@ finish
         "newest": 0, "reviewed": false,
     });
     taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
-    tap_a_thread(&mut taps);
+    tap_a_thread(&mut taps, &place);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
     let task = taps.tap("POST /api/requests/:id/take", &path, &take);

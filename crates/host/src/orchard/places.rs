@@ -70,6 +70,12 @@ impl Places {
         self.private().join("threads.git")
     }
 
+    /// Orchard's own copy of a repository that threads read. `git` is where its branches really are.
+    pub fn read_by_threads(&self, git: &str) -> PathBuf {
+        let name = format!("{}.git", crate::secret::hash(git));
+        self.private().join("folders").join(name)
+    }
+
     pub fn runs(&self) -> PathBuf {
         self.private().join("runs")
     }
@@ -105,7 +111,7 @@ impl Places {
         self.root.join("scratch").join(run_name(worker))
     }
 
-    /// Where a Lead reads the project.
+    /// Where a Lead reads the project, and a thread its folder.
     pub fn readable(&self, worker: &Worker) -> PathBuf {
         self.root.join("readable").join(run_name(worker))
     }

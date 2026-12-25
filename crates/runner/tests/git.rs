@@ -1542,6 +1542,54 @@ fn the_branch_a_folder_stands_on_is_the_one_of_git_or_none() {
 }
 
 #[test]
+fn the_newest_commit_of_that_branch_is_the_one_of_git_or_none() {
+    let desk = Desk::new();
+    let newest = || {
+        let commit = Repository::of(&desk.owner).unwrap().commit;
+        commit.map(|commit| commit.as_str().to_owned())
+    };
+    let head = || Some(git(&desk.owner, &["rev-parse", "HEAD"]).trim().to_owned());
+    git(&desk.owner, &["checkout", "-q", "-b", "feature/größe"]);
+    assert_eq!(newest(), head());
+    git(&desk.owner, &["pack-refs", "--all"]);
+    assert!(!desk.owner.join(".git/refs/heads/feature").exists());
+    assert_eq!(newest(), head());
+    // Another name in there is no text.
+    let packed = desk.owner.join(".git/packed-refs");
+    let mut lines = format!("{} refs/heads/a", desk.base.as_str()).into_bytes();
+    lines.extend(b"\xff\n");
+    let rest = fs::read(&packed).unwrap();
+    lines.extend(&rest);
+    fs::write(&packed, lines).unwrap();
+    assert_eq!(newest(), head());
+    fs::write(&packed, rest).unwrap();
+    // The packed one is older from here on.
+    git(
+        &desk.owner,
+        &["commit", "-q", "--allow-empty", "--message=Newer"],
+    );
+    assert_eq!(newest(), head());
+    git(&desk.owner, &["checkout", "-q", "--orphan", "empty"]);
+    assert_eq!(newest(), None);
+    // What a link leads to is not read, not even to say so.
+    let elsewhere = desk.root().join("elsewhere");
+    fs::write(&elsewhere, format!("{}\n", desk.base.as_str())).unwrap();
+    let own = desk.owner.join(".git/refs/heads/empty");
+    symlink(&elsewhere, &own).unwrap();
+    assert_eq!(newest(), None);
+    fs::remove_file(&own).unwrap();
+    let packed = desk.owner.join(".git/packed-refs");
+    fs::write(
+        &elsewhere,
+        format!("{} refs/heads/empty\n", desk.base.as_str()),
+    )
+    .unwrap();
+    fs::remove_file(&packed).unwrap();
+    symlink(&elsewhere, &packed).unwrap();
+    assert_eq!(newest(), None);
+}
+
+#[test]
 fn a_bare_repository_and_packed_branches_work() {
     let desk = Desk::new();
     git(

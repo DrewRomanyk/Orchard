@@ -5,6 +5,7 @@
   },
   {
     "branch": "next",
+    "commit": "a41f09c2be70a41f09c2be70a41f09c2be70a41f",
     "git": "/code/orchard/.git",
     "inside": true
   }

@@ -14,6 +14,7 @@ use crate::{
     leads::{Lead, allow_time, end_overdue, may_act},
     pauses::{For, is_same},
     projects::dispatch,
+    threads::ReadAt,
     values::{PhaseFacts, json},
     workers::{Handed, Order, Worker, review, with_pause},
 };
@@ -56,6 +57,8 @@ pub struct TalkView {
     pub at: String,
     /// `None` for what a Lead wrote.
     pub state: Option<TalkState>,
+    /// What the agent who wrote this in a thread had of its folder.
+    pub read: Option<ReadAt>,
 }
 
 /// What came of a Lead's message to the owner.
@@ -99,13 +102,25 @@ impl Talk {
     /// Its messages in the order that they came, as `m`.
     fn lines(self) -> String {
         let table = self.table();
+        let read = match self {
+            Self::Lead => "",
+            Self::Thread => {
+                " LEFT JOIN thread_reads f ON f.space=m.space AND f.phase=m.phase
+                    AND f.generation=m.generation AND m.speaker='agent'"
+            }
+        };
+        let (branch, version) = match self {
+            Self::Lead => ("NULL", "NULL"),
+            Self::Thread => ("f.branch", "f.version"),
+        };
         format!(
             "SELECT m.seq, m.written_by, m.says, m.at, CASE
                 WHEN m.speaker<>'owner' THEN NULL
                 WHEN m.answer IS NOT NULL THEN 'answered'
                 WHEN w.state='active' THEN 'with_lead'
-                ELSE 'waits' END
-            FROM {table} m LEFT JOIN workers w USING(space,phase,generation)"
+                ELSE 'waits' END, {branch}, {version}
+            FROM {table} m LEFT JOIN workers w ON w.space=m.space AND w.phase=m.phase
+                AND w.generation=m.generation{read}"
         )
     }
 
@@ -118,9 +133,17 @@ impl Talk {
     }
 }
 
-type Row = (i64, String, String, String, Option<String>);
+type Row = (
+    i64,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
-fn view((seq, by, says, at, state): Row) -> TalkView {
+fn view((seq, by, says, at, state, branch, commit): Row) -> TalkView {
     TalkView {
         seq,
         by,
@@ -131,6 +154,9 @@ fn view((seq, by, says, at, state): Row) -> TalkView {
             "with_lead" => TalkState::WithLead,
             _ => TalkState::Waits,
         }),
+        read: branch
+            .zip(commit)
+            .map(|(branch, commit)| ReadAt { branch, commit }),
     }
 }
 

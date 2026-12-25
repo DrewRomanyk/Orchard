@@ -1,5 +1,5 @@
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import type { Refusal, Run, StartThread, Thread, ThreadMessage, WriteInThread } from "../src/api/types.ts";
+import type { FolderRead, ReadAt, Refusal, Run, StartThread, Thread, ThreadMessage, WriteInThread } from "../src/api/types.ts";
 
 type No = [error: Refusal["error"], message: string];
 
@@ -11,18 +11,20 @@ export interface KeptThread {
   status: Thread["status"];
   /** Up to which message an open page showed it. */
   seen: number;
+  /** The folder that it reads, and what the newest run got of it. */
+  reads?: FolderRead;
   isEnding?: boolean;
   needsReview?: boolean;
 }
 
 const open = ({ state }: ThreadMessage) => state !== undefined && state !== "answered";
 
-const shown = ({ id, talk, run, status, seen, isEnding = false, needsReview = false }: KeptThread): Thread => {
+const shown = ({ id, talk, run, status, seen, reads, isEnding = false, needsReview = false }: KeptThread): Thread => {
   const waits = status !== "working" && !isEnding ? talk.find(open) : undefined;
   const last = talk.at(-1)!;
   return {
     id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, isEnding, needsReview,
-    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, ...(waits && { waits: waits.at }),
+    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, ...(waits && { waits: waits.at }), ...(reads && { reads }),
   };
 };
 
@@ -53,15 +55,15 @@ export class Threads {
     return long > LONGEST_MESSAGE ? ["invalid", `The message has ${long} characters. At most ${LONGEST_MESSAGE} are possible.`] : undefined;
   }
 
-  start({ text, accountId, asks }: Pick<StartThread, "text" | "accountId" | "asks">): KeptThread {
-    const one: KeptThread = { id: `h${this.all.length + 1}`, talk: [], run: this.#run(0, accountId, asks), status: "working", seen: 0 };
+  start({ text, accountId, asks }: Pick<StartThread, "text" | "accountId" | "asks">, reads?: FolderRead): KeptThread {
+    const one: KeptThread = { id: `h${this.all.length + 1}`, talk: [], run: this.#run(0, accountId, asks), status: "working", seen: 0, ...(reads && { reads }) };
     this.all.push(one);
     this.#says(one, { from: "owner", by: this.#owner, text: text.trim(), state: "waits" });
     return one;
   }
 
-  /** Also starts an agent, unless one is at work. */
-  write(one: KeptThread, body: Omit<WriteInThread, "requestId">): No | undefined {
+  /** Also starts an agent, unless one is at work. `at` is what that gets of the folder. */
+  write(one: KeptThread, body: Omit<WriteInThread, "requestId">, at?: ReadAt): No | undefined {
     const { run, status, talk } = one;
     const working = status === "working";
     if (run.generation !== body.generation || working !== body.working || talk.at(-1)!.n !== body.newest || working && run.accountId !== body.accountId)
@@ -72,7 +74,7 @@ export class Threads {
     if (!working && one.needsReview && !body.reviewed)
       return ["blocked", "The last run did not end normally, and it had its own logins. Look at what it did and say so first."];
     if (body.text !== undefined) this.#says(one, { from: "owner", by: this.#owner, text: body.text.trim(), state: "waits" });
-    if (!working) Object.assign(one, { status: "working", needsReview: false, run: this.#run(run.generation, body.accountId, body.asks) });
+    if (!working) Object.assign(one, { status: "working", needsReview: false, run: this.#run(run.generation, body.accountId, body.asks), ...(one.reads && at && { reads: { ...one.reads, at } }) });
     return undefined;
   }
 
@@ -88,7 +90,7 @@ export class Threads {
   /** It answers what it has read. */
   replies(one: KeptThread, text: string): void {
     for (const message of one.talk) if (message.state === "with_lead") message.state = "answered";
-    this.#says(one, { from: "agent", by: one.run.accountId, text });
+    this.#says(one, { from: "agent", by: one.run.accountId, text, ...(one.reads && { read: one.reads.at }) });
   }
 
   /** Whatever has no answer then waits for the next run. */

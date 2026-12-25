@@ -24,6 +24,11 @@ fn branches(repo: &Path) -> String {
     git(repo, &["for-each-ref", format, "refs/heads"])
 }
 
+/// The commit where the folder stands.
+fn last(repo: &Path) -> String {
+    git(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
 fn look(host: &Orchard, folder: &Path) -> Value {
     host.get(&format!("/api/repository?folder={}", folder.display()))
 }
@@ -56,7 +61,10 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
     let host = Orchard::start(&place);
     assert_eq!(
         look(&host, &place.repo()),
-        json!({ "git": place.repo().join(".git"), "inside": true, "branch": "own-work" })
+        json!({
+            "git": place.repo().join(".git"), "inside": true, "branch": "own-work",
+            "commit": last(&place.repo()),
+        })
     );
 
     // Something downloaded can look like a project and be another one.
@@ -67,7 +75,9 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
     let seen = look(&host, &folder);
     assert_eq!(
         seen,
-        json!({ "git": other.join(".git"), "inside": false, "branch": "main" })
+        json!({
+            "git": other.join(".git"), "inside": false, "branch": "main", "commit": last(&other),
+        })
     );
 
     // A tap that shows another path, or none, connects nothing.
