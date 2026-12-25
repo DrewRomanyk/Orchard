@@ -25,13 +25,18 @@ export function usePayer({ about, accounts, picked, before, reader }: {
   const chosen = picked ?? before?.accountId;
   const account = accounts?.find((one) => one.id === (reader ?? chosen));
   const asking = choosing.of(account?.id);
+  /** Who gets the words, by what the owner read. */
+  const read = (was: Payer["facts"]) => was.reader ?? picked ?? was.last;
   const payer: Payer = {
     account,
-    facts: { accounts: accounts?.map(terms) ?? [], ...(reader !== undefined && { reader }) },
+    facts: { accounts: accounts?.map(terms) ?? [], ...(before && { last: before.accountId }), ...(reader !== undefined && { reader }) },
     changed: (was, now, starts) =>
-      (now.reader !== undefined && now.reader !== (was.reader ?? chosen) ? "which account the agent at work is on"
-        : starts ? accountsChanged(was.accounts, now.accounts, chosen ?? "") : undefined),
-    of: (was) => was.accounts.find(({ id }) => id === (was.reader ?? chosen)),
+      (now.reader !== undefined && now.reader !== read(was) ? "which account the agent at work is on"
+        : !starts ? undefined
+        // Without a choice of the owner the next run goes on with the account of the last one, and that can become another.
+        : picked === undefined && now.last !== was.last ? "which account the agent starts on"
+        : accountsChanged(was.accounts, now.accounts, chosen ?? "")),
+    of: (was) => was.accounts.find(({ id }) => id === read(was)),
     off: account?.budget === "spent" ? "This account’s budget is used up." : notNamed(asking),
     more: sentAsks(asking),
   };

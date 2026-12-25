@@ -165,9 +165,9 @@ export interface Written {
   tell: (told: Told | undefined) => void;
 }
 
-/** The field for the owner's words. What stands in `children` says what becomes of them. */
-export function Write({ to, talk, written, change, id, label, children }: {
-  to: Partner; talk: Line[]; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; children: ReactNode;
+/** The field for the owner's words. What stands in `children` says what becomes of them. `done` puts away what else belonged to a message that arrived. */
+export function Write({ to, talk, written, change, id, label, done, children }: {
+  to: Partner; talk: Line[]; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; done?: (() => void) | undefined; children: ReactNode;
 }) {
   const { text, set, told, tell } = written;
   const { troubles } = useContext(VoiceContext);
@@ -179,7 +179,8 @@ export function Write({ to, talk, written, change, id, label, children }: {
     set(undefined);
     tell(undefined);
     troubles.set(undefined);
-  }, [arrived, set, tell, troubles]);
+    done?.();
+  }, [arrived, set, tell, troubles, done]);
   // A message that comes in above does not push away what the owner is writing.
   useLayoutEffect(() => {
     if (document.activeElement === field.current) field.current?.scrollIntoView({ block: "nearest" });
@@ -231,6 +232,8 @@ export interface Payer {
   account: Account | undefined;
   facts: {
     accounts: Terms[];
+    /** The account of the last run, if the owner can choose another one for the next. */
+    last?: string | undefined;
     /** The account of the agent at work, if the owner could have chosen another one. */
     reader?: string | undefined;
   };
