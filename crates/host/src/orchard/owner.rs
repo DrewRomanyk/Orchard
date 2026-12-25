@@ -103,6 +103,7 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
         ),
+        No::DoneMeanwhile => return outdated("This was done meanwhile."),
         No::PhaseDone => (
             Problem::Blocked,
             "This phase is accepted. Reopen it first if something has to change.",

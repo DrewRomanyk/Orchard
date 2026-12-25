@@ -505,6 +505,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP VIEW IF EXISTS ran_on").await?;
     }
     if version < ARTIFACTS {
+        rebuild::is_empty(&mut tx).await?;
         for old in [
             "DROP VIEW IF EXISTS phase_facts",
             "DROP VIEW IF EXISTS chosen_events",

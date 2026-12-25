@@ -101,8 +101,9 @@ impl Orchard {
     }
 
     /// Looks at these at once and keeps what came of it. All are of this kind, and at most as many as
-    /// one question can be about.
-    async fn look_at(&self, known: &Known, mut all: Vec<ToLook>) -> Reply<()> {
+    /// one question can be about. Says how many it looked at, because a source can have asked for a
+    /// pause while this one stood in line.
+    async fn look_at(&self, known: &Known, mut all: Vec<ToLook>) -> Reply<usize> {
         // In one order, so that two looks never wait for each other.
         all.sort_by(|a, b| a.id.cmp(&b.id));
         let mut turns = Vec::new();
@@ -115,6 +116,10 @@ impl Orchard {
                 begun.push((one, look));
             }
         }
+        if begun.is_empty() {
+            return Ok(0);
+        }
+        let looks = begun.len();
         let theirs: Vec<_> = begun.iter().map(|(one, _)| one.theirs.clone()).collect();
         let asked = self.ask_kind(&known.kind, move |kind, ask| {
             let together = kind.look(ask, &theirs);
@@ -158,7 +163,7 @@ impl Orchard {
         };
         // Whoever stops Orchard says nothing about what is outside.
         if self.is_closing() {
-            return Ok(());
+            return Ok(looks);
         }
         let of_kind = known.of_kind();
         for (one, look) in begun {
@@ -180,7 +185,7 @@ impl Orchard {
         }
         drop(turns);
         self.changed();
-        Ok(())
+        Ok(looks)
     }
 
     /// Looks at one now, and answers once that is kept.
@@ -188,14 +193,6 @@ impl Orchard {
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&there.kind)?;
-        if let Some(until) = there.not_before.filter(|until| *until > now()) {
-            let why = format!(
-                "Its source asked to be left alone until {}. {}",
-                moment(until),
-                there.why.unwrap_or_default()
-            );
-            return Err(Refusal::new(Problem::Blocked, why.trim_end()));
-        }
         let one = ToLook {
             id: there.id,
             kind: there.kind,
@@ -203,7 +200,17 @@ impl Orchard {
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
-        self.look_at(known, vec![one]).await
+        if self.look_at(known, vec![one]).await? > 0 {
+            return Ok(());
+        }
+        let there = self.store.artifact(SPACE, id).await?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let why = format!(
+            "Its source asked to be left alone until {}. {}",
+            moment(there.not_before.unwrap_or_else(now)),
+            there.why.unwrap_or_default()
+        );
+        Err(Refusal::new(Problem::Blocked, why.trim_end()))
     }
 
     /// Looks at everything that is due, and ends the waits that are over.
@@ -225,8 +232,9 @@ impl Orchard {
             let known = all.named(&one.kind).filter(|known| known.may_run());
             let is_due = known.is_some_and(|known| {
                 let every = i64::try_from(known.kind.every.as_millis()).unwrap_or(i64::MAX);
+                // One in the future is from before the clock was set back.
                 one.asked_at
-                    .is_none_or(|at| at.saturating_add(every) <= now)
+                    .is_none_or(|at| at.saturating_add(every) <= now || at > now)
                     && one.not_before.is_none_or(|until| until <= now)
             });
             if is_due {

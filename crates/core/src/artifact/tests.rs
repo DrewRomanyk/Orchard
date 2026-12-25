@@ -105,14 +105,29 @@ fn two_looks_make_the_news_that_the_contract_says() {
 
 #[test]
 fn a_wait_ends_when_it_gets_quiet_and_five_minutes_after_the_first_news_at_the_latest() {
-    for (first, last, ends) in [
-        (0, 0, 30_000),
-        (0, 20_000, 50_000),
-        (0, 269_000, 299_000),
-        (0, 299_000, 300_000),
-        (0, 3_000_000, 300_000),
+    const NEVER: i64 = i64::MAX;
+    for (first, last, until, ends) in [
+        (0, 0, NEVER, 30_000),
+        (0, 20_000, NEVER, 50_000),
+        (0, 269_000, NEVER, 299_000),
+        (0, 299_000, NEVER, 300_000),
+        (0, 3_000_000, NEVER, 300_000),
+        (0, 20_000, 40_000, 40_000),
+        (0, 20_000, 60_000, 50_000),
     ] {
-        assert_eq!(ends_at(first, last), ends, "{first} {last}");
+        assert_eq!(ends_at(first, last, until), ends, "{first} {last} {until}");
+    }
+}
+
+#[test]
+fn a_wait_whose_end_is_further_away_than_the_quiet_time_is_over() {
+    for (now, ended) in [
+        (100_000, true),
+        (99_999, false),
+        (70_000, false),
+        (69_999, true),
+    ] {
+        assert_eq!(has_ended(100_000, now), ended, "{now}");
     }
 }
 

@@ -272,7 +272,7 @@ impl Known {
             news.extend(one);
         }
         let is_known = |entry: &Entry| known.entries.contains_key(&entry.id);
-        if now.more && !known.entries.is_empty() && !now.entries.iter().any(is_known) {
+        if now.more && !now.entries.iter().any(is_known) {
             news.push(News::own(GAP));
         }
         (next, news)
@@ -311,9 +311,15 @@ fn is_identifier(text: &str) -> bool {
 }
 
 /// When a wait ends for news that came at these times, in milliseconds. It gets quiet first, and
-/// steady news cannot put it off for ever.
-pub fn ends_at(first: i64, last: i64) -> i64 {
-    (last + QUIET).min(first + LONGEST)
+/// steady news cannot put it off for ever, nor past the latest moment of the wait itself.
+pub fn ends_at(first: i64, last: i64, until: i64) -> i64 {
+    (last + QUIET).min(first + LONGEST).min(until)
+}
+
+/// Whether that moment is there. It is never further away than the quiet time, unless the clock was
+/// set back, and then nobody knows how long it has been.
+pub fn has_ended(ends_at: i64, now: i64) -> bool {
+    ends_at <= now || ends_at > now + QUIET
 }
 
 #[derive(Clone, Debug, PartialEq)]

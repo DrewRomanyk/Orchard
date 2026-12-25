@@ -125,7 +125,8 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let kinds = host.get("/api/kinds");
     let mut kinds = kinds["attached"].as_array().unwrap().iter();
     let shown = &kinds.find(|one| one["id"] == KIND).unwrap()["shown"];
-    let merge = json!({"action": "merge", "version": artifact["version"], "shown": shown,
+    let merge = json!({"action": "merge", "version": artifact["version"],
+        "reading": artifact["reading"], "shown": shown,
         "input": [{"name": "method", "value": "squash"}, {"name": "base", "value": "main"}]});
     let both = [answers("merge", 0), answers("life", 11)].concat();
     let done = while_github(both, &|| host.tap(&at(&artifact, "/act"), &merge));
@@ -162,7 +163,8 @@ fn a_flag_in_a_file_from_its_name_to_a_new_share() {
     let artifact = look(&host, &artifact);
     assert!(events(&artifact).contains(&"switched"), "{artifact}");
 
-    let share = json!({"action": "set_share", "version": artifact["version"], "shown": kind["shown"],
+    let share = json!({"action": "set_share", "version": artifact["version"],
+        "reading": artifact["reading"], "shown": kind["shown"],
         "input": [{"name": "variant", "value": "new"}, {"name": "percent", "value": 40}]});
     let done = host.tap(&at(&artifact, "/act"), &share);
     assert_eq!(done["state"], "did", "{done}");

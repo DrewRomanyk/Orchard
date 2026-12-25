@@ -68,6 +68,8 @@
       "looks": [{ "version": "a1", "entries": { "1": "Why?", "2": "How?" } }, { "version": "a1", "more": true, "entries": { "2": "How?", "3": "When?" } }], "news": ["comment 3 held"] },
     { "why": "so many that none is known, so some may be missing",
       "looks": [{ "version": "a1", "entries": { "1": "Why?" } }, { "version": "a1", "more": true, "entries": { "8": "When?" } }], "news": ["comment 8 held", "gap"] },
+    { "why": "none before, and now more than one look can hold",
+      "looks": [{ "version": "a1" }, { "version": "a1", "more": true, "entries": { "8": "When?" } }], "news": ["comment 8 held", "gap"] },
     { "why": "the files of the kind changed, so it is a new start",
       "looks": [{ "version": "a1", "fields": { "checks": "passed" }, "entries": { "1": "Why?" } }, { "newStart": true, "version": "b2", "fields": { "checks": "failed" }, "entries": { "1": "Why?", "2": "How?" } }], "news": [] }
   ]

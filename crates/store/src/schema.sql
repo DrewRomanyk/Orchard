@@ -304,7 +304,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `known` the last value of each field that anybody ever knew, which the next comparison needs.
 -- `digest` is the kind's files at that reading. `looks` counts the looks that began and `kept` is the
 -- newest one that was kept, so an older one never replaces it. `seen` is the newest news that the
--- owner had on screen. All times are Unix milliseconds.
+-- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
+-- it. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -331,6 +332,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     looks INTEGER NOT NULL DEFAULT 0,
     kept INTEGER NOT NULL DEFAULT 0,
     seen INTEGER NOT NULL DEFAULT 0,
+    in_a_row INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -359,7 +361,8 @@ CREATE TABLE IF NOT EXISTS artifact_entries (
 ) STRICT;
 
 -- What was different between two readings. Each is an event too, with its kind as the connection, so
--- it goes to an agent like every other message. `closed` means that no words of others are in it.
+-- it goes to an agent like every other message. `closed` means that no words of others are in it. What
+-- an entry said and who wrote it stays as it was in that reading, because it can be edited later.
 CREATE TABLE IF NOT EXISTS artifact_news (
     space TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -373,10 +376,20 @@ CREATE TABLE IF NOT EXISTS artifact_news (
     was TEXT CHECK (json_valid(was)),
     is_now TEXT CHECK (json_valid(is_now)),
     entry TEXT,
+    sort TEXT,
+    text TEXT,
+    about TEXT,
+    by_id TEXT,
+    by_name TEXT,
+    written_at TEXT,
+    link TEXT,
+    place TEXT,
+    reply_to TEXT,
     edited INTEGER NOT NULL CHECK (edited IN (0, 1)),
     -- The entry is about an older version, so it ends no wait.
     older INTEGER NOT NULL CHECK (older IN (0, 1)),
     PRIMARY KEY (space, seq),
+    CHECK ((entry IS NULL) = (sort IS NULL) AND (entry IS NULL) = (text IS NULL)),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
 ) STRICT;
@@ -415,7 +428,8 @@ CREATE INDEX IF NOT EXISTS links_by_task ON artifact_links (space, task);
 -- What Orchard does to an artifact. `input`, `version` and `digest`, which stands for the files of its
 -- kind, are what the yes was about, and `words` is how that read then. It is `running` before the
 -- program starts, so after a crash it is `unsure`. `operation` lets the source recognize it. `after`
--- is the version that came of it, `entry` what it wrote there and `made` another artifact.
+-- is the version that came of it, `entry` what it wrote there and `made` another artifact. `reading` is
+-- the one that a draft was decided on, and `done` the one that the action itself made.
 CREATE TABLE IF NOT EXISTS artifact_actions (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -445,6 +459,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     entry TEXT,
     made TEXT,
     again_of TEXT,
+    reading INTEGER,
+    done INTEGER,
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -473,6 +489,15 @@ CREATE TRIGGER IF NOT EXISTS drafts_without_link AFTER UPDATE OF ended ON artifa
 WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'It is no longer linked to this task.'
     WHERE space = new.space AND artifact = new.artifact AND task = new.task AND state = 'asks';
+END;
+
+-- What was done is a new reading, also if its source shows no difference. So whoever decided on an
+-- earlier one did not know of it.
+CREATE TRIGGER IF NOT EXISTS action_did AFTER UPDATE OF state ON artifact_actions
+WHEN new.state = 'did' AND old.state <> 'did' BEGIN
+    UPDATE artifacts SET reading = reading + 1 WHERE space = new.space AND id = new.artifact;
+    UPDATE artifact_actions SET done = (SELECT reading FROM artifacts
+        WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.id;
 END;
 
 -- Those that are not over. An unsure one is over once it was tried again.
@@ -515,8 +540,8 @@ CREATE TABLE IF NOT EXISTS action_rules (
 CREATE UNIQUE INDEX IF NOT EXISTS one_action_rule ON action_rules
     (space, project, kind, action, coalesce(task, ''), coalesce(artifact, '')) WHERE ended_at IS NULL;
 
--- What the last action that happened by itself rested on, so that another version alone never repeats
--- it. `last` is that action. It is `settled` once a reading after it said what it changed itself.
+-- What the last action rested on that happened by itself, or that the owner did where a rule could do it
+-- by itself, so that another version alone never repeats it. `last` is that action. It is `settled` once a reading after it said what it changed itself.
 CREATE TABLE IF NOT EXISTS rule_grounds (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,

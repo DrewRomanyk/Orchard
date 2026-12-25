@@ -54,8 +54,8 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
   const sent = clean(action.input, input);
   const change = useChange();
   const shown = useShown(
-    { version: artifact.version ?? "", state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null },
-    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
+    { version: artifact.version ?? "", reading: artifact.reading, done: artifact.actions.filter((one) => one.action === action.name && one.state === "did").length, state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null },
+    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, done: "this was done meanwhile", state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
   );
   const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
   const afterwards = changesSaid(action.changes, named(sent, artifact), action.input);
@@ -85,7 +85,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
-            action: action.name, input: sent, version: was.version, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
+            action: action.name, input: sent, version: was.version, reading: was.reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
           }, {
             say: ({ state, says = "" }) => (state === "did" ? says || `Done: ${action.title}` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened. Look at it below."), sent: key,
             done: ({ state, says = "" }) => {

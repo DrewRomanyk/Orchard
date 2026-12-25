@@ -72,6 +72,7 @@ impl Orchard {
         let turn = self.artifacts.turn(artifact).await;
         let words = words(action, &input, there.acts_as.clone());
         let operation = operation();
+        let of_kind = known.of_kind();
         let begun = self.store.begin_action(
             tap,
             NewAction {
@@ -79,7 +80,9 @@ impl Orchard {
                 action: &new.action,
                 input: &input,
                 version: &new.version,
+                reading: new.reading,
                 digest: &new.shown,
+                fields: &of_kind.fields,
                 words: &words,
                 operation: &operation,
                 proposal: new.proposal.as_deref(),

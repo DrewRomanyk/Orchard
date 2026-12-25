@@ -48,7 +48,8 @@ const CHATGPT: RoutePolicy = RoutePolicy {
 
 const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
-const DAY: i64 = 24 * 60 * MINUTE;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
 
 struct Desk {
     host: Host,
@@ -346,7 +347,11 @@ async fn _06_a_busy_letter_says_what_nobody_read_and_a_failed_one_stands_alone()
     assert_eq!(there.artifact.why.as_deref(), Some("The sign-in ran out."));
     assert_eq!(there.artifact.not_before, Some(5 + DAY), "a day at most");
     assert_eq!(there.artifact.version, "draft-1", "what was known stays");
-    desk.see(&other, 6, &first()).await?;
+    // One that stood in line meanwhile leaves it alone too.
+    let until = 5 + DAY;
+    let queued = desk.begin_look("home", &other.artifact, until - 1);
+    assert_eq!(queued.await?, None);
+    desk.see(&other, until, &first()).await?;
     let there = desk.artifact("home", &other.artifact).await?.unwrap();
     assert_eq!((there.artifact.why, there.artifact.reading), (None, 1));
     Ok(())
@@ -481,6 +486,39 @@ async fn _09_each_phase_has_its_own_deadline_and_only_a_wake_moves_it() -> Resul
     assert_eq!(late_queue, (30, 0), "two drafts and the pages");
     // Whatever happened in between, a Host that was off ends them when it is back.
     assert_eq!(desk.end(DAY).await?.len(), 2);
+    Ok(())
+}
+
+/// The wait ends 7 days after it began, see `wait`.
+#[tokio::test]
+async fn news_that_keeps_coming_and_a_clock_set_back_make_no_wait_longer() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (steady, ids) = desk.working("steady").await?;
+    let last = 7 * DAY;
+    desk.wait(&steady, (&ids, 1), &["signed", "remarked"], 0)
+        .await?;
+    assert_eq!(desk.end(last - 10 * SECOND).await?, [""; 0]);
+    desk.see(&ids, last - 10 * SECOND, &signed()).await?;
+    assert_eq!(desk.ends_at("steady").await?, Some(last));
+    assert_eq!(desk.end(last - 1).await?, [""; 0]);
+    assert_eq!(desk.end(last).await?.len(), 1);
+    assert_eq!(desk.why("steady").await?, None, "its news came");
+
+    // It is three days earlier than when the wait began.
+    let (nothing, ids) = desk.working("nothing").await?;
+    let (began, back) = (10 * DAY, 7 * DAY);
+    desk.wait(&nothing, (&ids, 1), &["signed"], began).await?;
+    assert_eq!(desk.end(back).await?, [""; 0]);
+    assert_eq!(desk.end(back + last - 1).await?, [""; 0]);
+    assert_eq!(desk.end(back + last).await?.len(), 1);
+
+    // It is an hour earlier than when the news came, so nobody knows how long it is quiet.
+    let (quiet, ids) = desk.working("quiet").await?;
+    desk.wait(&quiet, (&ids, 1), &["signed"], began).await?;
+    desk.see(&ids, began + 2 * HOUR, &signed()).await?;
+    assert_eq!(desk.end(began + 2 * HOUR).await?, [""; 0]);
+    assert_eq!(desk.end(began + HOUR).await?.len(), 1);
+    assert_eq!(desk.why("quiet").await?, None);
     Ok(())
 }
 
@@ -766,6 +804,36 @@ async fn words_of_others_wait_for_the_owner_or_for_a_chosen_person() -> Result<(
     Ok(())
 }
 
+/// The person that the owner chose wrote it first, and then somebody else put other words there.
+#[tokio::test]
+async fn words_that_were_edited_stay_as_they_were_in_the_news_before() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (worker, ids) = desk.working("write").await?;
+    let sam = desk.choose_person(tap("home"), "letter", Some(("sam", "Sam")), true);
+    done(sam.await?);
+    desk.see(&ids, 2, &first().remark("r1", "sam", "Softer"))
+        .await?;
+    desk.see(&ids, 3, &first().remark("r1", "ana", "Louder"))
+        .await?;
+    let says = |one: &orchard_store::ArtifactNewsView| {
+        let entry = one.entry.clone().unwrap();
+        (entry.by.unwrap(), entry.text, entry.edited)
+    };
+    let sam = ("sam".to_owned(), "Softer".to_owned(), false);
+    let ana = ("ana".to_owned(), "Louder".to_owned(), true);
+    let batch = desk.lease(&worker, CHATGPT).await?.unwrap();
+    let got: Vec<_> = batch.news.iter().map(|one| says(&one.news)).collect();
+    assert_eq!(got, [sam.clone()]);
+    let task = task_of(&desk, "home", "write").await?;
+    let held = desk.news_of_task("home", &task).await?.remove(0).held;
+    assert_eq!(held.iter().map(says).collect::<Vec<_>>(), [ana.clone()]);
+    let there = desk.artifact("home", &ids.artifact).await?.unwrap();
+    let all: BTreeSet<_> = there.news.iter().map(says).collect();
+    assert_eq!(all, BTreeSet::from([sam, ana]));
+    assert_eq!(there.entries[0].text, "Louder", "what is there now");
+    Ok(())
+}
+
 #[tokio::test]
 async fn one_tap_sends_what_was_shown_and_nothing_newer() -> Result<()> {
     let desk = Desk::open().await?;
@@ -910,36 +978,120 @@ async fn one_that_is_gone_says_so_once_and_can_come_back() -> Result<()> {
     Ok(())
 }
 
-/// What the version before kept about pull requests was reached by nobody, so it goes.
-#[tokio::test]
-async fn data_from_before_gets_artifacts_and_keeps_its_work() -> Result<()> {
+/// The tables of version 40 that nothing uses any more, as they were.
+const FORTY: &str = "
+    CREATE TABLE heads (space TEXT NOT NULL, artifact TEXT NOT NULL, revision TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK (version > 0), PRIMARY KEY (space, artifact)) STRICT;
+    CREATE TABLE subscriptions (space TEXT NOT NULL, phase TEXT NOT NULL, artifact TEXT NOT NULL,
+        kind TEXT NOT NULL, required_only INTEGER NOT NULL CHECK (required_only IN (0, 1)),
+        PRIMARY KEY (space, artifact, phase, kind, required_only)) STRICT;
+    CREATE TABLE automatic_batches (id INTEGER PRIMARY KEY, space TEXT NOT NULL,
+        phase TEXT NOT NULL, artifact TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
+    CREATE TABLE grants (space TEXT NOT NULL, phase TEXT NOT NULL, kind TEXT NOT NULL,
+        PRIMARY KEY (space, phase, kind)) STRICT;
+    CREATE TABLE actions (id INTEGER PRIMARY KEY AUTOINCREMENT, space TEXT NOT NULL,
+        phase TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('sent', 'landed', 'never_landed', 'abandoned')),
+        receipt TEXT, UNIQUE (space, phase, kind, content),
+        CHECK ((receipt IS NOT NULL) = (state = 'landed'))) STRICT;
+    CREATE TABLE chosen_people (space TEXT NOT NULL, connection TEXT NOT NULL,
+        author TEXT NOT NULL, everyone INTEGER NOT NULL CHECK (everyone IN (0, 1)),
+        since INTEGER NOT NULL, PRIMARY KEY (space, connection, author)) STRICT;
+    CREATE VIEW chosen_events AS SELECT e.space, e.seq FROM events e WHERE EXISTS (
+        SELECT 1 FROM chosen_people p WHERE p.space = e.space AND p.connection = e.connection);
+    CREATE VIEW new_commits AS SELECT h.space, h.artifact, max(h.seq) AS seq FROM events h
+        JOIN heads USING (space, artifact) GROUP BY h.space, h.artifact;
+    CREATE VIEW phase_facts AS SELECT 'old' AS space;
+    CREATE TRIGGER actions_insert AFTER INSERT ON actions BEGIN
+        INSERT INTO changes (space, project, task) SELECT space, project, task
+            FROM phase_owners WHERE space = new.space AND phase = new.phase;
+    END;";
+
+const NEW_IN_41: &str = r#"["action_rules", "artifact_actions", "artifact_entries",
+    "artifact_links", "artifact_moments", "artifact_news", "artifacts", "kind_yes", "link_news",
+    "news_people", "news_waits", "rule_grounds"]"#;
+
+/// A store with a task that somebody works on, as version 40 left it.
+async fn forty() -> Result<(Desk, sqlx::SqlitePool)> {
     let desk = Desk::open().await?;
     desk.ready("home", "write").await?;
-    let before = desk.tasks("home").await?;
     let file = desk.dir.path().join("orchard.db");
     let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?;
-    sqlx::raw_sql(
-        "DROP VIEW link_phases; DROP VIEW chosen_news; DROP VIEW phase_facts;
-        DROP TRIGGER news_goes_back; DROP TABLE news_waits; DROP TABLE link_news;
-        DROP TABLE artifact_links; DROP TABLE artifact_news; DROP TABLE artifact_entries;
-        DROP TABLE artifacts; DROP TABLE news_people; DROP TABLE kind_yes;
-        CREATE TABLE heads (space TEXT); CREATE TABLE subscriptions (space TEXT);
-        CREATE TABLE automatic_batches (space TEXT); CREATE TABLE grants (space TEXT);
-        CREATE TABLE actions (space TEXT); CREATE TABLE chosen_people (space TEXT);
-        CREATE VIEW chosen_events AS SELECT * FROM chosen_people;
-        CREATE VIEW new_commits AS SELECT * FROM heads;
-        CREATE VIEW phase_facts AS SELECT 'old' AS space;
-        PRAGMA user_version = 40",
+    let of_artifacts: Vec<String> = sqlx::query_scalar(
+        "SELECT 'DROP ' || type || ' ' || name FROM sqlite_master
+        WHERE type = 'trigger' AND (tbl_name IN (SELECT value FROM json_each(?1))
+                OR name GLOB 'moment_*' OR name GLOB 'drafts_*')
+            OR type = 'view' AND name IN ('chosen_news', 'link_phases', 'moments_now', 'open_actions',
+                'phase_facts')
+            OR type = 'table' AND name IN (SELECT value FROM json_each(?1))
+        ORDER BY type = 'table', rowid DESC",
     )
-    .execute(&raw)
+    .bind(NEW_IN_41)
+    .fetch_all(&raw)
     .await?;
-    let host = Host::open(&file).await?;
-    assert_eq!(host.tasks("home").await?, before);
+    let mut one = raw.acquire().await?;
+    let drops = of_artifacts.join(";");
+    let all = format!("PRAGMA foreign_keys = 0; {drops}; {FORTY} PRAGMA user_version = 40");
+    sqlx::raw_sql(&all).execute(&mut *one).await?;
+    drop(one);
+    Ok((desk, raw))
+}
+
+#[tokio::test]
+async fn data_from_before_gets_artifacts_and_keeps_its_work() -> Result<()> {
+    let (desk, raw) = forty().await?;
+    let host = Host::open(&desk.dir.path().join("orchard.db")).await?;
+    assert_eq!(host.tasks("home").await?, desk.tasks("home").await?);
     followed(&host, "home", "write", &first()).await?;
     let old = "SELECT count(*) FROM sqlite_master WHERE name IN ('heads','subscriptions',
         'automatic_batches','grants','actions','chosen_people','chosen_events','new_commits')";
     let left: i64 = sqlx::query_scalar(old).fetch_one(&raw).await?;
     assert_eq!(left, 0);
+    Ok(())
+}
+
+/// No Orchard ever wrote one of these rows. If there is one all the same, nothing of it gets lost.
+#[tokio::test]
+async fn data_from_before_that_nobody_knows_stops_the_upgrade_and_stays() -> Result<()> {
+    for (table, row) in [
+        ("heads", "('home','pr-1','c1',1)"),
+        ("subscriptions", "('home','write','pr-1','comment',0)"),
+        ("automatic_batches", "(1,'home','write','pr-1',7)"),
+        ("grants", "('home','write','comment')"),
+        (
+            "actions",
+            "(1,'home','write','comment','Hello','sent',NULL)",
+        ),
+        ("chosen_people", "('home','github','ana',0,0)"),
+        (
+            "events(space,connection,delivery,artifact,kind,revision,key,value,required)",
+            "('home','github','d1','pr-1','comment','c1','k','Hello',0)",
+        ),
+    ] {
+        let (desk, raw) = forty().await?;
+        sqlx::raw_sql(&format!("INSERT INTO {table} VALUES {row}"))
+            .execute(&raw)
+            .await?;
+        let everything = "SELECT group_concat(name || coalesce(sql, '')) FROM sqlite_master";
+        let before: String = sqlx::query_scalar(everything).fetch_one(&raw).await?;
+        let Err(why) = Host::open(&desk.dir.path().join("orchard.db")).await else {
+            panic!("{table} was thrown away")
+        };
+        let why = why.to_string();
+        let name = table.split('(').next().unwrap();
+        assert!(
+            why.contains(name) && why.contains("Nothing was changed"),
+            "{why}"
+        );
+        let after: String = sqlx::query_scalar(everything).fetch_one(&raw).await?;
+        assert_eq!(after, before);
+        let rows = format!("SELECT count(*) FROM {name}");
+        assert!(sqlx::query_scalar::<_, i64>(&rows).fetch_one(&raw).await? > 0);
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&raw)
+            .await?;
+        assert_eq!(version, 40);
+    }
     Ok(())
 }
 
