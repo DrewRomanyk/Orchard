@@ -399,6 +399,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .find_map(|phase| around.stuck(phase)),
         }),
         pace: design.plan.pace,
+        drafted_by: view.drafted_by.clone(),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
             .map(|shown| StartsShown {
@@ -1447,6 +1448,7 @@ fn may_ask(what: Asks, paused: &[String]) -> bool {
 pub struct More {
     pub leads: Vec<Id>,
     pub proposals: Vec<Id>,
+    pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
 }
 
@@ -1476,6 +1478,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
     let asks: Vec<_> = asking.map(|(id, _)| id.clone()).collect();
     more.leads.retain(|project| may(project));
     more.proposals.retain(|project| may(project));
+    more.drafts.retain(|draft| may(&draft.project));
     for item in &mut items {
         let task = known.tasks.iter().find(|task| task.id == item.task_id);
         let Some(task) = task.filter(|_| item.section == Section::NeedsYou) else {
@@ -1493,6 +1496,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         plugins: count(more.plugins),
         leads: more.leads,
         proposals: more.proposals,
+        drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
     }
 }

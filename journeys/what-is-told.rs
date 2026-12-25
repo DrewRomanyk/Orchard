@@ -1802,7 +1802,7 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
     });
     let path = format!("/api/projects/{project}/accepts");
     orchard.tap(&path, &set);
-    set["was"] = json!(1);
+    set["was"] = json!({ "number": 1, "ended": false });
     let accepts = taps.tap("POST /api/projects/:id/accepts", &path, &set);
     let number = &accepts["settings"][0]["number"];
     assert_eq!(number, 2, "sent twice, it is one setting");
@@ -2049,6 +2049,21 @@ finish
     tap_a_plugin(&mut taps, &place);
     let connect = json!({ "name": "Claude Code" });
     let readers = taps.tap("POST /api/readers", "/api/readers", &connect);
+    let path = format!("/api/readers/{}/drafts", text(&readers[0]["id"]));
+    let allow = json!({ "allow": true, "choice": 0 });
+    let may = taps.tap("POST /api/readers/:id/drafts", &path, &allow);
+    assert_eq!(may[0]["mayDraft"], true);
+    for call in ["a", "b"] {
+        place.rows(&format!(
+            "INSERT INTO drafts(space,reader,call,project,title,outcome,design)
+            SELECT space,id,'{call}','p1','Bells','They ring.','' FROM readers"
+        ));
+    }
+    for (what, left) in [("opened", 2), ("throw-away", 1)] {
+        let route = format!("POST /api/drafts/:id/{what}");
+        let drafts = taps.tap(&route, &format!("/api/drafts/1/{what}"), &json!({}));
+        assert_eq!(drafts.as_array().unwrap().len(), left, "{route}");
+    }
     let path = format!("/api/readers/{}/take-back", text(&readers[0]["id"]));
     let left = taps.tap("POST /api/readers/:id/take-back", &path, &json!({}));
     assert_eq!(left, json!([]), "sent twice, it connected one tool");

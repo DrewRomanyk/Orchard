@@ -548,11 +548,12 @@ impl Orchard {
             if shown.state != HelpState::Open || shown.with != With::Lead {
                 continue;
             }
-            let design = self.approved_design(&request.task).await?;
-            if let Some(design) = design {
+            let task = self.task_view(&request.task).await?;
+            if let Some(design) = self.design_of(&task).await? {
                 questions.push(Question {
                     request: shown,
                     design,
+                    origin: task.drafted_by.as_deref().map(brief::origin),
                 });
             }
         }

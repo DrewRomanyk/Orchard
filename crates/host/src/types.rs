@@ -533,6 +533,8 @@ sent! {
         left_out: LeftOut,
         /// What the owner can go on without now.
         rest: Rest,
+        /// The connected tool that wrote its first text, by the owner's name for it.
+        drafted_by: String,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
     }
@@ -1142,6 +1144,9 @@ sent! {
         /// The projects in which a list of new tasks waits for the owner.
         /// `GET /api/projects/:id/proposals` has it.
         proposals: Vec<Id>,
+        /// The numbers of the drafts of connected tools that wait for the owner. `GET /api/drafts`
+        /// has them.
+        drafts: Vec<i64>,
         /// The paused projects in which something waits that would ask otherwise. None of it is in
         /// the numbers and lists above.
         paused: Vec<WaitsThere>,
@@ -1156,7 +1161,8 @@ sent! {
     }
 
     /// A connected tool: any tool that the owner lets read what needs them and how every project
-    /// stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+    /// stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
+    /// read the file that `command` names can do the same.
     struct Reader {
         id: Id,
         name: String,
@@ -1166,9 +1172,47 @@ sent! {
         /// Its file has no credential that counts, because Orchard could not write it at its last
         /// start or somebody changed it. It reads nothing until the owner connects it again.
         cut_off: bool,
+        /// The owner lets it leave drafts of new tasks.
+        may_draft: bool,
+        /// Goes up with each tap about that. Send it back with the next one.
+        choice: i64,
+        /// How many of its drafts wait for the owner. Taking the tool back throws them away.
+        drafts: i64,
         ;
         /// Absent if it did not read since Orchard started. Nobody writes that down.
         last_used_at: String,
+    }
+
+    /// A new task that a connected tool wrote down. It is only a text until the owner creates a task
+    /// with it. The tool also reads what workers wrote, so any of this can be their idea.
+    struct Draft {
+        number: i64,
+        reader_id: Id,
+        /// The owner's name for the tool.
+        tool: String,
+        /// What the tool named. The project can be paused by now, or not be there any more.
+        project_id: Id,
+        title: String,
+        outcome: String,
+        at: String,
+        /// It is thrown away then, if the owner does not open it before.
+        goes_at: String,
+        mentions: Mentions,
+        ;
+        /// Absent if the tool wrote none.
+        design: String,
+    }
+
+    /// What an outcome and a design say about Money, Permissions, Personal data and Release. It is
+    /// shown and decides nothing.
+    struct Mentions {
+        /// Something stands under these headings.
+        under: Vec<String>,
+        /// These words stand somewhere, in a text whose headings nobody can tell for certain.
+        somewhere: Vec<String>,
+        /// Nobody can tell the headings for certain, so one can say something that is in neither
+        /// list. Also without this, two empty lists do not mean that it says nothing.
+        unclear: bool,
     }
 
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
@@ -1533,8 +1577,8 @@ sent! {
         ;
         /// Present if it is the independent review, which ends with a word.
         review: bool,
-        /// Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
-        /// acts on it: the owner accepts every result.
+        /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
+        /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
     }
 
@@ -1567,8 +1611,12 @@ sent! {
         ;
         /// The account that the Lead has to work on. Absent if it accepts nothing.
         lead_account_id: Id,
-        /// The owner took it back. It counts for nothing.
+        /// Since then it counts for nothing: the owner took it back, gave the project another Lead
+        /// or none, or the Lead's account is gone or has other settings.
         ended_at: String,
+        /// `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
+        /// again sends it. Absent if the workflow is gone.
+        fingerprint: String,
     }
 
     /// One text, or one list of names, of a workflow or of a skill that it names.
@@ -1947,9 +1995,12 @@ received! {
         phases: Vec<AcceptBy>,
         /// The account of the project's Lead on screen, if the Lead accepts anything.
         lead_account_id: Option<Id>,
-        /// The number of the workflow's newest setting on screen, also if it was taken back.
-        was: Option<i64>,
+        /// The workflow's newest setting on screen, also if it had ended.
+        was: Option<SeenSetting>,
     }
+
+    /// Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there.
+    struct SeenSetting { number: i64, ended: bool, }
 
     /// The owner accepts everything again. What the Lead accepted before stays.
     struct TakeBackAccepts {
@@ -2072,6 +2123,8 @@ received! {
         /// `Workflow.fingerprint` as it was on screen.
         fingerprint: String,
         design: String,
+        /// The draft that the owner began with. It ends with this.
+        draft: Option<i64>,
     }
 
     struct NewRevision {
@@ -2488,6 +2541,19 @@ received! {
     }
 
     struct TakeBackReader { request_id: RequestId, }
+
+    /// Whether a connected tool may leave drafts from now on. Those that it left stay.
+    struct LetDraft {
+        request_id: RequestId,
+        allow: bool,
+        /// `Reader.choice` as it was on screen.
+        choice: i64,
+    }
+
+    /// The owner has the draft before them, so its 30 days begin again.
+    struct OpenedDraft { request_id: RequestId, }
+
+    struct ThrowAwayDraft { request_id: RequestId, }
 
     struct AgreeToPlugin {
         request_id: RequestId,

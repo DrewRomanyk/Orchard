@@ -5,6 +5,7 @@ import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
+import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
@@ -394,10 +395,11 @@ export class Mock {
     const leads = this.#leadsToStart().filter(may);
     // Only the newest list of a project can wait.
     const proposals = this.world.proposals.filter((list) => list.state === "open" && this.proposals(list.projectId)[0] === list).map(({ projectId }) => projectId).filter(may);
+    const drafts = this.world.drafts.filter(({ projectId }) => !this.world.projects.some(({ id }) => id === projectId) || may(projectId)).map(({ number }) => number);
     for (const item of items) if (item.section === "paused") waits(this.task(item.taskId).projectId, item.kind === "question");
     const { attached, missing } = this.world.plugins;
     return {
-      items, asks, leads, proposals, plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
+      items, asks, leads, proposals, drafts, plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
       paused: [...waiting.values()].sort((a, b) => a.projectId.localeCompare(b.projectId)),
     };
   }
@@ -596,7 +598,8 @@ export class Mock {
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
     if (kind === "plugins") return w.plugins;
-    if (kind === "readers") return w.readers;
+    if (kind === "readers") return this.#readers();
+    if (kind === "drafts") return w.drafts;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives;
     if (kind === "news") return [];
     if (kind === "previews") return this.previews.list();
@@ -609,6 +612,7 @@ export class Mock {
       if (part === "downloads") return this.downloads;
       if (part === "pull-request") return this.#incoming(id, query.get("link") ?? "");
       if (part === "proposals") return this.proposals(id);
+      if (part === "accepts") return this.#accepts(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
@@ -683,6 +687,10 @@ export class Mock {
       if (!repeat) more === "accept" ? this.#acceptList(id, body) : this.#declineList(id, body);
       return this.proposals(id);
     }
+    if (kind === "projects" && part === "accepts") {
+      if (!repeat) more === "take-back" ? this.#takeBackAccepts(id, body) : this.#setAccepts(id, body);
+      return this.#accepts(id);
+    }
     if (kind === "projects" && part === "lead" && more === "messages") {
       if (!repeat) this.#writeToLead(id, body);
       return this.#talk(id).slice(-TALK);
@@ -710,10 +718,23 @@ export class Mock {
     }
     if (kind === "readers") {
       const { readers } = this.world;
-      if (!repeat && part === "take-back") readers.splice(readers.indexOf(found(readers.find((one) => one.id === id))), 1);
-      else if (!repeat) readers.push(connected(`e${this.#connected += 1}`, (body as T.AllowReader).name));
+      const one = id ? found(readers.find((one) => one.id === id)) : undefined;
+      if (!repeat && part === "take-back") {
+        readers.splice(readers.indexOf(one!), 1);
+        this.world.drafts = this.world.drafts.filter(({ readerId }) => readerId !== id);
+      } else if (!repeat && part === "drafts") {
+        const { allow, choice } = body as T.LetDraft;
+        if (choice !== one!.choice) throw outdated("What this tool may do has changed.");
+        Object.assign(one!, { mayDraft: allow, choice: choice + 1 } satisfies Partial<T.Reader>);
+      } else if (!repeat) readers.push(connected(`e${this.#connected += 1}`, (body as T.AllowReader).name));
       this.changed();
-      return readers;
+      return this.#readers();
+    }
+    if (kind === "drafts") {
+      if (!repeat && part === "opened") this.#draft(+id).goesAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
+      else if (!repeat) this.#endDraft(+id);
+      this.changed();
+      return this.world.drafts;
     }
     if (kind === "plugins") {
       const plugin = found(this.world.plugins.attached.find((one) => one.id === id));
@@ -1305,12 +1326,31 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  #readers(): T.Reader[] {
+    const { readers, drafts } = this.world;
+    return readers.map((one) => ({ ...one, drafts: drafts.filter(({ readerId }) => readerId === one.id).length }));
+  }
+
+  #draft(number: number): T.Draft {
+    const draft = this.world.drafts.find((one) => one.number === number);
+    if (!draft) throw outdated("This draft is not here any more.");
+    return draft;
+  }
+
+  #endDraft(number: number): T.Draft {
+    const draft = this.#draft(number);
+    this.world.drafts = this.world.drafts.filter((one) => one !== draft);
+    return draft;
+  }
+
   #newTask(projectId: string, body: T.NewTask): T.Task {
     const project = this.project(projectId);
     const flow = found(this.world.packs.flatMap((p) => p.workflows).find((f) => f.id === body.workflow));
     if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
+    const draft = body.draft === undefined ? undefined : this.#endDraft(body.draft);
     const id = `t-${randomUUID()}`;
     const task: T.Task = {
+      ...(draft && { draftedBy: draft.tool }),
       id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...structuredClone(alone),
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
@@ -1761,10 +1801,41 @@ export class Mock {
     this.changed([], [id]);
   }
 
+  /** What the owner set, by project. */
+  readonly accepts = new Map<string, T.AcceptSetting[]>();
+
+  #accepts(id: string): T.WhoAccepts {
+    const why = onlyByTap(this.project(id), this.world.accounts);
+    const flows = this.world.packs.flatMap((pack) => pack.workflows);
+    const settings = (this.accepts.get(id) ?? []).map((one) => {
+      const flow = one.since === "gone" ? undefined : flows.find((flow) => flow.id === one.workflow);
+      return { ...one, ...(flow && { fingerprint: flow.fingerprint }) };
+    });
+    return { settings, ...(why && { onlyByTap: why }) };
+  }
+
+  #setAccepts(id: string, body: T.SetAccepts): void {
+    const flow = found(this.world.packs.flatMap((pack) => pack.workflows).find((one) => one.id === body.workflow));
+    const next = setAccepts(this.accepts.get(id) ?? [], flow, this.project(id), body, iso());
+    if (typeof next === "string") throw outdated(next);
+    this.accepts.set(id, next);
+    this.changed([], [id]);
+  }
+
+  #takeBackAccepts(id: string, { numbers }: T.TakeBackAccepts): void {
+    const those = numbers.map((number) => this.accepts.get(id)?.find((one) => one.number === number && one.endedAt === undefined));
+    if (those.includes(undefined)) throw outdated("This has changed since the page showed it.");
+    for (const one of those) one!.endedAt = iso();
+    this.changed([], [id]);
+  }
+
   #setLead(project: T.Project, body: T.SetLead): void {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself || JSON.stringify(lead?.asks) !== JSON.stringify(body.was?.asks)) throw outdated("The Lead was changed after this was shown.");
     if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
+    if (lead?.accountId !== body.accountId) {
+      for (const one of this.accepts.get(project.id) ?? []) if (one.leadAccountId !== undefined) one.endedAt ??= iso();
+    }
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);

@@ -497,8 +497,10 @@ WHERE decision = 'accepted' AND superseded = 0;
 -- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
 -- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
 -- list of name, who and what has to hold, in order. `lead_account` is the account of the project's Lead
--- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A number is never used again, and a setting never
--- changes: another one takes its place, or the owner takes it back.
+-- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A
+-- number is never used again, and a setting never changes: another one takes its place, the owner takes
+-- it back, it ends with the tap that gives the project another Lead or none, or Orchard ends it because the
+-- account is gone or has other settings.
 CREATE TABLE IF NOT EXISTS who_accepts (
     space TEXT NOT NULL,
     project TEXT NOT NULL,

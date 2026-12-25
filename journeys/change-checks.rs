@@ -99,7 +99,7 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
         };
-        Ok(done(self.one.create_task(tap(), task).await?))
+        Ok(done(self.one.create_task(tap(), task, None).await?))
     }
 
     async fn approve(&self, task: &str) -> Result<()> {
