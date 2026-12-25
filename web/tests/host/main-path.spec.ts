@@ -1,18 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect } from "@playwright/test";
-import { test } from "./real.ts";
+import { expect, test } from "./orchard.ts";
 
-test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
-  await page.goto(real.link);
-  await expect(page.locator("#main")).toBeVisible();
+test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
+  await orchard.open();
   // The small script that sets the look before anything is drawn.
   expect(await page.evaluate(async () => (await fetch("/look.js")).headers.get("content-type"))).toMatch(/javascript/);
 
-  await page.goto(`${real.url}#/projects/new`);
+  await page.goto(`${orchard.url}#/projects/new`);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
-  await page.getByLabel("Repository folder").fill(real.repo);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   if (!await page.getByLabel("Check name").count()) await page.getByRole("button", { name: "Add another check" }).click();
   await page.getByLabel("Check name").fill("Says something");
@@ -59,7 +57,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await expect(page.getByRole("button", { name: /Verify Ready to start/ })).toBeVisible();
   await expect(page.getByText("Verify is ready to start.")).toBeVisible();
 
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: real.repo, encoding: "utf8" }).trim();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: orchard.repo, encoding: "utf8" }).trim();
   const added = () => git("branch", "--list", "--format=%(refname:short)", "orchard/*");
   // Any other news can show the page the decision a moment before the branch is there.
   await expect.poll(added, { timeout: 5_000 }).not.toBe("");
@@ -67,11 +65,11 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   expect(branch).toMatch(/^orchard\/.*quiet-hours-implement$/);
   expect(git("show", `${branch}:quiet.txt`)).toBe("At night nothing rings.\nThe phone decides.");
   expect(git("status", "--porcelain")).toBe("");
-  expect(readFileSync(join(real.repo, ".git/HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
+  expect(readFileSync(join(orchard.repo, ".git/HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
 
   // What the task is for is part of what the owner agreed to.
   const task = new URL(page.url().replace("#/", "")).pathname;
-  await page.goto(`${real.url}#${task}?show=design`);
+  await page.goto(`${orchard.url}#${task}?show=design`);
   const design = page.getByRole("tabpanel");
   await design.getByRole("button", { name: "Edit the design" }).click();
   const words = design.getByRole("textbox", { name: "Design" });

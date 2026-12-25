@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test as base } from "@playwright/test";
 import { tapsLikeAPerson } from "../browser/orchard.ts";
+import { Proxy } from "./proxy.ts";
 
 const PROGRAM = fileURLToPath(new URL("../../../target/debug/orchard", import.meta.url));
 /** The page's build. A test can take another one with `test.use`. */
@@ -45,20 +46,59 @@ call finish {"note": "Said what then"}
 finish
 `;
 
-interface Real { link: string; url: string; repo: string }
+/** The Host as it runs, without the proxy. */
+interface Real { url: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
 
-/** Each test gets its own Orchard, repository and data. `start` is for a test that needs a certain port, or something before it. */
-export const test = base.extend<{ web: string; start: (port?: number) => Promise<Real>; real: Real }>({
+export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
+  /** Signs in and opens an address such as `tasks/t-late`. */
+  open: (address?: string) => Promise<void>;
+}
+
+/**
+ * Each test gets its own Orchard, repository and data. `orchard` has a proxy in front of it, with which a test sees and breaks
+ * what is between the page and the Host. `start` is for a test that needs the real port, a certain one, or something before it.
+ */
+export const test = base.extend<{ web: string; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
   web: [DIST, { option: true }],
-  real: async ({ start }, use) => use(await start()),
+  wrong: [async ({ page }, use) => {
+    const wrong: string[] = [];
+    page.on("pageerror", (error) => wrong.push(error.message));
+    page.on("console", (message) => {
+      if (/Content Security Policy|React|Base UI|Warning/i.test(message.text())) wrong.push(message.text());
+    });
+    // Without the Host, the page's own service worker answers with an error.
+    page.on("response", (response) => {
+      if (response.status() >= 400 && !response.fromServiceWorker()) wrong.push(`${response.status()} ${response.url()}`);
+    });
+    await use(wrong);
+    expect(wrong, "errors, blocked content, refused requests or requests to elsewhere").toEqual([]);
+  }, { auto: true }],
+  orchard: async ({ page, start, wrong }, use) => {
+    const real = await start();
+    const proxy = new Proxy(Number(new URL(real.url).port));
+    const url = await proxy.listen();
+    page.on("request", (request) => {
+      if (!request.url().startsWith(url)) wrong.push(`Asked for ${request.url()}`);
+    });
+    const link = async () => (await real.link()).replace(real.url, url);
+    const open = async (address = "") => {
+      await page.goto(await link());
+      await expect(page.locator("#main")).toBeVisible();
+      if (address) await page.goto(`${url}#/${address}`);
+    };
+    await use(Object.assign(proxy, { ...real, url, link, open }));
+    await proxy.close();
+    if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
+  },
   start: async ({ page, web }, use) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-")));
     const repo = join(dir, "repo");
+    const script = (name: string, text: string) => writeFileSync(join(dir, "scripts", `${name}.txt`), text);
     mkdirSync(repo);
     mkdirSync(join(dir, "scripts"));
-    writeFileSync(join(dir, "scripts/default.txt"), "crash 3\n");
-    writeFileSync(join(dir, "scripts/implement.txt"), SCRIPT);
-    writeFileSync(join(dir, "scripts/thread.txt"), THREAD);
+    script("default", "crash 3\n");
+    script("implement", SCRIPT);
+    script("thread", THREAD);
     writeFileSync(join(repo, "README.md"), "Bells\n");
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
     git("init", "--quiet", "--initial-branch=main");
@@ -70,32 +110,37 @@ export const test = base.extend<{ web: string; start: (port?: number) => Promise
       // A restricted PATH, so Orchard finds none of the owner's own agent tools.
       const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, "--data", join(dir, "data"), "--stand-in", join(dir, "scripts")], {
         env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, USER: "Drew", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
-        stdio: ["ignore", "pipe", "inherit"],
+        stdio: ["pipe", "pipe", "inherit"],
       });
       const ended = new Promise((done) => orchard.once("exit", done));
       stop = async () => { orchard.kill("SIGINT"); await ended; };
-      let link = "";
-      for await (const line of createInterface(orchard.stdout)) {
-        link = /^Sign in: (.*)$/.exec(line)?.[1] ?? "";
-        if (link) break;
-      }
-      return { link, url: link.split("#")[0]!, repo };
+      const links = createInterface(orchard.stdout)[Symbol.asyncIterator]();
+      const next = async (): Promise<string> => {
+        for (;;) {
+          const { value, done } = await links.next();
+          if (done) throw new Error("Orchard ended without a link");
+          const link = /^Sign in: (.*)$/.exec(value)?.[1];
+          if (link) return link;
+        }
+      };
+      let shown: string | undefined = await next();
+      const link = async () => {
+        const first = shown;
+        shown = undefined;
+        if (first) return first;
+        orchard.stdin.write("\n"); // Each works once, and Enter shows another one.
+        return next();
+      };
+      return { url: shown.split("#")[0]!, repo, link, script };
     };
     tapsLikeAPerson(page);
-    const wrong: string[] = [];
-    page.on("pageerror", (error) => wrong.push(error.message));
-    page.on("console", (message) => {
-      if (/Content Security Policy|React|Warning/i.test(message.text())) wrong.push(message.text());
-    });
-    page.on("response", (response) => {
-      if (response.status() >= 400) wrong.push(`${response.status()} ${response.url()}`);
-    });
     try {
       await use(start);
     } finally {
       await stop();
       rmSync(dir, { recursive: true, force: true });
     }
-    expect(wrong, "errors, blocked content or refused requests").toEqual([]);
   },
 });
+
+export { expect };

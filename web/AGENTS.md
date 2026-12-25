@@ -30,6 +30,12 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.
 - [`sw.js`](public/sw.js) must never keep a page or an answer, or a later version could not replace it.
 
+## Tests against the real Host
+
+- [`tests/host`](tests/host/orchard.ts) puts [a proxy](tests/host/proxy.ts) between page and Host. A test breaks the connection there, with `loseAnswers`, `slow`, `stop`, `dropStreams` and `endSessions`.
+- The proxy closes each connection after its answer. Chrome sends a change again by itself when a connection breaks that it used before, and `sent` would show taps that nobody made.
+- Take `start` in place of `orchard` only if the test is about the port, the cookie or who may ask.
+
 ## Packages
 
 - A test wants a permissive license for every installed package. So Vite stays on 7, because 8 brings in `lightningcss` (MPL-2.0), and [`tailwind.ts`](scripts/tailwind.ts) stands in for Tailwind's plugin for the same reason. The accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.
