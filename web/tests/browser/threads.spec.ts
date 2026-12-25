@@ -343,7 +343,7 @@ test("a thread reads one folder, and each answer says which commit it rests on",
   await expect(log.getByText("It had read commit a41f09c on main.")).toBeVisible();
   // The next run gets what is there by then. The first answer still rests on the older one.
   orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
-  await expect(page.getByText("It gets the last commit that is in the folder by then. Everything in that commit goes to the company behind Claude Code.")).toBeVisible();
+  await expect(page.getByText("It reads /Users/drew/bells again: the last commit of whichever branch is checked out there by then. Everything in that commit goes to the company behind Claude Code.")).toBeVisible();
   await field(page).fill("And now?");
   await page.getByRole("button", { name: "Send and start" }).click();
   await expect(page.getByText("The last run got commit bbbbbbb on main")).toBeVisible();
@@ -373,12 +373,22 @@ test("a commit that the owner makes while they write is named before anything ge
 test("a folder without Git says why it cannot be read and how to change that, and a thread can do without", async ({ page, orchard }) => {
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/without-git");
-  await expect(page.getByRole("alert")).toHaveText("/Users/drew/without-git is not the top folder of a git repository.");
+  const says = page.getByRole("status").filter({ hasText: "/Users/drew/" });
+  await expect(says).toHaveText("/Users/drew/without-git is not the top folder of a git repository.");
   const send = page.getByRole("button", { name: "Send and start" });
   await expect(send).toHaveAttribute("aria-disabled", "true");
   await page.getByText("It is a folder without Git").click();
   await expect(page.getByText("git init")).toBeVisible();
+  // `git add .` takes everything, so what to leave out comes first.
+  await expect(page.getByRole("main")).toContainText(/passwords\? First write .*\.gitignore.*git add \./s);
   await audit(page);
+  // A repository of its own would not help in these.
+  await page.getByLabel("A folder to read").fill("/Users/drew/bells/below/deep");
+  await expect(says).toHaveText("/Users/drew/bells/below/deep is not the top folder of a git repository. It is inside the one at /Users/drew/bells. Enter that folder.");
+  await expect(page.getByText("It is a folder without Git")).toHaveCount(0);
+  await page.getByLabel("A folder to read").fill("/Users/drew/nowhere");
+  await expect(says).toHaveText("There is no folder /Users/drew/nowhere.");
+  await expect(page.getByText("It is a folder without Git")).toHaveCount(0);
   await page.getByLabel("A folder to read").fill("");
   await send.click();
   await expect(page.locator("h1")).toHaveText("What is this?");
@@ -407,6 +417,58 @@ test("a folder that leads to another repository needs a yes for exactly that one
   await page.getByRole("button", { name: "I read what changed" }).click();
   await expect(yes("/Users/drew/work/third/.git")).not.toBeChecked();
   expect(sentTo(orchard, "/threads")).toEqual([]);
+});
+
+test("whoever does not see the page hears what goes out, and the button says it too", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
+  await givesFolder(page, "/Users/drew/bells");
+  const send = page.getByRole("button", { name: "Send and start" });
+  // It is there before there is anything to say, or nothing would be read out.
+  await expect(page.locator("#folder-says")).toHaveRole("status");
+  await expect(send).toHaveAccessibleDescription(/The agent gets commit a41f09c on main.*company behind Claude Code/);
+  orchard.mock.standsOn.set("/Users/drew/bells", undefined);
+  orchard.mock.changed();
+  await expect(page.locator("#folder-says")).toHaveText("The folder stands on no branch. Check one out there first.");
+  await page.goto(`${orchard.url}#/threads/h1`);
+  await field(page).fill("And now?");
+  await expect(send).toHaveAccessibleDescription(/It reads \/Users\/drew\/orchard again: the last commit of whichever branch/);
+});
+
+test("after a lost answer the page says which commit goes out again, and what is newer beside it", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
+  await givesFolder(page, "/Users/drew/bells");
+  const send = page.getByRole("button", { name: "Send and start" });
+  await expect(send).toBeEnabled();
+  orchard.mock.loseAnswers = true;
+  await send.click();
+  await expect(page.getByText("It is not known whether this thread was created.")).toBeVisible();
+  orchard.mock.loseAnswers = false;
+  const says = page.locator("#folder-says");
+  await expect(says).toHaveText("The same goes out again: the agent gets commit a41f09c of /Users/drew/bells. Everything in that commit goes to the company behind Claude Code.");
+  orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
+  orchard.mock.changed();
+  await expect(says).toContainText("The folder has commit bbbbbbb on main by now. That is not sent with this tap.");
+  await expect(page.getByRole("button", { name: "I read what changed" })).toHaveCount(0);
+  await send.click();
+  await expect(page.locator("h1")).toHaveText("What is this?");
+  const [first, ...again] = sentTo(orchard, "/threads");
+  for (const one of again) expect(one).toEqual(first);
+  expect(orchard.mock.threads.all).toHaveLength(3);
+});
+
+test("while a large folder is copied the page says so", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
+  await givesFolder(page, "/Users/drew/bells");
+  const go: (() => void)[] = [];
+  await page.route("**/api/threads", async (route) => {
+    if (route.request().method() === "POST") await new Promise<void>((done) => go.push(done));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(page.getByText("Orchard is copying the folder. The first time, that can take minutes.")).toBeVisible();
+  await expect(page.locator("#folder-says")).toContainText("Sent: the agent gets commit a41f09c of /Users/drew/bells.");
+  for (const on of go) on();
+  await expect(page.locator("h1")).toHaveText("What is this?");
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

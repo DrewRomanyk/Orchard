@@ -16,7 +16,7 @@ import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, 
 import { accountName, modelWord, threadWord, tooLong } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
-import { FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
+import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { Pays, usePayer } from "./Payer.tsx";
@@ -98,7 +98,9 @@ function Begin({ last }: { last: Thread | undefined }) {
   const { account } = payer;
   const text = draft.text.trim();
   const shown = useShown(accounts && { payer: payer.facts, folder: folder.shown }, {
-    payer: (was, now) => (text ? payer.changed(was, now, true) : undefined), folder: folderChanged,
+    payer: (was, now) => (text ? payer.changed(was, now, true) : undefined),
+    // What was sent goes out again as it was, and the page names what is newer beside it.
+    folder: (was, now) => (told ? undefined : folderChanged(was, now)),
   });
   // A yes is for one repository only, wherever the owner points it next.
   const [sure, setSure] = useConfirmed(shown);
@@ -115,7 +117,7 @@ function Begin({ last }: { last: Thread | undefined }) {
       <fieldset disabled={change.busy || unsure} className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
         <label htmlFor="new-thread" className="font-semibold">What do you want to think over?</label>
         <Textarea id="new-thread" rows={5} value={draft.text} onChange={(event) => set({ text: event.target.value })} />
-        {!demo && <FolderField typed={draft.folder ?? ""} account={account} folder={folder} onType={(folder) => set({ folder })} confirmed={confirmed} mayConfirm={!shown.changed.length}
+        {!demo && <FolderField typed={told ? told.folder ?? "" : draft.folder ?? ""} told={told} unsure={unsure} account={account} folder={folder} onType={(folder) => set({ folder })} confirmed={confirmed} mayConfirm={!shown.changed.length}
           onConfirm={(yes) => { setSure(yes); confirm(git); }} />}
         <Pays group="new-thread" accounts={accounts} payer={paying} pick={(id) => set({ account: id !== before?.accountId ? id : undefined })} />
       </fieldset>
@@ -125,7 +127,7 @@ function Begin({ last }: { last: Thread | undefined }) {
       {account && <Kept account={account} />}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       {unsure && <Unsure at={paths.threads} what="thread" where="the threads" />}
-      <Act look="go" change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
+      <Act look="go" change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && { ...COPYING, about: FOLDER_SAYS })} onAct={(was) => {
         const by = payer.of(was.payer);
         if (!by) return;
         const { path, git, commit } = was.folder ?? {};
@@ -133,7 +135,7 @@ function Begin({ last }: { last: Thread | undefined }) {
         const now = told ?? { text, ...chosenAccount(by), ...payer.more, ...reads };
         tell(now);
         void change.send<Thread, StartThread>(paths.threads, now, {
-          say: "The agent has started and gets your message", sent: "new-thread", done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
+          say: "The agent has started and gets your message", sent: "new-thread", copies: now.folder !== undefined, done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
         });
       }}>{account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Send and start"}</Act>
     </section>
@@ -242,9 +244,9 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
     <Write to={to} talk={talk} written={written} change={change} id={FIELD} label="Write back" done={done}>
       <Send to={to} talk={talk} payer={paying.payer} written={written} focus={FIELD} change={change}
         off={isEnding ? "Orchard still cleans up after the last run. That takes a moment." : undefined}
-        done={done}>
+        reads={thread.reads && FOLDER_SAYS} done={done}>
         <fieldset disabled={change.busy || written.told !== undefined} className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
-          {thread.reads && <p>It gets the last commit that is in the folder by then. <Goes account={paying.payer.account} /></p>}
+          {thread.reads && <p id={FOLDER_SAYS}>It reads <code className="wrap-anywhere"><Inert text={thread.reads.folder} /></code> again: the last commit of whichever branch is checked out there by then. <Goes account={paying.payer.account} /></p>}
           <Pays group={key} accounts={accounts} payer={paying} pick={(account) => pick(account === run.accountId ? undefined : account)} />
         </fieldset>
       </Send>

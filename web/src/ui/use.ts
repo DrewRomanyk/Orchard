@@ -116,6 +116,8 @@ export interface Then<T> {
   shows?: Read<T>;
   /** What a repeat is known by, where several forms send to one address. */
   at?: string;
+  /** The Host copies a repository first, which can take minutes. */
+  copies?: boolean;
   /** The draft that was sent. It is dropped unless the owner has written more since. */
   sent?: string;
   done?: (value: T) => void;
@@ -155,7 +157,7 @@ export function useChange(near = FRAME, keep = false): Change {
     troubles.set(undefined);
     const from = location.hash;
     const draft = then.sent === undefined ? undefined : host.draft(then.sent);
-    const outcome = await host.change(path, body, then.shows, at);
+    const outcome = await host.change(path, body, then.shows, at, then.copies);
     const stayed = location.hash === from;
     const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
     if (mounted.current) setBusy(false);
