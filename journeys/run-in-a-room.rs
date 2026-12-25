@@ -11,8 +11,11 @@ mod program;
 
 use std::{
     fs,
+    io::{Read, Write},
+    net::TcpListener,
     path::{Path, PathBuf},
-    thread::{scope, sleep},
+    sync::{Arc, Mutex},
+    thread::{scope, sleep, spawn},
     time::{Duration, Instant},
 };
 
@@ -303,6 +306,9 @@ impl Workshop {
             "command": ["python3", "-B", "./plugin.py"], "environment": [],
         });
         fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+        if let Some(proxy) = product["proxy"].as_str() {
+            fs::write(place.path("room-proxy"), proxy).unwrap();
+        }
         behaves(&place, product);
         goes(&place, how);
         plays(&place, script);
@@ -915,6 +921,181 @@ fn a_server_that_is_gone_is_named_in_the_log_and_ends_nothing() {
         log.contains("in the closed room says: It got HTTP/1.1 5"),
         "{log}"
     );
+    shop.host.stop();
+}
+
+/// Says yes to every question and keeps it. It alone knows where the servers are.
+fn proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::<Mutex<Vec<_>>>::default();
+    let keeps = asked.clone();
+    spawn(move || {
+        for mut one in listener.incoming().flatten() {
+            let (mut head, mut byte) = (vec![], [0]);
+            while !head.ends_with(b"\r\n\r\n") && one.read_exact(&mut byte).is_ok() {
+                head.push(byte[0]);
+            }
+            let first = String::from_utf8(head).unwrap();
+            keeps.lock().unwrap().push(first);
+            let _ = one.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        }
+    });
+    (port, asked)
+}
+
+/// One server is on the internet, and nobody here knows its name. The other one is near.
+#[test]
+fn an_agent_in_a_room_reaches_the_internet_through_the_proxy_that_the_owner_confirmed() {
+    let (port, asked) = proxy();
+    let server = "gateway.invalid:443";
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let near = near.local_addr().unwrap().to_string();
+    let proxy = format!("http://localhost:{port}");
+    let product = json!({ "servers": [server, near], "proxy": proxy });
+    let shop = Workshop::with(&product, &format!("calls {server}"), WORKS);
+    let room = shop.host.get("/api/plugins")["attached"][0]["accounts"][0]["room"].clone();
+    let place =
+        format!("Through your proxy localhost:{port}. The proxy decides where this name leads.");
+    let direct = "This server is on this computer. Orchard connects to it directly, and not through \
+                  your proxy.";
+    let servers = json!([
+        { "name": near, "place": direct },
+        { "name": server, "place": place },
+    ]);
+    assert_eq!(room["servers"], servers);
+    let warning = format!(
+        "Your proxy localhost:{port} is a program on this computer that passes your connections on. \
+         Through it go the connections to {server}. The proxy decides where such a name leads, also \
+         to a server inside your company or on this computer, and Orchard cannot check or prevent \
+         that. If this proxy opens encrypted connections, its \
+         operator can read"
+    );
+    let warnings = room["warnings"].as_array().unwrap();
+    let is_there = warnings.iter().any(|one| text(one).starts_with(&warning));
+    assert!(is_there, "{warnings:#?}");
+
+    let task = shop.begin();
+    shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
+    let log = shop.log(&task);
+    let passed = format!("Connected to {server} through your proxy localhost:{port} for ");
+    assert!(log.contains(&passed), "{log}");
+    assert!(log.contains("It got HTTP/1.1 200"), "{log}");
+    let question = format!("CONNECT {server} HTTP/1.1\r\nHost: {server}\r\n\r\n");
+    assert_eq!(*asked.lock().unwrap(), [question]);
+    shop.host.stop();
+}
+
+/// The near server never goes through the proxy, and the owner is not asked again.
+#[test]
+fn a_near_server_that_nobody_finds_for_a_moment_holds_back_the_start_and_nothing_else() {
+    let (port, asked) = proxy();
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let near = near.local_addr().unwrap().port();
+    let near = format!("localhost:{near}");
+    let proxy = format!("http://localhost:{port}");
+    let product = json!({ "servers": ["gateway.invalid:443", near], "proxy": proxy });
+    let mut shop = Workshop::with(&product, "", WORKS);
+    shop.host.stop();
+    let lost = shop.place.path("lost");
+    shop.host = again(&shop.place, &[("ORCHARD_LOST", lost.to_str().unwrap())]);
+    let task = shop.host.add_task(&shop.project, "Quiet hours");
+
+    fs::write(&lost, &near).unwrap();
+    let says =
+        format!("Orchard cannot find {near} now. You confirmed that it is on this computer,");
+    let plugin = plugin_when(&shop.host, "without it", |plugin| {
+        let why = plugin["accounts"][0]["why"].as_str();
+        why.is_some_and(|why| why.starts_with(&says))
+    });
+    let account = &plugin["accounts"][0];
+    assert!(account["account"].is_string(), "{plugin:#}");
+    assert_eq!(account["changed"], Value::Null, "{plugin:#}");
+    let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+    assert_eq!(shop.host.refused(&path, &body).0, 422);
+    assert_eq!(shop.count("prepared"), 0);
+
+    // Nobody asks the owner, and it goes on by itself.
+    fs::remove_file(&lost).unwrap();
+    plugin_when(&shop.host, "found again", |plugin| {
+        let account = &plugin["accounts"][0];
+        account["why"].is_null() && account["changed"].is_null()
+    });
+    let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+    shop.host.tap(&path, &body);
+    shop.host.until_status(&task, "Implement", "result");
+    assert_eq!(asked.lock().unwrap().len(), 0);
+    shop.host.stop();
+}
+
+/// Without that proxy there is no other way, whatever the owner confirmed before.
+#[test]
+fn a_room_whose_proxy_is_not_the_confirmed_one_or_cannot_be_used_starts_nothing() {
+    let (port, asked) = proxy();
+    let (other, _) = proxy();
+    let at = |port| format!("http://localhost:{port}");
+    let server = "gateway.invalid:443";
+    let product = json!({ "servers": [server], "proxy": at(port) });
+    let mut shop = Workshop::with(&product, "", WORKS);
+    let task = shop.host.add_task(&shop.project, "Quiet hours");
+    let file = shop.place.path("room-proxy");
+    let changed = "this has changed: the proxy on the way to its servers.";
+    let known = |servers: Value| json!({ "servers": servers });
+    for (proxy, product, says) in [
+        (Some(at(other)), known(json!([server])), changed),
+        (
+            None,
+            known(json!([server])),
+            "Orchard cannot find out where gateway.invalid:443 is.",
+        ),
+        (
+            None,
+            known(json!(["192.0.2.7:443"])),
+            "the proxy on the way to its servers",
+        ),
+        (
+            Some("http://proxy.invalid:3128".into()),
+            known(json!([server])),
+            "Orchard cannot find out where your proxy proxy.invalid:3128 is.",
+        ),
+        (
+            Some(at(port)),
+            known(json!([server, format!("127.1:{port}")])),
+            "is your proxy itself, and no run may ask for that.",
+        ),
+    ] {
+        shop.host.stop();
+        match &proxy {
+            Some(proxy) => fs::write(&file, proxy).unwrap(),
+            None => fs::remove_file(&file).unwrap_or_default(),
+        }
+        behaves(&shop.place, &product);
+        shop.host = start_host(&shop.place, &[]);
+        let plugin = plugin_when(&shop.host, says, |plugin| {
+            let one = &plugin["accounts"][0];
+            [&one["changed"], &one["why"]].iter().any(|said| {
+                let said = said.as_str().unwrap_or_default();
+                said.contains(says)
+            })
+        });
+        assert!(plugin["accounts"][0]["account"].is_string(), "{plugin:#}");
+        let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+        assert_eq!(shop.host.refused(&path, &body).0, 422, "{says}");
+        assert_eq!(
+            phase(&shop.host.task(&task), "Implement")["run"],
+            Value::Null
+        );
+    }
+    assert_eq!(shop.count("prepared"), 0);
+    assert_eq!(asked.lock().unwrap().len(), 0);
+    shop.host.stop();
+
+    // As it was confirmed, it still counts.
+    behaves(&shop.place, &product);
+    shop.host = again(&shop.place, &[]);
+    let task = shop.begin();
+    shop.host.until_status(&task, "Implement", "result");
     shop.host.stop();
 }
 

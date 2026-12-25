@@ -421,12 +421,12 @@ fn never(account: &ByUse, port: u16, is_enforced: bool) -> Option<String> {
 /// `is_enforced` if this system can do it.
 fn held_to(account: &ByUse, is_enforced: bool) -> String {
     let (name, server) = (account.program.name(), account.server());
-    if let Some(Proxy { server: proxy, .. }) = &account.proxy {
+    if let Some(by) = &account.proxy {
+        let (proxy, decides) = (&by.server, by.decides(&server));
         return format!(
             "During a run, Orchard keeps {name} from every address but {server}, and gets there only \
-             through your proxy {proxy} at the place above. The proxy decides where {server} leads, \
-             also to a server inside your company, and Orchard cannot check that. If the proxy moves \
-             to another kind of place, add the account again. {name} {CAN_STILL}"
+             through your proxy {proxy} at the place above. {decides}, and Orchard cannot check or \
+             prevent that. If the proxy moves to another kind of place, add the account again. {name} {CAN_STILL}"
         );
     }
     match is_enforced {

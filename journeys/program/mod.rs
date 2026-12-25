@@ -550,6 +550,11 @@ impl Orchard {
         for runner in &runners {
             own.extend(["--runner".as_ref(), runner.as_os_str()]);
         }
+        // The proxy for their closed rooms, by its address.
+        let proxy = fs::read_to_string(place.path("room-proxy")).ok();
+        if let Some(proxy) = &proxy {
+            own.extend(["--room-proxy".as_ref(), OsStr::new(proxy)]);
+        }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
         let rest = match variables.iter().any(|(name, _)| *name == "HOME") {
