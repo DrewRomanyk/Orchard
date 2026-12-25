@@ -136,7 +136,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = FOUND;
+const VERSION: i64 = 32;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -433,6 +433,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("readers", "choice", "INTEGER NOT NULL DEFAULT 0"),
         // Only a build that was never merged has threads without it.
         ("threads", "seen", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "result_offers",
+            "repair",
+            "TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> '')",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)

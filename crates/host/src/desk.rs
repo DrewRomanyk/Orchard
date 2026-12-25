@@ -841,7 +841,12 @@ taken! {
 
     struct ReadResult { result_id: Id, part: usize, }
 
-    struct AnswerResult { result_id: Id, answer: LeadWord, reason: String, }
+    struct AnswerResult {
+        result_id: Id,
+        answer: LeadWord,
+        reason: String,
+        repair: Option<String>,
+    }
 
     struct ReplyToOwner { answers: i64, text: String, }
 

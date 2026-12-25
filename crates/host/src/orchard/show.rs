@@ -786,6 +786,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             },
             because: some(&offer.because),
             note: some(&offer.note),
+            repair: some(&offer.repair),
         }),
         test_it: None,
         findings: (!result.findings.is_empty())

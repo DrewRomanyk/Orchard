@@ -558,7 +558,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
 -- what the Host saw in the change: four JSON lists of files, those that agents follow, those that a
 -- check runs, other tests and scripts, and those that the Lead cannot read. `checks` is a JSON list of each check with its attempt, as
 -- they were then. `owner_because` says in plain words why the owner has it,
--- and `lead_note` is what the Lead wrote when it handed it up.
+-- and `lead_note` is what the Lead wrote when it handed it up. `repair` is what it would ask the worker
+-- to change. The worker gets only what the owner sends, and that is the `note` of the result.
 CREATE TABLE IF NOT EXISTS result_offers (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -568,6 +569,7 @@ CREATE TABLE IF NOT EXISTS result_offers (
     deadline INTEGER NOT NULL,
     owner_because TEXT,
     lead_note TEXT NOT NULL DEFAULT '',
+    repair TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> ''),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK (lead_note = '' OR owner_because IS NOT NULL)

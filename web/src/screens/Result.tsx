@@ -190,19 +190,21 @@ function WithLead({ result, phase, task }: { result: PhaseResult; phase: Phase; 
   );
 }
 
-/** Why a result that the Lead could have accepted waits for the owner. The Lead's words are only its own. */
-function WhyYours({ offer }: { offer: PhaseResult["offer"] }) {
+/** Why a result that the Lead could have accepted waits for the owner. The Lead's words are only its own. While `returning`, those for the worker stand in the field. */
+function WhyYours({ offer, returning }: { offer: PhaseResult["offer"]; returning: boolean }) {
   if (!offer?.because) return null;
   return (
     <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>Why you have this, and not the Lead:</b> <Inert text={offer.because} /></p>
       {offer.note && <Said by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
+      {offer.repair && !returning && <Said by="What the Lead would ask the worker to change"><Doc text={offer.repair} top={5} /></Said>}
     </div>
   );
 }
 
 function Decided({ result, phase, view: { task, open, accounts } }: { result: PhaseResult; phase: Phase; view: TaskView }) {
   const d = result.decision!;
+  const repair = result.offer?.repair;
   const next = nextOf(task);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
@@ -210,7 +212,8 @@ function Decided({ result, phase, view: { task, open, accounts } }: { result: Ph
       {d.leadSaid !== undefined && <Said by="Why the Lead accepted it"><Doc text={d.leadSaid} top={5} /></Said>}
       {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
       {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
-      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : "With the note"}><Doc text={d.note} top={5} /></Said>)}
+      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={5} /></Said>)}
+      {repair && d.note !== repair && <Said by="What the Lead would have asked the worker to change"><Doc text={repair} top={5} /></Said>}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
       {/* What a worker of this phase does now stands right below. */}
       {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
@@ -251,21 +254,26 @@ const PART = "grid grid-cols-[minmax(0,1fr)] gap-3";
 
 function Decide(props: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
   const id = useId();
+  const [returning, setReturning] = useState<string>();
+  const back = returning === props.result.id;
   return (
     <section aria-labelledby={id} className={`${PART} border-t border-border pt-3`}>
       <h5 id={id} className="font-semibold">Accept it or send it back</h5>
-      <WhyYours offer={props.result.offer} />
-      <Decision {...props} />
+      <WhyYours offer={props.result.offer} returning={back} />
+      <Decision {...props} back={back} onBack={(now) => setReturning(now ? props.result.id : undefined)} />
     </section>
   );
 }
 
-function Decision({ result, phase, view, checks }: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
+function Decision({ result, phase, view, checks, back, onBack }: Parameters<typeof Decide>[0] & { back: boolean; onBack: (now: boolean) => void }) {
   const { task } = view;
   const commands = commandsOf(view);
   const key = `back ${phase.id}`;
   const [words, set] = useWords(key, result.id);
-  const [returning, setReturning] = useState<string>();
+  // The Lead's words are for this result only, so they are no draft. What the owner makes of them is one.
+  const repair = result.offer?.repair ?? "";
+  const [changed, setChanged] = useState<string>();
+  const note = words.text || (changed === result.id ? "" : repair);
   const testedKey = `tested ${phase.id}`;
   const [tested, setTested] = useWords(testedKey, result.id);
   const [tells, setTells] = useState(false);
@@ -283,7 +291,6 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   });
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
   const [despite, setDespite] = useConfirmed(shown);
-  const back = returning === result.id;
   const problem = doubt(checks);
   const commit = short(result.commit);
   // An older pull request may still be on the page, so it is the next step only if no phase is.
@@ -300,7 +307,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     send(was, { decision: "accept", ...more, ...(own && { note: own }) }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
   const leave = () => {
     setDespite(false);
-    setReturning(undefined);
+    onBack(false);
     focusOn(`r-${phase.id}`);
   };
   if (back) {
@@ -308,12 +315,12 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       <div className={PART}>
         <p id={`d-${phase.id}`} tabIndex={-1}><b>Send it back with a note.</b> The next worker gets the note. Nothing starts until you continue.</p>
         <OldWords words={words} set={set} />
-        <Field label="What should change?">
-          {(ids) => <Textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+        <Field label="What should change?" hint={!repair ? undefined : note === repair ? "The Lead wrote this. You can change it. The worker gets what stands here when you send it." : "The worker gets your words. Those of the Lead stay with the result."}>
+          {(ids) => <Textarea {...ids} rows={repair ? 6 : 4} value={note} onChange={(e) => { setChanged(result.id); set({ text: e.target.value }); }} />}
         </Field>
         <div className="btns">
-          <Act look="go" change={change} shown={shown} off={!words.text.trim() && "Write the note first."}
-            onAct={(was) => send(was, { decision: "send_back", note: words.text.trim() }, "Sent back. Nothing has started.")}>Send back</Act>
+          <Act look="go" change={change} shown={shown} off={!note.trim() && "Write the note first."}
+            onAct={(was) => send(was, { decision: "send_back", note: note.trim() }, "Sent back. Nothing has started.")}>Send back</Act>
           <Button variant="outline" onClick={leave}>Go back</Button>
         </div>
       </div>
@@ -354,7 +361,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         }}>
           Accept commit {commit}{problem ? "…" : ""}
         </Act>
-        <Button variant="outline" onClick={() => { setReturning(result.id); focusOn(`d-${phase.id}`); }}>Send back…</Button>
+        <Button variant="outline" onClick={() => { onBack(true); focusOn(`d-${phase.id}`); }}>Send back…</Button>
       </div>
       <p className="text-sm text-muted-foreground">
         {phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository.</>}{" "}
