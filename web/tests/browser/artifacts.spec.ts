@@ -125,7 +125,7 @@ test("a question about a comment says when that was edited, or is not there any 
   await audit(page);
   pull.entries = [];
   artifacts.changed(pull);
-  await expect(ask).toContainText("There is none now.");
+  await expect(ask).toContainText("Orchard has read none that is still there.");
 });
 
 test("a draft that nobody wants is dismissed, and nothing is sent", async ({ page, orchard }) => {
