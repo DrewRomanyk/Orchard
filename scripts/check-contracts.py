@@ -83,6 +83,7 @@ CAUGHT = {
     "Starts_without_a_sign_in": "signed_out_nothing_starts",
     "Never_says_that_it_goes_on": GOES_ON,
     "Goes_on_in_silence": GOES_ON,
+    "Has_said_it_before": GOES_ON,
     "Helps_it_go_on": GOES_ON,
     "Over_but_open": "what_is_over_never_goes_on",
     "Thinks_it_was_stopped": "a_stop_ends_what_went_on_while_nobody_could_reach_it",
