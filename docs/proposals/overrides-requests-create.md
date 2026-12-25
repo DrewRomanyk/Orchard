@@ -1,6 +1,6 @@
 # Plan · Overrides, requests and Create
 
-For the three who build what [decision 018](../decisions/018-artifacts.md) and [014](../decisions/014-publishing.md) decided on 2026-12-25. The format is in [the contract](../../contracts/artifact/additions.md), and this page has only the work. Whoever builds the last part deletes it.
+For the three who build what [decision 018](../decisions/018-artifacts.md) and [014](../decisions/014-publishing.md) decided on 2026-12-25. The format is in [the contract](../../contracts/artifact/README.md), and this page has only the work. Whoever builds the last part deletes it.
 
 | | Behavior | Size | Data |
 |---|---|---|---|
@@ -90,7 +90,7 @@ In a file that two touch, whoever is not the owner adds and moves nothing. The n
 
 ### B also does
 
-- Sending a later commit asks in its own first step whether [such a request is open](../../contracts/artifact/additions.md#new-content-a-crash-two-at-once), and a request asks the same about a sending. B adds that one question to `sendings.rs`, which C owns.
+- Sending a later commit asks in its own first step whether [such a request is open](../../contracts/artifact/README.md#new-content-a-crash-two-at-once), and a request asks the same about a sending. B adds that one question to `sendings.rs`, which C owns.
 - The program of the pull request kind says `refused` for GitHub's definite no already (`Refused` in `github.mjs`). What is new is only that this counts as a try.
 
 - The merge of the pull request kind answers `"asked":true` when it only waits in line, and gets `later` with `happened` (`state` is `merged`) and `failed` (`in_queue` is `false` and `state` is `open`). Today that reads as done.

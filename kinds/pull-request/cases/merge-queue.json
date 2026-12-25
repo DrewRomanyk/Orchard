@@ -46,7 +46,7 @@
           "body": { "data": { "enqueuePullRequest": { "mergeQueueEntry": { "position": 3 } } } }
         }
       ],
-      "answers": [{ "did": { "says": "It is not merged yet. It waits in line for main, at place 3.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
+      "answers": [{ "did": { "says": "It is not merged yet. It waits in line for main, at place 3.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "asked": true } }]
     },
     {
       "ask": {
@@ -136,7 +136,7 @@
           }
         }
       ],
-      "answers": [{ "did": { "says": "It waits in line for main already.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
+      "answers": [{ "did": { "says": "It waits in line for main already.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "asked": true } }]
     },
     {
       "ask": {
@@ -180,7 +180,7 @@
           }
         }
       ],
-      "answers": [{ "did": { "says": "It waits in line for main.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
+      "answers": [{ "did": { "says": "It waits in line for main.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "asked": true } }]
     },
     {
       "ask": {

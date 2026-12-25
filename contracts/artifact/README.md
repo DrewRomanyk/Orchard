@@ -10,7 +10,7 @@ switch-file/
   cases/         recorded questions and answers, for `orchard check-kind`
 ```
 
-[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: actions whose outcome comes later, and Create for others than the owner.
+[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: Create for others than the owner.
 
 **What you can rely on, and what not.** Orchard controls its own approvals: no kind, panel, agent or text can give one. But an installed program runs with the owner's rights, also while it only looks. Orchard cannot see what it really does. So the owner reads its folder, its command and what it reaches, and allows exactly these files. [How a folder comes in, and an update of it](../../kinds/README.md): Orchard runs a copy, so your program can write nothing beside itself that should last, and an update brings a new folder.
 
@@ -30,6 +30,7 @@ switch-file/
 | `events` | [Rules](#events) that Orchard applies to two readings |
 | `actions` | What can be changed outside, see [below](#actions) |
 | `creates` | Optional. It can open a new one, see [Create](#create). |
+| `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
 | `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If that fails, the kind runs without `ORCHARD_TOKEN`, so say in plain words what it cannot do then, and name the server in the command if it has several sign-ins. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. **Only the `token` command can reach a system keyring,** because the program inherits nothing of the owner's session. A sign-in that is kept there fails for the program, so let it say that in plain words. |
@@ -60,6 +61,8 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 
 - With `place`, `found`, `made` and each `reading` can have `place`, one line of 300 characters at most. **It names a repository, a project or a file, with its server,** because `acme/site` alone could be on two of them. Leave it out if you do not know it.
 - With `settings`, `act`, `did_it`, `moment` and each artifact of a `look` have `settings`, with all of them filled in for this artifact's place. So two artifacts of one question can have different ones. Until the first reading names a place, those for everywhere count. If the place has others, Orchard looks a second time before it keeps anything.
+- With `parts`, an artifact of a `look` can have `follow`: `[{"name":"acme/merge","version":"9c1d…","own":true}]`, 16 at most. The `reading` then has [`parts`](#the-parts-of-a-reading): what is known about exactly those.
+- With `later` at an action, `did` can have `"asked":true`. The change itself [comes later](#an-action-whose-outcome-comes-later) then.
 
 **`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
 
@@ -180,6 +183,8 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `suggests` | Conditions for a [rule](#who-may-trigger-it) |
 | `always` | Conditions that stand in every rule, whatever the owner chooses. Name what makes the action wrong without somebody looking, such as a merge that the source calls unstable. The owner's own tap does not need them. |
 | `possibleIf` | Conditions without which it cannot work, such as `{"field":"state","is":"open"}` for a merge. If one is known not to hold, the page does not offer the action and says which, and Orchard refuses it, whoever triggers it. They allow nothing, and your program still refuses. |
+| `later` | Optional. The action itself can be a [request](#an-action-whose-outcome-comes-later), such as a merge that waits in line. It has `happened`, and perhaps `failed` and `minutes`. |
+| `choices` | [Ready-made choices](#ready-made-choices) for "by itself", 4 at most |
 | `sets` | The fields that the action changes itself. What is different in them right after it is [its own work](#what-orchard-did-itself), and what is different in the others can be somebody else's. |
 
 **The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. If the source compares nothing, such as for a comment, look right before and write that into `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
@@ -230,7 +235,7 @@ This is the same for each kind and each action. Orchard knows no path of its own
 - **The input is part of the rule.** Each one is fixed (`is`), or within limits (`atLeast`, `atMost`), or a step from a field: `{"from":"percent","step":10,"atMost":50}`. For the Lead and the worker it can also be open, such as the text of a comment. An optional one with a limit has to be there, because only the kind knows what it means without it. By itself, an input is fixed or a step.
 - **Right before, Orchard looks once more** and acts for exactly that version, in the same way as after a tap. No other action through Orchard comes in between. It also looks at once after the owner saved a rule of this kind, if the source allows it. Unknown, missing or older than this look means that the condition does not hold.
 - **A rule rests on the fields that it names,** in its conditions and its steps. By itself it acts again only after one of them had another value, and what its own action changed does not count. So a new version alone never sets it off, such as somebody's change to another switch in the same file. What the owner did with a tap counts here as if the rule had done it. A `perVersion` field is about its version, so a test that passed for the next version is another value.
-- **By itself it happens at most once for each version of an artifact,** whatever came of it, also if Orchard died in between. To go on in steps, the rule says after how many hours, such as one step a day. That limit holds for an agent too.
+- **By itself it happens at most once for each version of an artifact,** whatever came of it, also if Orchard died in between. Only a request that failed is [tried again](#trying-again). To go on in steps, the rule says after how many hours, such as one step a day. That limit holds for an agent too.
 - **It counts only for artifacts that the owner linked, or that came of an action in the task.** If an agent linked one, the owner has to confirm the link first. Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it.
 - **Only the owner sets, changes or ends a rule,** on Orchard's page. If a file of the kind changes, its rules rest until the owner says yes to them again. A paused project fires none. One tap ends all rules of a project.
 - **After ten actions in a row at one artifact without a tap of the owner,** rules allow nothing there until the owner did something there: a tap, an answer to a draft or about an unsure action, or another rule for it. What came of an action goes on with its count. So two programs cannot answer each other for ever.
@@ -248,6 +253,125 @@ This is the same for each kind and each action. Orchard knows no path of its own
 **This holds for what goes through Orchard.** An agent that has a sign-in of its own outside can act past it. The page says so where the owner chooses.
 
 An action starts no agent. What it changes can end a wait, and then decision 003 counts.
+
+### Ready-made choices
+
+A kind can offer whole conditions under one name. Orchard shows them above "own conditions", in the kind's words, and knows nothing of what they mean:
+
+```json
+"choices": [
+  { "name": "as_soon_as_possible", "title": "As soon as it can",
+    "says": "Once all checks ended without a failure, the reviews that GitHub demands are there and nobody wants changes. If GitHub demands no review, it merges without one.",
+    "conditions": [{ "field": "checks_ended_well", "is": true }] },
+  { "name": "all_agreed", "title": "When all reviewers agreed",
+    "says": "The same, and everybody who was asked has approved exactly this content. A comment is no approval.",
+    "conditions": [{ "field": "checks_ended_well", "is": true }, { "field": "approvals", "atLeast": 1 }, { "field": "asked_without_approval", "atMost": 0 }] }
+]
+```
+
+- **`always` counts besides,** and the sentence of the rule names all conditions. For the merge that is GitHub's word that it is ready, and nobody who wants changes.
+- The owner picks one for everywhere, for one place, project, task or artifact. The start stays "Only me". In an override it is `"when":"all_agreed"`, and `conditions` beside it count too.
+- An input that the choice leaves open is asked for below it, and begins with the artifact's present value.
+- A saved rule keeps the name and the conditions of that moment. If the kind changes them, its files changed, and the rule rests.
+- **The page says what it waits for now,** with every condition that does not hold and its present value: "Waits for: 2 people who were asked and have not approved." During a request it says since when, which try it is and when the next one comes. It needs no agent, and goes on after a restart, because it is worked out from the last look and what is stored.
+
+## An action whose outcome comes later
+
+A comment asks a bot to merge, and a job does it or fails. **The program's `did` then only means that it was asked.** An action is a request if its override has `later`, or if it has `later` in `kind.json` and the program answered `"asked":true`.
+
+```json
+"later": {
+  "part": "acme/merge",
+  "also": ["acme/merge-smoke"],
+  "happened": [{ "field": "state", "is": "closed" }, { "part": "acme/merge", "is": "passed" }],
+  "minutes": 60,
+  "flaky": ["timed_out", "acme/merge-smoke"],
+  "real": ["action_required"]
+}
+```
+
+| Key | |
+|---|---|
+| `part` | The part that tells how it went, by its exact name |
+| `also` | Other parts of the same request. They only tell why. |
+| `happened` | What proves it, all together. Without it: `part` passed. For what stands in, `later.happened` of the action whose place it takes proves it too, so a real merge always counts. |
+| `failed` | Fields that prove the failure, if there is no part |
+| `minutes` | Until there is no answer, 60 if it is not there |
+| `flaky`, `real` | [Why it failed](#trying-again): outcomes of the kind, or names in `also` |
+
+It needs `part` or `happened`. In `kind.json` it has only `happened`, `failed` and `minutes`, because a kind cannot know the names of parts. **Prefer a part.** Fields tell that something is so and rarely that it failed. No text of a bot is ever read for it: a comment is words of others.
+
+### States
+
+| | |
+|---|---|
+| `asked` | The program did its part. Nobody answered yet. |
+| `running` | A run of `part` that is new since the request is at work |
+| `happened` | `happened` holds in a look after the request |
+| `failed` | No run of `part` that is new since the request is at work, and the newest of them did not pass. Or `failed` holds, or the program [refused](#trying-again). |
+| `no_answer` | `minutes` are over, and a look after that found no end. It says whether no run began, one began and never ended, or one passed and the change is not there. If the answer has no `parts`, the last known run stays and it says that nobody can tell. So it does if the artifact is gone, or if nobody could read it for an hour. |
+
+`happened` is looked at first. **`no_answer` is no failure.** An answer that comes later still counts. The owner can also say how it went, as for an action that nobody is sure about.
+
+**Nowhere does such an action read as `did`.** Its state on the page, in `earlier` of `read_artifact`, in the answer of `propose_action` and for a panel is `asked`, and `request` beside it has the state above. A panel gets `{"state":"asked","says":…}` for `orchard/suggest`. A task that waits for a merge still goes only by the repository or by the owner's word, [as before](../../docs/decisions/014-publishing.md). If a bot squashes the work itself and closes the pull request, that proves nothing there, and the owner says it.
+
+### The parts of a reading
+
+```json
+"parts": [{ "name": "acme/merge", "version": "9c1d…", "run": "4711", "state": "failed", "outcome": "timed_out", "link": "https://…" }]
+```
+
+`state` is `running`, `passed`, `failed` or `skipped`, and `outcome` one of the kind's. The answer has every run of the names in `follow` for that `version`, the newest 20 for each. A name without a run is missing. **If the program cannot tell for sure, it leaves `parts` out,** and nobody knows.
+
+- **`run` is another one for each new run,** also for a second try of the same job. If the source gives each message its own number, that is fine too. Orchard keeps the runs that it saw in the look right before the request, and only others count.
+- **Look for each name at that version, without a filter.** The pull request kind leaves some checks out of `checks`, because GitHub does not count them. A part has to be there all the same.
+- **`own` says that the part only reports about a request that stands in for an action.** Leave it out of every field that says whether the content is fit, such as `checks`, `not_passed` and `merge`, unless the source itself demands it. Otherwise a failed merge job makes GitHub call the pull request unstable, `always` does not hold, and no second try is ever possible. If you cannot tell whether that part is the only reason, leave the field as it is.
+- GitHub runs a workflow that a comment starts [for the default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment), so its job is not among the checks of the pull request. The bot has to set a commit status there. Without one, only fields and `minutes` are left.
+
+### Trying again
+
+**Only a rule "by itself" repeats a request, and only one for an action with `later`.** An ordinary comment is never repeated. `again` in `who` says how often: `{"tries":3,"minutes":5}`. That is also what counts without it, and the sentence of the rule says it. `tries` counts all asks for one version, also those of the owner and of agents. The pauses are 5, 15 and 45 minutes, each three times the last, one day at most. An agent that may ask has the same limit, and a further ask is a draft.
+
+**A definite no is a failed try too.** If the program answers `refused` for an action with `later`, nothing was changed, and that counts as one of the tries. It may say so only if the source itself said no, or if it never asked. Whatever leaves that open is `unsure` and is not repeated.
+
+What Orchard does after `failed`, in this order:
+
+1. **Another version is there.** The count begins anew, and the next ask is about the new one.
+2. **`real` names the outcome or a failed part of `also`.** No second try. The task's agent gets the news.
+3. **Otherwise it waits for the pause and looks again.** It asks again only if this is the same version, every condition holds, `always` too, it did not happen meanwhile, and no run of any part that `later` names is at work, old or new. A condition of the rule about `part` itself, such as "is missing", is only for the first ask.
+4. **A condition does not hold.** If it is about a part that is missing or runs, Orchard goes on waiting. That uses up no try, and the page says for what. If it is about anything else, such as a failed test, a conflict or a reviewer who wants changes, that is a real reason, and the agent gets the news at once.
+5. **Whatever else only holds it up,** such as a run of somebody else, parts that nobody can tell or an artifact that nobody can read, is waited for as well. For all of it together there is one deadline: `minutes` after the try was due Orchard tells the agent once, and still goes on when nothing is in the way.
+6. **All tries are used up.** It stands under "Needs you" with each try, its outcome and its link. One tap asks again and begins a new count.
+
+**A next try is bound to what allowed it:** the resulting action with the kind's files, the place, and the rule or override that let it happen. If one of them is another one, it is cancelled, and the page says which. That also holds as soon as nobody knows for sure where the artifact is, if the place was known before or the action [is another one at some place](#what-is-different-for-the-owner). For this version only a tap asks again then. A pause only holds it up.
+
+If `flaky` names the outcome, the page says "looks like a fault of the machines". If neither list names it, it says "nobody can tell why", and the limit is the same. If both do, it is `real`.
+
+**A missing job is started by its own action.** `run_ci` in [the example](overrides/acme.json) runs by itself while `acme/e2e` is missing, and the merge waits for that part. Both are rules, so nothing here knows what a job is.
+
+**What is never repeated by itself:** a request without an answer, an action that nobody is sure about, and anything while the project is paused or [ten actions in a row](#who-may-trigger-it) are reached. Each try counts as one of the ten. **"By itself at most once for each version" has this one exception.** After a failure, a new version is a new reason, also if the fields of the rule are the same as before.
+
+### New content, a crash, two at once
+
+- **A change before the bot runs.** Orchard compares the version right before it asks, and cannot do that for the bot. If a stand-in has no `{version}` in a fixed text, its question and the sentence of its rule say: "“Merge” then happens with whatever is there when it runs." With `{version}` they say that only the bot can compare it.
+- **Orchard itself sends no later commit** to a pull request while a request that stands in for an action, or the kind's own such as a merge in line, is open there. It stays the kind's own if the owner only changes its `minutes`, or gives it another name. The page says why, and after `no_answer` the owner first says how it went. The other way round, nothing is asked while a commit is being sent. A request with a name of its own, such as "Run CI", holds nothing up: the commit may be its repair.
+- **A new version meanwhile.** Orchard goes on following the request for the old one with `follow`, whose `version` stays the old one. A field that is `perVersion` says nothing about it then, and neither does a part of the new version. The others, such as `state` and `in_queue`, still count. If that decides nothing, it ends as `no_answer`. Until it has ended, there is no other request. If it then happens, the page and the news say that the content changed after it was asked, and name both versions.
+- **A crash before the answer to `act`** leaves the action unsure, as today. `did_it` with the same operation decides. `did` makes a request that was asked at that time, with the runs that Orchard kept before it. `did_not` is a try that failed. **Without a trace it stays unsure and waits for the owner,** also if Orchard died before the comment was written, or the answer of the merge queue was lost. Nothing promises more.
+- **A crash later** changes nothing. State, deadline and next try are stored, and the next look goes on. What ended while Orchard was off is found then. A deadline that passed meanwhile counts only after that look.
+- **No task is linked any more.** Orchard goes on looking until the request has an end, and asks for nothing more there.
+- **Two at once.** For one artifact and action only one can be open: unsure, `asked`, `running` or `no_answer`. A second one is refused with the time of the first. "Try again" after `no_answer` is the owner's tap and names the risk of doing it twice, and from then on only the newer one is followed. If a run of a part that `later` names is at work, and nobody asked for it through Orchard, a request waits for its end, and a tap is refused with its link. **What stays:** a run that begins only after the next ask, but belongs to an earlier try or to somebody outside of Orchard, looks like one of the newest request. Its outcome counts for that one.
+
+### News
+
+| Event | `suggests` | When |
+|---|---|---|
+| `request.happened` | `observe` | The kind has its own event for the change |
+| `request.failed` | `wake` | Orchard will not try again by itself now: a real reason, no rule, or the last try |
+| `request.no_answer` | `batch` | Once. It also stands under "Needs you". |
+
+No kind can have these names, because of the dot. They can be chosen in `link_artifact` and `wait_for` like others. The action, the state, `why` (`real`, `flaky`, `unknown`, `last_try`, `waits`), the outcome and the names of the parts are facts. **The link to the job and every text of the source stand in `othersWrote`.** A failure that Orchard tries again itself is on the page only. Whether an agent starts is up to [decision 003](../../docs/decisions/003-dispatch.md), as for any news.
+
+The change itself comes as news like any other, without `doneHere`: Orchard only asked for it.
 
 ## Create
 
@@ -309,7 +433,7 @@ A company calls a column "Shipped", merges only through its bot, or wants one re
 }
 ```
 
-[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. Some words of the schema [do nothing yet](additions.md#what-an-override-can-say-besides), and Orchard refuses them.
+[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [A made-up company "Acme"](overrides/acme.json) merges only by a comment to its bot, and starts one job itself if it is missing. It also begins each [new one](#opening-a-new-one) as a draft.
 
 An override can name, hide, fill in and allow the actions, add some, name the fields and their values, and fill in the settings. Nothing else of a kind can be changed: not its fields' meaning, `always`, `possibleIf`, `protects`, `risk`, what it reaches or its program.
 
@@ -322,7 +446,7 @@ An override can name, hide, fill in and allow the actions, add some, name the fi
 | 3 | `places.<place>` | One repository, project or file |
 | 4 | The [choice on the page](#who-may-trigger-it) for a project, a task, an artifact | Only for who may trigger what |
 
-**The narrowest that says something counts, value by value.** `with`, `starts`, `settings` and `valueTitles` go key by key. `who` counts as a whole, because half of a permission is none that somebody gave. **If a narrower layer names another `does`, that action begins anew:** nothing of `title`, `says`, `with`, `starts` and `who` comes from the wider ones.
+**The narrowest that says something counts, value by value.** `with`, `starts`, `later`, `settings` and `valueTitles` go key by key. `who` counts as a whole, because half of a permission is none that somebody gave. **If a narrower layer names another `does`, that action begins anew:** nothing of `title`, `says`, `with`, `starts`, `later` and `who` comes from the wider ones.
 
 The page says where each value comes from, such as "from you, everywhere" or "from you, for github.com/acme/handbook".
 
@@ -339,7 +463,10 @@ The page says where each value comes from, such as "from you, everywhere" or "fr
 | `does` | The action of the kind that really runs |
 | `with` | Inputs that are fixed. The question shows them, and nobody can change them there. In a text, `{version}` stands for the version that the yes is about, such as `/merge {version}` for a bot that compares it. |
 | `starts` | Values that a form begins with, and that count if an agent leaves the input out |
-| `who` | Who may trigger it, with the words of the [page](#who-may-trigger-it): `may`, `conditions`, `input`, `everyHours` |
+| `who` | Who may trigger it, with the words of the [page](#who-may-trigger-it): `may`, `conditions`, `input`, `everyHours`, `when` for a [ready-made choice](#ready-made-choices) and `again` for how often a request is [tried again](#trying-again) |
+| `later` | The action is a [request](#an-action-whose-outcome-comes-later) |
+
+**In `who`, a condition can also be about a part** by its exact name: `{"part":"acme/e2e","is":"missing"}`. The states are `missing`, `running`, `passed`, `failed` and `skipped`, for the present version. `missing` holds only if the program answered about it, and otherwise nobody knows. The page shows such a condition and does not offer it, because the kind cannot know the names.
 
 An action has a name of its own, such as `run_ci`. Then it is one more. Or it has **the name of an action of the kind and another `does`. Then it stands in for that one,** and nobody can reach the real one there, also not under another name.
 
@@ -347,7 +474,7 @@ An action has a name of its own, such as `run_ci`. Then it is one more. Or it ha
 
 - `always` and `possibleIf` of `merge` and of `comment` hold together. So a rule can only let it happen while GitHub calls it ready and nobody wants changes.
 - The question shows the `risk` of both, and `protects` of the one that runs. `seenByOthers` holds if one has it, `canBeUndone` only if both have it.
-- `suggests` is the one of `merge`.
+- `suggests` and `choices` are those of `merge`, and its `later.happened` proves the request too.
 - The question also names each of `always` that is not so now, or that nobody knows, such as "“Can it be merged” is “not yet” now." The owner can act all the same.
 - **No program can compare the content for a bot.** So the question and the rule say: "“Merge” then happens with whatever is there when it runs." With `{version}` in a fixed text they say that only the bot can compare it.
 - **Its words are no way around it.** If an agent may write comments, it could write `/merge` itself. So whatever an agent sends with the same order in it is a draft for the owner, whatever the rule for comments says, and the draft says: "The worker wrote words that do the same as “Merge”." That holds for the same `does` and for every other action with `canAsk`, such as an answer. Whose action the words belong to makes no difference: one that stands in, one of the kind whose text the owner filled in, or one with a name of its own, such as `run_ci`, also if the agent may trigger that one: then it triggers `run_ci`, where `everyHours` and the conditions count. **An order is known by its command, such as `/merge`, by whom it mentions, such as `@acme-bot`, and by the first word of its line, such as `bors`.** Whatever else stands in it does not matter, nor where in the text it is, such as in a quote or a comment of HTML, nor upper and lower case or signs that nobody sees. That makes some drafts too many, and misses no order. A bot can know other words for the same thing, so the page says where the owner lets agents comment: "With “Write a comment” an agent can also give orders to bots that listen there."
@@ -358,7 +485,8 @@ An action has a name of its own, such as `run_ci`. Then it is one more. Or it ha
 
 - **Hidden, or an entry that does not fit any more, means that nobody opens one there,** also not `gh` in its place. The owner can still choose `gh` in the project's settings.
 - `with` can fix `draft`, `title` and `text`, and `starts` say what they begin with. `{version}` is refused, because nothing is there yet.
-- Nothing can stand in for it, and no action can have `"does":"create"`. `who` can only be `owner` [for now](additions.md#create-for-others-than-the-owner).
+- Nothing can stand in for it, and no action can have `"does":"create"`. `who` can only be `owner` [for now](additions.md).
+- **It is no request,** so it has no `later`, and nothing opens one a second time by itself. If nobody knows how it went, Orchard [looks there](#create), so the owner is not asked whether it happened.
 
 ### Where it is kept, and the owner's yes
 
@@ -372,7 +500,7 @@ Before the yes, the page shows the whole text and in words what it changes: each
 
 Taking all of it away has the same look first and is a yes to the files of the kind too, because older rules can act again.
 
-**Refused, with the line and the reason, also at a hidden action:** a kind that is not there; a name that is none of the kind; `does` that names an action of the override, or one that something stands in for there; a value that the input or setting does not take; `places` without `place`; a condition on a field that is not closed; by itself with an input that has no value, or without a condition; more than 64 KiB, more than 32 actions, or two places that differ only in upper and lower case.
+**Refused, with the line and the reason, also at a hidden action:** a kind that is not there; a name that is none of the kind; `does` that names an action of the override, or one that something stands in for there; a value that the input or setting does not take; `places` without `place`; a condition on a field that is not closed; by itself with an input that has no value, or without a condition; a condition in `who` on the `part` or `also` of a stand-in, because it only reports about itself; `later` for an action without `canAsk` or `later`; a `part` without `parts` in `kind.json`; `who.again` without `later`; more than 64 KiB, more than 32 actions, or two places that differ only in upper and lower case.
 
 ### After an update of the kind
 
@@ -432,7 +560,7 @@ Each color has both themes in it, so set `color-scheme` to `theme`, or the light
 
 **A message of a panel has 65,536 characters at most,** counted over all of it as JSON, with `jsonrpc`, `id` and `method`. A larger one does nothing, and is answered with an error if it has an `id`. What Orchard sends has no such limit: the artifact alone can hold 256 KB of `data`.
 
-`orchard/suggest` and `ui/open-link` only work right after a tap or a key in the panel. A suggestion can name a `draft` that waits for the owner, and Orchard then opens that one. Its answer is `{"state":"did","says":"…"}`. `state` is `did`, `refused`, `unsure` or `declined`. If Orchard did not open its question at all, the answer is an error with a sentence.
+`orchard/suggest` and `ui/open-link` only work right after a tap or a key in the panel. A suggestion can name a `draft` that waits for the owner, and Orchard then opens that one. Its answer is `{"state":"did","says":"…"}`. `state` is `did`, `asked`, `refused`, `unsure` or `declined`. `asked` is no `did`: the change [comes later](#an-action-whose-outcome-comes-later) or not at all, so show it as asked for, and read the artifact for what became of it. If Orchard did not open its question at all, the answer is an error with a sentence.
 
 ### What it hears
 

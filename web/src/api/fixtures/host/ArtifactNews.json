@@ -20,6 +20,19 @@
     "id": 7,
     "is": "failed",
     "reading": 3,
+    "request": {
+      "actionId": "action-1",
+      "also": [
+        "smoke"
+      ],
+      "askedFor": "8b0c",
+      "link": "https://shop.test/jobs/2",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "state": "failed",
+      "title": "Change how many people get it",
+      "why": "last_try"
+    },
     "says": "The test failed",
     "version": "9c1d",
     "was": "went well"

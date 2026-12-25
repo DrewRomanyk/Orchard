@@ -39,7 +39,7 @@ switch (asked.question) {
     for (const artifact of asked.artifacts) {
       // Orchard takes 4 MiB for all of them together.
       try {
-        say({ id: artifact.id, reading: await look(...place(artifact), 4_000_000 / asked.artifacts.length) });
+        say({ id: artifact.id, reading: await look(...place(artifact), 4_000_000 / asked.artifacts.length, artifact.follow) });
       } catch (error) {
         // Never `gone`: to GitHub a deleted repository and one that this account may not see are the same.
         const { message, notBefore } = error;

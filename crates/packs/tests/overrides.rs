@@ -91,12 +91,9 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
     assert_eq!(list[0].at, "Line 8");
     let large = refused(&format!("{WHOLE}{}", " ".repeat(64 * 1024)));
     assert!(large[0].why.contains("64 KiB"));
-    // It works once its other parts are built.
-    assert!(
-        refused(&read("contracts/artifact/overrides/acme.json"))[0]
-            .why
-            .contains("later")
-    );
+    let acme = read("contracts/artifact/overrides/acme.json");
+    let acme = parse_override(&pull_request(), &acme).unwrap();
+    assert_eq!(rests(&pull_request(), &acme), []);
 }
 
 #[test]

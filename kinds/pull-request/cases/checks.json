@@ -107,6 +107,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -138,6 +139,7 @@
               "state": "open",
               "draft": false,
               "checks": "waiting",
+              "checks_ended_well": false,
               "not_passed": "safety",
               "merge": "not_allowed_yet",
               "review": "not_needed",
@@ -145,6 +147,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -331,6 +334,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -362,6 +366,7 @@
               "state": "open",
               "draft": false,
               "checks": "waiting",
+              "checks_ended_well": false,
               "not_passed": "safety",
               "merge": "ready",
               "review": "not_needed",
@@ -369,6 +374,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -548,6 +554,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -579,6 +586,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed",
+              "checks_ended_well": true,
               "not_passed": null,
               "merge": "ready",
               "review": "not_needed",
@@ -586,6 +594,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -759,6 +768,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -790,6 +800,7 @@
               "state": "open",
               "draft": false,
               "checks": "failed",
+              "checks_ended_well": false,
               "not_passed": "safety",
               "merge": "ready",
               "review": "not_needed",
@@ -797,6 +808,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -927,6 +939,7 @@
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": null,
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -958,6 +971,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "checks_ended_well": false,
               "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "not_needed",
@@ -965,6 +979,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -1058,6 +1073,7 @@
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": null,
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -1090,6 +1106,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "checks_ended_well": null,
               "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "not_needed",
@@ -1097,6 +1114,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -1216,6 +1234,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -1248,6 +1267,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "checks_ended_well": null,
               "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "not_needed",
@@ -1255,6 +1275,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,

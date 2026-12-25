@@ -265,7 +265,7 @@ async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     post.ends(&third, ActionState::Unsure).await?;
     let unsure = Tapped::Refused(Refusal::StillUnsure);
     assert_eq!(post.taps(screen, None).await?, unsure);
-    let settled = post.desk.store.settle_action(tap(), &third, true);
+    let settled = post.desk.store.settle_action(tap(), &third, true, 1);
     done(settled.await?);
     assert_eq!(post.taps(screen, None).await?, done_meanwhile);
     done(post.taps(post.reading().await?, None).await?);
@@ -449,7 +449,7 @@ async fn an_answer_that_comes_late_counts_for_its_own_try() -> Result<()> {
     };
     // The owner looked, and said so before the program did.
     post.ends(&first, ActionState::Unsure).await?;
-    done(store.settle_action(tap(), &first, false).await?);
+    done(store.settle_action(tap(), &first, false, 1).await?);
     let second = done(post.taps(post.reading().await?, None).await?);
     let late = store.end_action("home", &first, end(ActionState::Did), 2);
     assert!(!late.await?);
@@ -486,7 +486,7 @@ async fn the_next_worker_repeats_nothing_that_nobody_is_sure_about() -> Result<(
     let again = post.wants(&next).await?;
     let ask = Some(of(&again, &next));
     assert_eq!(post.by_rule(ask, 3).await?, Allowed::No(NotNow::Unsure));
-    done(store.settle_action(tap(), &ran, false).await?);
+    done(store.settle_action(tap(), &ran, false, 1).await?);
     began(post.by_rule(ask, 4).await?);
     Ok(())
 }
@@ -535,7 +535,7 @@ async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()
             post.ends(&last, end).await?;
         }
         if how == "settle" {
-            done(store.settle_action(tap(), &last, true).await?);
+            done(store.settle_action(tap(), &last, true, 1).await?);
         } else {
             let more = post.wants(&worker).await?;
             let ask = Some(of(&more, &worker));
@@ -738,7 +738,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
             (Some((open, runs)), 3 | 4) => {
                 let (open, runs) = (open.clone(), *runs);
                 let happened = pick.below(2) == 0;
-                let said = store.settle_action(tap(), &open, happened).await?;
+                let said = store.settle_action(tap(), &open, happened, 1).await?;
                 if runs {
                     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
                     continue;

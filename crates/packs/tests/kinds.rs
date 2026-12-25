@@ -13,8 +13,8 @@ use orchard_core::{
     effective::{Place, resolve},
 };
 use orchard_packs::{
-    Act, Acted, Ask, AtMoment, Create, Find, Kind, Misfit, Moment, Seen, check_kind_of_artifact,
-    load_kinds, read_override, value_of,
+    Act, Acted, Ask, AtMoment, Create, Find, Follow, Kind, Misfit, Moment, Seen, ToLook,
+    check_kind_of_artifact, load_kinds, read_override, value_of,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -123,8 +123,11 @@ fn a_reading_that_the_contract_refuses_is_unknown_and_fails_its_case() {
     assert!(tried > 5);
 }
 
-fn asking<const N: usize>(ids: [&str; N]) -> [(String, Values); N] {
-    ids.map(|id| (id.into(), Values::new()))
+fn asking<const N: usize>(ids: [&str; N]) -> [ToLook; N] {
+    ids.map(|id| ToLook {
+        id: id.into(),
+        ..ToLook::default()
+    })
 }
 
 fn asked<T>(ask: impl FnOnce(Ask<'_>) -> T) -> T {
@@ -288,6 +291,122 @@ fn what_opens_a_pull_request_is_told_only_where_the_commit_is() {
         why.contains("`create` did it") && why.contains("`create` is refused"),
         "{why}"
     );
+}
+
+/// It answers each question with the lines in `says.json`, and keeps the question.
+const RECORDS: &str = r#"
+const { readFileSync, writeFileSync } = require("node:fs");
+writeFileSync("question.json", readFileSync(0, "utf8"));
+for (const line of JSON.parse(readFileSync("says.json", "utf8"))) console.log(JSON.stringify(line));
+console.log('{"done":true}');
+"#;
+
+#[test]
+fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
+    let folder = example();
+    fs::remove_file(folder.path().join("main.mjs")).unwrap();
+    fs::write(folder.path().join("main.cjs"), RECORDS).unwrap();
+    change(&folder, "kind.json", |kind| {
+        kind["command"] = json!(["node", "./main.cjs"]);
+        kind["parts"] = json!({"title": "Job", "outcomes": {"timed_out": "ran out of time"}});
+    });
+    let kind = Kind::load(folder.path()).unwrap();
+    let look = |follow: Vec<Follow>, reading: Value| {
+        let mut whole = json!({"title": "A", "version": "2", "fields": {}});
+        let more = reading.as_object().unwrap().clone();
+        whole.as_object_mut().unwrap().extend(more);
+        let lines = json!([{"id": "a", "reading": whole}]);
+        fs::write(folder.path().join("says.json"), lines.to_string()).unwrap();
+        let asks = ToLook {
+            id: "a".into(),
+            settings: Values::new(),
+            follow,
+        };
+        let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
+        (
+            read(&folder.path().join("question.json")),
+            seen.remove("a").unwrap(),
+        )
+    };
+    let follow = |own| Follow {
+        name: "acme/merge".into(),
+        version: "1".into(),
+        own,
+    };
+    let part =
+        |run: &str| json!({"name": "acme/merge", "version": "1", "run": run, "state": "running"});
+
+    let (question, seen) = look(vec![], json!({}));
+    let same = json!({"format": 1, "question": "look", "artifacts": [{"id": "a"}]});
+    assert_eq!(question, same);
+    assert!(matches!(seen, Seen::Reading(look) if look.parts.is_none()));
+
+    let mut failed = part("7");
+    failed["state"] = "failed".into();
+    failed["outcome"] = "timed_out".into();
+    let (question, seen) = look(vec![follow(true)], json!({"parts": [part("8"), failed]}));
+    let named = json!([{"name": "acme/merge", "version": "1", "own": true}]);
+    assert_eq!(question["artifacts"][0]["follow"], named);
+    let Seen::Reading(there) = seen else {
+        panic!("{seen:?}");
+    };
+    let runs = there.parts.unwrap().runs;
+    let runs: Vec<_> = runs
+        .iter()
+        .map(|one| (&*one.run, one.state.name()))
+        .collect();
+    assert_eq!(runs, [("8", "running"), ("7", "failed")]);
+    let (question, _) = look(vec![follow(false)], json!({"parts": []}));
+    let named = json!([{"name": "acme/merge", "version": "1"}]);
+    assert_eq!(question["artifacts"][0]["follow"], named);
+
+    let changed = |name: &str, value: &str| {
+        let mut part = part("8");
+        part[name] = value.into();
+        part
+    };
+    for bad in [
+        json!([part("8"), part("8")]),
+        json!([changed("name", "acme/other")]),
+        json!([changed("version", "2")]),
+        json!([changed("state", "missing")]),
+        json!([changed("outcome", "exploded")]),
+        (0..21).map(|run| part(&run.to_string())).collect(),
+    ] {
+        let (_, seen) = look(vec![follow(false)], json!({"parts": bad}));
+        assert!(matches!(seen, Seen::Unknown(..)), "{bad}: {seen:?}");
+    }
+}
+
+#[test]
+fn only_an_action_with_a_later_outcome_can_say_that_it_only_asked() {
+    let folder = example();
+    fs::remove_file(folder.path().join("main.mjs")).unwrap();
+    fs::write(folder.path().join("main.cjs"), RECORDS).unwrap();
+    let says = json!([{"did": {"says": "It waits in line.", "asked": true}}]);
+    fs::write(folder.path().join("says.json"), says.to_string()).unwrap();
+    let input = Values::from([("percent".into(), Plain::Number(25.0))]);
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &input,
+        operation: "op-1",
+        settings: &Values::new(),
+    };
+    change(&folder, "kind.json", |kind| {
+        kind["command"] = json!(["node", "./main.cjs"]);
+    });
+    let kind = Kind::load(folder.path()).unwrap();
+    let (acted, _) = asked(|ask| kind.act(ask, &act));
+    assert!(matches!(acted, Acted::Unsure(why) if why.contains("needs later")));
+    change(&folder, "kind.json", |kind| {
+        kind["actions"][0]["later"] = json!({"happened": [{"field": "state", "is": "on"}]});
+    });
+    let kind = Kind::load(folder.path()).unwrap();
+    assert_eq!(kind.actions[0].later.as_ref().unwrap().minutes, 60);
+    let (acted, _) = asked(|ask| kind.act(ask, &act));
+    assert!(matches!(acted, Acted::Did { asked: true, .. }), "{acted:?}");
 }
 
 #[test]
@@ -616,6 +735,11 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         ("PATH".into(), std::env::var("PATH").unwrap()),
         ("HEARD".into(), file.display().to_string()),
     ];
+    let to_look = |settings: &Values| ToLook {
+        id: "a".into(),
+        settings: settings.clone(),
+        follow: vec![],
+    };
     let asked = |asks: &dyn Fn(Ask<'_>)| {
         asked(|ask| asks(Ask { env: &env, ..ask }));
         let all = fs::read_to_string(&file).unwrap();
@@ -623,7 +747,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         all
     };
     vec![
-        asked(&|ask| drop(kind.look(ask, &[("a".into(), here.settings.clone())]))),
+        asked(&|ask| drop(kind.look(ask, &[to_look(&here.settings)]))),
         asked(&|ask| drop(kind.act(ask, &act))),
         asked(&|ask| drop(kind.did_it(ask, &act))),
         asked(&|ask| drop(kind.at_moment(ask, &at))),

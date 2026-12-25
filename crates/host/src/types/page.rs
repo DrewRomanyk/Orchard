@@ -149,6 +149,7 @@ fn the_page_has_the_types_of_the_host() {
     .concat();
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<AcceptBy>(&cfg));
+    all.push(declared::<Again>(&cfg));
     all.push(declared::<Asks>(&cfg));
     all.push(declared::<Condition>(&cfg));
     all.push(declared::<InputLimit>(&cfg));
@@ -197,8 +198,8 @@ const EXACT: u64 = (1 << 53) - 1;
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
 const COUNTED: &str = "added after approval asks attempt choice commits draft drafts everyHours \
-    files generation had id more n newest news number numbers onto openTasks others override pace pause plan \
-    plugins proposal publication questions reading removed revision save setting steering tries \
+    files generation had id more n newest news number numbers onto openTasks others override pace \
+    pause plan plugins proposal publication questions reading removed revision save setting steering tries \
     unseen version wording wordings working";
 
 /// An agent can write any number here, so its contract has the bound.
@@ -208,8 +209,8 @@ const WRITTEN: &str = "line";
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "atLeast atMost is step value was";
 
-/// The runner holds it as one byte.
-const SMALL: &str = "left";
+/// The runner holds the first as one byte, and the store the other as four.
+const SMALL: &str = "left minutes";
 
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
@@ -232,7 +233,8 @@ fn no_number_loses_digits_in_the_page() {
         .collect();
     let outside = OUTSIDE.split_whitespace();
     let known = (COUNTED.split_whitespace())
-        .chain([WRITTEN, SMALL])
+        .chain(SMALL.split_whitespace())
+        .chain([WRITTEN])
         .chain(outside)
         .collect();
     assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");

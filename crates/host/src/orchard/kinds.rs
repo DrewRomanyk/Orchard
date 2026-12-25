@@ -10,13 +10,15 @@ use std::{
 
 use orchard_core::{
     artifact::{
-        Condition as OfCore, How as HowOfCore, Reach, Test, Titled, Type, Value, Values,
-        condition_says,
+        Condition as OfCore, How as HowOfCore, OF_REQUESTS, Reach, Test, Titled, Type, Value,
+        Values, condition_says,
     },
     effective::{Effective, Layer, Override, Place, Resolved, resolve, same_as},
 };
 use orchard_packs::{self as packs, Invalid, json_of};
-use orchard_store::{ArtifactView, CanAct, ChosenOver, KindYes, OfEvent, OfKind, OverrideView};
+use orchard_store::{
+    ArtifactView, CanAct, ChosenOver, ComesLater, KindYes, OfEvent, OfKind, OverrideView,
+};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -222,6 +224,10 @@ impl Known {
                     .iter()
                     .map(|(input, _)| input.name.clone())
                     .collect(),
+                later: one.later.clone().map(|later| ComesLater {
+                    later,
+                    holds: one.stands_in_for.is_some() || one.tells_asked,
+                }),
                 runs: one.runs,
                 may_differ: one.may_differ,
                 who,
@@ -249,6 +255,30 @@ impl Known {
             settings: here.settings,
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
+    }
+
+    /// What a task can want to hear of, besides that it is gone or that something is missing.
+    pub fn events(&self) -> Vec<KindEvent> {
+        let own = self.kind.events.iter().map(|one| KindEvent {
+            name: one.event.name.clone(),
+            says: one.says.clone(),
+            suggests: how(one.suggests),
+        });
+        let places = self.different.iter().flat_map(Different::places);
+        let mut places = [Place::Everywhere]
+            .into_iter()
+            .chain(places.map(|place| Place::At(place)));
+        let asks = places.any(|place| {
+            let mut all = self.actions_in(place).into_iter();
+            all.any(|one| one.later.is_some())
+        });
+        let of_requests = OF_REQUESTS.iter().filter(|_| asks);
+        let of_requests = of_requests.map(|(name, says)| KindEvent {
+            name: (*name).into(),
+            says: (*says).into(),
+            suggests: HowOfCore::of_own(name).map_or(How::Batch, how),
+        });
+        own.chain(of_requests).collect()
     }
 
     /// The files that are other ones than those of the last yes.
@@ -550,11 +580,6 @@ fn show(
     let mine = || chosen.iter().filter(|person| person.kind == kind.name);
     let agreed = known.yes.as_ref().filter(|_| known.may_run());
     let holds = known.yes.as_ref().filter(|yes| yes.holds);
-    let events = kind.events.iter().map(|one| KindEvent {
-        name: one.event.name.clone(),
-        says: one.says.clone(),
-        suggests: how(one.suggests),
-    });
     Kind {
         id: kind.name.clone(),
         version: kind.version.clone(),
@@ -578,7 +603,7 @@ fn show(
                 title: title.clone(),
             })
             .collect(),
-        events: events.collect(),
+        events: known.events(),
         actions: actions(known, known.actions_in(Place::Everywhere)),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
         creates: kind.creates.is_some(),
@@ -606,6 +631,10 @@ fn show(
         place: kind.place.as_ref().map(|place| KindPlace {
             title: place.title.clone(),
             example: place.example.clone(),
+        }),
+        parts: kind.parts.as_ref().map(|parts| KindParts {
+            title: parts.title.clone(),
+            outcomes: parts.outcomes.clone(),
         }),
     }
 }
@@ -685,7 +714,19 @@ fn action(known: &Known, action: Effective) -> KindAction {
         possible_if: action.possible_if.iter().map(condition).collect(),
         seen_by_others: action.seen_by_others,
         can_be_undone: action.can_be_undone,
+        choices: (action.choices.iter())
+            .map(|one| KindChoice {
+                name: one.name.clone(),
+                title: one.title.clone(),
+                says: one.says.clone(),
+                conditions: one.conditions.iter().map(condition).collect(),
+            })
+            .collect(),
         risk: action.risk,
+        later: action.later.map(|later| KindLater {
+            minutes: later.minutes.into(),
+            part: later.part,
+        }),
     }
 }
 

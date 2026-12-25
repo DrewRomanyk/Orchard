@@ -19,6 +19,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Link something outside, act on it with one tap, and let its news start an agent | [`act-on-an-artifact`](act-on-an-artifact.rs), with the example kind |
 | Bring in a kind of artifact by its folder, update it and take it out again | [`bring-in-a-kind`](bring-in-a-kind.rs), with the example kind |
 | Say what is different for you at a kind, everywhere or in one place: names, fixed words, who may trigger what | [`make-a-kind-yours`](make-a-kind-yours.rs), with [the tickets](ticket) of a made-up company |
+| Ask for something outside whose outcome comes later, such as a merge by a bot, and hear how it went | [`hear-the-outcome`](hear-the-outcome.rs), with the example kind and a bot. [`let-a-bot-merge`](let-a-bot-merge.rs) shows it at the pull requests of the demo |
 | Answer what somebody wrote outside, and only what is still there | [`name-an-entry`](name-an-entry.rs), with the example kind |
 | Let something happen outside without a tap, because the owner allowed it beforehand | [`act-without-asking`](act-without-asking.rs), with the example kind |
 | Link a pull request or a flag in a file, see its news and change it with a tap | [`kinds-that-come-along`](kinds-that-come-along.rs), with recorded answers of GitHub |
@@ -51,6 +52,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Let an agent go on when something outside changes, and hear it once | [`follow-an-artifact`](follow-an-artifact.rs) |
 | Let what is outside hear that a result is accepted, and propose the next step | [`hear-of-a-task`](hear-of-a-task.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Have something done outside once for what I saw, and never by itself where I have to look again | [`act-only-once`](act-only-once.rs), and with programs in [`act-without-asking`](act-without-asking.rs) |
+| Know what became of something I only asked for, also after a crash or an upgrade, and ask again only where that is safe | [`ask-and-hear`](ask-and-hear.rs), and with programs in [`hear-the-outcome`](hear-the-outcome.rs) |
 | Correct a project's checks while tasks are under way | [`change-checks`](change-checks.rs) |
 | Hear once what a merge frees, also after a crash or an upgrade | [`wait-for-others`](wait-for-others.rs) |
 | Accept the Lead's list of new tasks with one tap, or nothing of it | [`accept-a-list`](accept-a-list.rs) |

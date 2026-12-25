@@ -55,6 +55,37 @@
                 "$ref": "#/$defs/text",
                 "maxLength": 500
               },
+              "follow": {
+                "description": "Only for a kind with `parts`. What to say about each of these is in `parts` of the reading.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "version"
+                  ],
+                  "properties": {
+                    "name": {
+                      "description": "The exact name of a part.",
+                      "$ref": "#/$defs/text",
+                      "maxLength": 200
+                    },
+                    "version": {
+                      "description": "Which version it is about. It can be an older one.",
+                      "$ref": "#/$defs/text",
+                      "maxLength": 200
+                    },
+                    "own": {
+                      "description": "It only reports about a request that stands in for an action, so it says nothing about the content.",
+                      "const": true
+                    }
+                  }
+                }
+              },
               "settings": {
                 "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
                 "type": "object",

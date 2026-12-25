@@ -1043,6 +1043,7 @@ const STILL: &[(&str, &str)] = &[
     ("record_given", "a branch that was on its way"),
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),
+    ("next_try_waits", "only says that a rule waits"),
     ("set_override", "about a kind of artifact"),
     ("confirm_place", "about a thing outside, which has no task"),
     ("choose_person", "about people"),

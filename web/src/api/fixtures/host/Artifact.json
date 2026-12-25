@@ -23,6 +23,31 @@
         ],
         "made": "artifact-2",
         "protects": "The switch still says what it said when you looked.",
+        "request": {
+          "also": [
+            "smoke"
+          ],
+          "happenedTo": "9c1e",
+          "link": "https://shop.test/jobs/1",
+          "nextAt": "2026-12-21T22:20:00Z",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "since": "2026-12-21T22:20:00Z",
+          "state": "failed",
+          "stopped": "last_try",
+          "tries": [
+            {
+              "actionId": "action-1",
+              "at": "2026-12-21T22:20:00Z",
+              "link": "https://shop.test/jobs/1",
+              "outcome": "timed_out",
+              "state": "failed",
+              "why": "flaky"
+            }
+          ],
+          "until": "2026-12-21T22:20:00Z",
+          "why": "flaky"
+        },
         "risk": "If another program writes the file, one change is lost.",
         "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
         "sameAs": "Give it to everybody",
@@ -49,6 +74,19 @@
         "canAsk": true,
         "canBeUndone": true,
         "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
         "fixed": [
           {
             "name": "why",
@@ -75,6 +113,10 @@
             "values": []
           }
         ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
         "name": "set_percent",
         "possibleIf": [
           {
@@ -202,6 +244,19 @@
         "id": 7,
         "is": "failed",
         "reading": 3,
+        "request": {
+          "actionId": "action-1",
+          "also": [
+            "smoke"
+          ],
+          "askedFor": "8b0c",
+          "link": "https://shop.test/jobs/2",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "state": "failed",
+          "title": "Change how many people get it",
+          "why": "last_try"
+        },
         "says": "The test failed",
         "version": "9c1d",
         "was": "went well"
@@ -229,6 +284,13 @@
         "projectId": "pr-1",
         "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "waitsFor": [
+          {
+            "is": "failed",
+            "needs": "“passed”",
+            "title": "Test"
+          }
+        ],
         "who": "by_itself"
       }
     ],
@@ -263,6 +325,31 @@
         ],
         "made": "artifact-2",
         "protects": "The switch still says what it said when you looked.",
+        "request": {
+          "also": [
+            "smoke"
+          ],
+          "happenedTo": "9c1e",
+          "link": "https://shop.test/jobs/1",
+          "nextAt": "2026-12-21T22:20:00Z",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "since": "2026-12-21T22:20:00Z",
+          "state": "failed",
+          "stopped": "last_try",
+          "tries": [
+            {
+              "actionId": "action-1",
+              "at": "2026-12-21T22:20:00Z",
+              "link": "https://shop.test/jobs/1",
+              "outcome": "timed_out",
+              "state": "failed",
+              "why": "flaky"
+            }
+          ],
+          "until": "2026-12-21T22:20:00Z",
+          "why": "flaky"
+        },
         "risk": "If another program writes the file, one change is lost.",
         "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
         "sameAs": "Give it to everybody",
@@ -287,6 +374,19 @@
         "canAsk": true,
         "canBeUndone": true,
         "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
         "fixed": [
           {
             "name": "why",
@@ -313,6 +413,10 @@
             "values": []
           }
         ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
         "name": "set_percent",
         "possibleIf": [
           {
@@ -438,6 +542,19 @@
         "id": 7,
         "is": "failed",
         "reading": 3,
+        "request": {
+          "actionId": "action-1",
+          "also": [
+            "smoke"
+          ],
+          "askedFor": "8b0c",
+          "link": "https://shop.test/jobs/2",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "state": "failed",
+          "title": "Change how many people get it",
+          "why": "last_try"
+        },
         "says": "The test failed",
         "version": "9c1d",
         "was": "went well"
@@ -458,6 +575,13 @@
         "projectId": "pr-1",
         "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "waitsFor": [
+          {
+            "is": "failed",
+            "needs": "“passed”",
+            "title": "Test"
+          }
+        ],
         "who": "by_itself"
       }
     ],

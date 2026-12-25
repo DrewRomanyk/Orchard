@@ -85,7 +85,7 @@ Those that were open before this was built, or before the owner allowed a kind, 
 
 ## A right that the owner can give
 
-Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additions.md#create-for-others-than-the-owner) has the format.
+Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additions.md) has the format.
 
 **Why it changes.** This page knew no standing permission. Since then the owner can let a merge happen by itself, and an agent that works at night still stopped before its first pull request. Opening one is smaller than merging it: it changes no branch that others use. So it gets the same choice as every other action: only me, the Lead, the worker, by itself.
 

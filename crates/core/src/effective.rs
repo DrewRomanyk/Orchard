@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::artifact::{
-    Choice, Condition, Input, Limit, Reach, Titled, Type, Value, ValueTitles, Values, Who,
+    Choice, Condition, Input, Limit, Of, Reach, Titled, Type, Value, ValueTitles, Values, Who,
     check_choice, check_input, says,
 };
 
@@ -31,8 +31,13 @@ pub struct Action {
     pub possible_if: Vec<Condition>,
     /// The fields that it changes itself.
     pub sets: Vec<String>,
+    /// How to tell what became of it, if its program can answer that it only asked.
+    pub later: Option<Later>,
+    pub choices: Vec<Ready>,
     /// Somebody else can do something because of it, such as a bot that reads a comment.
     pub can_ask: bool,
+    /// How a part can end, if its kind can follow one by its name.
+    pub parts: Option<BTreeSet<String>>,
 }
 
 /// What is different for the owner, for one kind.
@@ -64,8 +69,61 @@ pub struct OfAction {
     pub does: Option<String>,
     pub with: Values,
     pub starts: Values,
+    pub later: OfLater,
     /// Without what the kind always asks for, and without the inputs that an agent may choose freely.
     pub who: Option<Choice>,
+}
+
+/// What stands in it counts instead of what a wider layer or the kind says, each on its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OfLater {
+    pub part: Option<String>,
+    pub also: Option<Vec<String>>,
+    pub happened: Option<Vec<Condition>>,
+    pub failed: Option<Vec<Condition>>,
+    pub minutes: Option<u32>,
+    pub flaky: Option<Vec<String>>,
+    pub real: Option<Vec<String>>,
+}
+
+impl OfLater {
+    fn over(&mut self, wider: &Self) {
+        let Self {
+            part,
+            also,
+            happened,
+            failed,
+            minutes,
+            flaky,
+            real,
+        } = wider;
+        fn or<T: Clone>(mine: &mut Option<T>, wider: &Option<T>) {
+            if mine.is_none() {
+                mine.clone_from(wider);
+            }
+        }
+        or(&mut self.part, part);
+        or(&mut self.also, also);
+        or(&mut self.happened, happened);
+        or(&mut self.failed, failed);
+        or(&mut self.minutes, minutes);
+        or(&mut self.flaky, flaky);
+        or(&mut self.real, real);
+    }
+}
+
+impl From<&Later> for OfLater {
+    fn from(later: &Later) -> Self {
+        Self {
+            part: later.part.clone(),
+            also: Some(later.also.clone()),
+            happened: Some(later.happened.clone()),
+            failed: Some(later.failed.clone()),
+            minutes: Some(later.minutes),
+            flaky: Some(later.flaky.clone()),
+            real: Some(later.real.clone()),
+        }
+    }
 }
 
 impl Override {
@@ -150,8 +208,12 @@ pub struct Effective {
     pub sets: Vec<String>,
     /// Its outcome comes later, and this says how to tell.
     pub later: Option<Later>,
+    /// Its program tells asked from done, because the kind has an outcome to come for what it runs.
+    pub tells_asked: bool,
     pub choices: Vec<Ready>,
     pub can_ask: bool,
+    /// Its kind can follow a part by its name.
+    pub has_parts: bool,
     /// What nobody can compare any more once this one, which only asks for something, was sent.
     pub unprotected: Option<String>,
     /// What the owner chose for everywhere or for this place.
@@ -195,7 +257,10 @@ pub struct Later {
     pub part: Option<String>,
     /// Other parts of the same request. They only tell why it failed.
     pub also: Vec<String>,
+    /// All of them together. Without any, that its part passed.
     pub happened: Vec<Condition>,
+    /// Proves it too: how the action that this one stands in for tells that it happened.
+    pub instead: Vec<Condition>,
     pub failed: Vec<Condition>,
     /// After that long without an outcome there was no answer.
     pub minutes: u32,
@@ -203,6 +268,9 @@ pub struct Later {
     pub flaky: Vec<String>,
     pub real: Vec<String>,
 }
+
+/// So long nobody says that there was no answer, if nothing else is said.
+pub const MINUTES: u32 = 60;
 
 /// A whole choice under one name, which a kind offers for "by itself".
 #[derive(Clone, Debug, PartialEq)]
@@ -220,6 +288,33 @@ pub struct Again {
     pub tries: u32,
     /// Before the second one. Each later pause is three times as long.
     pub minutes: u32,
+}
+
+impl Effective {
+    /// Whatever its program says, it only asked.
+    pub fn only_asks(&self) -> bool {
+        self.later.is_some() && !self.tells_asked
+    }
+}
+
+impl Later {
+    /// It only reports about what was asked for, and says nothing about the content.
+    pub fn is_own(&self, part: &str) -> bool {
+        self.part.iter().chain(&self.also).any(|own| own == part)
+    }
+
+    /// Every part that says something about it, the one that tells how it went first.
+    pub fn parts(&self) -> impl Iterator<Item = &String> {
+        let conditions = self.happened.iter().chain(&self.failed);
+        let named = conditions.filter_map(|one| match &one.of {
+            Of::Part(name) => Some(name),
+            Of::Field(_) => None,
+        });
+        let all: BTreeSet<_> = named.chain(&self.also).collect();
+        let part = self.part.as_ref();
+        part.into_iter()
+            .chain(all.into_iter().filter(move |name| Some(*name) != part))
+    }
 }
 
 impl Default for Again {
@@ -336,7 +431,7 @@ pub fn resolve(kind: OfKind<'_>, over: Option<&Override>, place: Place<'_>) -> R
         .map(|place| resolve(kind, over, Place::At(place)))
         .collect();
     let all = said.iter().map(|one| {
-        let mut action = one.resulting(&own_ones, &said);
+        let mut action = one.resulting(kind, &said);
         if let Some(why) = kind.creates.and_then(|creates| one.no_create(creates)) {
             action.rests = Some(why);
         }
@@ -408,6 +503,7 @@ struct Said<'a> {
     does: &'a str,
     with: BTreeMap<&'a String, &'a Value>,
     starts: BTreeMap<&'a String, &'a Value>,
+    later: OfLater,
     who: Option<&'a Choice>,
     from: BTreeMap<String, Layer>,
 }
@@ -422,6 +518,7 @@ impl<'a> Said<'a> {
             does,
             with: BTreeMap::new(),
             starts: BTreeMap::new(),
+            later: OfLater::default(),
             who: None,
             from: BTreeMap::new(),
         }
@@ -449,9 +546,12 @@ impl<'a> Said<'a> {
             all.who = one.who.as_ref().or(all.who);
             all.with.extend(&one.with);
             all.starts.extend(&one.starts);
+            let wider = std::mem::replace(&mut all.later, one.later.clone());
+            all.later.over(&wider);
             let whole = [
                 ("title", one.title.is_some()),
                 ("says", one.says.is_some()),
+                ("later", one.later != OfLater::default()),
                 ("who", one.who.is_some()),
             ];
             let whole = whole.into_iter().filter(|(_, is)| *is);
@@ -464,8 +564,9 @@ impl<'a> Said<'a> {
     }
 
     /// `all` is what is said about every action here.
-    fn resulting(&self, kind: &[&Action], all: &[Self]) -> Effective {
-        let named = |name: &str| kind.iter().find(|one| one.name == name).copied();
+    fn resulting(&self, kind: OfKind<'_>, all: &[Self]) -> Effective {
+        let own_ones = kind.actions.iter().chain(kind.creates);
+        let named = |name: &str| own_ones.clone().find(|one| one.name == name);
         let replaced = named(self.name).filter(|_| self.does != self.name);
         let runs = named(self.does);
         let mut one = of_kind(&runs.or(replaced).cloned().unwrap_or_default());
@@ -499,7 +600,9 @@ impl<'a> Said<'a> {
             one.rests = Some(why);
             return one;
         }
-        if let Err(why) = self.fill(&mut one) {
+        let filled = self.fill(&mut one);
+        let asks = self.asks(&mut one, runs, kind.fields);
+        if let Err(why) = filled.and(asks) {
             one.rests = Some(why);
         }
         if let Some(replaced) = replaced {
@@ -531,6 +634,61 @@ impl<'a> Said<'a> {
         } else {
             None
         }
+    }
+
+    /// Makes a request of it, if the owner said how to tell what became of it.
+    fn asks(
+        &self,
+        one: &mut Effective,
+        runs: Option<&Action>,
+        fields: &[Titled],
+    ) -> Result<(), String> {
+        let Some(runs) = runs.filter(|_| self.later != OfLater::default()) else {
+            return Ok(());
+        };
+        let mut said = self.later.clone();
+        if let Some(later) = &runs.later {
+            said.over(&later.into());
+        } else if !runs.can_ask {
+            return Err(format!(
+                "Nobody else does anything because of `{}`, so it has no `later`.",
+                runs.name
+            ));
+        }
+        let later = Later {
+            part: said.part,
+            also: said.also.unwrap_or_default(),
+            happened: said.happened.unwrap_or_default(),
+            instead: vec![],
+            failed: said.failed.unwrap_or_default(),
+            minutes: said.minutes.unwrap_or(MINUTES),
+            flaky: said.flaky.unwrap_or_default(),
+            real: said.real.unwrap_or_default(),
+        };
+        if later.part.is_none() && later.happened.is_empty() {
+            return Err("`later` needs `part` or `happened`.".into());
+        }
+        if later.parts().next().is_some() && runs.parts.is_none() {
+            return Err(NO_PARTS.into());
+        }
+        for condition in later.happened.iter().chain(&later.failed) {
+            condition.fits(fields)?;
+        }
+        let known = |word: &&String| {
+            later.also.contains(word) || runs.parts.as_ref().is_some_and(|all| all.contains(*word))
+        };
+        if let Some(word) = later
+            .flaky
+            .iter()
+            .chain(&later.real)
+            .find(|one| !known(one))
+        {
+            return Err(format!(
+                "`{word}` is no way that a part of this kind can end, and is not in `also`."
+            ));
+        }
+        one.later = Some(later);
+        Ok(())
     }
 
     fn fill(&self, one: &mut Effective) -> Result<(), String> {
@@ -582,6 +740,10 @@ impl Effective {
         self.seen_by_others |= replaced.seen_by_others;
         self.can_be_undone &= replaced.can_be_undone;
         self.suggests.clone_from(&replaced.suggests);
+        self.choices.clone_from(&replaced.choices);
+        if let (Some(later), Some(real)) = (&mut self.later, &replaced.later) {
+            later.instead.clone_from(&real.happened);
+        }
         let mut texts = self
             .fixed
             .iter()
@@ -621,7 +783,16 @@ impl Effective {
         if choice.who == Who::Owner {
             return Ok(choice);
         }
-        for one in &self.always {
+        let ready = match &choice.ready {
+            None => &vec![],
+            Some(name) => {
+                let mut all = self.choices.iter();
+                let one = all.find(|one| one.name == *name);
+                &one.ok_or_else(|| format!("It has no choice `{name}`."))?
+                    .conditions
+            }
+        };
+        for one in ready.iter().chain(&self.always) {
             if !choice.conditions.contains(one) {
                 choice.conditions.push(one.clone());
             }
@@ -631,6 +802,28 @@ impl Effective {
                 let limit = choice.input.entry(input.name.clone());
                 limit.or_insert(Limit::Open);
             }
+        }
+        let mut parts = (choice.conditions.iter()).filter_map(|one| match &one.of {
+            Of::Part(name) => Some(name),
+            Of::Field(_) => None,
+        });
+        if parts.clone().next().is_some() && !self.has_parts {
+            return Err(NO_PARTS.into());
+        }
+        let later = self.later.as_ref();
+        if let Some(own) = parts.find(|part| {
+            self.stands_in_for.is_some() && later.is_some_and(|later| later.is_own(part))
+        }) {
+            return Err(format!(
+                "“{own}” only tells how this went, so it says nothing about whether it may happen."
+            ));
+        }
+        match (later, choice.again) {
+            (None, Some(_)) => return Err("Only what asks for something is tried again.".into()),
+            (Some(_), None) if choice.who == Who::ByItself => {
+                choice.again = Some(Again::default());
+            }
+            _ => {}
         }
         check_choice(&choice, &self.inputs, fields)?;
         Ok(choice)
@@ -819,7 +1012,10 @@ fn of_kind(action: &Action) -> Effective {
         always,
         possible_if,
         sets,
+        later,
+        choices,
         can_ask,
+        parts,
     } = action.clone();
     Effective {
         runs: name.clone(),
@@ -840,9 +1036,11 @@ fn of_kind(action: &Action) -> Effective {
         always,
         possible_if,
         sets,
-        later: None,
-        choices: vec![],
+        tells_asked: later.is_some(),
+        later,
+        choices,
         can_ask,
+        has_parts: parts.is_some(),
         unprotected: None,
         who: None,
         from: BTreeMap::new(),
@@ -852,6 +1050,8 @@ fn of_kind(action: &Action) -> Effective {
         rests: None,
     }
 }
+
+const NO_PARTS: &str = "The kind can tell nothing about one part, such as a job.";
 
 fn no_such_action(name: &str) -> String {
     format!("The kind has no action `{name}`. For one of your own, say in `does` what runs.")
@@ -1006,7 +1206,8 @@ mod tests {
     }
 
     fn fields() -> Vec<Titled> {
-        let all = ["approved", "ready", "open", "quiet"].map(|name| Titled {
+        let all = ["approved", "ready", "open", "quiet", "merged", "thrown_out"];
+        let all = all.map(|name| Titled {
             field: Field {
                 name: name.into(),
                 of: Type::YesNo,
@@ -1145,10 +1346,184 @@ mod tests {
             confirmed: true,
             ..Standing::default()
         };
-        let said = choice.allows(Asker::Orchard, &Values::new(), &now, standing);
+        let said = choice.allows(Asker::Orchard, &Values::new(), &now, standing, None);
         assert_eq!(said, Err(No::Condition(0)));
         assert!(!all.contains_key("close"));
         assert_eq!(all["run_ci"].stands_in_for, None);
+    }
+
+    fn part(name: &str, state: PartState) -> Condition {
+        Condition {
+            of: Of::Part(name.into()),
+            test: Test::Is(Value::Text(state.name().into())),
+        }
+    }
+
+    /// The same kind, which knows how a part can end and what a merge in line is.
+    fn asking() -> [Action; 3] {
+        let mut kind = kind();
+        for one in &mut kind {
+            one.parts = Some(["timed_out".into(), "action_required".into()].into());
+        }
+        kind[0].later = Some(Later {
+            part: None,
+            also: vec![],
+            happened: yes("merged"),
+            instead: vec![],
+            failed: yes("thrown_out"),
+            minutes: 600,
+            flaky: vec![],
+            real: vec![],
+        });
+        kind[0].choices = vec![Ready {
+            name: "agreed".into(),
+            title: "When all agreed".into(),
+            says: "Everybody agreed.".into(),
+            conditions: yes("approved"),
+        }];
+        kind
+    }
+
+    fn bot() -> OfAction {
+        OfAction {
+            later: OfLater {
+                part: Some("acme/merge".into()),
+                also: Some(vec!["acme/smoke".into()]),
+                flaky: Some(vec!["timed_out".into(), "acme/smoke".into()]),
+                ..OfLater::default()
+            },
+            who: Some(Choice {
+                conditions: vec![part("acme/e2e", PartState::Passed)],
+                ready: Some("agreed".into()),
+                ..may(Who::ByItself)
+            }),
+            ..runs("comment", &[("text", "/merge")])
+        }
+    }
+
+    fn only(kind: &[Action], defaults: &[(&str, OfAction)], name: &str) -> Effective {
+        let over = Override {
+            defaults: overlay(defaults),
+            ..Override::default()
+        };
+        let all = there(kind, Some(&over), Place::Everywhere);
+        all.into_iter().find(|one| one.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_comment_that_asks_for_a_merge_is_a_request() {
+        let merge = only(&asking(), &[("merge", bot())], "merge");
+        assert_eq!(merge.rests, None);
+        assert!(merge.only_asks());
+        let later = merge.later.as_ref().unwrap();
+        assert_eq!((later.minutes, &later.failed), (MINUTES, &vec![]));
+        assert_eq!(later.instead, yes("merged"), "a real merge proves it too");
+        let choice = merge.who.as_ref().unwrap();
+        let both = [part("acme/e2e", PartState::Passed)].into_iter();
+        let both: Vec<_> = both.chain(yes("approved")).chain(yes("ready")).collect();
+        assert_eq!(choice.conditions, both);
+        assert_eq!(choice.again, Some(Again::default()));
+        let says = merge.rule(choice, Reach::Everywhere, &fields());
+        assert!(says.contains("“acme/e2e” is “passed”"), "{says}");
+        assert!(says.contains("3 times in all"), "{says}");
+
+        // What the kind asks for itself is only a request if its program says so.
+        assert!(!there(&asking(), None, Place::Everywhere)[0].only_asks());
+    }
+
+    #[test]
+    fn how_to_tell_goes_key_by_key_and_begins_anew_with_another_thing_to_do() {
+        let sooner = |minutes| OfAction {
+            later: OfLater {
+                minutes: Some(minutes),
+                ..OfLater::default()
+            },
+            ..OfAction::default()
+        };
+        let merge = only(&asking(), &[("merge", sooner(5))], "merge");
+        assert!(
+            !merge.only_asks(),
+            "its program still tells asked from done"
+        );
+        let later = merge.later.unwrap();
+        assert_eq!((later.minutes, later.happened), (5, yes("merged")));
+        let over = Override {
+            defaults: overlay(&[("merge", bot())]),
+            places: [
+                ("one".into(), overlay(&[("merge", sooner(5))])),
+                ("two".into(), overlay(&[("merge", runs("merge", &[]))])),
+            ]
+            .into(),
+        };
+        let later = |place| {
+            let all = there(&asking(), Some(&over), Place::At(place));
+            all.into_iter().next().unwrap().later.unwrap()
+        };
+        assert_eq!(later("one").part.as_deref(), Some("acme/merge"));
+        assert_eq!(later("one").minutes, 5);
+        assert_eq!((later("two").part, later("two").minutes), (None, 600));
+    }
+
+    #[test]
+    fn a_request_that_could_not_be_followed_rests() {
+        let rests = |kind: &[Action], name: &str, change: &dyn Fn(&mut OfAction)| {
+            let mut one = bot();
+            change(&mut one);
+            only(kind, &[(name, one)], name).rests.unwrap_or_default()
+        };
+        let who = |one: &mut OfAction, condition| {
+            one.who.as_mut().unwrap().conditions = vec![condition];
+        };
+        let fine = asking();
+        assert_eq!(rests(&fine, "merge", &|_| {}), "");
+        let nobody_hears = rests(&fine, "merge", &|one| {
+            one.does = Some("close".into());
+            one.with.clear();
+        });
+        assert!(nobody_hears.contains("no `later`"), "{nobody_hears}");
+        let nothing = rests(&fine, "merge", &|one| one.later.part = None);
+        assert!(nothing.contains("needs `part` or `happened`"), "{nothing}");
+        let mut no_parts = asking();
+        no_parts.iter_mut().for_each(|one| one.parts = None);
+        assert_eq!(rests(&no_parts, "merge", &|_| {}), NO_PARTS);
+        let only_in_who = rests(&no_parts, "merge", &|one| {
+            one.later = OfLater {
+                happened: Some(yes("open")),
+                ..OfLater::default()
+            };
+        });
+        assert_eq!(only_in_who, NO_PARTS);
+        let unheard = rests(&fine, "merge", &|one| {
+            one.later.real = Some(vec!["exploded".into()]);
+        });
+        assert!(unheard.contains("`exploded`"), "{unheard}");
+        let nowhere = rests(&fine, "merge", &|one| {
+            one.later.happened = Some(yes("nowhere"));
+        });
+        assert!(nowhere.starts_with("nowhere cannot"), "{nowhere}");
+        let no_state = rests(&fine, "merge", &|one| {
+            let mut never = part("acme/merge", PartState::Passed);
+            never.test = Test::Is(Value::Text("exploded".into()));
+            one.later.failed = Some(vec![never]);
+        });
+        assert!(no_state.contains("missing, running"), "{no_state}");
+        let own = rests(&fine, "merge", &|one| {
+            who(one, part("acme/smoke", PartState::Passed));
+        });
+        assert!(own.contains("“acme/smoke” only tells"), "{own}");
+        // An action with a name of its own begins while its part is missing.
+        let own = rests(&fine, "run_ci", &|one| {
+            who(one, part("acme/merge", PartState::Missing));
+            one.who.as_mut().unwrap().ready = None;
+        });
+        assert_eq!(own, "");
+        let no_choice = rests(&fine, "run_ci", &|_| {});
+        assert!(no_choice.contains("no choice `agreed`"), "{no_choice}");
+        let once = rests(&fine, "merge", &|one| {
+            one.later = OfLater::default();
+            one.who.as_mut().unwrap().again = Some(Again::default());
+        });
+        assert!(once.contains("Only what asks"), "{once}");
     }
 
     #[test]
@@ -1557,6 +1932,8 @@ mod tests {
             who: Some(may(who)),
             ..drafts.clone()
         };
+        let mut asks = drafts.clone();
+        asks.later.happened = Some(yes("open"));
         for (name, one, why) in [
             ("create", runs("comment", &[]), "stand in for it"),
             ("open", runs("create", &[]), "no other action"),
@@ -1568,6 +1945,7 @@ mod tests {
                 runs("create", &[("text", "At {version}")]),
                 "stands for nothing",
             ),
+            ("create", asks, "no `later`"),
         ] {
             let over = says(name, one);
             let all = misfits(kind, &over);

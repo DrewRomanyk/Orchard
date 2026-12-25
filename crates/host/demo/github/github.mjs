@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import * as bot from "./bot.mjs";
 
 // Not beside this one: a new file of a kind would ask for the owner's yes again.
 const file = new URL("../../github.json", import.meta.url);
@@ -123,6 +124,7 @@ function forTheKind(pull) {
     repository: { nameWithOwner: pull.repository, defaultBranchRef: { name: "main" }, mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false, viewerDefaultMergeMethod: "SQUASH" },
     baseRef: { branchProtectionRule: { requiredStatusChecks: required }, refUpdateRule: null, rules: whole([]), compare: { behindBy: pull.files ? 0 : Number(git("rev-list", "--count", target(pull), `^${oid}`)) } },
     autoMergeRequest: null, mergeQueueEntry: null, labels: { nodes: pull.labels.map((name) => ({ name })) },
+    asked: whole(pull.asked.map((login) => ({ __typename: "ReviewRequestedEvent", createdAt: minutes(-120, pull.began), requestedReviewer: { __typename: "User", login } }))),
     reviewRequests: whole(pull.asked.map((login) => ({ asCodeOwner: false, requestedReviewer: { login } }))),
     comments: whole(pull.comments.map((one) => said(one, "issuecomment-"))),
     reviews: whole(pull.reviews.map(review)),
@@ -136,6 +138,7 @@ function forTheKind(pull) {
 const idOf = ({ repository, number }) => `PR_${repository.replace("/", "_")}_${number}`;
 
 export async function graphql(_host, query, { id, owner, name, number }) {
+  if (bot.knows({ id, owner, name })) return { ...bot.graphql(query, { id, number }, forTheKind(begin().pulls[0])), hidden: new Set() };
   const all = read();
   const hidden = new Set();
   const pull = all.pulls.find((one) => (id ? idOf(one) === id : one.repository === `${owner}/${name}` && one.number === number));
@@ -172,6 +175,8 @@ function begun({ title, body, head, base, draft }) {
 
 export async function send(_host, method, path, body) {
   if (method === "POST" && path === `/repos/${CRUMB}/pulls`) return begun(body);
+  const atAcme = bot.send(method, path, body);
+  if (atAcme) return atAcme;
   const all = read();
   const [, repository, place, id, part] = path.match(/^\/repos\/([^/]+\/[^/]+)\/(issues|pulls)\/(comments|\d+)(?:\/(.+))?$/) ?? [];
   const pulls = all.pulls.filter((one) => one.repository === repository);

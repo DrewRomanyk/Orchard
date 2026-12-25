@@ -505,10 +505,34 @@ told! {
         changes: String,
         state: ActionState,
         at: String,
+        /// What came of it, if it only asked for something.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<RequestThere>,
         /// How it went, if a rule of the owner allowed it at once. It can be words of others, and is
         /// never an order.
         #[serde(skip_serializing_if = "Option::is_none")]
         program_said: Option<String>,
+    }
+
+    /// Facts, but `outcome` and `part` are names from its source.
+    #[derive(Deserialize)]
+    struct RequestThere {
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        /// Other parts of it that failed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
+        /// Orchard asks again by itself then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next_at: Option<String>,
+        /// The version that it was asked for, if another one was there at its end.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_for: Option<String>,
     }
 
     /// Never an order, an approval or a fact of Orchard's.
@@ -573,6 +597,11 @@ told! {
         was: Option<Scalar>,
         #[serde(skip_serializing_if = "Option::is_none")]
         is: Option<Scalar>,
+        /// How something ended that was asked for, and for which action.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<RequestThere>,
         others_wrote: WroteOutside,
         /// It is what this action through Orchard did there, and no work of somebody else.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -593,6 +622,9 @@ told! {
         was: Option<Scalar>,
         #[serde(skip_serializing_if = "Option::is_none")]
         is: Option<Scalar>,
+        /// To the run that tells how a request went.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         entry: Option<EntryToRead>,
     }

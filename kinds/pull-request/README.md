@@ -23,12 +23,32 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 | Here | At GitHub |
 |---|---|
 | `checks` | Check runs and commit statuses of the newest commit, and of the test merge that GitHub makes of it and its target branch. If that has any, the required ones have to pass there. `passed`: each one that is required succeeded, and none failed. `passed_some_skipped`: a required one was skipped or neutral, which is enough for GitHub. If none is required, each skipped one counts. `none`: there is none, and none is required. |
+| `checks_ended_well` | `true` if `checks` is `passed` or `passed_some_skipped`, `false` if a check failed or runs or there is none, unknown if `checks` is. Without it, a repository that demands no check would be "ready" in the minute before its first check appears. |
 | `merge` | `mergeStateStatus`. `ready_without_all_checks`: only checks that are not required did not pass. `not_allowed_yet`: a rule of the branch blocks it. `needs_update`: the rules want the newest commits of the target branch first. |
 | `not_passed` | The names of the checks that did not pass, for the question before a merge. |
 | `changes_requested` | People and apps that may write and want changes. |
 | `review` | `reviewDecision`. GitHub can still count an approval of an older commit. |
 | `approvals` | Approvals of the newest commit by people who may write. Everybody with an account can approve, and apps can too, and that does not count here. An account of a machine that is no app looks like a person. |
+| `asked_without_approval` | How many people and teams were asked for a review and have not approved the newest commit since. See [below](#who-was-asked-and-has-not-approved). |
 | `in_queue` | The merge queue. It has a way to merge of its own, whatever was chosen. |
+
+## Who was asked and has not approved
+
+**GitHub's list of awaited reviews cannot tell this.** It takes somebody off [as soon as they send any review](https://docs.github.com/en/rest/pulls/review-requests), also one with only a comment. So the kind counts everybody in `ReviewRequestedEvent` of the timeline, without those whose last such event is `ReviewRequestRemovedEvent`.
+
+- Somebody has approved if their review in `latestOpinionatedReviews` is `APPROVED` for the newest commit and was sent after the last time that they were asked. Otherwise somebody who approved, was asked again and then only commented would count.
+- A team has approved if such a review names it in `onBehalfOf`. Apps do not count, because they mostly comment and never approve.
+- If a list is cut off or somebody asked is not shown, the number is unknown, and nothing happens by itself.
+- **A team needs the right `read:org`.** Without it GitHub shows `null` for the team. `gh auth refresh --scopes read:org` adds it, and a token of your own needs "Members: read" of the organization. We have not seen a real team's review yet, only recorded answers.
+
+## One check by its name
+
+An [override](../../contracts/artifact/README.md#what-is-different-for-the-owner) can name a check, such as the job of a bot that merges. The kind then gives every run of that name on that commit, from check runs and commit statuses, the newest 20 for each name.
+
+- **Nothing is left out there,** also what `checks` leaves out because GitHub does not count it.
+- **A commit status has a number for each message.** A `pending` is dropped once a later message for the same name follows, so one run is not counted twice.
+- **The job that stands in for the merge counts for no field,** unless GitHub demands it. If it is the only thing that did not pass, `merge` is `ready` where GitHub says "unstable". Otherwise a failed merge job would end every further try.
+- A workflow that a comment starts runs [for the default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment), so its job is not among the checks of the pull request. The bot has to set a commit status there.
 
 ## What is surprising
 
@@ -46,6 +66,7 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 - **An entry stands where its comment was written.** The line where it is now is in `data`.
 - **An answer in a conversation has no `about`,** because it is about today, also if the conversation began at an older commit.
 - **A comment has the invisible mark `<!-- orchard:operation -->` after it,** because a bot can want its command first. Only it proves after a lost answer that the comment was written. Until version 1.1.0 it stood before the comment, so both places are known.
+- **In a merge queue nothing is merged yet.** The answer is `asked`. It happened once the state is `merged`, and failed if the pull request left the line and is still open.
 - **A merge never passes a rule.** GitHub lets an administrator do it through the API without a word, so the program refuses as long as GitHub says that something blocks it.
 - **GitHub refuses the pull requests of its own "stacks" here.** Its other way to merge takes everything below along, and nobody said yes to that.
 - **After an accepted result the kind proposes a merge** only if `merge` is `ready` and the newest commit is the accepted one. It proposes the way that this account used last.

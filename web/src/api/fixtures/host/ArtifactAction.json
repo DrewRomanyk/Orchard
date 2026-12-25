@@ -21,6 +21,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -54,6 +79,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -87,6 +137,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -120,6 +195,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -153,6 +253,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -186,6 +311,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -219,6 +369,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -252,6 +427,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
@@ -285,6 +485,31 @@
     ],
     "made": "artifact-2",
     "protects": "The switch still says what it said when you looked.",
+    "request": {
+      "also": [
+        "smoke"
+      ],
+      "happenedTo": "9c1e",
+      "link": "https://shop.test/jobs/1",
+      "nextAt": "2026-12-21T22:20:00Z",
+      "outcome": "timed_out",
+      "part": "roll-out",
+      "since": "2026-12-21T22:20:00Z",
+      "state": "failed",
+      "stopped": "last_try",
+      "tries": [
+        {
+          "actionId": "action-1",
+          "at": "2026-12-21T22:20:00Z",
+          "link": "https://shop.test/jobs/1",
+          "outcome": "timed_out",
+          "state": "failed",
+          "why": "flaky"
+        }
+      ],
+      "until": "2026-12-21T22:20:00Z",
+      "why": "flaky"
+    },
     "risk": "If another program writes the file, one change is lost.",
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "sameAs": "Give it to everybody",
