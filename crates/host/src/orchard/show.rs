@@ -544,7 +544,10 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
         store::SendingState::Opened {
-            number, as_sent, ..
+            number,
+            as_sent,
+            draft,
+            ..
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
@@ -553,9 +556,16 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
                     what.branch
                 )
             });
+            let other = (what.onto.is_none() && *draft != what.draft).then(|| {
+                let (was, sent) = match draft {
+                    true => ("a draft", "you did not send it as one"),
+                    false => ("no draft", "you sent it as one"),
+                };
+                format!("It was {was} when Orchard first saw it, and {sent}.")
+            });
             let unasked =
                 unasked.map(|why| format!("Orchard cannot ask how it stands now. {}", ended(why)));
-            let says: Vec<_> = changed.into_iter().chain(unasked).collect();
+            let says: Vec<_> = changed.into_iter().chain(other).chain(unasked).collect();
             let says = (!says.is_empty()).then(|| says.join(" "));
             (SendingState::Opened, Some(*number), says)
         }
@@ -616,12 +626,15 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
             }),
             _ => None,
         },
-        // Put together here, so that no answer from outside leads the owner anywhere else.
-        address: number
-            .or(what.onto)
-            .map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
+        address: (number.or(what.onto))
+            .map(|number| super::sending::address(&what.host, &what.repository, number)),
         number: number.or(what.onto),
         onto: what.onto.is_some(),
+        draft: what.draft,
+        // Only who knows the kinds can tell.
+        not_linked: false,
+        artifact_id: one.artifact.clone(),
+        becomes: None,
         host: what.host.clone(),
         repository: what.repository.clone(),
         base: what.base.clone(),
@@ -1207,6 +1220,7 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
         host: of.host.clone(),
         repository: of.repository.clone(),
         branch: of.branch.clone(),
+        opens: of.opens.clone(),
         read_at: asked.read_at.map(moment),
         problem: (asked.problem.as_ref())
             .map(|(_, why)| why.clone())
@@ -1715,6 +1729,26 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 store::ActionState::Unsure if same => "Nobody knows whether this happened.".into(),
                 store::ActionState::Unsure => {
                     format!("Nobody knows whether this happened: {title}")
+                }
+                store::ActionState::Asked => {
+                    use orchard_core::request::{State, Why};
+                    let request = one.request.as_ref();
+                    let is = request.and_then(|request| request.state);
+                    let why = request.and_then(|request| request.why);
+                    let what = if same {
+                        "This"
+                    } else {
+                        &format!("“{title}”")
+                    };
+                    match (is, why) {
+                        (Some(State::Failed), _) => {
+                            format!("{what} failed, and there is no try left.")
+                        }
+                        (_, Some(Why::Unknown)) => {
+                            format!("{what} was asked for, and nobody can tell what became of it.")
+                        }
+                        _ => format!("{what} was asked for, and nobody answered in time."),
+                    }
                 }
                 _ if same => "This waits for your yes.".into(),
                 _ => format!("{title}?"),

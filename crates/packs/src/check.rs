@@ -14,7 +14,10 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::{
     Invalid, ensure,
-    kind::{Acted, Ask, Find, Kind, Line, MOST_ASKED, Moment, Seen, acted, found, values_of},
+    kind::{
+        Acted, Ask, CREATE, Find, Follow, Kind, Line, MOST_ASKED, MOST_FOLLOWED, Moment, Seen,
+        ToLook, values_of,
+    },
     outside::{Exchange, Outside},
     program::inert,
 };
@@ -75,9 +78,19 @@ enum Question {
     },
     Act(Action),
     DidIt(Action),
+    Create {
+        place: String,
+        #[allow(dead_code, reason = "only has to be there")]
+        commit: Commit,
+        input: Json,
+        #[allow(dead_code, reason = "only has to be there")]
+        operation: String,
+        settings: Option<Json>,
+    },
     Moment {
         moment: AtMoment,
         artifact: At,
+        settings: Option<Json>,
     },
 }
 
@@ -85,6 +98,18 @@ enum Question {
 #[serde(deny_unknown_fields)]
 struct Asked {
     id: String,
+    settings: Option<Json>,
+    #[serde(default)]
+    follow: Vec<Followed>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Followed {
+    name: String,
+    version: String,
+    #[serde(default)]
+    own: bool,
 }
 
 #[derive(Deserialize)]
@@ -97,12 +122,22 @@ struct At {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "only has to be there")]
+struct Commit {
+    id: String,
+    branch: String,
+    base: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 #[allow(dead_code, reason = "some only have to be there")]
 struct Action {
     artifact: At,
     action: String,
     input: Json,
     operation: String,
+    settings: Option<Json>,
 }
 
 #[derive(Deserialize)]
@@ -196,7 +231,9 @@ struct Shown {
     reading: bool,
     unknown: bool,
     events: BTreeSet<String>,
+    parts: bool,
     did: BTreeSet<String>,
+    asked: BTreeSet<String>,
     refused: BTreeSet<String>,
     did_it: BTreeSet<String>,
     did_not: BTreeSet<String>,
@@ -218,8 +255,14 @@ impl Shown {
             let name = &event.event.name;
             need(self.events.contains(name), format!("the event {name}"));
         }
+        if kind.parts.is_some() {
+            need(self.parts, "a part that it was asked about".into());
+        }
         for action in &kind.actions {
             let name = &action.name;
+            if action.later.is_some() {
+                need(self.asked.contains(name), format!("that {name} only asked"));
+            }
             need(self.did.contains(name), format!("that {name} did it"));
             let refused = format!("that {name} is refused for an older version");
             need(self.refused.contains(name), refused);
@@ -229,6 +272,11 @@ impl Shown {
                 let did_not = format!("`did_it` for {name} without a trace of it");
                 need(self.did_not.contains(name), did_not);
             }
+        }
+        if kind.creates.is_some() {
+            need(self.did.contains(CREATE), "that `create` did it".into());
+            let refused = "that `create` is refused for a place that is not there";
+            need(self.refused.contains(CREATE), refused.into());
         }
         for moment in &kind.moments {
             need(
@@ -367,17 +415,37 @@ impl<'a> Play<'a> {
         Ok(self.folder.join(name))
     }
 
+    /// Whoever has settings gets all of them each time, and nobody else gets any.
+    fn has_settings(&self, given: Option<&Json>) -> Result<(), String> {
+        let settings: Vec<_> = (self.kind.settings.iter())
+            .map(|(input, _)| input.clone())
+            .collect();
+        ensure(given.is_some() != settings.is_empty(), || {
+            "ask has to have settings if kind.json does, and only then".into()
+        })?;
+        given.map_or(Ok(()), |given| check_input(&settings, &values_of(given)?))
+    }
+
     fn check(&self, question: &Question) -> Result<(), String> {
         match question {
             Question::Look { artifacts } => {
+                for one in artifacts {
+                    self.has_settings(one.settings.as_ref())?;
+                }
                 let mut ids = BTreeSet::new();
                 let fits = (1..=MOST_ASKED).contains(&artifacts.len())
                     && artifacts.iter().all(|one| ids.insert(&one.id));
                 ensure(fits, || {
                     format!("ask needs 1 to {MOST_ASKED} different artifacts")
+                })?;
+                let most = artifacts.iter().map(|one| one.follow.len()).max();
+                let can = self.kind.parts.is_some() || most == Some(0);
+                ensure(can && most <= Some(MOST_FOLLOWED), || {
+                    format!("follow needs parts in kind.json, and has {MOST_FOLLOWED} at most")
                 })
             }
             Question::Act(act) | Question::DidIt(act) => {
+                self.has_settings(act.settings.as_ref())?;
                 let action = self.kind.action(&act.action);
                 let action = action.ok_or("ask has an action that kind.json does not have")?;
                 let can = !matches!(question, Question::DidIt(_)) || action.did_it;
@@ -392,7 +460,18 @@ impl<'a> Play<'a> {
                     _ => Ok(()),
                 }
             }
-            Question::Moment { moment, .. } => {
+            Question::Create {
+                input, settings, ..
+            } => {
+                self.has_settings(settings.as_ref())?;
+                let creates = self.kind.creates.as_ref();
+                let creates = creates.ok_or("kind.json has no creates")?;
+                check_input(&creates.inputs, &values_of(input)?)
+            }
+            Question::Moment {
+                moment, settings, ..
+            } => {
+                self.has_settings(settings.as_ref())?;
                 let asked = self.kind.moments.contains(&moment.name);
                 ensure(asked, || {
                     "ask has a moment that kind.json does not have".into()
@@ -422,26 +501,44 @@ impl<'a> Play<'a> {
         let refused = |why: String| format!("Orchard refuses the answer: {why}.");
         match question {
             Question::Find { .. } => {
-                shown.found |= matches!(found(lines).map_err(refused)?, Find::Found(_));
+                shown.found |= matches!(self.kind.found(lines).map_err(refused)?, Find::Found(_));
             }
             Question::Act(act) => {
                 let name = act.action.clone();
-                match acted("act", lines).map_err(refused)? {
-                    Acted::Did { .. } => shown.did.insert(name),
+                match self.kind.acted_as(&name, "act", lines).map_err(refused)? {
+                    Acted::Did { asked, .. } => {
+                        if asked {
+                            shown.asked.insert(name.clone());
+                        }
+                        shown.did.insert(name)
+                    }
                     Acted::Refused(_) => shown.refused.insert(name),
                     Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::DidIt(act) => {
                 let name = act.action.clone();
-                match acted("did_it", lines).map_err(refused)? {
+                match self
+                    .kind
+                    .acted_as(&name, "did_it", lines)
+                    .map_err(refused)?
+                {
                     Acted::Did { .. } => shown.did_it.insert(name),
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
                     Acted::Refused(_) => false,
                 };
             }
-            Question::Moment { moment, artifact } => {
+            Question::Create { place, .. } => {
+                match self.kind.created(place, lines).map_err(refused)? {
+                    Acted::Did { .. } => shown.did.insert(CREATE.into()),
+                    Acted::Refused(_) => shown.refused.insert(CREATE.into()),
+                    Acted::Unsure(_) | Acted::DidNot(_) => false,
+                };
+            }
+            Question::Moment {
+                moment, artifact, ..
+            } => {
                 for one in self.kind.proposals(lines).map_err(refused)? {
                     self.names_entries(&artifact.id, &one.action, &one.input)
                         .map_err(refused)?;
@@ -459,11 +556,27 @@ impl<'a> Play<'a> {
         lines: Vec<Line>,
         shown: &mut Shown,
     ) -> Result<Vec<String>, String> {
-        let ids: Vec<_> = artifacts.iter().map(|one| one.id.clone()).collect();
+        let all: Vec<_> = artifacts
+            .iter()
+            .map(|one| ToLook {
+                id: one.id.clone(),
+                // They were in the question already.
+                settings: Values::new(),
+                follow: one
+                    .follow
+                    .iter()
+                    .map(|part| Follow {
+                        name: part.name.clone(),
+                        version: part.version.clone(),
+                        own: part.own,
+                    })
+                    .collect(),
+            })
+            .collect();
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
         let unknown = lines.iter().filter(|line| line.contains_key("unknown"));
         let unknown = unknown.count();
-        let seen = self.kind.looked(&ids, lines)?;
+        let seen = self.kind.looked(&all, lines)?;
         let mut events = vec![];
         let mut unread = vec![];
         for (id, seen) in seen {
@@ -477,6 +590,7 @@ impl<'a> Play<'a> {
                     let entries = look.reading.entries.iter();
                     there.extend(entries.map(|one| (one.id.clone(), one.sort.clone())));
                     shown.reading = true;
+                    shown.parts |= look.parts.is_some_and(|parts| !parts.runs.is_empty());
                     let before = known.as_ref();
                     let (next, news) =
                         Known::compare(before, false, &self.fields, &self.events, &look.reading);

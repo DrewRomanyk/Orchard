@@ -79,8 +79,20 @@ name = "name-an-entry"
 path = "../../journeys/name-an-entry.rs"
 
 [[test]]
+name = "hear-the-outcome"
+path = "../../journeys/hear-the-outcome.rs"
+
+[[test]]
 name = "act-without-asking"
 path = "../../journeys/act-without-asking.rs"
+
+[[test]]
+name = "let-a-bot-merge"
+path = "../../journeys/let-a-bot-merge.rs"
+
+[[test]]
+name = "make-a-kind-yours"
+path = "../../journeys/make-a-kind-yours.rs"
 
 [[test]]
 name = "kinds-that-come-along"
@@ -121,6 +133,10 @@ path = "../../journeys/held-checks.rs"
 [[test]]
 name = "build-on-others"
 path = "../../journeys/build-on-others.rs"
+
+[[test]]
+name = "open-as-an-artifact"
+path = "../../journeys/open-as-an-artifact.rs"
 
 [[test]]
 name = "project-settings"

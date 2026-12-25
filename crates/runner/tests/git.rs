@@ -13,8 +13,8 @@ use std::{
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, OneCommit, Onto,
-    Opened, Project, Reason, Repository, Request, Sent, SignIn, Stood, Toolbox, Upstream, author,
-    park, remove,
+    Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox, Upstream,
+    author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -2430,6 +2430,7 @@ impl There {
                 commit,
                 title: "Alarms".into(),
                 text: "They \"ring\".\n".into(),
+                draft: false,
                 onto: None,
             },
             git: git_dir,
@@ -2587,6 +2588,101 @@ fn a_lost_answer_is_looked_for() {
 }
 
 #[test]
+fn a_draft_is_asked_for_in_words_that_github_knows() {
+    let mut there = There::new();
+    there.one.draft = true;
+    // It says what is there, and not what was asked for.
+    assert_eq!(there.send(), Ok(ours(7)));
+    let all = fs::read_to_string(there.path("all")).unwrap();
+    let as_draft = all.replace(r#""number":7"#, r#""number":7,"draft":true"#);
+    fs::write(there.path("all"), as_draft).unwrap();
+    let draft = Opened {
+        draft: true,
+        ..ours(7)
+    };
+    assert_eq!(there.send(), Ok(draft));
+    let posted: serde_json::Value =
+        serde_json::from_slice(&fs::read(there.path("posted")).unwrap()).unwrap();
+    assert_eq!(posted["draft"], true);
+}
+
+/// Somebody else than `gh` can open it. Only what is there afterwards counts, whatever they say.
+#[test]
+fn one_that_somebody_else_opens_counts_once_it_is_there() {
+    let there = There::new();
+    let project = &there.desk.project;
+    let commit = there.one.commit.as_str();
+    let listed = |number: u64, sha: &str| {
+        let all = serde_json::json!([
+            { "number": number, "state": "open", "head": head(sha), "base": { "ref": "main" } },
+        ]);
+        fs::write(there.path("all"), all.to_string()).unwrap();
+        fs::write(
+            there.path("parts-7"),
+            serde_json::json!([{ "sha": sha }]).to_string(),
+        )
+        .unwrap();
+    };
+    let unsure = || Said::Unsure("No answer.".into());
+    let refused = || Said::Refused("Not today.".into());
+    let ask = |before, open: &dyn Fn() -> Said| project.ask_for_through(&there.one, before, open);
+    let nothing = got(Known::Yes, Known::No);
+    let maybe = got(Known::Yes, Known::Maybe);
+    assert_eq!(project.bring(&there.one, Got::NOTHING), Ok(None));
+
+    let half = ask(nothing, &|| Said::Did).unwrap_err();
+    assert_eq!(half.got, maybe);
+    assert!(half.why.contains("nobody found one"), "{half:?}");
+    assert_eq!(ask(nothing, &unsure).unwrap_err().got, maybe);
+    assert_eq!(ask(nothing, &refused).unwrap_err().got, nothing);
+    // What an earlier try left is no more certain after this no.
+    assert_eq!(ask(maybe, &refused).unwrap_err().got, maybe);
+
+    // It opened one, and somebody had put something else into it.
+    let half = ask(nothing, &|| {
+        listed(7, &"3".repeat(40));
+        Said::Did
+    });
+    let half = half.unwrap_err();
+    assert_eq!(half.got, maybe);
+    assert!(
+        half.why
+            .contains("#7 at tide/timer is from this branch, but without")
+    );
+
+    for said in [Said::Did, unsure(), refused()] {
+        fs::write(there.path("all"), "[]").unwrap();
+        let opened = ask(nothing, &|| {
+            listed(7, commit);
+            said.clone()
+        });
+        assert_eq!(opened, Ok(ours(7)));
+    }
+    assert!(!there.path("posted").exists(), "gh opened nothing");
+
+    // Somebody added a commit on top of ours first.
+    let on_top = "4".repeat(40);
+    fs::write(there.path("all"), "[]").unwrap();
+    let opened = ask(nothing, &|| {
+        listed(7, &on_top);
+        let both = serde_json::json!([{ "sha": commit }, { "sha": on_top }]);
+        fs::write(there.path("parts-7"), both.to_string()).unwrap();
+        Said::Did
+    });
+    let more = Opened {
+        as_sent: false,
+        ..ours(7)
+    };
+    assert_eq!(opened, Ok(more));
+
+    // Without our branch nobody is asked at all.
+    let now_main = ["update-ref", "refs/heads/orchard/t1-alarms", "main"];
+    git(&there.git, &now_main);
+    let half = ask(nothing, &|| panic!("nobody may open this")).unwrap_err();
+    assert_eq!(half.got, nothing);
+}
+
+#[test]
 fn a_push_whose_answer_is_lost_goes_on_once_the_branch_is_there() {
     let there = There::new();
     there.hook("post-receive", "kill -9 $PPID");
@@ -2635,6 +2731,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
     let found = Opened {
         number: 9,
         stood: Stood::Closed,
+        draft: false,
         as_sent: false,
         merged_as: None,
     };
@@ -2695,6 +2792,7 @@ fn ours(number: u64) -> Opened {
     Opened {
         number,
         stood: Stood::Open,
+        draft: false,
         as_sent: true,
         merged_as: None,
     }
@@ -2798,6 +2896,7 @@ fn what_somebody_changed_in_between_is_said() {
     let opened = Opened {
         number: 7,
         stood: Stood::Open,
+        draft: false,
         as_sent: false,
         merged_as: None,
     };

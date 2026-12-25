@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "kind": "orchard/pull-request",
+  "defaults": {
+    "actions": {
+      "run_ci": {
+        "title": "Run CI",
+        "says": "Asks the bot of Acme to run all checks once more.",
+        "does": "comment",
+        "with": { "text": "/ci run" }
+      },
+      "merge": { "starts": { "method": "squash" } }
+    }
+  },
+  "places": {
+    "github.com/acme/site": {
+      "actions": {
+        "run_ci": { "hide": true },
+        "merge": {
+          "title": "Merge with the bot",
+          "does": "comment",
+          "with": { "text": "/merge" },
+          "later": { "part": "acme/merge", "real": ["failure"], "flaky": ["timed_out"] },
+          "who": { "may": "by_itself", "when": "as_soon_as_possible", "again": { "tries": 3, "minutes": 1 } }
+        }
+      }
+    },
+    "github.com/tide/timer": {
+      "actions": {
+        "merge": { "starts": { "method": "merge" } }
+      }
+    }
+  }
+}

@@ -8,8 +8,34 @@
             "is": "passed"
           }
         ],
+        "canAsk": true,
         "canBeUndone": true,
         "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
+        "fixed": [
+          {
+            "name": "why",
+            "title": "Why",
+            "value": "For {version}",
+            "valueTitle": "for {version}"
+          }
+        ],
+        "from": {
+          "title": "everywhere",
+          "who": "place"
+        },
         "input": [
           {
             "atLeast": 0,
@@ -24,6 +50,10 @@
             "values": []
           }
         ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
         "name": "set_percent",
         "possibleIf": [
           {
@@ -32,16 +62,27 @@
           }
         ],
         "protects": "The switch still says what it said when you looked.",
+        "rests": "The kind has no action `set_percent`.",
         "risk": "If another program writes the file, one change is lost.",
         "says": "Writes the new number into the file.",
         "seenByOthers": true,
+        "shown": "f1",
+        "standsInFor": "Turn it off",
+        "starts": [
+          {
+            "name": "percent",
+            "value": 20
+          }
+        ],
         "suggests": [
           {
             "field": "test",
             "is": "passed"
           }
         ],
-        "title": "Change how many people get it"
+        "title": "Change how many people get it",
+        "unprotected": "“Turn it up” then happens with whatever is there when it runs.",
+        "unsure": "Nobody knows for sure where this is."
       }
     ],
     "agreedAt": "2026-12-21T22:20:00Z",
@@ -50,6 +91,7 @@
     ],
     "command": "node ./main.mjs",
     "copiedFrom": "/Users/drew/code/switch-file",
+    "creates": false,
     "description": "One switch of a program that stands in a JSON file on this computer.",
     "entries": [
       {
@@ -111,8 +153,34 @@
               "is": "passed"
             }
           ],
+          "canAsk": true,
           "canBeUndone": true,
           "changes": "{percent} % of the people get it.",
+          "choices": [
+            {
+              "conditions": [
+                {
+                  "field": "test",
+                  "is": "passed"
+                }
+              ],
+              "name": "when_tested",
+              "says": "Once the test passed.",
+              "title": "When it is tested"
+            }
+          ],
+          "fixed": [
+            {
+              "name": "why",
+              "title": "Why",
+              "value": "For {version}",
+              "valueTitle": "for {version}"
+            }
+          ],
+          "from": {
+            "title": "everywhere",
+            "who": "place"
+          },
           "input": [
             {
               "atLeast": 0,
@@ -127,6 +195,10 @@
               "values": []
             }
           ],
+          "later": {
+            "minutes": 60,
+            "part": "roll-out"
+          },
           "name": "set_percent",
           "possibleIf": [
             {
@@ -135,16 +207,27 @@
             }
           ],
           "protects": "The switch still says what it said when you looked.",
+          "rests": "The kind has no action `set_percent`.",
           "risk": "If another program writes the file, one change is lost.",
           "says": "Writes the new number into the file.",
           "seenByOthers": true,
+          "shown": "f1",
+          "standsInFor": "Turn it off",
+          "starts": [
+            {
+              "name": "percent",
+              "value": 20
+            }
+          ],
           "suggests": [
             {
               "field": "test",
               "is": "passed"
             }
           ],
-          "title": "Change how many people get it"
+          "title": "Change how many people get it",
+          "unprotected": "“Turn it up” then happens with whatever is there when it runs.",
+          "unsure": "Nobody knows for sure where this is."
         }
       ],
       "agreedAt": "2026-12-21T22:20:00Z",
@@ -153,6 +236,7 @@
       ],
       "command": "node ./main.mjs",
       "copiedFrom": "/Users/drew/code/switch-file",
+      "creates": false,
       "description": "One switch of a program that stands in a JSON file on this computer.",
       "entries": [
         {
@@ -205,15 +289,51 @@
       "moments": [
         "result_accepted"
       ],
+      "override": {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Drew",
+        "changes": [
+          "“Change how many people get it” is called “Turn it up”."
+        ],
+        "number": 2,
+        "rests": [
+          {
+            "at": "Line 4, defaults, actions, set_percent",
+            "why": "The kind has no action `set_percent`"
+          }
+        ],
+        "text": "{\"format\": 1, \"kind\": \"example/switch-file\"}",
+        "unusedPlaces": [
+          "shop/old"
+        ]
+      },
       "own": false,
+      "parts": {
+        "outcomes": {
+          "timed_out": "ran out of time"
+        },
+        "title": "Check"
+      },
       "people": [
         {
           "id": "kim",
           "name": "Kim"
         }
       ],
+      "place": {
+        "example": "shop/menu",
+        "title": "Folder"
+      },
       "reaches": [
         "Reads and writes the files that you name, and nothing else."
+      ],
+      "settings": [
+        {
+          "from": "everywhere",
+          "name": "column",
+          "title": "Column for a review",
+          "value": "Review"
+        }
       ],
       "shown": "f1",
       "title": "Switch in a file",
@@ -229,15 +349,51 @@
       "why": "It got no token.",
       "yesAt": "2026-12-21T22:20:00Z"
     },
+    "override": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "changes": [
+        "“Change how many people get it” is called “Turn it up”."
+      ],
+      "number": 2,
+      "rests": [
+        {
+          "at": "Line 4, defaults, actions, set_percent",
+          "why": "The kind has no action `set_percent`"
+        }
+      ],
+      "text": "{\"format\": 1, \"kind\": \"example/switch-file\"}",
+      "unusedPlaces": [
+        "shop/old"
+      ]
+    },
     "own": false,
+    "parts": {
+      "outcomes": {
+        "timed_out": "ran out of time"
+      },
+      "title": "Check"
+    },
     "people": [
       {
         "id": "kim",
         "name": "Kim"
       }
     ],
+    "place": {
+      "example": "shop/menu",
+      "title": "Folder"
+    },
     "reaches": [
       "Reads and writes the files that you name, and nothing else."
+    ],
+    "settings": [
+      {
+        "from": "everywhere",
+        "name": "column",
+        "title": "Column for a review",
+        "value": "Review"
+      }
     ],
     "shown": "f1",
     "title": "Switch in a file",
@@ -262,8 +418,34 @@
             "is": "passed"
           }
         ],
+        "canAsk": true,
         "canBeUndone": true,
         "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
+        "fixed": [
+          {
+            "name": "why",
+            "title": "Why",
+            "value": "For {version}",
+            "valueTitle": "for {version}"
+          }
+        ],
+        "from": {
+          "title": "everywhere",
+          "who": "place"
+        },
         "input": [
           {
             "atLeast": 0,
@@ -278,6 +460,10 @@
             "values": []
           }
         ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
         "name": "set_percent",
         "possibleIf": [
           {
@@ -286,22 +472,34 @@
           }
         ],
         "protects": "The switch still says what it said when you looked.",
+        "rests": "The kind has no action `set_percent`.",
         "risk": "If another program writes the file, one change is lost.",
         "says": "Writes the new number into the file.",
         "seenByOthers": true,
+        "shown": "f1",
+        "standsInFor": "Turn it off",
+        "starts": [
+          {
+            "name": "percent",
+            "value": 20
+          }
+        ],
         "suggests": [
           {
             "field": "test",
             "is": "passed"
           }
         ],
-        "title": "Change how many people get it"
+        "title": "Change how many people get it",
+        "unprotected": "“Turn it up” then happens with whatever is there when it runs.",
+        "unsure": "Nobody knows for sure where this is."
       }
     ],
     "changed": [
       "main.mjs"
     ],
     "command": "node ./main.mjs",
+    "creates": false,
     "description": "One switch of a program that stands in a JSON file on this computer.",
     "entries": [
       {
@@ -362,6 +560,14 @@
     ],
     "reaches": [
       "Reads and writes the files that you name, and nothing else."
+    ],
+    "settings": [
+      {
+        "from": "everywhere",
+        "name": "column",
+        "title": "Column for a review",
+        "value": "Review"
+      }
     ],
     "shown": "f1",
     "title": "Switch in a file",

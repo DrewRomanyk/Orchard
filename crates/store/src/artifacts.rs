@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    artifact::{Event, Field, GAP, GONE, How, Known, Look, News, Value, Values},
+    artifact::{Choice, Event, Field, GAP, GONE, How, Known, Look, News, Value, Values},
     delivery::NEWS,
+    effective::Where,
     own_work::{Own, gave, whose},
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -14,7 +15,9 @@ use crate::{
     Store,
     action_rules::settle_grounds,
     artifact_actions::{ActionBy, ActionWords},
-    artifact_links::{self, Link, LinkView},
+    artifact_links::{self, Link, LinkView, UNREADABLE},
+    overrides::BY_ITSELF,
+    requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
 };
 
@@ -25,15 +28,53 @@ const STAYS: i64 = 7 * 24 * 60 * 60_000;
 const MOST_SHOWN: i64 = 200;
 const MOST_NEWS: i64 = 100;
 
-/// What the store has to know of a kind to compare two readings.
+/// What the store has to know of a kind, as it is for one artifact.
 #[derive(Clone, Debug)]
 pub struct OfKind {
     /// All of its files, see [`crate::KindYes::digest`].
     pub digest: String,
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
-    /// The fields that each action says it changes itself.
+    /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
+    /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
+    pub acts: BTreeMap<String, CanAct>,
+    /// What its program is told besides an input.
+    pub settings: Values,
+    /// The number of the override that is in all of this, and 0 without one.
+    pub over: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct CanAct {
+    /// Stands for the files of the kind and everything that the owner changed about this action. A yes
+    /// to it is one to exactly that.
+    pub digest: String,
+    /// The action of the kind that its program gets.
+    pub runs: String,
+    /// The inputs that nobody says, because the owner fixed them.
+    pub fixed: Vec<String>,
+    /// What the owner chose for everywhere or for this place, in an override.
+    pub who: Option<ChosenOver>,
+    /// If it can only ask for something.
+    pub later: Option<ComesLater>,
+    /// Nobody knows for sure where the artifact is, and somewhere this is another action. So only the
+    /// owner can do it, whenever a rule for it was saved.
+    pub may_differ: bool,
+}
+
+impl OfKind {
+    pub(crate) fn later(&self, action: &str) -> Option<&ComesLater> {
+        self.acts.get(action)?.later.as_ref()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ChosenOver {
+    pub choice: Choice,
+    pub says: String,
+    pub by: String,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +138,8 @@ pub struct ArtifactView {
     pub began_again: Option<i64>,
     /// News since the owner had it on screen.
     pub unseen: i64,
+    /// Where it is, and whether that counts.
+    pub place: Where,
     /// Actions that wait for the owner.
     pub asks: i64,
     pub links: Vec<LinkView>,
@@ -139,6 +182,8 @@ pub struct ArtifactNewsView {
     pub entry: Option<EntryView>,
     /// It came of this action through Orchard, so nobody else did it.
     pub action: Option<OwnAction>,
+    /// It says how a request ended, with the link to its run.
+    pub request: Option<(AskedNews, Option<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,6 +212,8 @@ pub struct ToLook {
     pub id: String,
     pub kind: String,
     pub theirs: String,
+    /// Empty before the first reading.
+    pub version: String,
     pub asked_at: Option<i64>,
     pub not_before: Option<i64>,
 }
@@ -213,22 +260,30 @@ impl Store {
     }
 
     /// Everything that some task still needs. Whoever looks decides how often. While something may
-    /// happen by itself there, a finished task counts too, until nothing changes any more.
+    /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
+    /// until what failed there is asked for again. What waits for its answer needs no task at all.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
-        let rows = sqlx::query(
-            "SELECT id, kind, theirs, asked_at, not_before FROM artifacts a
-            WHERE space=?1 AND EXISTS (SELECT 1 FROM artifact_links l
+        let rows = sqlx::query(&format!(
+            "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
+            WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
+                WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
+                AND q.state IN ('asked','running'))
+            OR EXISTS (SELECT 1 FROM artifact_links l
                 JOIN plans p ON p.space=l.space AND p.task=l.task
                 JOIN tasks t ON t.space=l.space AND t.id=l.task
                 WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
-                AND (p.done IS NULL OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
+                AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
+                    WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
+                    AND q.next_at IS NOT NULL)
+                OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL
-                    AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id)))
+                    AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
+                    OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF}))
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
-                    AND d.taken_up IS NULL))
-            ORDER BY coalesce(asked_at,0), id",
-        )
+                    AND d.taken_up IS NULL)))
+            ORDER BY coalesce(asked_at,0), id"
+        ))
         .bind(space)
         .bind(now - STAYS)
         .fetch_all(&self.0)
@@ -238,6 +293,7 @@ impl Store {
                 id: row.try_get("id")?,
                 kind: row.try_get("kind")?,
                 theirs: row.try_get("theirs")?,
+                version: row.try_get("version")?,
                 asked_at: row.try_get("asked_at")?,
                 not_before: row.try_get("not_before")?,
             })
@@ -302,6 +358,7 @@ impl Store {
             kind: before.try_get("kind")?,
             gone: before.try_get("gone")?,
             digest: before.try_get("digest")?,
+            why_since: before.try_get("why_since")?,
             row: before,
         };
         let (reading, all, own) = match seen {
@@ -322,6 +379,9 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                if (before.why_since).is_some_and(|since| since + UNREADABLE <= now) {
+                    requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
+                }
                 (before.number, vec![], vec![])
             }
             Seen::Gone(why) => {
@@ -342,6 +402,7 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }
         };
@@ -402,6 +463,17 @@ struct Before {
     kind: String,
     gone: bool,
     digest: String,
+    why_since: Option<i64>,
+}
+
+impl Before {
+    /// When the look began that is kept now.
+    fn began(&self, now: i64) -> Result<i64> {
+        Ok(self
+            .row
+            .try_get::<Option<i64>, _>("asked_at")?
+            .unwrap_or(now))
+    }
 }
 
 async fn keep_reading(
@@ -430,7 +502,10 @@ async fn keep_reading(
     let reading = &look.reading;
     let (next, news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
     let entries = keep_entries(tx, space, id, look).await?;
+    let before_this = place_of(row)?;
+    let place = before_this.after(look.place.as_deref());
     let fields = values_json(&reading.fields);
+    let parts = parts_json(look.parts.as_ref());
     let same = *number > 0
         && !before.gone
         && !entries
@@ -441,14 +516,17 @@ async fn keep_reading(
         && row.try_get::<&str, _>("fields")? == fields
         && row.try_get::<bool, _>("more")? == reading.more
         && row.try_get::<bool, _>("none_of_more")? == next.none_of_more
-        && row.try_get::<&str, _>("data")? == look.data;
-    settle_grounds(tx, space, id, &kind.fields, reading).await?;
+        && row.try_get::<&str, _>("data")? == look.data
+        && row.try_get::<Option<String>, _>("parts")? == parts
+        && before_this == place;
     let number = number + i64::from(!same);
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
-        began_again=iif(?12,?11,began_again), none_of_more=?13 WHERE space=?14 AND id=?15",
+        began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
+        parts=?18
+        WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
     .bind(&look.link)
@@ -465,8 +543,13 @@ async fn keep_reading(
     .bind(next.none_of_more)
     .bind(space)
     .bind(id)
+    .bind(place.place)
+    .bind(place.before)
+    .bind(parts)
     .execute(&mut *tx)
     .await?;
+    requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
+    settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
     Ok((number, news, own))
 }
@@ -479,7 +562,7 @@ async fn new_actions(
     kind: &OfKind,
 ) -> Result<Vec<Own>> {
     let rows = sqlx::query(
-        "SELECT id, action, version, after, input FROM artifact_actions
+        "SELECT id, coalesce(runs,action) AS runs, version, after, input FROM artifact_actions
         WHERE space=? AND artifact=? AND read=0 AND state='did' ORDER BY done",
     )
     .bind(space)
@@ -495,13 +578,13 @@ async fn new_actions(
     .execute(tx)
     .await?;
     let own = |row: &SqliteRow| {
-        let action: &str = row.try_get("action")?;
+        let runs: &str = row.try_get("runs")?;
         Ok(Own {
             id: row.try_get("id")?,
             version: row.try_get("version")?,
             after: row.try_get("after")?,
             input: values(row.try_get("input")?)?,
-            sets: kind.sets.get(action).cloned().unwrap_or_default(),
+            sets: kind.sets.get(runs).cloned().unwrap_or_default(),
         })
     };
     rows.iter().map(own).collect()
@@ -724,8 +807,8 @@ async fn views(
     let rows = sqlx::query(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
-            (SELECT count(*) FROM open_actions x WHERE x.space=a.space AND x.artifact=a.id
-            AND x.state<>'running') AS asks
+            (SELECT count(*) FROM actions_for_owner x WHERE x.space=a.space AND x.artifact=a.id)
+            AS asks
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
         ORDER BY a.changed_at DESC, a.id",
     )
@@ -760,9 +843,17 @@ async fn views(
             began_again: row.try_get("began_again")?,
             unseen: row.try_get("unseen")?,
             asks: row.try_get("asks")?,
+            place: place_of(row)?,
         })
     };
     rows.iter().map(view).collect()
+}
+
+fn place_of(row: &SqliteRow) -> Result<Where> {
+    Ok(Where {
+        place: row.try_get("place")?,
+        before: row.try_get("place_before")?,
+    })
 }
 
 /// `?1` is the space. What selects them comes after it.
@@ -773,7 +864,7 @@ pub(crate) const NEWS_ROWS: &str =
     EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space AND x.artifact=n.artifact
         AND x.entry=n.entry) AS ours,
     n.action, o.words AS action_words, o.by AS action_by, o.task AS action_task,
-    o.input AS action_input
+    o.input AS action_input, n.request, iif(n.request IS NULL,NULL,n.link) AS request_link
     FROM artifact_news n LEFT JOIN artifact_actions o ON o.space=n.space AND o.id=n.action WHERE n.space=?1 AND";
 
 pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
@@ -798,6 +889,9 @@ pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
             .transpose()?,
         action: (row.try_get::<Option<String>, _>("action")?)
             .map(|id| own_action(id, row))
+            .transpose()?,
+        request: (row.try_get::<Option<&str>, _>("request")?)
+            .map(|text| Ok::<_, sqlx::Error>((from_json(text)?, row.try_get("request_link")?)))
             .transpose()?,
     })
 }

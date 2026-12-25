@@ -483,6 +483,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -632,6 +633,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -788,6 +790,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },

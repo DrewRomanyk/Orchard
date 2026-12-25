@@ -469,6 +469,8 @@ sent! {
         repository: String,
         branch: String,
         ;
+        /// What the owner chose, see `UpstreamAt.opens`.
+        opens: String,
         /// When it was last read. Absent if it was not since Orchard started.
         read_at: String,
         /// Why it cannot be used now, in plain words. While it cannot be read, what was read last
@@ -635,7 +637,15 @@ sent! {
         /// It went onto a pull request that was open already, or should. Then `title` is only that
         /// of the commit.
         onto: bool,
+        /// It was opened as a draft, or should be.
+        draft: bool,
+        /// It is open, and a kind that the owner allowed did not find it yet. Orchard tries again.
+        not_linked: bool,
         ;
+        /// What it became, also if the owner took that off the task since.
+        artifact_id: Id,
+        /// Whose choices of the owner count once it got to the end. Only present if it did not yet.
+        becomes: Becomes,
         /// Present if it was opened, or if it goes onto one that is open.
         number: i64,
         /// Where to read it.
@@ -1948,6 +1958,12 @@ sent! {
         /// What one reads now at the pull request that it goes onto. This tap does not change it, so
         /// say that the owner should look if it still fits.
         stays: StaysThere,
+        /// How the kind in `sends.becomes` opens it, with everything that the owner changed about that
+        /// for this place. What is `fixed` there is so in `title`, `text` and `draft`, and nobody can
+        /// change it. Absent if GitHub's program `gh` opens it, or if it is open already.
+        create: KindAction,
+        /// Begin with "As a draft".
+        draft: bool,
         /// Why this title cannot be sent as it is.
         title_problem: String,
         /// The one that was sent before: one that did not get to the end and that this one would
@@ -2038,6 +2054,27 @@ pub struct Sends {
     /// parent, so the commit is a merge, and `changes` compares with this one instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<String>,
+    /// The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
+    /// this opens nothing new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub becomes: Option<Becomes>,
+}
+
+/// Once it is open, the task has it as an artifact of this kind, and whatever the owner chose for that
+/// kind counts for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Becomes {
+    pub kind_id: Id,
+    pub title: String,
+    /// The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already.
+    pub opens: bool,
+    /// Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
+    /// Actions that a rule of the owner lets happen there without another tap, by their titles.
+    pub by_itself: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2258,6 +2295,8 @@ received! {
         instead: Option<SendingShown>,
         title: String,
         text: String,
+        /// Only for one that this opens. Say it as it was on screen, also if it was fixed.
+        draft: Option<bool>,
     }
 
     struct FinishPullRequest { request_id: RequestId, shown: SendingShown, }
@@ -2280,7 +2319,14 @@ received! {
         left_out: Id,
     }
 
-    struct UpstreamAt { host: String, repository: String, branch: String, }
+    struct UpstreamAt {
+        host: String,
+        repository: String,
+        branch: String,
+        /// Who opens its pull requests: the ID of a kind that can, or `gh`. Absent lets Orchard take
+        /// the only kind that can, and otherwise `gh`.
+        opens: Option<String>,
+    }
 
     struct SettingsShown { name: String, base: String, checks: Vec<CheckCommand>, }
 

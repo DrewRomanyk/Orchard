@@ -1921,41 +1921,6 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
     Ok(())
 }
 
-/// Everything in a database: the number of its data, what is in it and what makes it.
-type Whole = (i64, BTreeMap<String, Vec<String>>, BTreeMap<String, String>);
-
-async fn whole(file: &Path) -> Result<Whole> {
-    let mut one = SqliteConnectOptions::new().filename(file).connect().await?;
-    let number = sqlx::query_scalar("PRAGMA user_version").fetch_one(&mut one);
-    let number = number.await?;
-    let made = "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL";
-    let made: Vec<(String, String)> = sqlx::query_as(made).fetch_all(&mut one).await?;
-    let mut rows = BTreeMap::new();
-    for (table, _) in made
-        .iter()
-        .filter(|(_, sql)| sql.starts_with("CREATE TABLE"))
-    {
-        let columns = "SELECT group_concat('\"' || name || '\"') FROM pragma_table_info(?)";
-        let columns: String = sqlx::query_scalar(columns)
-            .bind(table)
-            .fetch_one(&mut one)
-            .await?;
-        let all = format!("SELECT json_array({columns}) FROM \"{table}\" ORDER BY rowid");
-        rows.insert(
-            table.clone(),
-            sqlx::query_scalar(&all).fetch_all(&mut one).await?,
-        );
-    }
-    let sound: String = sqlx::query_scalar("PRAGMA integrity_check")
-        .fetch_one(&mut one)
-        .await?;
-    assert_eq!(sound, "ok");
-    let broken = sqlx::query("PRAGMA foreign_key_check").fetch_all(&mut one);
-    assert_eq!(broken.await?.len(), 0);
-    one.close().await?;
-    Ok((number, rows, made.into_iter().collect()))
-}
-
 /// Gives data the table of phases in which each had a project, and the number of a version.
 async fn with_older_phases(
     file: &Path,

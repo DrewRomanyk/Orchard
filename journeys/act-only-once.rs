@@ -12,13 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cuts::cut_short;
 use desk::*;
-use orchard_core::artifact::{
-    Asker, Choice, Condition, IN_A_ROW, Limit, No, Test, Value, Values, Who,
+use orchard_core::{
+    artifact::{Asker, Choice, Condition, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
+    effective::{Place, Where},
 };
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, Completing, Draft, Ending,
-    LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal, RulePlace,
-    Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
+    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, Completing, Draft,
+    Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal,
+    RulePlace, Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -50,11 +51,13 @@ fn if_signed(who: Who) -> Choice {
     Choice {
         who,
         conditions: vec![Condition {
-            field: "signed".into(),
+            of: Of::Field("signed".into()),
             test: Test::Is(Value::YesNo(true)),
         }],
         input: BTreeMap::from([("pages".into(), input)]),
         every_hours: None,
+        ready: None,
+        again: None,
     }
 }
 
@@ -130,11 +133,13 @@ impl Post {
         let new = NewAction {
             artifact: &self.ids.artifact,
             action,
+            runs: action,
+            given: &pages(1),
             input: &pages(1),
             version: &there.unwrap().artifact.version,
             reading,
-            digest: &self.kind.digest,
-            fields: &self.kind.fields,
+            shown: &self.kind.digest,
+            kind: &self.kind,
             words: &words(),
             operation: &outside::request(),
             proposal: draft,
@@ -203,7 +208,7 @@ impl Post {
             },
             kind: &self.kind,
             operation: &outside::request(),
-            words: &|_| Ok(words()),
+            words: &|given, _| Ok((given.clone(), words())),
         };
         self.desk.store.begin_by_rule("home", wanted, now).await
     }
@@ -260,7 +265,7 @@ async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     post.ends(&third, ActionState::Unsure).await?;
     let unsure = Tapped::Refused(Refusal::StillUnsure);
     assert_eq!(post.taps(screen, None).await?, unsure);
-    let settled = post.desk.store.settle_action(tap(), &third, true);
+    let settled = post.desk.store.settle_action(tap(), &third, true, 1);
     done(settled.await?);
     assert_eq!(post.taps(screen, None).await?, done_meanwhile);
     done(post.taps(post.reading().await?, None).await?);
@@ -415,7 +420,11 @@ async fn a_right_that_was_taken_away_does_not_come_back_with_an_old_tap() -> Res
     };
     let given = outside::request();
     done(store.set_rule(named(&given), project, new, 1).await?);
-    done(store.end_rules(tap(), project, 2).await?);
+    done(
+        store
+            .end_rules(tap(), project, &|_, _| unreachable!(), 2)
+            .await?,
+    );
     let again = store.set_rule(named(&given), project, new, 3).await?;
     assert_eq!(again, Tapped::Repeat(project.clone()));
     assert_eq!(store.rules("home", project).await?, []);
@@ -440,7 +449,7 @@ async fn an_answer_that_comes_late_counts_for_its_own_try() -> Result<()> {
     };
     // The owner looked, and said so before the program did.
     post.ends(&first, ActionState::Unsure).await?;
-    done(store.settle_action(tap(), &first, false).await?);
+    done(store.settle_action(tap(), &first, false, 1).await?);
     let second = done(post.taps(post.reading().await?, None).await?);
     let late = store.end_action("home", &first, end(ActionState::Did), 2);
     assert!(!late.await?);
@@ -477,7 +486,7 @@ async fn the_next_worker_repeats_nothing_that_nobody_is_sure_about() -> Result<(
     let again = post.wants(&next).await?;
     let ask = Some(of(&again, &next));
     assert_eq!(post.by_rule(ask, 3).await?, Allowed::No(NotNow::Unsure));
-    done(store.settle_action(tap(), &ran, false).await?);
+    done(store.settle_action(tap(), &ran, false, 1).await?);
     began(post.by_rule(ask, 4).await?);
     Ok(())
 }
@@ -526,7 +535,7 @@ async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()
             post.ends(&last, end).await?;
         }
         if how == "settle" {
-            done(store.settle_action(tap(), &last, true).await?);
+            done(store.settle_action(tap(), &last, true, 1).await?);
         } else {
             let more = post.wants(&worker).await?;
             let ask = Some(of(&more, &worker));
@@ -729,7 +738,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
             (Some((open, runs)), 3 | 4) => {
                 let (open, runs) = (open.clone(), *runs);
                 let happened = pick.below(2) == 0;
-                let said = store.settle_action(tap(), &open, happened).await?;
+                let said = store.settle_action(tap(), &open, happened, 1).await?;
                 if runs {
                     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
                     continue;
@@ -776,11 +785,13 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                     let new = NewAction {
                         artifact: id,
                         action: SEND,
+                        runs: SEND,
+                        given: &input,
                         input: &input,
                         version: &there.artifact.version,
                         reading: screen,
-                        digest: &post.kind.digest,
-                        fields: &post.kind.fields,
+                        shown: &post.kind.digest,
+                        kind: &post.kind,
                         words: &words,
                         operation: &operation,
                         proposal: None,
@@ -893,11 +904,13 @@ async fn owner_does(
     let new = NewAction {
         artifact: &post.ids.artifact,
         action,
+        runs: action,
+        given: &input,
         input: &input,
         version: &there.version,
         reading: there.reading,
-        digest: &post.kind.digest,
-        fields: &post.kind.fields,
+        shown: &post.kind.digest,
+        kind: &post.kind,
         words: &words,
         operation: &outside::request(),
         proposal: None,
@@ -1046,5 +1059,206 @@ async fn words_that_somebody_put_into_an_own_entry_are_held() -> Result<()> {
         ["Thank you"]
     );
     assert_eq!(ids.artifact, post.ids.artifact);
+    Ok(())
+}
+
+// What is different for the owner. What it means is up to the Host, and here it is made up.
+
+/// With this text somebody may send a signed letter everywhere.
+fn allows(who: &str) -> String {
+    format!(r#"{{"defaults": {{"actions": {{"send": {{"who": {{"may": "{who}"}}}}}}}}}}"#)
+}
+
+impl Post {
+    async fn set(&mut self, text: Option<&str>, after: i64) -> Result<Tapped<()>> {
+        let store = &self.desk.store;
+        let set = store.set_override(tap(), "letter", text, "files", after, 5);
+        let set = set.await?;
+        if set == Tapped::Done(()) {
+            let now = store.overrides("home").await?;
+            self.kind.over = now.first().map_or(0, |one| one.number);
+        }
+        Ok(set)
+    }
+
+    fn everywhere(&mut self, who: Who) {
+        let send = self.kind.acts.get_mut(SEND).unwrap();
+        send.who = Some(ChosenOver {
+            choice: if_signed(who),
+            says: "Everywhere".into(),
+            by: "Drew".into(),
+            at: 5,
+        });
+    }
+}
+
+#[tokio::test]
+async fn what_the_owner_allows_everywhere_counts_until_somebody_narrower_says_more() -> Result<()> {
+    let mut post = Post::open().await?;
+    done(post.set(Some(&allows("by_itself")), 0).await?);
+    post.everywhere(Who::ByItself);
+    let id = began(post.by_rule(None, 6).await?);
+    let sent = post.desk.store.action("home", &id).await?.unwrap();
+    assert_eq!(
+        (sent.rule.as_deref(), sent.decided_by),
+        (Some("Everywhere"), Some("Drew".into()))
+    );
+    post.ends(&id, ActionState::Did).await?;
+
+    // The project says something else, and that counts.
+    post.see(&signed(2)).await?;
+    post.let_act(Who::Worker).await?;
+    let not_theirs = Allowed::No(NotNow::Rule(No::NotTheirs));
+    assert_eq!(post.by_rule(None, 7).await?, not_theirs);
+
+    // One tap ends all of it, also what is allowed everywhere, but not for another project.
+    let words = |kind: &str, action: &str| {
+        assert_eq!((kind, action), ("letter", SEND));
+        ("Only you".to_owned(), "files".to_owned())
+    };
+    let project = &post.desk.project;
+    done(post.desk.store.end_rules(tap(), project, &words, 8).await?);
+    assert_eq!(post.by_rule(None, 9).await?, not_theirs);
+    let rules = post.desk.store.rules("home", project).await?;
+    let left: Vec<_> = rules
+        .iter()
+        .map(|rule| (rule.choice.who, &*rule.says))
+        .collect();
+    assert_eq!(left, [(Who::Owner, "Only you")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ending_all_rules_reaches_every_place_that_an_override_names() -> Result<()> {
+    let mut post = Post::open().await?;
+    let text = r#"{"defaults": {"actions": {"sign": {"who": {"may": "owner"}}}},
+        "places": {"a": {"actions": {"send": {"who": {"may": "worker"}}, "print": {"hide": true}}},
+            "b": {"actions": {"send": {"who": {"may": "by_itself"}}, "address": {"who": {"may": "lead"}}}}}}"#;
+    done(post.set(Some(text), 0).await?);
+    let words = |_: &str, action: &str| (format!("Only you {action}"), String::new());
+    let project = &post.desk.project;
+    done(post.desk.store.end_rules(tap(), project, &words, 6).await?);
+    let rules = post.desk.store.rules("home", project).await?;
+    let mut only: Vec<_> = rules.iter().map(|rule| &*rule.action).collect();
+    only.sort_unstable();
+    assert_eq!(only, ["address", SEND]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_action_that_the_owner_hid_or_changed_since_happens_by_no_rule() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    // It is another action now, so the yes was not for it.
+    let send = post.kind.acts.get_mut(SEND).unwrap();
+    let before = std::mem::replace(&mut send.digest, "files and other words".into());
+    let rests = Allowed::No(NotNow::Rule(No::Rests));
+    assert_eq!(post.by_rule(None, 3).await?, rests);
+    // The words are the same again, but nobody knows whether they are the ones where it is.
+    let send = post.kind.acts.get_mut(SEND).unwrap();
+    (send.digest, send.may_differ) = (before, true);
+    let unplaced = Allowed::No(NotNow::Rule(No::Unplaced));
+    assert_eq!(post.by_rule(None, 3).await?, unplaced);
+    post.kind.acts.remove(SEND);
+    let not_theirs = Allowed::No(NotNow::Rule(No::NotTheirs));
+    assert_eq!(post.by_rule(None, 4).await?, not_theirs);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_yes_from_before_a_change_of_the_owner_does_nothing() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let screen = post.reading().await?;
+    done(post.set(Some(&allows("owner")), 0).await?);
+    // Whoever read the kind before that still has the old number.
+    let new = std::mem::replace(&mut post.kind.over, 0);
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(post.taps(screen, None).await?, outdated);
+    assert_eq!(post.by_rule(None, 6).await?, Allowed::No(NotNow::Outdated));
+
+    // Two windows: the second one did not see what the first one wrote.
+    let second = post.set(Some(&allows("worker")), 0).await?;
+    assert_eq!(second, Tapped::Refused(Refusal::Outdated));
+    done(post.set(None, new).await?);
+    assert_eq!(post.desk.store.overrides("home").await?, []);
+    // A number never comes back, or an old screen would fit again.
+    done(post.set(Some(&allows("owner")), 0).await?);
+    assert_eq!(post.kind.over, new + 1);
+    done(post.taps(screen, None).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_was_sent_stays_known_whatever_the_owner_changes_meanwhile() -> Result<()> {
+    let post = Post::open().await?;
+    let mut kind = post.kind.clone();
+    kind.settings = pages(3);
+    let there = post.desk.store.artifact("home", &post.ids.artifact).await?;
+    let (given, whole) = (Values::new(), to("The miller"));
+    let new = NewAction {
+        artifact: &post.ids.artifact,
+        action: SEND,
+        runs: "address",
+        given: &given,
+        input: &whole,
+        version: &there.unwrap().artifact.version,
+        reading: 1,
+        shown: "files",
+        kind: &kind,
+        words: &words(),
+        operation: &outside::request(),
+        proposal: None,
+        again_of: None,
+    };
+    let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
+    let kept = post.desk.store.action("home", &id).await?.unwrap();
+    let kept = (&*kept.action, &*kept.runs, kept.input, kept.settings);
+    assert_eq!(kept, (SEND, "address", whole, pages(3)));
+
+    // What it does by itself is what `address` says, whatever its name here is.
+    let end = ActionEnd {
+        state: ActionState::Did,
+        says: "",
+        version: Some("draft-2"),
+        entry: None,
+        made: None,
+    };
+    assert!(post.desk.store.end_action("home", &id, end, 1).await?);
+    let letter = Letter {
+        to: Some("The miller"),
+        ..signed(2)
+    };
+    post.see(&letter).await?;
+    let store = &post.desk.store;
+    let there = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    let news = there.news.iter().filter(|one| one.event == "readdressed");
+    assert!(news.into_iter().all(|one| one.action.is_some()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_place_waits_for_the_owner() -> Result<()> {
+    let post = Post::open().await?;
+    let (store, id) = (&post.desk.store, &post.ids.artifact);
+    let place =
+        async || -> Result<Where> { Ok(store.artifact("home", id).await?.unwrap().artifact.place) };
+    let at = |place: &'static str| Letter {
+        place: Some(place),
+        ..signed(1)
+    };
+    post.see(&at("shop/letters")).await?;
+    assert_eq!(place().await?.counts(), Place::At("shop/letters"));
+    post.see(&at("Shop/Letters")).await?;
+    assert_eq!(place().await?.counts(), Place::At("Shop/Letters"));
+    post.see(&at("shop/mail")).await?;
+    assert_eq!(place().await?.counts(), Place::Unknown);
+
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    let confirm = |place| store.confirm_place(tap(), id, place);
+    assert_eq!(confirm("shop/letters").await?, outdated);
+    done(confirm("shop/mail").await?);
+    assert_eq!(place().await?.counts(), Place::At("shop/mail"));
+    assert_eq!(confirm("shop/mail").await?, outdated);
     Ok(())
 }

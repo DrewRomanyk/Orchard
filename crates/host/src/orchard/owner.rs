@@ -103,6 +103,35 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
         ),
+        No::AlreadyAsked(at) => {
+            let words = format!(
+                "This was asked for already, at {}. Wait for what comes of it.",
+                show::moment(at)
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
+        No::AtWork(link) => {
+            let link = link.map_or_else(String::new, |link| format!(" It is at {link}."));
+            let words = format!(
+                "What this would ask for is at work already, and nobody asked for that here. Wait \
+                 until it has ended.{link}"
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
+        No::PartsUnknown => (
+            Problem::Blocked,
+            "Nobody can tell now what is at work there, so the outcome could be the one of an \
+             earlier run. Look again, and try it then.",
+        ),
+        No::BeingSent => (
+            Problem::Blocked,
+            "A later commit is on its way to this pull request. Wait until it is there.",
+        ),
+        No::AskedFor => (
+            Problem::Blocked,
+            "Something was asked for at this pull request that changes it as a whole, such as its \
+             merge. Wait for what comes of it, or say there how it went.",
+        ),
         No::DoneMeanwhile => return outdated("This was done meanwhile."),
         No::PhaseDone => (
             Problem::Blocked,
@@ -405,7 +434,18 @@ impl Orchard {
         around.chosen = self.store.chosen_before(SPACE, task).await?;
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
-        self.with_artifacts(show::task(&view, &around)).await
+        let mut shown = show::task(&view, &around);
+        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
+            && sent.state == SendingState::Half
+        {
+            let becomes =
+                self.counts_for(&view, &one.what, one.named.as_ref(), one.artifact.as_ref());
+            sent.becomes = becomes.await?.map(|becomes| crate::types::Becomes {
+                opens: one.what.opens.is_some(),
+                ..becomes
+            });
+        }
+        self.with_artifacts(shown).await
     }
 
     fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {
@@ -590,6 +630,28 @@ impl OwnerDesk for Orchard {
         self.take_back_files(owner, kind, back).await
     }
 
+    async fn look_at_override(
+        &self,
+        _: &str,
+        kind: &str,
+        look: LookAtOverride,
+    ) -> Reply<OverrideLook> {
+        self.would_change(kind, look.text.as_deref()).await
+    }
+
+    async fn set_override(&self, owner: &str, kind: &str, new: SetOverride) -> Reply<Kinds> {
+        self.change_kind(owner, kind, new).await
+    }
+
+    async fn remove_override(
+        &self,
+        owner: &str,
+        kind: &str,
+        remove: RemoveOverride,
+    ) -> Reply<Kinds> {
+        self.change_nothing(owner, kind, remove).await
+    }
+
     async fn choose_person(&self, owner: &str, kind: &str, new: ChoosePerson) -> Reply<Kinds> {
         self.choose(owner, kind, new).await
     }
@@ -622,6 +684,15 @@ impl OwnerDesk for Orchard {
         self.look_now(&all, artifact).await?;
         self.rules_soon(artifact);
         self.show_artifact(&all, artifact).await
+    }
+
+    async fn confirm_place(
+        &self,
+        owner: &str,
+        artifact: &str,
+        confirm: ConfirmPlace,
+    ) -> Reply<Artifact> {
+        self.is_there(owner, artifact, confirm).await
     }
 
     async fn act(&self, owner: &str, artifact: &str, new: ActOnArtifact) -> Reply<ArtifactAction> {
@@ -1077,12 +1148,14 @@ impl OwnerDesk for Orchard {
             host: at.host.trim().to_lowercase(),
             repository: at.repository.trim().into(),
             branch: at.branch.trim().into(),
+            opens: at.opens,
         };
         let (new, was) = (set.upstream.map(stored), set.was.map(stored));
         if let Some(new) = &new
             && !self.store.was_made(tap).await?
         {
             self.project_view(project).await?;
+            self.can_open(new).await?;
             // This can take long, so no other tap waits for it.
             let read = self.read_upstream(project, new).await;
             read.map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))?;

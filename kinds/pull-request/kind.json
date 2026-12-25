@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/pull-request",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "title": "Pull request",
   "icon": "pull_request",
   "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",
@@ -13,10 +13,19 @@
     { "says": "Its link on github.com", "example": "https://github.com/cafe/shop/pull/12", "starts": ["https://github.com/", "github.com/"] },
     { "says": "Its link on a GitHub of your company, if gh is signed in there and keeps that sign-in in a file", "example": "https://git.cafe.example/kitchen/menu/pull/12", "starts": ["https://"] }
   ],
+  "place": { "title": "Repository", "example": "github.com/cafe/shop" },
+  "parts": {
+    "title": "Check",
+    "outcomes": {
+      "failure": "failed", "error": "ended with an error", "timed_out": "ran out of time", "startup_failure": "could not start", "action_required": "wants something from a person",
+      "cancelled": "was cancelled", "stale": "never ended, and GitHub gave it up", "neutral": "says neither yes nor no", "skipped": "was skipped"
+    }
+  },
   "fields": [
     { "name": "state", "title": "State", "type": "choice", "values": ["open", "merged", "closed"], "tones": {"merged": "good"} },
     { "name": "draft", "title": "Still a draft", "type": "yes_no" },
     { "name": "checks", "title": "Automatic checks", "type": "choice", "values": ["none", "waiting", "passed", "passed_some_skipped", "failed"], "valueTitles": { "none": "none", "waiting": "still running", "passed": "passed", "passed_some_skipped": "passed, some skipped", "failed": "one failed" }, "perVersion": true, "tones": {"waiting": "warn", "passed": "good", "passed_some_skipped": "warn", "failed": "bad"} },
+    { "name": "checks_ended_well", "title": "All checks ended, and none failed", "type": "yes_no", "perVersion": true },
     { "name": "merge", "title": "Can it be merged", "type": "choice", "values": ["ready", "ready_without_all_checks", "not_allowed_yet", "needs_update", "conflicts", "draft"], "valueTitles": { "ready": "yes", "ready_without_all_checks": "yes, without every check", "not_allowed_yet": "not yet", "needs_update": "not before an update", "conflicts": "no, conflicts", "draft": "no, a draft" }, "perVersion": true, "tones": {"ready": "good", "ready_without_all_checks": "warn", "not_allowed_yet": "warn", "needs_update": "warn", "conflicts": "bad"} },
     { "name": "review", "title": "Are the reviews enough", "type": "choice", "values": ["not_needed", "needed", "approved", "changes_requested"], "valueTitles": { "not_needed": "none needed", "needed": "not yet", "approved": "yes", "changes_requested": "no, changes wanted" }, "tones": {"needed": "warn", "approved": "good", "changes_requested": "bad"} },
     { "name": "approvals", "title": "People who approved what it is now", "type": "number", "perVersion": true },
@@ -24,6 +33,7 @@
     { "name": "not_passed", "title": "Checks that did not pass", "type": "text", "perVersion": true },
     { "name": "changes_requested", "title": "Reviewers who want changes first", "type": "number" },
     { "name": "reviews_awaited", "title": "Reviews still to come", "type": "number" },
+    { "name": "asked_without_approval", "title": "Asked for a review and did not approve what it is now", "type": "number", "perVersion": true },
     { "name": "open_conversations", "title": "Open conversations", "type": "number" },
     { "name": "conflicts", "title": "Conflicts with its target branch", "type": "yes_no", "perVersion": true },
     { "name": "behind", "title": "Commits of the target branch that it lacks", "type": "number" },
@@ -87,7 +97,8 @@
       "risk": "If it changes in the same second, your comment is written all the same, and mails about it cannot be taken back.",
       "didIt": true,
       "seenByOthers": true,
-      "canBeUndone": true
+      "canBeUndone": true,
+      "canAsk": true
     },
     {
       "name": "answer",
@@ -102,7 +113,8 @@
       "risk": "If somebody answers or changes it in the same second, your answer is written all the same, and mails about it cannot be taken back.",
       "didIt": true,
       "seenByOthers": true,
-      "canBeUndone": true
+      "canBeUndone": true,
+      "canAsk": true
     },
     {
       "name": "ask_review",
@@ -148,6 +160,24 @@
         { "field": "approvals", "atLeast": 1 },
         { "field": "open_conversations", "atMost": 0 },
         { "field": "stacked", "is": false }
+      ],
+      "later": {
+        "happened": [{ "field": "state", "is": "merged" }],
+        "failed": [{ "field": "in_queue", "is": false }, { "field": "state", "is": "open" }]
+      },
+      "choices": [
+        {
+          "name": "as_soon_as_possible",
+          "title": "As soon as it can",
+          "says": "Once all checks ended without a failure, the reviews that GitHub demands are there and nobody wants changes. If GitHub demands no review, it merges without one.",
+          "conditions": [{ "field": "checks_ended_well", "is": true }]
+        },
+        {
+          "name": "all_agreed",
+          "title": "When all reviewers agreed",
+          "says": "The same, and everybody who was asked has approved exactly this content. A comment is no approval.",
+          "conditions": [{ "field": "checks_ended_well", "is": true }, { "field": "approvals", "atLeast": 1 }, { "field": "asked_without_approval", "atMost": 0 }]
+        }
       ]
     },
     {
@@ -182,10 +212,25 @@
       ]
     }
   ],
+  "creates": {
+    "from": "commit",
+    "title": "Open a pull request",
+    "says": "Opens it from the accepted commit, which Orchard has pushed.",
+    "input": [
+      { "name": "title", "title": "Title", "type": "text" },
+      { "name": "text", "title": "Text", "type": "long_text" },
+      { "name": "draft", "title": "As a draft", "type": "yes_no" }
+    ],
+    "changes": "A pull request with the title {title} is open.",
+    "risk": "Mails about it cannot be taken back.",
+    "seenByOthers": true,
+    "canBeUndone": false
+  },
   "moments": ["result_accepted"],
   "reaches": [
     "Reads pull requests on github.com, and on each other GitHub that you link one from.",
     "Changes a pull request there only for an action that was allowed.",
+    "Opens a pull request in the repository of your project only when you tap that in Orchard.",
     "Asks gh for the sign-in of another GitHub than github.com, and sends each sign-in only to its own GitHub.",
     "If gh keeps that sign-in in the keyring of the computer, the program may not reach it. Then sign in with: gh auth login --hostname <its name> --insecure-storage",
     "Writes no file."

@@ -36,7 +36,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
 | `POST /api/projects/:id/accepts/take-back` | `numbers` | |
-| `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `input` `everyHours` |
+| `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `when` `again` `input` `everyHours` |
 | `POST /api/projects/:id/rules/end` | | |
 | `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
@@ -80,12 +80,16 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/accounts/:id/take-back` | `at` | `stops`, the same |
 | `POST /api/kinds` | | `folder` |
 | `POST /api/kinds/:kind/take-out` | `shown` `uses` | |
-| `POST /api/kinds/:kind/agree` | `shown` | |
+| `POST /api/kinds/:kind/agree` | `shown` `override` | |
 | `POST /api/kinds/:kind/take-back` | `at` | |
+| `POST /api/kinds/:kind/override/look` | | `text` |
+| `POST /api/kinds/:kind/override` | `after` `files` | `text` |
+| `POST /api/kinds/:kind/override/remove` | `after` `files` | |
 | `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
 | `POST /api/artifacts` | | `kindId` `theirs` `taskId` `role` `wants` `phaseId` |
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
+| `POST /api/artifacts/:id/place` | `place` | |
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` | `action` `input` |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
@@ -114,7 +118,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 | `POST /api/tasks/:id/leave-out` | `rest` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
-| `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` |
+| `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` `draft` |
 | `POST /api/tasks/:id/pull-request/finish` | `shown` | |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 

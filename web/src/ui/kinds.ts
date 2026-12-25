@@ -1,4 +1,4 @@
-import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Condition, FieldType, How, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
+import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Again, Condition, FieldType, How, FromYou, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
 import { timeNow } from "./settings.ts";
 import { list } from "./words.ts";
 
@@ -6,6 +6,9 @@ import { list } from "./words.ts";
 // contracts/artifact has the meaning of each. The Host decides; this is for what the owner is still choosing.
 
 type Value = string | number | boolean;
+
+/** A version is a commit or a long number. Its beginning is enough to tell it from another one. */
+export const versionSaid = (version: string | undefined): string | undefined => (version === undefined ? undefined : version.length > 12 ? version.slice(0, 7) : version);
 
 export const whoWord: Record<WhoMay, string> = { owner: "Only me", lead: "The Lead", worker: "The worker", by_itself: "By itself" };
 export const howWord: Record<How, string> = { wake: "Ends a wait", batch: "With the next messages", observe: "Only on this page" };
@@ -19,7 +22,7 @@ export function allowedBy({ by, decidedBy, rule }: Pick<ArtifactAction, "by" | "
 type Worded = { type: FieldType; valueTitles?: Record<string, string> };
 
 /** A value inside a sentence: in the words that the kind has for it, or as it is. What is sent is always the value. */
-const within = (of: Worded | undefined, value: Value): string => {
+export const within = (of: Worded | undefined, value: Value): string => {
   if (typeof value === "boolean") return value ? "yes" : "no";
   const text = String(value);
   if (of?.valueTitles && Object.hasOwn(of.valueTitles, text)) return of.valueTitles[text]!;
@@ -46,15 +49,24 @@ export function holds(fields: ArtifactField[], { field, is, atLeast, atMost }: C
 }
 
 /** Why an action cannot work now, as far as anybody knows. What nobody knows keeps nothing away from the owner. */
-export function impossible({ possibleIf }: Pick<KindAction, "possibleIf">, { fields, state }: Pick<Artifact, "fields" | "state">): string | undefined {
+export function impossible({ possibleIf, rests }: Pick<KindAction, "possibleIf" | "rests">, { fields, state }: Pick<Artifact, "fields" | "state">): string | undefined {
+  if (rests !== undefined) return rests;
   if (state !== "known") return undefined;
   const no = possibleIf.find((one) => holds(fields, one) === false);
   const now = no && fields.find(({ name }) => name === no.field);
-  if (!now) return undefined;
-  const { title, type, value, valueTitle } = now;
+  return now && isNow(now);
+}
+
+const isNow = ({ title, type, value, valueTitle }: ArtifactField): string => {
   const said = within({ type, ...(valueTitle !== undefined && { valueTitles: { [String(value)]: valueTitle } }) }, value!);
   return `“${title}” is ${typeof value === "number" ? value : `“${said}”`} now.`;
-}
+};
+
+/** What every rule for this action asks for and is not so now, or nobody knows. The owner may act all the same. */
+export const notSo = ({ always }: Pick<KindAction, "always">, { fields, state, kindFields }: Pick<Artifact, "fields" | "state" | "kindFields">): string[] => always.flatMap((one) => {
+  const so = state === "known" ? holds(fields, one) : undefined;
+  return so ? [] : [so === false ? isNow(fields.find(({ name }) => name === one.field)!) : `Nobody knows whether ${conditionSaid(kindFields, one)}.`];
+});
 
 /** The same action with only the choices that its source takes now, if the reading names them. */
 export const possible = (action: KindAction, fields: ArtifactField[]): KindAction => ({ ...action, input: action.input.map((one) => {
@@ -64,18 +76,23 @@ export const possible = (action: KindAction, fields: ArtifactField[]): KindActio
   return values.length ? { ...one, values } : one;
 }) });
 
+/** A condition can also be about a named part, such as one automatic check. */
+const PART = "part ";
+export const partOf = (field: string): string | undefined => (field.startsWith(PART) ? field.slice(PART.length) : undefined);
+
 /** Such as “Checks” is “all passed”: Orchard's words around the kind's. */
 export function conditionSaid(fields: Pick<KindField, "name" | "title" | "type" | "valueTitles">[], { field, is, atLeast, atMost }: Condition): string {
   const of = fields.find(({ name }) => name === field);
-  const name = `“${of?.title ?? field}”`;
+  const name = `“${of?.title ?? partOf(field) ?? field}”`;
   if (is !== undefined) return `${name} is ${typeof is === "number" ? is : `“${within(of, is)}”`}`;
   return `${name} is ${[atLeast !== undefined && `at least ${valueSaid(of, atLeast)}`, atMost !== undefined && `at most ${valueSaid(of, atMost)}`].filter(Boolean).join(" and ")}`;
 }
 
-export interface Choosing { who: WhoMay; conditions: Condition[]; input: InputLimit[]; everyHours?: number | undefined; scope: Scope }
-export type Scope = "project" | "task" | "one";
-export const scopeWord: Record<Scope, string> = { project: "In the whole project", task: "Only for this task", one: "Only for this one" };
-const WHERE: Record<Scope, string> = { project: "", task: " for this task", one: " for this one" };
+export interface Choosing { who: WhoMay; conditions: Condition[]; input: InputLimit[]; everyHours?: number | undefined; when?: string | undefined; again?: Again | undefined; scope: Scope }
+/** The last two stand in what is different for the owner, and count where the project has no choice of its own. */
+export type Scope = "one" | "task" | "project" | "place" | "everywhere";
+export const scopeWord = (scope: Scope, place = ""): string => ({ project: "In the whole project", task: "Only for this task", one: "Only for this one", place: `In ${place}`, everywhere: "Everywhere" }[scope]);
+export const whereWord = (scope: Scope, place = ""): string => ({ project: "", task: " for this task", one: " for this one", place: ` for ${place}`, everywhere: " everywhere" }[scope]);
 
 const limitSaid = (of: KindInput, fields: KindField[], { is, from, step, atLeast, atMost }: Omit<InputLimit, "name">): string => {
   const { title } = of;
@@ -85,10 +102,20 @@ const limitSaid = (of: KindInput, fields: KindField[], { is, from, step, atLeast
   return ends ? `“${title}” ${ends}` : `any “${title}”`;
 };
 
+/** What counts if the owner says nothing else. */
+export const AGAIN: Again = { tries: 3, minutes: 5 };
+
+function againSaid({ tries, minutes }: Again): string {
+  const pause = minutes === 1 ? "a minute" : `${minutes} minutes`;
+  if (tries === 1) return " If that fails, it does not try again.";
+  return tries === 2 ? ` If that fails, it tries once more after ${pause}.` : ` If that fails, it tries again after ${pause} and then after longer pauses, ${tries} times in all.`;
+}
+
 /** The whole rule read aloud, while the owner chooses it. The Host saves the same words: `says` in `crates/core/src/artifact.rs`. */
-export function ruleSaid(kind: Pick<Kind, "fields">, action: Pick<KindAction, "title" | "input">, { who, conditions, input, everyHours, scope }: Choosing): string {
+export function ruleSaid(kind: Pick<Kind, "fields">, action: Pick<KindAction, "title" | "input">, { who, conditions, input, everyHours, again, scope }: Choosing, place?: string): string {
   const what = `“${action.title}”`;
-  if (who === "owner") return `${what} waits for you each time${WHERE[scope]}.`;
+  const where = whereWord(scope, place);
+  if (who === "owner") return `${what} waits for you each time${where}.`;
   // What the owner says nothing about is up to an agent, and by itself it is left out.
   const how = list(action.input.flatMap((one) => {
     const limit = input.find(({ name }) => name === one.name);
@@ -97,10 +124,10 @@ export function ruleSaid(kind: Pick<Kind, "fields">, action: Pick<KindAction, "t
   const only = conditions.length ? list(conditions.map((one) => conditionSaid(kind.fields, one))) : "";
   const every = everyHours ? `, at most every ${everyHours === 1 ? "hour" : `${everyHours} hours`}` : "";
   if (who === "by_itself") {
-    return `Orchard does ${what} by itself${WHERE[scope]}${how && `, with ${how},`} as soon as ${only || "something that you choose is true"}. It does it for exactly the version that it checked, and once for each version${every}.`;
+    return `Orchard does ${what} by itself${where}${how && `, with ${how},`} as soon as ${only || "something that you choose is true"}. It does it for exactly the version that it checked, and once for each version${every}.${again ? againSaid(again) : ""}`;
   }
-  const whom = who === "lead" ? "The Lead" : scope === "project" ? "The worker of a linked task" : "The worker";
-  return `${whom} may do ${what}${WHERE[scope]} without asking you${how && `, with ${how}`}${only && `, if ${only}`}${every}. Otherwise it is a draft for you.`;
+  const whom = who === "lead" ? "The Lead" : scope === "task" || scope === "one" ? "The worker" : "The worker of a linked task";
+  return `${whom} may do ${what}${where} without asking you${how && `, with ${how}`}${only && `, if ${only}`}${every}. Otherwise it is a draft for you.`;
 }
 
 /** A sentence of the kind with the inputs in it. None as long as one of them is missing. */
@@ -152,18 +179,83 @@ export function counting(rules: ActionRule[], { action, kindId, artifactId, task
   return project && { rule: project, scope: "project" };
 }
 
-/** What keeps a rule from acting now, in the Host's words. */
-export const waitsUntil = ({ conditions }: Pick<RuleHere, "conditions">): string[] => conditions.filter((one) => one.holds !== true).map((one) => one.says);
+/** Each condition of a rule in the Host's words, and what is there now if it does not hold. One that does not count any more is left out. */
+export const standing = ({ conditions, waitsFor }: Pick<RuleHere, "conditions" | "waitsFor">): (RuleHere["conditions"][number] & { now?: string })[] => conditions.flatMap((one) => {
+  if (one.holds) return [one];
+  const needed = waitsFor.find(({ title, needs }) => one.says === `“${title}” is ${needs}`);
+  return needed ? [{ ...one, now: needed.is ?? "not known" }] : [];
+});
 
-/** What the form begins with, as far as nobody gave it: what the artifact has now if the kind says so, else the first choice, or no. */
-export function starts({ input: of }: Pick<KindAction, "input">, fields: ArtifactField[], given: InputValue[] = []): InputValue[] {
+/** What the form begins with, as far as nobody gave it: what the owner chose for it, what the artifact has now if the kind says so, else the first choice, or no. */
+export function starts({ input: of, starts: mine = [] }: Pick<KindAction, "input"> & Partial<Pick<KindAction, "starts">>, fields: ArtifactField[], given: InputValue[] = []): InputValue[] {
   return of.flatMap((one): InputValue[] => {
     const { name, type, values, optional, startsWith } = one;
-    const there = given.find((each) => each.name === name);
+    const there = given.find((each) => each.name === name) ?? mine.find((each) => each.name === name);
     if (there) return [there];
     const value = startsWith === undefined ? undefined : fields.find((each) => each.name === startsWith)?.value;
     if (value !== undefined && wrong([one], [{ name, value }]) === undefined) return [{ name, value }];
     if (optional) return [];
     return type === "choice" ? [{ name, value: values[0]! }] : type === "yes_no" ? [{ name, value: false }] : [];
   });
+}
+
+/** The fixed values of an action, as they go out with this version. */
+export const fixedNow = ({ fixed }: Pick<KindAction, "fixed">, version = ""): KindAction["fixed"] =>
+  fixed.map((one) => (typeof one.value === "string" ? { ...one, value: one.value.replaceAll("{version}", version) } : one));
+
+export const fromWord = (from: FromYou | undefined, place = "this place"): string => (from === undefined ? "from the kind" : from === "everywhere" ? "from you, everywhere" : `from you, for ${place}`);
+
+/** What of an action the owner changed, and where they said so. */
+export function differs({ from, input, fixed }: Pick<KindAction, "from" | "input" | "fixed">, place?: string): string[] {
+  const words: Record<string, string> = { does: "what it does", title: "its name", says: "its description", who: "who may trigger it" };
+  const rank = (key: string) => (key in words ? Object.keys(words).indexOf(key) : 9);
+  const word = (key: string) => {
+    const name = key.slice(key.indexOf(".") + 1);
+    return words[key] ?? `“${[...input, ...fixed].find((one) => one.name === name)?.title ?? name}”`;
+  };
+  return (["everywhere", "place"] as const).flatMap((layer) => {
+    const keys = Object.keys(from).filter((key) => from[key] === layer).sort((a, b) => rank(a) - rank(b));
+    return keys.length ? `${fromWord(layer, place).replace("from", "From")}: ${list(keys.map(word))}.` : [];
+  });
+}
+
+/** An agent that may write anything can also write what a bot obeys. */
+export const alsoOrders = ({ canAsk, input, title }: Pick<KindAction, "canAsk" | "input" | "title">, who: WhoMay): string | undefined =>
+  (canAsk && (who === "lead" || who === "worker") && input.some(({ type }) => type === "text" || type === "long_text") ? `With “${title}” an agent can also give orders to bots that listen there.` : undefined);
+
+type Layer = { actions?: Record<string, Record<string, unknown> & { who?: Who }> } & Record<string, unknown>;
+/** In this text a part has a key of its own. */
+type SaidCondition = Omit<Condition, "field"> & ({ field: string } | { part: string });
+type Who = { may: WhoMay; when?: string; again?: Partial<Again>; conditions?: SaidCondition[]; input?: Record<string, Omit<InputLimit, "name">>; everyHours?: number };
+type Different = { defaults?: Layer; places?: Record<string, Layer> } & Record<string, unknown>;
+
+const read = ({ override }: Pick<Kind, "override">): Different => {
+  try {
+    return JSON.parse(override?.text ?? "{}") as Different;
+  } catch {
+    // Then the Host lets every action of the kind rest, and says why.
+    return {};
+  }
+};
+/** The Host does not tell upper from lower case here either. */
+const keyOf = (places: Record<string, Layer>, place: string) => Object.keys(places).find((one) => one.toLowerCase() === place.toLowerCase()) ?? place;
+
+/** Who may trigger an action in the text of the owner, everywhere or at one place. */
+export function whoIn(kind: Pick<Kind, "override">, action: string, place?: string): Omit<Choosing, "scope"> | undefined {
+  const { defaults, places = {} } = read(kind);
+  const who = (place === undefined ? defaults : places[keyOf(places, place)])?.actions?.[action]?.who;
+  return who && { who: who.may, ...(who.when !== undefined && { when: who.when }), ...(who.again && { again: { ...AGAIN, ...who.again } }), conditions: (who.conditions ?? []).map((one) => { if (!("part" in one)) return one; const { part, ...rest } = one; return { field: `${PART}${part}`, ...rest }; }), input: Object.entries(who.input ?? {}).map(([name, limit]) => ({ name, ...limit })), everyHours: who.everyHours };
+}
+
+/** The same text with only this choice changed. */
+export function withWho(kind: Pick<Kind, "id" | "override">, action: string, { who, conditions, input, everyHours, when, again }: Omit<Choosing, "scope">, place?: string): string {
+  const all: Different = { format: 1, kind: kind.id, ...read(kind) };
+  const said: Who = {
+    may: who, ...(when !== undefined && { when }), ...(conditions.length && { conditions: conditions.map(({ field, ...rest }) => { const part = partOf(field); return part === undefined ? { field, ...rest } : { part, ...rest }; }) }), ...(again && { again }), ...(everyHours !== undefined && { everyHours }),
+    ...(input.length && { input: Object.fromEntries(input.map(({ name, ...limit }) => [name, limit])) }),
+  };
+  const put = (layer: Layer = {}): Layer => ({ ...layer, actions: { ...layer.actions, [action]: { ...layer.actions?.[action], who: said } } });
+  if (place === undefined) all.defaults = put(all.defaults);
+  else all.places = { ...all.places, [keyOf(all.places ?? {}, place)]: put(all.places?.[keyOf(all.places, place)]) };
+  return JSON.stringify(all, null, 2);
 }

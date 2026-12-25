@@ -1,8 +1,22 @@
 [
   {
+    "everywhere": [
+      {
+        "action": "set_percent",
+        "kindId": "example/switch-file",
+        "place": "shop/menu",
+        "says": "The worker of a linked task may do “Turn it up” everywhere without asking you.",
+        "title": "Turn it up",
+        "who": "worker"
+      }
+    ],
     "rules": [
       {
         "action": "set_percent",
+        "again": {
+          "minutes": 5,
+          "tries": 3
+        },
         "artifactId": "artifact-1",
         "at": "2026-12-21T22:20:00Z",
         "by": "Drew",
@@ -27,6 +41,7 @@
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
         "taskId": "t-1",
         "title": "Change how many people get it",
+        "when": "when_tested",
         "who": "by_itself"
       }
     ]

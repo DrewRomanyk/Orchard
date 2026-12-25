@@ -28,7 +28,7 @@ pub use folder::{park, remove};
 pub use newer::{Apart, Joined, WouldJoin};
 pub use owner::{Chosen, Repository};
 pub use publish::{
-    Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Stood, Words,
+    Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Said, Stood, Words,
 };
 pub use sending::{Place, Programs, author};
 pub use taken::{Sent, TakenBack};

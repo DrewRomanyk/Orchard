@@ -17,6 +17,7 @@ mod kinds;
 mod lead_accepts;
 mod leads;
 mod left_out;
+mod overrides;
 mod pauses;
 mod plugins;
 mod projects;
@@ -25,6 +26,7 @@ mod read;
 mod readers;
 mod rebuild;
 mod requests;
+mod requests_outside;
 mod results;
 mod reviews;
 mod runs;
@@ -44,7 +46,7 @@ pub use action_rules::{
 };
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
-    Wanted, WantedAction,
+    SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
@@ -52,8 +54,8 @@ pub use artifact_links::{
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
-    ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, OwnAction, Seen, ToLook,
-    WholeArtifact,
+    ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
+    OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -71,6 +73,7 @@ pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use overrides::OverrideView;
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
@@ -84,6 +87,7 @@ pub use proposals::{
 pub use read::*;
 pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
+pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
     Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
     Weight,
@@ -91,7 +95,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
-    Arrived, Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There,
+    Arrived, Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There, Unlinked,
 };
 pub use sessions::Role;
 pub use sqlx::Error;
@@ -166,7 +170,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 41;
+pub const VERSION: i64 = 44;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -491,10 +495,46 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifact_news", "action", "TEXT"),
         (
+            "artifact_news",
+            "request",
+            "TEXT CHECK (json_valid(request))",
+        ),
+        ("artifacts", "parts", "TEXT CHECK (json_valid(parts))"),
+        (
             "artifact_actions",
             "read",
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
+        ("artifact_actions", "runs", "TEXT"),
+        (
+            "artifact_actions",
+            "settings",
+            "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))",
+        ),
+        ("artifacts", "place", "TEXT"),
+        ("artifacts", "place_before", "TEXT"),
+        (
+            "sendings",
+            "draft",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (draft IN (0, 1))",
+        ),
+        ("sendings", "chose", "TEXT"),
+        ("sendings", "shown", "TEXT"),
+        ("sendings", "opens", "TEXT"),
+        ("sendings", "confirms", "TEXT"),
+        ("sendings", "operation", "TEXT NOT NULL DEFAULT ''"),
+        ("sendings", "artifact", "TEXT"),
+        (
+            "sendings",
+            "is_draft",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1))",
+        ),
+        (
+            "sendings",
+            "verified",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1))",
+        ),
+        ("upstreams", "opens", "TEXT"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -539,6 +579,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         }
     }
     rebuild::phases(&mut tx).await?;
+    rebuild::actions(&mut tx).await?;
     // The view says whether it is the old one, because data can have this number from another build.
     let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
         AND sql NOT LIKE '%threads%')";

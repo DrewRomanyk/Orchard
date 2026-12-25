@@ -39,11 +39,12 @@ macro_rules! kind {
 
 const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
-const PULL_REQUEST: &[(&str, &str)] =
-    kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "panel.html");
+const PULL_REQUEST: &[(&str, &str)] = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
 /// The one of a task in Tide.
 const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
-const GITHUB: &[(&str, &str)] = files!("github": "github.mjs");
+const GITHUB: &[(&str, &str)] = files!("github": "github.mjs" "bot.mjs");
+/// What is different at "Acme", a made-up company.
+const ACME: &str = include_str!("../../demo/overrides/acme.json");
 /// What Orchard itself asks goes to the same one.
 const GH: &[(&str, &str)] = files!("github": "gh" "gh.mjs");
 const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
@@ -417,9 +418,19 @@ impl Visitor {
         for kind in OwnerDesk::kinds(desk).await?.attached {
             let agree = AgreeToKind {
                 request_id: Self::tap(),
-                shown: kind.shown,
+                shown: kind.shown.clone(),
+                over: None,
             };
             desk.agree_to_kind(owner, &kind.id, agree).await?;
+            if kind.id == "orchard/pull-request" {
+                let acme = SetOverride {
+                    request_id: Self::tap(),
+                    text: ACME.into(),
+                    after: 0,
+                    files: kind.shown,
+                };
+                desk.set_override(owner, &kind.id, acme).await?;
+            }
         }
         for (text, role) in things {
             let known = desk.find_artifact(text).await?;
@@ -465,6 +476,8 @@ impl Visitor {
             action: steps.name.clone(),
             task_id: None,
             artifact_id: None,
+            when: None,
+            again: None,
             who: Some(WhoMay::ByItself),
             conditions: steps.suggests.clone(),
             input: vec![
@@ -480,7 +493,7 @@ impl Visitor {
                 },
             ],
             every_hours: Some(24),
-            shown: kind.shown.clone(),
+            shown: steps.shown.clone(),
             number: 0,
         };
         desk.set_rule(owner, project, rule).await?;
@@ -638,6 +651,11 @@ mod tests {
         assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
+        let kind = loaded
+            .ready
+            .iter()
+            .find(|kind| kind.name == "orchard/pull-request");
+        orchard_packs::read_override(kind.unwrap(), ACME).unwrap();
 
         let [pull, flag] = demo.kinds();
         let node = &["node", "main.mjs"];
@@ -658,6 +676,43 @@ mod tests {
         let after = ask(&pull, node, &look)["reading"]["fields"].clone();
         let now = [&after["approvals"], &after["open_conversations"]];
         assert_eq!(now, [&json!(1), &json!(0)], "{after}");
+
+        // At "Acme" a bot merges, and its job says how that went: once only the machines failed, once
+        // the content did.
+        for (number, ends) in [(41, &["timed_out", ""][..]), (42, &["failure"])] {
+            let link = format!("https://github.com/acme/site/pull/{number}");
+            let id = ask(&pull, node, &json!({ "question": "find", "text": link }))["found"]["id"]
+                .clone();
+            let look = |follow: Value| {
+                let look =
+                    json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow }] });
+                ask(&pull, node, &look)["reading"].clone()
+            };
+            let before = look(json!([]));
+            assert_eq!(before["place"], "github.com/acme/site", "{before}");
+            assert_eq!(before["fields"]["checks_ended_well"], true, "{before}");
+            let part = json!([{ "name": "acme/merge", "version": before["version"], "own": true }]);
+            for (nth, ended) in ends.iter().enumerate() {
+                let merge = json!({
+                    "question": "act", "action": "comment", "operation": format!("try-{nth}"),
+                    "artifact": { "id": id, "version": before["version"] },
+                    "input": { "text": "/merge" },
+                });
+                let did = ask(&pull, node, &merge);
+                assert_eq!(did["did"]["says"], "The comment is there.", "{did}");
+                let runs = look(part.clone());
+                assert_eq!(runs["parts"][0]["state"], "running", "{runs}");
+                let now = look(part.clone());
+                if ended.is_empty() {
+                    assert_eq!(now["parts"][0]["state"], "passed", "{now}");
+                    assert_eq!(now["fields"]["state"], "merged", "{now}");
+                } else {
+                    assert_eq!(now["parts"][0]["outcome"], *ended, "{now}");
+                    // The job is no check of the content, or GitHub's "unstable" would end every try.
+                    assert_eq!(now["fields"]["merge"], "ready", "{now}");
+                }
+            }
+        }
 
         let python = &["python3", "-B", "main.py"];
         let find = json!({ "question": "find", "text": demo.flag() });

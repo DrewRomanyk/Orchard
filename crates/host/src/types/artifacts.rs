@@ -49,6 +49,17 @@ pub struct InputLimit {
     pub at_most: Option<Scalar>,
 }
 
+/// How often a rule asks once more after a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Again {
+    /// 1 to 10, for one version together.
+    pub tries: u32,
+    /// 1 to 1440, before the second one. Each later pause is three times as long.
+    pub minutes: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -90,13 +101,34 @@ words! {
     /// - `outdated`: it was not answered in time. `why` says what changed.
     /// - `running`: the kind's program was asked. Nobody can take that back.
     /// - `did`, `refused`: what the program said.
+    /// - `asked`: the program did its part, and what was asked for comes later or not at all.
     /// - `unsure`: nobody knows whether it happened. The owner has to settle it.
     /// - `did_not`: it was unsure, and there is proof that it did not happen.
-    enum ActionState { Asks, Declined, Outdated, Running, Did, Refused, Unsure, DidNot, }
+    enum ActionState { Asks, Declined, Outdated, Running, Asked, Did, Refused, Unsure, DidNot, }
+    /// What came of an action that only asked for something.
+    /// - `sending`: its program did not say yet that it asked.
+    /// - `asked`: nobody answered yet. `running`: somebody is at work on it.
+    /// - `no_answer`: it took too long. That is no failure, and a later answer still counts.
+    enum AskedState { Sending, Asked, Running, Happened, Failed, NoAnswer, }
+    /// Why it failed: `real` would fail again, `flaky` looks like a fault of the machines, `unknown`
+    /// says nobody, also for `no_answer`. The others are for that only: no run began, it never ended, or
+    /// it passed and the change is not there.
+    enum AskedWhy { Real, Flaky, Unknown, Silent, Unended, Passed, }
+    /// Why Orchard does not ask again by itself: another version is there, another try would fail as
+    /// well, a condition of the rule does not hold, no rule let it happen, it was the last try, the
+    /// action, the place or the rule is another one, or the owner said how it went. `kind` is for the
+    /// action: other files of its kind, or something else that is different for the owner.
+    enum AskedStop {
+        NewVersion, Real, Condition, NoRule, LastTry, Kind, Place, Rule, Settled,
+    }
     /// Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result.
     enum ActionBy { Owner, Agent, Lead, Kind, Rule, }
     /// Who may trigger an action without asking the owner. An agent that may not leaves a draft.
     enum WhoMay { Owner, Lead, Worker, ByItself, }
+
+    /// Where something that the owner changed about a kind stands: for everywhere, or for this place.
+    /// What is in neither is the kind's.
+    enum FromYou { Everywhere, Place, }
 }
 
 sent! {
@@ -135,6 +167,8 @@ sent! {
         events: Vec<KindEvent>,
         actions: Vec<KindAction>,
         moments: Vec<String>,
+        /// It can open a new one from an accepted commit.
+        creates: bool,
         has_panel: bool,
         /// What is different from what the owner agreed to before, by its place in the folder.
         changed: Vec<String>,
@@ -145,7 +179,16 @@ sent! {
         /// What stands still without it. Only for a kind that can be taken out, which is one with
         /// `copiedFrom`.
         uses: Vec<KindUse>,
+        /// What only the owner knows, with the value that counts everywhere.
+        settings: Vec<KindSetting>,
         ;
+        /// What is different for the owner. It is already in `fields`, `actions` and `settings`.
+        #[serde(rename = "override")]
+        over: KindOverride,
+        /// The kind says of each artifact where it is, and something can be different there.
+        place: KindPlace,
+        /// It can follow named parts, such as automatic checks.
+        parts: KindParts,
         /// The folder that the owner named. Orchard runs a copy of its own, in `folder`.
         copied_from: String,
         /// A newer copy, which runs only once the owner agrees to it. Until then this one stays in
@@ -162,6 +205,56 @@ sent! {
         /// Why it could not look at anything the last time.
         why: String,
     }
+
+    struct KindPlace { title: String, example: String, }
+
+    struct KindParts {
+        /// What it calls one of them.
+        title: String,
+        /// The kind's words for `AskedOutside.outcome`.
+        outcomes: BTreeMap<String, String>,
+    }
+
+    struct KindSetting {
+        name: String,
+        title: String,
+        value: Scalar,
+        ;
+        from: FromYou,
+    }
+
+    struct KindOverride {
+        /// Another one after each change. `SetOverride` sends it back.
+        number: i64,
+        /// As the owner wrote it.
+        text: String,
+        /// What it changes, a sentence for each.
+        changes: Vec<String>,
+        /// What does not fit the kind any more. Only that counts for nothing, and nothing else takes its
+        /// place.
+        rests: Vec<OverrideProblem>,
+        /// No artifact is from there, so the name can be wrong.
+        unused_places: Vec<String>,
+        by: String,
+        at: String,
+    }
+
+    struct OverrideProblem {
+        /// Such as “Line 6, defaults, actions, merge”.
+        at: String,
+        why: String,
+    }
+
+    /// What a text would do. Nothing of it is kept.
+    struct OverrideLook {
+        /// Without problems the owner can say yes to it.
+        problems: Vec<OverrideProblem>,
+        changes: Vec<String>,
+        /// Tasks for which something would happen at once, without a tap.
+        at_once: Vec<TaskAtOnce>,
+    }
+
+    struct TaskAtOnce { task_id: Id, title: String, }
 
     /// An artifact that is linked, or a rule of the owner.
     struct KindUse {
@@ -211,9 +304,58 @@ sent! {
         /// Other people see what it does.
         seen_by_others: bool,
         can_be_undone: bool,
+        /// Whole conditions under one name, for a rule by itself. `SetRule.when` names one.
+        choices: Vec<KindChoice>,
+        /// Stands for this action as it is here: the files of its kind, and what the owner changed about
+        /// it. `ActOnArtifact` and `SetRule` send it back, so a yes is one to these words.
+        shown: String,
+        /// Inputs with a value that nobody can change. The question shows them.
+        fixed: Vec<FixedInput>,
+        /// What a form begins with, before `startsWith`.
+        starts: Vec<InputValue>,
+        /// What of it is the owner's, by `title`, `says`, `does`, `who`, `with.<input>`, `starts.<input>`.
+        from: BTreeMap<String, FromYou>,
+        /// Somebody else can do something because of it, such as a bot that reads a comment.
+        can_ask: bool,
         ;
+        /// The title of the action whose place it took. Nobody can reach that one here.
+        stands_in_for: String,
+        /// What nobody can compare once this one was sent. Show it with each question and each rule.
+        unprotected: String,
+        /// Nobody knows for sure where the artifact is, and somewhere the owner changed this action. Show it
+        /// with each question and each rule. Until that is known, only the owner's own tap does it.
+        unsure: String,
+        /// Why nobody can do it, such as that the kind lost what it needs.
+        rests: String,
         /// What it cannot protect. Show it with each question and each rule.
         risk: String,
+        /// It can only ask for the change, and what comes of that is known later.
+        later: KindLater,
+    }
+
+    struct KindLater {
+        /// After that long without an outcome there was no answer.
+        minutes: i64,
+        ;
+        /// The part of the artifact that tells how it went, such as a job.
+        part: String,
+    }
+
+    struct KindChoice {
+        name: String,
+        title: String,
+        says: String,
+        conditions: Vec<Condition>,
+    }
+
+    struct FixedInput {
+        name: String,
+        title: String,
+        /// `{version}` in it stands for the version on screen.
+        value: Scalar,
+        ;
+        /// What the kind calls this value.
+        value_title: String,
     }
 
     struct KindInput {
@@ -297,10 +439,14 @@ sent! {
         more: bool,
         /// The newest 100, the newest one first.
         news: Vec<ArtifactNews>,
+        /// What can be done here. For this artifact it counts instead of `Kind.actions`.
+        can: Vec<KindAction>,
         /// The newest 50, the newest one first.
         actions: Vec<ArtifactAction>,
         /// What counts for it now, for each action where the owner did not keep the choice.
         rules: Vec<RuleHere>,
+        /// The fields of its kind with the owner's words for this place.
+        kind_fields: Vec<KindField>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
         ;
@@ -309,6 +455,11 @@ sent! {
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
         /// before is not in the news.
         began_again_at: String,
+        /// Where it is, as its kind says it.
+        place: String,
+        /// It was here before. What is different for the owner at `place` lets nobody act until they
+        /// confirm it with `ConfirmPlace`.
+        place_before: String,
     }
 
     /// Its value is absent if nobody knows it now.
@@ -350,7 +501,7 @@ sent! {
     struct ArtifactNews {
         /// Goes up. `HandleNews` sends it back.
         id: i64,
-        /// Its name in `Kind.events`. `gone` and `gap` are Orchard's own.
+        /// Its name in `Kind.events`. `gone`, `gap` and those with a dot are Orchard's own.
         event: String,
         /// The kind's words, such as "A check failed".
         says: String,
@@ -366,6 +517,26 @@ sent! {
         entry: ArtifactEntry,
         /// The action through Orchard that it came of. Then nobody else did it, and it asks nothing.
         action_id: Id,
+        /// How something ended that an action had asked for.
+        request: AskedNews,
+    }
+
+    struct AskedNews {
+        action_id: Id,
+        title: String,
+        state: AskedState,
+        /// Other parts of it that failed.
+        also: Vec<String>,
+        ;
+        /// `real`, `flaky`, `unknown`, `last_try` or `waits`, which is for something else before the
+        /// next try.
+        why: String,
+        part: String,
+        outcome: String,
+        /// Words of others.
+        link: String,
+        /// The version that it was asked for, if another one was there at its end.
+        asked_for: String,
     }
 
     /// An artifact at one task.
@@ -419,7 +590,7 @@ sent! {
         id: Id,
         artifact_id: Id,
         artifact: String,
-        /// Its name in `Kind.actions`.
+        /// Its name in `Artifact.can`.
         action: String,
         title: String,
         input: Vec<InputValue>,
@@ -450,6 +621,43 @@ sent! {
         made: Id,
         /// It is another try of this one, of which nobody knows whether it happened.
         again_of: Id,
+        /// If it can only ask. `asked` never says that anything happened.
+        request: AskedOutside,
+        /// A draft with words that do the same as this other action, which the owner gave the same ones.
+        same_as: String,
+    }
+
+    struct AskedOutside {
+        state: AskedState,
+        /// Other parts of it that failed.
+        also: Vec<String>,
+        /// Everything that was asked for this version since the count began, the first one first and
+        /// this one last. Empty if there is a newer one.
+        tries: Vec<AskedOnce>,
+        ;
+        why: AskedWhy,
+        part: String,
+        outcome: String,
+        /// Of its run. Words of others.
+        link: String,
+        since: String,
+        /// If nothing came of it by then, there was no answer.
+        until: String,
+        /// Orchard asks again by itself then, if everything else is right.
+        next_at: String,
+        stopped: AskedStop,
+        /// The version that was there when it happened, if that is another one.
+        happened_to: String,
+    }
+
+    struct AskedOnce {
+        action_id: Id,
+        at: String,
+        state: AskedState,
+        ;
+        why: AskedWhy,
+        outcome: String,
+        link: String,
     }
 
     /// Where the frame of a panel gets its file. It has an origin of its own and no network.
@@ -461,15 +669,28 @@ sent! {
 
     struct RuleHere {
         project_id: Id,
-        /// `ActionRule.number`
+        /// `ActionRule.number`, and 0 for one that stands in what is different for the owner.
         number: i64,
         action: String,
         who: WhoMay,
         says: String,
         conditions: Vec<ConditionHere>,
+        /// Those that do not hold now, or of which nobody knows.
+        waits_for: Vec<NeededHere>,
         ;
+        /// Absent for a rule of the project.
+        from: FromYou,
         /// Why it does nothing here now, although its conditions may hold.
         rests: String,
+    }
+
+    /// Such as `Test`, `“passed”` and `failed`.
+    struct NeededHere {
+        title: String,
+        needs: String,
+        ;
+        /// Absent if nobody knows it now.
+        is: String,
     }
 
     struct ConditionHere {
@@ -485,6 +706,19 @@ sent! {
     /// act past it.
     struct Rules {
         rules: Vec<ActionRule>,
+        /// What the owner lets somebody do everywhere or at a place, where the project has no choice of
+        /// its own. It stands in `Kind.override`.
+        everywhere: Vec<RuleEverywhere>,
+    }
+
+    struct RuleEverywhere {
+        kind_id: Id,
+        action: String,
+        title: String,
+        who: WhoMay,
+        says: String,
+        ;
+        place: String,
     }
 
     struct ActionRule {
@@ -508,6 +742,9 @@ sent! {
         artifact_id: Id,
         /// It acts again on what its own action made, but not before so many hours are over.
         every_hours: i64,
+        /// The one of `KindAction.choices` that the owner took.
+        when: String,
+        again: Again,
         /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
         /// yes that it needs.
         rests: String,
@@ -526,6 +763,37 @@ received! {
         request_id: RequestId,
         /// `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`.
         shown: String,
+        /// `KindOverride.number` beside them. The yes is for both.
+        #[serde(rename = "override")]
+        over: Option<i64>,
+    }
+
+    /// Without `text` it is what taking all of it away would change.
+    struct LookAtOverride { request_id: RequestId, text: Option<String>, }
+
+    /// The owner's yes to exactly this text.
+    struct SetOverride {
+        request_id: RequestId,
+        text: String,
+        /// `KindOverride.number` on screen, and 0 if there was none.
+        after: i64,
+        /// `Kind.shown` on screen.
+        files: String,
+    }
+
+    /// The kind is as its maker made it again.
+    struct RemoveOverride {
+        request_id: RequestId,
+        /// `KindOverride.number` on screen.
+        after: i64,
+        /// `Kind.shown` on screen.
+        files: String,
+    }
+
+    struct ConfirmPlace {
+        request_id: RequestId,
+        /// `Artifact.place` on screen.
+        place: String,
     }
 
     /// It also takes back the yes.
@@ -591,11 +859,11 @@ received! {
         version: String,
         /// `ArtifactSummary.reading` on screen. If the same action was done since, this one is refused.
         reading: i64,
-        /// `Kind.shown` on screen, so it is a yes to exactly these files.
+        /// `KindAction.shown` on screen, so it is a yes to exactly these words and files.
         shown: String,
         /// The proposal that it answers, with the state `asks`. The input can be another one.
         proposal: Option<Id>,
-        /// An unsure one that is tried again. The question has to name the risk of doing it twice.
+        /// An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice.
         again_of: Option<Id>,
     }
 
@@ -604,7 +872,7 @@ received! {
     /// The page showed the news up to this one.
     struct SeeNews { request_id: RequestId, newest: i64, }
 
-    /// The owner found out whether an unsure one happened.
+    /// The owner found out whether an unsure one happened, or what became of a request.
     struct SettleAction {
         request_id: RequestId,
         happened: bool,
@@ -622,7 +890,12 @@ received! {
         conditions: Vec<Condition>,
         input: Vec<InputLimit>,
         every_hours: Option<i64>,
-        /// `Kind.shown` on screen.
+        /// One of `KindAction.choices`. Its conditions count besides those in `conditions`.
+        when: Option<String>,
+        /// Only by itself, and only for an action with `later`. Absent stands for 3 tries and 5
+        /// minutes.
+        again: Option<Again>,
+        /// `KindAction.shown` on screen.
         shown: String,
         /// `ActionRule.number` on screen, and 0 if there was none.
         number: i64,

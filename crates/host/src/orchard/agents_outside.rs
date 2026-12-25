@@ -1,7 +1,10 @@
 //! What agents get to know of things outside, and what they may do about them: link one to their task
 //! and wait for it. What others wrote stays apart from the facts.
 
-use orchard_core::artifact::{Asker, Input, Type};
+use orchard_core::{
+    artifact::{Asker, Input, Type},
+    request::State,
+};
 use orchard_store::{
     self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, OwnAction, Waiting,
     WaitsFor, WantedAction,
@@ -9,12 +12,13 @@ use orchard_store::{
 
 use super::{
     Orchard, Reply, SPACE,
-    acting::{read_input, shown, words},
+    acting::{can_happen, read_values, sent, shown, words},
     artifacts::{entry, news, summary, wants},
     fault,
-    kinds::{AllKinds, how},
+    kinds::{AllKinds, actions, how},
     nothing_here,
     runs::now,
+    show::moment,
     worker::{Extra, holder, lost, not_saved, over, project_of},
 };
 use crate::{Tool, desk::*, types::*};
@@ -136,19 +140,16 @@ impl Orchard {
                 })
                 .collect(),
             events: known.map_or_else(Vec::new, |known| {
-                let own = known.kind.events.iter().map(|one| EventToExpect {
-                    event: one.event.name.clone(),
-                    says: one.says.clone(),
-                    suggests: how(one.suggests),
+                let all = known.events().into_iter().map(|one| EventToExpect {
+                    event: one.name,
+                    says: one.says,
+                    suggests: one.suggests,
                 });
-                own.collect()
+                all.collect()
             }),
             actions: known.map_or_else(Vec::new, |known| {
-                let all = known
-                    .kind
-                    .actions
-                    .iter()
-                    .map(|one| super::kinds::action(&known.kind, one));
+                let all = actions(known, known.actions_at(&whole.artifact));
+                let all = all.into_iter().filter(|one| one.rests.is_none());
                 all.map(|one| ActionThere {
                     action: one.name,
                     title: one.title,
@@ -348,7 +349,7 @@ impl Orchard {
         let whole = self.store.artifact(SPACE, &wanted.artifact).await?;
         let whole = whole.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&whole.kind)?;
-        let Some(action) = known.kind.action(&wanted.action) else {
+        let Some(action) = known.action_at(&whole, &wanted.action) else {
             let names: Vec<_> = there.actions.iter().map(|one| &*one.action).collect();
             let why = match names.is_empty() {
                 true => "Nothing can be done there through Orchard.".into(),
@@ -356,6 +357,7 @@ impl Orchard {
             };
             return refuse(Problem::Invalid, why);
         };
+        can_happen(&action)?;
         let given = wanted.input.into_iter().map(|one| {
             let of = action.inputs.iter().find(|input| input.name == one.name);
             Ok(InputValue {
@@ -363,15 +365,19 @@ impl Orchard {
                 name: one.name,
             })
         });
-        let input = read_input(action, given.collect::<Reply<_>>()?)?;
+        let mut given = read_values(given.collect::<Reply<_>>()?)?;
+        for (name, value) in &action.starts {
+            given.entry(name.clone()).or_insert_with(|| value.clone());
+        }
+        let input = sent(&action, &given, &whole.version)?;
         let nameable = self.nameable(&wanted.artifact).await?;
-        if let Err(why) = nameable.check(action, &input) {
+        if let Err(why) = nameable.check(&action, &given) {
             let why = format!(
                 "{why} Use the `id` of one of the `entries` in the answer of read_artifact."
             );
             return refuse(Problem::Invalid, why);
         }
-        let words = words(action, &input, whole.acts_as.clone());
+        let words = words(&action, &input, whole.acts_as.clone());
         let new = WantedAction {
             artifact: &wanted.artifact,
             action: &wanted.action,
@@ -435,7 +441,7 @@ impl Orchard {
             let shown: &ArtifactNewsView = view;
             let known = all.named(&artifact.kind);
             let field = known.and_then(|known| known.kind.field_of_event(&shown.event));
-            let news = news(known, &artifact.version, shown);
+            let news = news(known, artifact, shown);
             let ((was, is), theirs) = match field.is_some_and(|one| one.field.of.is_closed()) {
                 true => ((news.was, news.is), (None, None)),
                 // Nobody held it for the owner, so no word goes along that the action was not given.
@@ -457,7 +463,18 @@ impl Orchard {
                 at: news.at,
                 was,
                 is,
+                action: shown.request.as_ref().map(|(one, _)| one.name.clone()),
+                request: shown.request.as_ref().map(|(one, _)| RequestThere {
+                    state: one.state.clone(),
+                    why: one.why.clone(),
+                    part: one.part.clone(),
+                    also: one.also.clone(),
+                    outcome: one.outcome.clone(),
+                    next_at: None,
+                    asked_for: one.asked_for.clone(),
+                }),
                 others_wrote: WroteOutside {
+                    link: shown.request.as_ref().and_then(|(_, link)| link.clone()),
                     title: artifact.title.clone(),
                     was: theirs.0,
                     is: theirs.1,
@@ -499,6 +516,15 @@ impl Orchard {
 }
 
 fn proposed(view: store::ActionView) -> ActionProposed {
+    let request = view.request.as_ref().map(|one| RequestThere {
+        state: one.state.map_or("sending", State::name).into(),
+        why: one.why.map(|why| why.name().into()),
+        part: one.part.clone(),
+        also: one.also.clone(),
+        outcome: one.outcome.clone(),
+        next_at: one.next_at.map(moment),
+        asked_for: None,
+    });
     let one = shown(view);
     ActionProposed {
         id: one.id,
@@ -506,6 +532,7 @@ fn proposed(view: store::ActionView) -> ActionProposed {
         changes: one.changes,
         state: one.state,
         at: one.at,
+        request,
         program_said: None,
     }
 }

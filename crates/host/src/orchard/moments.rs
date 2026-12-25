@@ -6,7 +6,9 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use orchard_packs::{AtMoment, Moment};
 use orchard_store::{KindProposes, MomentView};
 
-use super::{Orchard, Reply, SPACE, acting::words, kinds::Known, runs::now, show::moment};
+use super::{
+    Orchard, Reply, SPACE, acting::words, kinds::Known, nothing_here, runs::now, show::moment,
+};
 
 /// A program that gave no answer is asked again by nobody else.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -77,6 +79,9 @@ impl Orchard {
         if !(self.store.begin_moment(SPACE, one.number, now()).await?) {
             return Ok(());
         }
+        let there = self.store.artifact(SPACE, &one.artifact).await?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let settings = known.settings_in(known.place(&there));
         let told = one.clone();
         let asked = self.ask_kind(known, move |kind, ask| {
             let phase = told.phase.as_ref().map(|(id, name)| (&**id, &**name));
@@ -89,6 +94,7 @@ impl Orchard {
                 commit: told.commit.as_deref(),
                 artifact: &told.theirs,
                 version: &told.version,
+                settings: &settings,
             };
             kind.at_moment(ask, &at)
         });
@@ -112,18 +118,28 @@ impl Orchard {
             }
         };
         let there = self.store.artifact(SPACE, &one.artifact).await?;
-        let acts_as = there.and_then(|there| there.artifact.acts_as);
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let nameable = self.nameable(&one.artifact).await?;
         let proposed = proposed.into_iter().filter_map(|new| {
-            let action = known.kind.action(&new.action)?;
-            if let Err(why) = nameable.check(action, &new.input) {
-                eprintln!("{} proposed what cannot be: {why}", known.kind.name);
+            // The kind knows nothing of what is different for the owner, such as that this is hidden or
+            // that something else stands in for it and has other inputs.
+            let action = known.action_at(&there, &new.action)?;
+            if action.rests.is_some() {
                 return None;
             }
+            let given = action.given(&new.input);
+            let input = nameable.check(&action, &given);
+            let input = match input.and_then(|()| action.sent(&given, &one.version)) {
+                Ok(input) => input,
+                Err(why) => {
+                    eprintln!("{} proposed what cannot be: {why}", known.kind.name);
+                    return None;
+                }
+            };
             Some(KindProposes {
-                words: words(action, &new.input, acts_as.clone()),
+                words: words(&action, &input, there.acts_as.clone()),
                 action: new.action,
-                input: new.input,
+                input,
                 why: new.why,
             })
         });

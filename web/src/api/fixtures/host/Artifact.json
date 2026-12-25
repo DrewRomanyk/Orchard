@@ -23,8 +23,34 @@
         ],
         "made": "artifact-2",
         "protects": "The switch still says what it said when you looked.",
+        "request": {
+          "also": [
+            "smoke"
+          ],
+          "happenedTo": "9c1e",
+          "link": "https://shop.test/jobs/1",
+          "nextAt": "2026-12-21T22:20:00Z",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "since": "2026-12-21T22:20:00Z",
+          "state": "failed",
+          "stopped": "last_try",
+          "tries": [
+            {
+              "actionId": "action-1",
+              "at": "2026-12-21T22:20:00Z",
+              "link": "https://shop.test/jobs/1",
+              "outcome": "timed_out",
+              "state": "failed",
+              "why": "flaky"
+            }
+          ],
+          "until": "2026-12-21T22:20:00Z",
+          "why": "flaky"
+        },
         "risk": "If another program writes the file, one change is lost.",
         "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "sameAs": "Give it to everybody",
         "says": "25 % of the people get it now.",
         "seenByOthers": true,
         "state": "did",
@@ -37,6 +63,91 @@
     "actsAs": "kim",
     "asks": 1,
     "beganAgainAt": "2026-12-21T22:20:00Z",
+    "can": [
+      {
+        "always": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "canAsk": true,
+        "canBeUndone": true,
+        "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
+        "fixed": [
+          {
+            "name": "why",
+            "title": "Why",
+            "value": "For {version}",
+            "valueTitle": "for {version}"
+          }
+        ],
+        "from": {
+          "title": "everywhere",
+          "who": "place"
+        },
+        "input": [
+          {
+            "atLeast": 0,
+            "atMost": 100,
+            "entries": [],
+            "name": "percent",
+            "optional": false,
+            "startsWith": "percent",
+            "title": "Percent",
+            "type": "number",
+            "valueTitles": {},
+            "values": []
+          }
+        ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
+        "name": "set_percent",
+        "possibleIf": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "protects": "The switch still says what it said when you looked.",
+        "rests": "The kind has no action `set_percent`.",
+        "risk": "If another program writes the file, one change is lost.",
+        "says": "Writes the new number into the file.",
+        "seenByOthers": true,
+        "shown": "f1",
+        "standsInFor": "Turn it off",
+        "starts": [
+          {
+            "name": "percent",
+            "value": 20
+          }
+        ],
+        "suggests": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "title": "Change how many people get it",
+        "unprotected": "“Turn it up” then happens with whatever is there when it runs.",
+        "unsure": "Nobody knows for sure where this is."
+      }
+    ],
     "data": "{\"history\":[5,10]}",
     "entries": [
       {
@@ -67,6 +178,30 @@
     "icon": "switch",
     "id": "artifact-1",
     "kind": "Switch in a file",
+    "kindFields": [
+      {
+        "closed": true,
+        "name": "percent",
+        "title": "People who get it",
+        "type": "number",
+        "valueTitles": {},
+        "values": []
+      },
+      {
+        "closed": true,
+        "name": "test",
+        "title": "Test",
+        "type": "choice",
+        "valueTitles": {
+          "failed": "failed",
+          "passed": "passed"
+        },
+        "values": [
+          "passed",
+          "failed"
+        ]
+      }
+    ],
     "kindId": "example/switch-file",
     "link": "https://shop.test/new-menu",
     "links": [
@@ -109,6 +244,19 @@
         "id": 7,
         "is": "failed",
         "reading": 3,
+        "request": {
+          "actionId": "action-1",
+          "also": [
+            "smoke"
+          ],
+          "askedFor": "8b0c",
+          "link": "https://shop.test/jobs/2",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "state": "failed",
+          "title": "Change how many people get it",
+          "why": "last_try"
+        },
         "says": "The test failed",
         "version": "9c1d",
         "was": "went well"
@@ -118,6 +266,8 @@
       "address": "p1",
       "version": "f1"
     },
+    "place": "shop/new",
+    "placeBefore": "shop/old",
     "readAt": "2026-12-21T22:20:00Z",
     "reading": 3,
     "rules": [
@@ -129,10 +279,18 @@
             "says": "“Test” is “passed”"
           }
         ],
+        "from": "place",
         "number": 1,
         "projectId": "pr-1",
-        "rests": "The files of its kind have changed.",
+        "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "waitsFor": [
+          {
+            "is": "failed",
+            "needs": "“passed”",
+            "title": "Test"
+          }
+        ],
         "who": "by_itself"
       }
     ],
@@ -167,8 +325,34 @@
         ],
         "made": "artifact-2",
         "protects": "The switch still says what it said when you looked.",
+        "request": {
+          "also": [
+            "smoke"
+          ],
+          "happenedTo": "9c1e",
+          "link": "https://shop.test/jobs/1",
+          "nextAt": "2026-12-21T22:20:00Z",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "since": "2026-12-21T22:20:00Z",
+          "state": "failed",
+          "stopped": "last_try",
+          "tries": [
+            {
+              "actionId": "action-1",
+              "at": "2026-12-21T22:20:00Z",
+              "link": "https://shop.test/jobs/1",
+              "outcome": "timed_out",
+              "state": "failed",
+              "why": "flaky"
+            }
+          ],
+          "until": "2026-12-21T22:20:00Z",
+          "why": "flaky"
+        },
         "risk": "If another program writes the file, one change is lost.",
         "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "sameAs": "Give it to everybody",
         "says": "25 % of the people get it now.",
         "seenByOthers": true,
         "state": "did",
@@ -179,6 +363,91 @@
       }
     ],
     "asks": 1,
+    "can": [
+      {
+        "always": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "canAsk": true,
+        "canBeUndone": true,
+        "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
+        "fixed": [
+          {
+            "name": "why",
+            "title": "Why",
+            "value": "For {version}",
+            "valueTitle": "for {version}"
+          }
+        ],
+        "from": {
+          "title": "everywhere",
+          "who": "place"
+        },
+        "input": [
+          {
+            "atLeast": 0,
+            "atMost": 100,
+            "entries": [],
+            "name": "percent",
+            "optional": false,
+            "startsWith": "percent",
+            "title": "Percent",
+            "type": "number",
+            "valueTitles": {},
+            "values": []
+          }
+        ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
+        "name": "set_percent",
+        "possibleIf": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "protects": "The switch still says what it said when you looked.",
+        "rests": "The kind has no action `set_percent`.",
+        "risk": "If another program writes the file, one change is lost.",
+        "says": "Writes the new number into the file.",
+        "seenByOthers": true,
+        "shown": "f1",
+        "standsInFor": "Turn it off",
+        "starts": [
+          {
+            "name": "percent",
+            "value": 20
+          }
+        ],
+        "suggests": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "title": "Change how many people get it",
+        "unprotected": "“Turn it up” then happens with whatever is there when it runs.",
+        "unsure": "Nobody knows for sure where this is."
+      }
+    ],
     "data": "{\"history\":[5,10]}",
     "entries": [
       {
@@ -208,6 +477,30 @@
     ],
     "id": "artifact-1",
     "kind": "Switch in a file",
+    "kindFields": [
+      {
+        "closed": true,
+        "name": "percent",
+        "title": "People who get it",
+        "type": "number",
+        "valueTitles": {},
+        "values": []
+      },
+      {
+        "closed": true,
+        "name": "test",
+        "title": "Test",
+        "type": "choice",
+        "valueTitles": {
+          "failed": "failed",
+          "passed": "passed"
+        },
+        "values": [
+          "passed",
+          "failed"
+        ]
+      }
+    ],
     "kindId": "example/switch-file",
     "links": [
       {
@@ -249,6 +542,19 @@
         "id": 7,
         "is": "failed",
         "reading": 3,
+        "request": {
+          "actionId": "action-1",
+          "also": [
+            "smoke"
+          ],
+          "askedFor": "8b0c",
+          "link": "https://shop.test/jobs/2",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "state": "failed",
+          "title": "Change how many people get it",
+          "why": "last_try"
+        },
         "says": "The test failed",
         "version": "9c1d",
         "was": "went well"
@@ -264,10 +570,18 @@
             "says": "“Test” is “passed”"
           }
         ],
+        "from": "place",
         "number": 1,
         "projectId": "pr-1",
-        "rests": "The files of its kind have changed.",
+        "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "waitsFor": [
+          {
+            "is": "failed",
+            "needs": "“passed”",
+            "title": "Test"
+          }
+        ],
         "who": "by_itself"
       }
     ],

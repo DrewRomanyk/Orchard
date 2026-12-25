@@ -3,9 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use orchard_core::artifact::{
-    Asker, Choice, Condition, Field, Grounds, Limit, No, Reading, Standing, Test, Value, Values,
-    Who,
+use orchard_core::{
+    artifact::{
+        Asker, Choice, Condition, Field, Grounds, Limit, No, Of, Reading, Standing, Test, Value,
+        Values, Who,
+    },
+    effective::Again,
+    request::Unmet,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -16,7 +20,9 @@ use crate::{
     artifacts::{OfKind, to_json, value_of, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
+    overrides::{self, BY_ITSELF},
     pauses::{For, pace},
+    requests_outside::{self, Bound, Held},
     tasks::project_of,
     values::{from_json, json, new_id},
 };
@@ -48,7 +54,8 @@ pub struct NewRule<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleView {
     pub project: String,
-    /// Every change in a project has a new one. So a right that was given again is another right.
+    /// Every change in a project has a new one. So a right that was given again is another right. It is
+    /// 0 for what the owner chose in an override, which counts where a project has no choice of its own.
     pub number: i64,
     pub kind: String,
     pub action: String,
@@ -69,6 +76,8 @@ pub struct RuleHere {
     pub standing: Standing,
     /// What is known now, so nothing if nobody could read it.
     pub fields: Values,
+    /// The request that failed and is due for its next try by this rule.
+    pub next_try: Option<String>,
 }
 
 /// Something that nobody taps now.
@@ -98,9 +107,12 @@ pub struct ByRule<'a> {
     pub kind: &'a OfKind,
     /// Its source can recognize a second try of the same one by this.
     pub operation: &'a str,
-    /// The words of the kind for an input, or why it does not take that.
-    pub words: &'a (dyn Fn(&Values) -> std::result::Result<ActionWords, String> + Sync),
+    /// All that its program gets for this input and version, and the words of the kind for that, or why
+    /// it does not take that.
+    pub words: &'a (dyn Fn(&Values, &str) -> Sent + Sync),
 }
+
+pub type Sent = std::result::Result<(Values, ActionWords), String>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Allowed {
@@ -122,7 +134,7 @@ pub enum NotNow {
     NotLooked,
     /// The run of the agent is over.
     Fenced,
-    /// The draft was answered, or is for another version.
+    /// The draft was answered, or is for another version, or the owner changed what the action does.
     Outdated,
     /// The task was dropped, its initiative is complete, or its result was accepted, which ends the
     /// right of the Lead and of the worker.
@@ -131,14 +143,28 @@ pub enum NotNow {
     DoneMeanwhile,
     /// Nobody knows yet whether the last one happened.
     Unsure,
+    /// It can only ask, and nobody may now.
+    Held(Held),
     /// The kind does not take this input.
     Input(String),
     Rule(No),
 }
 
+impl NotNow {
+    /// It can be over without anybody deciding anew.
+    fn passes(&self) -> bool {
+        match self {
+            Self::Unknown | Self::Held(_) | Self::Input(_) => true,
+            // The reading that a rule is compared with next says whether a condition passes.
+            Self::Rule(no) => !matches!(no, No::NotTheirs | No::Condition(_)),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum StoredTest {
+pub(crate) enum StoredTest {
     Is(serde_json::Value),
     AtLeast(f64),
     AtMost(f64),
@@ -162,10 +188,21 @@ enum StoredLimit {
 }
 
 #[derive(Serialize, Deserialize)]
+struct StoredAgain {
+    tries: u32,
+    minutes: u32,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Stored {
+    /// Each by [`Of::key`].
     conditions: Vec<(String, StoredTest)>,
     input: BTreeMap<String, StoredLimit>,
     every_hours: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ready: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    again: Option<StoredAgain>,
 }
 
 const WHO: [(Who, &str); 4] = [
@@ -181,15 +218,34 @@ fn name(who: Who) -> &'static str {
         .map_or("owner", |(_, name)| name)
 }
 
-fn stored(choice: &Choice) -> String {
-    let conditions = choice.conditions.iter().map(|one| {
+pub(crate) fn tests(conditions: &[Condition]) -> Vec<(String, StoredTest)> {
+    let all = conditions.iter().map(|one| {
         let test = match &one.test {
             Test::Is(value) => StoredTest::Is(to_json(value)),
             Test::AtLeast(n) => StoredTest::AtLeast(*n),
             Test::AtMost(n) => StoredTest::AtMost(*n),
         };
-        (one.field.clone(), test)
+        (one.of.key().into_owned(), test)
     });
+    all.collect()
+}
+
+pub(crate) fn conditions(stored: Vec<(String, StoredTest)>) -> Result<Vec<Condition>> {
+    let all = stored.into_iter().map(|(key, test)| {
+        let test = match test {
+            StoredTest::Is(value) => Test::Is(value_of(value)?),
+            StoredTest::AtLeast(n) => Test::AtLeast(n),
+            StoredTest::AtMost(n) => Test::AtMost(n),
+        };
+        Ok(Condition {
+            of: Of::at(&key),
+            test,
+        })
+    });
+    all.collect()
+}
+
+fn stored(choice: &Choice) -> String {
     let input = choice.input.iter().map(|(name, limit)| {
         let limit = match limit.clone() {
             Limit::Is(value) => StoredLimit::Is(to_json(&value)),
@@ -210,9 +266,11 @@ fn stored(choice: &Choice) -> String {
         (name.clone(), limit)
     });
     json(&Stored {
-        conditions: conditions.collect(),
+        conditions: tests(&choice.conditions),
         input: input.collect(),
         every_hours: choice.every_hours,
+        ready: choice.ready.clone(),
+        again: (choice.again).map(|Again { tries, minutes }| StoredAgain { tries, minutes }),
     })
 }
 
@@ -221,18 +279,12 @@ fn choice(who: &str, text: &str) -> Result<Choice> {
     let known = WHO.into_iter().find(|(_, name)| *name == who);
     let (who, _) = known.ok_or_else(|| Error::Decode(format!("nobody acts as {who}").into()))?;
     let Stored {
-        conditions,
+        conditions: tests,
         input,
         every_hours,
+        ready,
+        again,
     } = from_json(text)?;
-    let conditions = conditions.into_iter().map(|(field, test)| {
-        let test = match test {
-            StoredTest::Is(value) => Test::Is(value_of(value)?),
-            StoredTest::AtLeast(n) => Test::AtLeast(n),
-            StoredTest::AtMost(n) => Test::AtMost(n),
-        };
-        Ok(Condition { field, test })
-    });
     let input = input.into_iter().map(|(name, limit)| {
         let limit = match limit {
             StoredLimit::Is(value) => Limit::Is(value_of(value)?),
@@ -254,9 +306,11 @@ fn choice(who: &str, text: &str) -> Result<Choice> {
     });
     Ok(Choice {
         who,
-        conditions: conditions.collect::<Result<_>>()?,
+        conditions: conditions(tests)?,
         input: input.collect::<Result<_>>()?,
         every_hours,
+        ready,
+        again: again.map(|StoredAgain { tries, minutes }| Again { tries, minutes }),
     })
 }
 
@@ -418,14 +472,58 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// Only the owner may again, for every action in the project.
-    pub async fn end_rules(&self, tap: Tap<'_>, project: &str, now: i64) -> Result<Tapped<()>> {
+    /// Only the owner may again, for every action in the project. An override can allow somebody one
+    /// too, so for each of those the project gets a choice of its own. `words` has its sentence, and what
+    /// stands for the action.
+    pub async fn end_rules(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        words: &(dyn Fn(&str, &str) -> (String, String) + Sync),
+        now: i64,
+    ) -> Result<Tapped<()>> {
         let what = json(&("end rules", project));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         end(&mut tx, tap, project, None, now).await?;
+        let owner = Choice {
+            who: Who::Owner,
+            conditions: vec![],
+            input: BTreeMap::new(),
+            every_hours: None,
+            ready: None,
+            again: None,
+        };
+        let allowed: Vec<(String, String)> = sqlx::query_as(
+            "SELECT DISTINCT o.kind, j.key FROM kind_overrides o, json_tree(o.text) j
+            WHERE o.space=? AND o.ended_at IS NULL AND j.type='object'
+            AND json_extract(j.value,'$.who.may')<>'owner' ORDER BY o.kind, j.key",
+        )
+        .bind(tap.space)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (kind, action) in allowed {
+            let (says, digest) = words(&kind, &action);
+            sqlx::query(
+                "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,
+                    set_by,set_at)
+                SELECT ?1,?2,coalesce(max(number),0)+1,?3,?4,'owner',?5,?6,?7,?8,?9
+                FROM action_rules WHERE space=?1 AND project=?2",
+            )
+            .bind(tap.space)
+            .bind(project)
+            .bind(kind)
+            .bind(action)
+            .bind(stored(&owner))
+            .bind(says)
+            .bind(digest)
+            .bind(tap.owner)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -446,10 +544,10 @@ impl Store {
 
     /// Whether anything may happen by itself anywhere.
     pub async fn acts_by_itself(&self, space: &str) -> Result<bool> {
-        sqlx::query_scalar(
+        sqlx::query_scalar(&format!(
             "SELECT EXISTS (SELECT 1 FROM action_rules
-                WHERE space=? AND who='by_itself' AND ended_at IS NULL)",
-        )
+                WHERE space=?1 AND who='by_itself' AND ended_at IS NULL) OR EXISTS ({BY_ITSELF})"
+        ))
         .bind(space)
         .fetch_one(&self.0)
         .await
@@ -468,37 +566,43 @@ impl Store {
         let Some(there) = known(&mut tx, space, artifact).await? else {
             return Ok(vec![]);
         };
-        let which: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT DISTINCT l.task, t.project, r.action FROM artifact_links l
+        let tasks: Vec<(String, String)> = sqlx::query_as(
+            "SELECT DISTINCT l.task, t.project FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
-            JOIN action_rules r ON r.space=l.space AND r.project=t.project AND r.kind=?
-                AND r.ended_at IS NULL
-            WHERE l.space=? AND l.artifact=? AND l.ended IS NULL ORDER BY l.at, l.id, r.action",
+            WHERE l.space=? AND l.artifact=? AND l.ended IS NULL ORDER BY l.at, l.id",
         )
-        .bind(&there.kind)
         .bind(space)
         .bind(artifact)
         .fetch_all(&mut *tx)
         .await?;
         let mut all = Vec::new();
-        for (task, project, action) in which {
+        let which = tasks
+            .iter()
+            .flat_map(|of| kind.acts.keys().map(move |action| (of, action)));
+        let which: Vec<_> = which.collect();
+        for ((task, project), action) in which {
             let place = Place {
                 space,
-                project: &project,
-                task: &task,
+                project,
+                task,
                 artifact,
-                action: &action,
+                action,
             };
-            let Some(rule) = counts(&mut tx, place, &there.kind).await? else {
+            let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
                 continue;
             };
-            if is_over(&mut tx, space, &task, rule.choice.who).await? {
+            if is_over(&mut tx, space, task, rule.choice.who).await? {
                 continue;
             }
             let standing = standing(&mut tx, place, &rule, &there, kind, now).await?;
+            let next_try = match standing.last.and_then(|last| last.next_in) {
+                Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
+                _ => None,
+            };
             all.push(RuleHere {
+                next_try,
                 rule,
-                task,
+                task: task.clone(),
                 standing,
                 fields: there.reading.fields.clone(),
             });
@@ -522,15 +626,28 @@ impl Store {
             return Ok(Allowed::No(NotNow::Fenced));
         }
         let found = allowed(&mut tx, space, wanted, now).await?;
-        let (rule, there, input) = match found {
+        let found = found.and_then(|(rule, there, input)| {
+            let said = (wanted.words)(&input, &there.reading.version);
+            said.map(|said| (rule, there, said)).map_err(NotNow::Input)
+        });
+        let (rule, there, (input, words)) = match found {
             Ok(found) => found,
-            Err(why) => return Ok(Allowed::No(why)),
-        };
-        let words = match (wanted.words)(&input) {
-            Ok(words) => words,
-            Err(why) => return Ok(Allowed::No(NotNow::Input(why))),
+            Err(why) => {
+                if wanted.what.draft.is_none() && why.passes() {
+                    let place = (space, wanted.what.artifact, wanted.what.action);
+                    if let Some(one) = requests_outside::due(&mut tx, place, now).await? {
+                        let here = (space, wanted.what.artifact);
+                        requests_outside::cannot_ask(&mut tx, here, &one, Unmet::Passes, now)
+                            .await?;
+                    }
+                }
+                tx.commit().await?;
+                return Ok(Allowed::No(why));
+            }
         };
         let version = there.reading.version.clone();
+        let runs = (wanted.kind.acts.get(wanted.what.action)).map(|act| &act.runs);
+        let settings = values_json(&wanted.kind.settings);
         let artifact = wanted.what.artifact;
         sqlx::query("UPDATE artifacts SET in_a_row=in_a_row+1 WHERE space=? AND id=?")
             .bind(space)
@@ -541,7 +658,8 @@ impl Store {
             Some(Draft { id: draft, .. }) => {
                 sqlx::query(
                     "UPDATE artifact_actions SET state='running', digest=?1, words=?2, operation=?3,
-                    decided_by=?4, rule=?5, decided_at=?6 WHERE space=?7 AND id=?8",
+                    decided_by=?4, rule=?5, decided_at=?6, input=?9, runs=?10, settings=?11
+                    WHERE space=?7 AND id=?8",
                 )
                 .bind(&wanted.kind.digest)
                 .bind(json(&words))
@@ -551,6 +669,9 @@ impl Store {
                 .bind(now)
                 .bind(space)
                 .bind(draft)
+                .bind(values_json(&input))
+                .bind(runs)
+                .bind(settings)
                 .execute(&mut *tx)
                 .await?;
                 draft.to_owned()
@@ -559,8 +680,8 @@ impl Store {
                 let id = new_id(&mut tx, "x").await?;
                 sqlx::query(
                     "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,task,at,decided_by,rule,decided_at)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12)",
+                        words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16)",
                 )
                 .bind(space)
                 .bind(&id)
@@ -576,6 +697,8 @@ impl Store {
                 .bind(now)
                 .bind(&rule.by)
                 .bind(&rule.says)
+                .bind(runs)
+                .bind(settings)
                 .execute(&mut *tx)
                 .await?;
                 let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);
@@ -583,9 +706,86 @@ impl Store {
                 id
             }
         };
+        if let Some(outcome) = wanted.kind.later(wanted.what.action) {
+            let here = (space, artifact, wanted.what.action);
+            let by_itself = match rule.choice.who {
+                Who::ByItself => Some(rule),
+                _ => rule_by_itself(&mut tx, here, wanted.kind).await?,
+            };
+            let bound = Bound::to(&mut tx, here, wanted.kind, by_itself.as_ref()).await?;
+            requests_outside::begin(&mut tx, space, &id, outcome, &bound, false).await?;
+        }
         tx.commit().await?;
         Ok(Allowed::Now { id, version, input })
     }
+
+    /// Its next try is due, and this is in its way. That passes, or it is the end. Says whether
+    /// anything is different now, so not if somebody else said it or another request took its place.
+    pub async fn next_try_waits(
+        &self,
+        space: &str,
+        here: &RuleHere,
+        artifact: &str,
+        unmet: Unmet,
+        now: i64,
+    ) -> Result<bool> {
+        let Some(request) = &here.next_try else {
+            return Ok(false);
+        };
+        let mut tx = self.write().await?;
+        let there = known(&mut tx, space, artifact).await?;
+        // Whatever is different since then, the next look sees it.
+        let is_same = there.is_some_and(|there| there.reading.fields == here.fields);
+        let place = (space, artifact);
+        let changed =
+            is_same && requests_outside::cannot_ask(&mut tx, place, request, unmet, now).await?;
+        tx.commit().await?;
+        Ok(changed)
+    }
+}
+
+/// Every rule that lets this action happen here by itself, for any of the tasks.
+pub(crate) async fn rules_by_itself(
+    tx: &mut SqliteConnection,
+    (space, artifact, action): (&str, &str, &str),
+    of_kind: &OfKind,
+) -> Result<Vec<RuleView>> {
+    let tasks: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT l.task, t.project, a.kind FROM artifact_links l
+        JOIN tasks t ON t.space=l.space AND t.id=l.task
+        JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL AND l.confirmed=1 ORDER BY l.at, l.id",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = Vec::new();
+    for (task, project, kind) in tasks {
+        let place = Place {
+            space,
+            project: &project,
+            task: &task,
+            artifact,
+            action,
+        };
+        let rule = counts(tx, place, &kind, of_kind).await?;
+        if let Some(rule) = rule.filter(|rule| rule.choice.who == Who::ByItself)
+            && !is_over(tx, space, &task, Who::ByItself).await?
+        {
+            all.push(rule);
+        }
+    }
+    Ok(all)
+}
+
+pub(crate) async fn rule_by_itself(
+    tx: &mut SqliteConnection,
+    here: (&str, &str, &str),
+    kind: &OfKind,
+) -> Result<Option<RuleView>> {
+    let all = rules_by_itself(tx, here, kind).await?;
+    Ok(all.into_iter().next())
 }
 
 /// One action at one artifact, for one of its tasks.
@@ -628,13 +828,17 @@ async fn allowed(
         artifact: wanted.what.artifact,
         action: wanted.what.action,
     };
+    let over = overrides::counts(tx, space, &there.kind).await?;
+    if over.unwrap_or(0) != wanted.kind.over {
+        return Ok(Err(NotNow::Outdated));
+    }
     let not_theirs = Err(NotNow::Rule(No::NotTheirs));
-    let Some(rule) = counts(tx, place, &there.kind).await? else {
+    let Some(rule) = counts(tx, place, &there.kind, wanted.kind).await? else {
         return Ok(not_theirs);
     };
     let unsure: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM open_actions WHERE space=? AND artifact=? AND action=?
-            AND state IN ('running','unsure'))",
+            AND state IN ('running','unsure','asked'))",
     )
     .bind(space)
     .bind(wanted.what.artifact)
@@ -667,17 +871,27 @@ async fn allowed(
             if done_since(tx, space, place.artifact, place.action, reading).await? {
                 return Ok(Err(NotNow::DoneMeanwhile));
             }
-            (asker, values(&input)?)
+            let mut wants = values(&input)?;
+            if let Some(act) = wanted.kind.acts.get(place.action) {
+                wants.retain(|name, _| !act.fixed.contains(name));
+            }
+            (asker, wants)
         }
     };
     let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
-    let input = rule
-        .choice
-        .allows(asker, &wants, &there.reading.fields, standing);
-    Ok(match input {
-        Ok(input) => Ok((rule, there, input)),
-        Err(no) => Err(NotNow::Rule(no)),
-    })
+    let outcome = wanted.kind.later(place.action);
+    let part = outcome.and_then(|one| one.later.part.as_deref());
+    let fields = &there.reading.fields;
+    let input = match rule.choice.allows(asker, &wants, fields, standing, part) {
+        Ok(input) => input,
+        Err(no) => return Ok(Err(NotNow::Rule(no))),
+    };
+    if let Some(outcome) = outcome
+        && let Some(held) = requests_outside::held(tx, space, place.artifact, outcome).await?
+    {
+        return Ok(Err(NotNow::Held(held)));
+    }
+    Ok(Ok((rule, there, input)))
 }
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole
@@ -724,12 +938,17 @@ async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
     }))
 }
 
-/// The rule for exactly this one.
+/// The rule for exactly this one: the narrowest of the project, or else what an override says. There is
+/// none for an action that nobody can do here, such as a hidden one.
 async fn counts(
     tx: &mut SqliteConnection,
     place: Place<'_>,
     kind: &str,
+    of_kind: &OfKind,
 ) -> Result<Option<RuleView>> {
+    let Some(act) = of_kind.acts.get(place.action) else {
+        return Ok(None);
+    };
     let row = sqlx::query(
         "SELECT * FROM action_rules WHERE space=?1 AND project=?2 AND kind=?3 AND action=?4
         AND ended_at IS NULL AND (task IS NULL OR task=?5) AND (artifact IS NULL OR artifact=?6)
@@ -743,7 +962,22 @@ async fn counts(
     .bind(place.artifact)
     .fetch_optional(tx)
     .await?;
-    row.as_ref().map(view).transpose()
+    if let Some(row) = row {
+        return view(&row).map(Some);
+    }
+    Ok(act.who.as_ref().map(|chosen| RuleView {
+        project: place.project.into(),
+        number: 0,
+        kind: kind.into(),
+        action: place.action.into(),
+        task: None,
+        artifact: None,
+        choice: chosen.choice.clone(),
+        says: chosen.says.clone(),
+        digest: act.digest.clone(),
+        by: chosen.by.clone(),
+        at: chosen.at,
+    }))
 }
 
 async fn standing(
@@ -771,7 +1005,7 @@ async fn standing(
     .fetch_one(&mut *tx)
     .await?;
     let paused = pace(tx, space, For::Lead(project)).await? == orchard_core::Pace::Paused;
-    let (acted_on_version, last, in_a_row): (bool, Option<i64>, i64) = sqlx::query_as(
+    let (acted_on_version, before, in_a_row): (bool, Option<i64>, i64) = sqlx::query_as(
         "WITH here AS (SELECT * FROM artifact_actions WHERE space=?1 AND artifact=?2)
         SELECT EXISTS (SELECT 1 FROM here WHERE action=?3 AND version=?4
                 AND state NOT IN ('asks','declined','outdated')),
@@ -784,13 +1018,23 @@ async fn standing(
     .bind(&there.reading.version)
     .fetch_one(&mut *tx)
     .await?;
+    let here = (space, artifact, action);
+    let bound = Bound::to(tx, here, kind, Some(rule)).await?;
+    let last = requests_outside::last(tx, here, &there.reading.version, &bound, now).await?;
+    let at_work = match kind.later(action) {
+        Some(one) => requests_outside::at_work(tx, space, artifact, &one.later).await?,
+        None => None,
+    };
     Ok(Standing {
+        last,
+        at_work: at_work.is_some(),
         confirmed,
         paused,
-        rests: rule.digest != kind.digest,
+        rests: (kind.acts.get(action)).is_none_or(|act| act.digest != rule.digest),
+        unplaced: (kind.acts.get(action)).is_some_and(|act| act.may_differ),
         acted_on_version,
         same_grounds: same_grounds(tx, place, rule, there, kind).await?,
-        last_ago: last.map(|last| now - last),
+        last_ago: before.map(|before| now - before),
         in_a_row,
     })
 }
@@ -801,34 +1045,37 @@ pub(crate) async fn rest_on(
     tx: &mut SqliteConnection,
     space: &str,
     action: &str,
-    fields: &[Field],
+    kind: &OfKind,
 ) -> Result<()> {
-    let artifact: Option<String> = sqlx::query_scalar(
-        "SELECT x.artifact FROM artifact_actions x
-        JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-        WHERE x.space=? AND x.id=? AND EXISTS (SELECT 1 FROM artifact_links l
+    let (artifact, name, by_rule): (String, String, bool) = sqlx::query_as(
+        "SELECT x.artifact, x.action, EXISTS (SELECT 1 FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
             JOIN action_rules r ON r.space=l.space AND r.project=t.project AND r.kind=a.kind
                 AND r.action=x.action AND r.who='by_itself' AND r.ended_at IS NULL
-            WHERE l.space=x.space AND l.artifact=x.artifact AND l.ended IS NULL)",
+            WHERE l.space=x.space AND l.artifact=x.artifact AND l.ended IS NULL)
+        FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+        WHERE x.space=? AND x.id=?",
     )
     .bind(space)
     .bind(action)
-    .fetch_optional(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
-    let Some(artifact) = artifact else {
+    let over = kind.acts.get(&name).and_then(|act| act.who.as_ref());
+    if !by_rule && over.is_none_or(|over| over.choice.who != Who::ByItself) {
         return Ok(());
-    };
+    }
     let Some(there) = known(tx, space, &artifact).await? else {
         return Ok(());
     };
-    keep_grounds(tx, space, action, &of_all(fields, &there.reading)).await
-}
-
-/// More than a rule names does no harm, because only what it names is compared. Too little would make
-/// a field that nobody knew at first a new reason.
-fn of_all(fields: &[Field], now: &Reading) -> Grounds {
-    Grounds::of(fields.iter().map(|field| &field.name), fields, now)
+    // More than a rule names does no harm, because only what it names is compared. Too little would
+    // make a field that nobody knew at first a new reason.
+    keep_grounds(
+        tx,
+        space,
+        action,
+        &Grounds::of_all(&kind.fields, &there.reading),
+    )
+    .await
 }
 
 async fn keep_grounds(
@@ -893,7 +1140,7 @@ pub(crate) async fn settle_grounds(
     .bind(artifact)
     .fetch_all(&mut *tx)
     .await?;
-    let present = of_all(fields, now);
+    let present = Grounds::of_all(fields, now);
     for (action, before, settled, state, after) in all {
         let before = grounds(&before)?;
         let next = if settled {
@@ -937,4 +1184,33 @@ async fn end(
     .execute(tx)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_from_before_reads_and_writes_as_it_was() -> Result<()> {
+        let before = r#"{"conditions":[["checks",{"is":"passed"}]],"input":{},"every_hours":null}"#;
+        let old = choice("by_itself", before)?;
+        assert_eq!((&old.ready, old.again), (&None, None));
+        assert_eq!(stored(&old), before);
+
+        let part = Condition {
+            of: Of::Part("acme/e2e".into()),
+            test: Test::Is(Value::Text("passed".into())),
+        };
+        let new = Choice {
+            conditions: vec![part],
+            ready: Some("all_agreed".into()),
+            again: Some(Again {
+                tries: 2,
+                minutes: 9,
+            }),
+            ..old
+        };
+        assert_eq!(choice("by_itself", &stored(&new))?, new);
+        Ok(())
+    }
 }
