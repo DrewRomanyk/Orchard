@@ -91,12 +91,16 @@ impl Demo {
     }
 
     /// The only kinds of artifacts in a demo.
-    pub fn kinds(&self) -> [PathBuf; 2] {
-        ["pull-request", "flag-file"].map(|kind| self.0.join("kinds").join(kind))
+    pub fn own_kinds(&self) -> PathBuf {
+        self.0.join("kinds")
+    }
+
+    fn kinds(&self) -> [PathBuf; 2] {
+        ["pull-request", "flag-file"].map(|kind| self.own_kinds().join(kind))
     }
 
     /// A flag that one can really change, as its kind names it.
-    pub fn flag(&self) -> String {
+    fn flag(&self) -> String {
         format!("{}#long-times", self.0.join("flags/flags.json").display())
     }
 
@@ -140,12 +144,16 @@ impl Orchard {
     /// Does what an owner would have done before. Goes on in the background.
     pub fn play_demo(&self, demo: &Demo, owner: &str) {
         let repository = demo.repository();
+        let things = [
+            (PULL_REQUEST_LINK.into(), "The pull request of this task"),
+            (demo.flag(), "Turns it on for people"),
+        ];
         let owner = owner.to_owned();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
             let visitor = Visitor { orchard, owner };
             let played = tokio::select! {
-                played = visitor.play(&repository) => played,
+                played = visitor.play(&repository, &things) => played,
                 _ = closing.wait_for(|closing| *closing) => return,
             };
             if let Err(refusal) = played {
@@ -161,7 +169,7 @@ impl Visitor {
         RequestId::try_from(id).expect("this is a good ID")
     }
 
-    async fn play(&self, repository: &Path) -> Reply<()> {
+    async fn play(&self, repository: &Path, things: &[(String, &str)]) -> Reply<()> {
         let (desk, owner) = (&self.orchard, &*self.owner);
         let check = |name: &str, command: &[&str]| CheckCommand {
             name: name.into(),
@@ -246,7 +254,39 @@ impl Visitor {
             ],
             "How a duration is written, and its tests.",
         );
-        self.start(&hours.await?).await
+        let hours = hours.await?;
+        self.link(&hours, things).await?;
+        self.start(&hours).await
+    }
+
+    /// Agrees to the kinds of the demo, and links what stands outside to one of its tasks.
+    async fn link(&self, task: &Task, things: &[(String, &str)]) -> Reply<()> {
+        let (desk, owner) = (&self.orchard, &*self.owner);
+        for kind in OwnerDesk::kinds(desk).await?.attached {
+            let agree = AgreeToKind {
+                request_id: Self::tap(),
+                shown: kind.shown,
+            };
+            desk.agree_to_kind(owner, &kind.id, agree).await?;
+        }
+        for (text, role) in things {
+            let known = desk.find_artifact(text).await?;
+            let Some(one) = known.found.into_iter().next() else {
+                let why = known.problems.join(" ");
+                return Err(Refusal::new(Problem::Failed, why));
+            };
+            let link = LinkArtifact {
+                request_id: Self::tap(),
+                kind_id: one.kind_id,
+                theirs: one.theirs,
+                task_id: task.summary.id.clone(),
+                role: (*role).into(),
+                wants: vec![],
+                phase_id: None,
+            };
+            desk.link_artifact(owner, link).await?;
+        }
+        Ok(())
     }
 
     async fn new_task(
@@ -349,6 +389,8 @@ mod tests {
         let demo = Demo::new(&std::env::var("PATH").unwrap()).unwrap();
         let loaded = orchard_packs::load_kinds(&demo.kinds());
         assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
+        let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
+        let before: Vec<_> = files().collect();
 
         let [pull, flag] = demo.kinds();
         let node = &["node", "main.mjs"];
@@ -378,5 +420,7 @@ mod tests {
         let fields = &reading["fields"];
         assert_eq!(fields["variant"], "hours", "{reading}");
         assert_eq!(fields["percent"], 15.0, "{reading}");
+        // A new file there would take the owner's yes away.
+        assert_eq!(files().collect::<Vec<_>>(), before);
     }
 }

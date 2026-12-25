@@ -51,7 +51,10 @@ test("the owner changes what an agent prepared, and sends exactly that", async (
   await expect(ask).toBeHidden();
   await expect(draft).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ path: "/api/artifacts/art-pull/act", body: { action: "answer", proposal: "act-draft", input: expect.arrayContaining([{ name: "text", value: "It wraps now." }, { name: "comment", value: "line-501" }]) } });
-  await expect(page.locator("section", { has: page.locator("#happened") })).toContainText("Answer a comment on a line");
+  const happened = page.locator("section", { has: page.locator("#happened") });
+  await expect(happened).toContainText("Answer a comment on a line");
+  // Nobody reads forty letters of a commit.
+  await expect(happened).toContainText("41c0aa2 → 9f31c2e");
 });
 
 test("a draft that nobody wants is dismissed, and nothing is sent", async ({ page, orchard }) => {

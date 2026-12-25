@@ -269,7 +269,11 @@ export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, 
   );
 }
 
-const changed = ({ was, is }: ArtifactNews) => (was === undefined || is === undefined ? undefined : `${valueSaid(undefined, was)} → ${valueSaid(undefined, is)}`);
+const changed = ({ was, is, version }: ArtifactNews) => {
+  if (was === undefined || is === undefined) return undefined;
+  const said = (one: string | number | boolean) => (is === version ? versionSaid(String(one)) : valueSaid(undefined, one));
+  return `${said(was)} → ${said(is)}`;
+};
 
 type Line = { key: string; at: string; news?: ArtifactNews; action?: ArtifactAction };
 const AT_FIRST = 4;

@@ -2,7 +2,8 @@
 // It takes the place of the github.mjs of kinds/pull-request, and everything else of that kind is the real one.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
-const file = new URL("./github.json", import.meta.url);
+// Not beside this one: a new file of a kind would ask for the owner's yes again.
+const file = new URL("../../github.json", import.meta.url);
 const HOST = "github.com";
 const AT = "https://github.com/tide/timer/pull/12";
 const HEAD = "7b1e0c64d2f95a83b6c1de4f0a92873c5d6e4f10";
@@ -39,7 +40,7 @@ function read() {
   }
 }
 function write(all) {
-  const next = new URL("./github.json.next", import.meta.url);
+  const next = new URL("../../github.json.next", import.meta.url);
   writeFileSync(next, JSON.stringify(all));
   renameSync(next, file);
 }

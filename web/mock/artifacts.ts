@@ -80,7 +80,7 @@ function pullRequest(): Kept {
     news: [
       { id: 5, event: "line_comment_written", says: "Somebody wrote about a line", at: at(31), reading: 14, entry: nit },
       { id: 4, event: "review_written", says: "Somebody reviewed it, or a review was dismissed", at: at(38), reading: 13, entry: review },
-      { id: 3, event: "new_commits", says: "It has other commits", at: at(55), reading: 11, version: VERSION },
+      { id: 3, event: "new_commits", says: "It has other commits", at: at(55), reading: 11, version: VERSION, was: OLDER, is: VERSION },
       { id: 2, event: "checks_failed", says: "A check failed", at: at(180), reading: 8, version: OLDER, was: "waiting", is: "failed" },
     ],
     actions: [{
