@@ -61,6 +61,27 @@ pub fn seen(text: &str) -> String {
     text.chars().filter(|c| !hidden(*c)).collect()
 }
 
+/// Without each backslash that a page does not show, because a sign follows it: `GH\-12` is `GH-12`.
+pub fn as_shown(text: &str) -> String {
+    let mut after = text.chars().skip(1);
+    let is_shown = |c: &char| {
+        let next = after.next();
+        *c != '\\' || !next.is_some_and(|c| c.is_ascii_punctuation())
+    };
+    text.chars().filter(is_shown).collect()
+}
+
+/// How long the name of a sign and its end are, right after the `&`, as in `&sol;`.
+pub fn named_sign(rest: &str) -> Option<usize> {
+    let long = rest.find(|c| !is_word(c))?;
+    (long > 0 && rest[long..].starts_with(';')).then_some(long + 1)
+}
+
+/// A page can show the words around it without it, as in `GH-**12**`.
+pub fn is_mark(c: char) -> bool {
+    "*_~`".contains(c)
+}
+
 /// The same text, in which no word does anything on GitHub, and without the signs that [`seen`]
 /// takes out. Ask it for the whole text at once, because a word at the end of one part does
 /// something with the start of the next one.
@@ -255,8 +276,7 @@ fn closes(rest: &str, at: usize) -> Option<Found> {
     let gap = next_word(&rest[long..])?;
     let named = &rest[long + gap..];
     let named = &named[..named.find(char::is_whitespace).unwrap_or(named.len())];
-    // As the page shows it: `GH\-12` is `GH-12` there.
-    let read = named.replace(['\\', '*', '_', '~', '`'], "");
+    let read = as_shown(named).replace(is_mark, "");
     let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
     // `#12` or `owner/name#12`, but not `C#8`.
     let number = read.match_indices('#').any(|(i, _)| {
@@ -298,9 +318,9 @@ fn next_word(text: &str) -> Option<usize> {
         let after = name.trim_start_matches(is_word);
         let is_tag = after.len() < name.len()
             && (after.starts_with(['>', ' ', '\t', '\n']) || after.starts_with("/>"));
-        if sign == b'&' && after.starts_with(';') {
-            at = text.len() - after.len() + 1;
-        } else if sign == b'<' && is_tag {
+        if sign == b'&' {
+            at += named_sign(rest).unwrap_or(0);
+        } else if is_tag {
             at += rest.find('>').map_or(0, |end| end + 1);
         }
     }

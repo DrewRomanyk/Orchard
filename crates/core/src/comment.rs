@@ -3,7 +3,7 @@
 //! person or a bot, leave a line at another issue, or show a picture from elsewhere. It is best
 //! effort, and the owner reads the text before it goes anywhere. See decision 016.
 
-use crate::loose_words::{seen, taken_apart};
+use crate::loose_words::{as_shown, is_mark, named_sign, seen, taken_apart};
 
 const MOST_ROUNDS: usize = 8;
 
@@ -147,7 +147,7 @@ fn quiet(text: &str) -> String {
     let mut text = text.trim_matches('\n').to_owned();
     // What breaks one word can free another one.
     for _ in 0..MOST_ROUNDS {
-        let next = spaced(&taken_apart(&as_read(&text)));
+        let next = spaced(&taken_apart(&as_shown(&text)));
         if next == text {
             break;
         }
@@ -156,21 +156,10 @@ fn quiet(text: &str) -> String {
     text
 }
 
-/// Without each backslash that a page does not show, because a sign follows it.
-fn as_read(text: &str) -> String {
-    let mut after = text.chars().skip(1);
-    let is_shown = |c: &char| {
-        let next = after.next();
-        *c != '\\' || !next.is_some_and(|c| c.is_ascii_punctuation())
-    };
-    text.chars().filter(is_shown).collect()
-}
-
 /// Puts a space into whatever begins a link, a picture, HTML, a sign by its name, a command or a
 /// block of code. A space is enough for each, and the owner sees what the agent wrote. Code within a
 /// sentence is no exception: Markdown reads some of these before it looks for code.
 fn spaced(text: &str) -> String {
-    let is_mark = |c: char| "*_~`".contains(c);
     let mut done = String::with_capacity(text.len());
     for (at, c) in text.char_indices() {
         let rest = &text[at + c.len_utf8()..];
@@ -194,7 +183,7 @@ fn spaced(text: &str) -> String {
                 '#' => number,
                 '-' => number && (ends("gh") || done.ends_with(is_mark)),
                 '/' => ends(":/") || begins_line(&done),
-                '&' => is_named(rest),
+                '&' => named_sign(rest).is_some(),
                 '<' => next.is_ascii_alphabetic() || "/!?".contains(next),
                 ']' => "(:".contains(next),
                 _ => false,
@@ -213,13 +202,7 @@ fn spaced(text: &str) -> String {
 fn begins_line(before: &str) -> bool {
     let line = before.rsplit('\n').next().unwrap_or_default();
     line.chars()
-        .all(|c| c.is_whitespace() || ">*_~`".contains(c))
-}
-
-/// A sign by its name, such as `&sol;`. It is shown as that sign.
-fn is_named(rest: &str) -> bool {
-    let after = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
-    after.len() < rest.len() && after.starts_with(';')
+        .all(|c| c.is_whitespace() || c == '>' || is_mark(c))
 }
 
 #[cfg(test)]
