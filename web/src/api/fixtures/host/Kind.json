@@ -15,7 +15,8 @@
           {
             "name": "why",
             "title": "Why",
-            "value": "For {version}"
+            "value": "For {version}",
+            "valueTitle": "for {version}"
           }
         ],
         "from": {
@@ -140,7 +141,8 @@
             {
               "name": "why",
               "title": "Why",
-              "value": "For {version}"
+              "value": "For {version}",
+              "valueTitle": "for {version}"
             }
           ],
           "from": {
@@ -373,7 +375,8 @@
           {
             "name": "why",
             "title": "Why",
-            "value": "For {version}"
+            "value": "For {version}",
+            "valueTitle": "for {version}"
           }
         ],
         "from": {

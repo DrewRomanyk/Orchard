@@ -655,3 +655,27 @@ test("what is somewhere else now waits for the owner's word", async ({ page, orc
   await expect(moved).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/place", body: { place: PLACE } });
 });
+
+test("a yes to an update is for the owner's own words beside it too, and the page says what does not fit any more", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const pull = artifacts.kind("orchard/pull-request");
+  artifacts.change(["kinds", pull.id, "override"], { text: JSON.stringify(by_bot), after: 0, files: pull.shown } as never);
+  pull.settings = [{ name: "bot", title: "Name of the bot", value: "acme-bot", from: "everywhere" }, { name: "wait", title: "Minutes to wait", value: 5 }];
+  pull.override = { ...pull.override!, unusedPlaces: ["github.example/orchard/typo"], rests: [{ at: "Line 1, defaults, actions, run_ci", why: "The kind has no action `comment` any more" }] };
+  await orchard.open("kinds");
+  const card = page.getByRole("article", { name: /Pull request/ });
+  await expect(card).toContainText("Something that you changed does not fit any more, so it does nothing.");
+  await card.getByText("What is different for you", { exact: false }).last().click();
+  await expect(card).toContainText("Name of the botacme-bot from you, everywhere");
+  await expect(card).toContainText("Minutes to wait5 from the kind");
+  await expect(card).toContainText("Nothing in Orchard is from github.example/orchard/typo.");
+  await audit(page);
+  delete pull.agreedAt;
+  pull.changed = ["main.mjs"];
+  artifacts.changed(artifacts.get("art-pull"));
+  const now = card.getByRole("region", { name: "What is different for you now" });
+  await expect(now).toContainText("Line 1, defaults, actions, run_ci: The kind has no action `comment` any more.");
+  await card.getByRole("button", { name: "Let Orchard run “Pull request”" }).click();
+  await expect(card).toContainText("You agreed");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/kinds/orchard%2Fpull-request/agree", body: { shown: pull.shown, override: pull.override.number } });
+});
