@@ -48,6 +48,14 @@ export function End({ ready }: { ready: boolean }) {
   return <div ref={end} className="scroll-mb-16" />;
 }
 
+/** The messages stand on a page of their own, or in a column beside a form that scrolls by itself. */
+function whatScrolls(row: Element): Element | Window {
+  for (let one = row.parentElement; one && one !== document.body; one = one.parentElement) {
+    if (one.scrollHeight > one.clientHeight && /auto|scroll/.test(getComputedStyle(one).overflowY)) return one;
+  }
+  return window;
+}
+
 export function Messages({ to, talk, accounts }: { to: Partner; talk: Line[]; accounts: Account[] | undefined }) {
   const host = useHost();
   const [history, setHistory] = useState(talk);
@@ -75,7 +83,7 @@ export function Messages({ to, talk, accounts }: { to: Partner; talk: Line[]; ac
     if (!saved) return;
     anchor.current = null;
     if (saved.focus) beginning.current?.focus({ preventScroll: true });
-    window.scrollBy(0, saved.row.getBoundingClientRect().top - saved.top);
+    whatScrolls(saved.row).scrollBy(0, saved.row.getBoundingClientRect().top - saved.top);
   }, [status]);
 
   async function load(button: HTMLButtonElement) {
