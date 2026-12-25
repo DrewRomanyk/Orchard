@@ -773,3 +773,37 @@ test("the time is the Host's, and nobody knows it while the Host may be gone", a
   await settle();
   assert.equal(host.time(), at + 30_000 + 3 * 3600_000);
 });
+
+test("an answer with a state that the page does not know counts as none, from a read and from a change, until the page knows it again", async () => {
+  let renewed = 0;
+  const { wire, host } = await open({ renew: () => void renewed++ });
+  const task = "/api/tasks/t1" as Read<{ stage: string }>;
+  const last = () => wire.calls.filter((call) => call.path === task).at(-1)!;
+  wire.held.add(`GET ${task}`).add("POST /api/act");
+  host.watch(task);
+  last().answer(200, { stage: "open" });
+  await settle();
+  assert.deepEqual(host.peek(task), { value: { stage: "open" } });
+  assert.equal(host.status().old, undefined);
+
+  wire.streams[0]!.send('id: 1\nevent: changed\ndata: {}\n\n');
+  await settle();
+  last().answer(200, { stage: "unheard_of" });
+  await settle();
+  assert.equal(host.peek(task).value, undefined);
+  assert.match(host.peek(task).refusal!.message, /^This page is out of date\./);
+  assert.equal(host.status().old, true);
+  assert.equal(host.status().online, true, "the Host is there");
+  assert.equal(renewed, 0, "loading may not help, so it never happens in a circle");
+
+  const change = host.change("/api/act", {}, task);
+  await settle();
+  wire.posts().at(-1)!.answer(200, { stage: "open" });
+  await change;
+  assert.deepEqual(host.peek(task), { value: { stage: "open" } });
+  const another = host.change("/api/act", {}, task);
+  await settle();
+  wire.posts().at(-1)!.answer(200, { stage: "unheard_of" });
+  assert.equal((await another).kind, "done", "what the owner sent has happened");
+  assert.equal(host.peek(task).value, undefined);
+});

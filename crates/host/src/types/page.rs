@@ -73,6 +73,44 @@ fn comment(docs: &str) -> Vec<String> {
     }
 }
 
+/// The types once more, as something that a page can ask while it runs: the words of each state, and
+/// the fields that hold another type. A page checks its types when it is built, and a newer Host
+/// can say words that were not there then.
+fn known(all: &str) -> String {
+    let mut known = vec![];
+    let mut fields = vec![];
+    let mut name = "";
+    for line in all.lines() {
+        if let Some(rest) = line.strip_prefix("export type ") {
+            let (of, is) = rest.split_once(" = ").unwrap();
+            name = of;
+            if is.starts_with('"') {
+                let words = is.trim_end_matches(';').replace(" | ", ", ");
+                known.push(format!("  {name}: [{words}],"));
+            }
+        } else if line == "};" {
+            let held = std::mem::take(&mut fields).join(", ");
+            if !held.is_empty() {
+                known.push(format!("  {name}: {{ {held} }},"));
+            }
+        } else if let Some((field, of)) = line.strip_prefix("  ").and_then(|l| l.split_once(": "))
+            && field.starts_with(|c: char| c.is_ascii_lowercase())
+        {
+            let of = of.trim_end_matches(',').trim_start_matches("Array<");
+            let (field, of) = (field.trim_end_matches('?'), of.trim_end_matches('>'));
+            if of.starts_with(|c: char| c.is_ascii_uppercase()) {
+                fields.push(format!("{field}: \"{of}\""));
+            }
+        }
+    }
+    let known = known.join("\n");
+    format!(
+        "/** The words of each state, and what holds one. For `known.ts`. */\n\
+         export const KNOWN: {{ readonly [type: string]: readonly string[] | {{ readonly [field: string]: string }} }} = \
+         {{\n{known}\n}};\n"
+    )
+}
+
 /// A `0` or an empty value means no to whoever sets it, so the check must not write then.
 fn may_write(asked: Option<&str>) -> bool {
     asked == Some("1")
@@ -112,7 +150,9 @@ fn the_page_has_the_types_of_the_host() {
     let limits = limits.map(|(name, most)| format!("export const {name} = {most};\n"));
     let note =
         "/** What the Host refuses is longer than this, by `length`. Say it before the tap. */";
-    let text = format!("{TOP}\n{note}\n{}\n{}", limits.concat(), all.join("\n"));
+    let (limits, all) = (limits.concat(), all.join("\n"));
+    let known = known(&all);
+    let text = format!("{TOP}\n{note}\n{limits}\n{all}\n{known}");
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }

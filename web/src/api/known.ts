@@ -1,0 +1,60 @@
+import { KNOWN } from "./generated.ts";
+
+/**
+ * Which type stands at an address, where a star is one ID. `paths.ts` says the same to the type check, and a unit test
+ * compares the two. Logs are left out: nobody decides on a line, and a new kind of line must not hide the others.
+ */
+const ANSWERS: Record<string, string> = {
+  "/api/inbox": "Inbox",
+  "/api/projects": "Project",
+  "/api/repository": "Repository",
+  "/api/accounts": "Account",
+  "/api/accounts/*/models": "Models",
+  "/api/plugins": "Plugins",
+  "/api/readers": "Reader",
+  "/api/drafts": "Draft",
+  "/api/packs": "Pack",
+  "/api/packs/*/skills/*": "SkillText",
+  "/api/bundles": "Bundles",
+  "/api/projects/*/tasks": "TaskSummary",
+  "/api/tasks": "TaskSummary",
+  "/api/tasks/*": "Task",
+  "/api/tasks/*/review-text": "ReviewText",
+  "/api/tasks/*/pull-request": "PullRequest",
+  "/api/projects/*/pull-request": "Incoming",
+  "/api/initiatives": "InitiativeSummary",
+  "/api/initiatives/*": "Initiative",
+  "/api/projects/*/trials": "Trial",
+  "/api/projects/*/downloads": "Downloads",
+  "/api/previews": "Preview",
+  "/api/news": "NewsLine",
+  "/api/tasks/*/design/*": "DesignRevision",
+  "/api/phases/*/changes": "Changes",
+  "/api/phases/*/newer-base": "WouldBring",
+  "/api/projects/*/accepts": "WhoAccepts",
+  "/api/projects/*/feedback": "Feedback",
+  "/api/projects/*/lead/messages": "LeadMessage",
+  "/api/threads": "Thread",
+  "/api/threads/*": "Thread",
+  "/api/threads/*/messages": "ThreadMessage",
+  "/api/projects/*/proposals": "Proposal",
+  "/api/projects/*/pause": "Pausing",
+  "/api/projects/*/lead/notes": "Changes",
+};
+
+/** An address that stands there as it is comes before one with a star, so no ID can be taken for a word. */
+const PATTERNS = Object.entries(ANSWERS)
+  .sort(([a], [b]) => a.split("*").length - b.split("*").length)
+  .map(([address, type]) => [new RegExp(`^${address.replaceAll("*", "[^/]+")}$`), type] as const);
+
+/** The type of what the Host answers at this address, if a decision can rest on it. */
+export const typeAt = (path: string): string | undefined => PATTERNS.find(([pattern]) => pattern.test(path.split("?")[0]!))?.[1];
+
+/** Whether this page knows every word for a state in an answer. A newer Host can say others. */
+export function knowsAll(type: string | undefined, value: unknown): boolean {
+  const known = type === undefined ? undefined : KNOWN[type];
+  if (known === undefined || value === undefined || value === null) return true;
+  if (Array.isArray(value)) return value.every((one) => knowsAll(type, one));
+  if (Array.isArray(known)) return known.includes(value);
+  return Object.entries(known).every(([field, of]) => knowsAll(of as string, (value as Record<string, unknown>)[field]));
+}
