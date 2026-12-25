@@ -24,6 +24,9 @@ const LISTED: usize = 50;
 /// How much a save may hold beyond what the project held before.
 const MORE_BYTES: u64 = 200 * 1024 * 1024;
 const MORE_FILES: usize = 20_000;
+/// The largest file of which lines are counted, since that reads it into the memory. As much as the
+/// page shows of all changes together.
+const COUNTED: u64 = 2 * 1024 * 1024;
 /// What must stay free on the disk.
 const FREE: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -278,6 +281,9 @@ impl Project {
                 return Ok(Some((at, Misplaced::NoFile)));
             };
             let Some(line) = line else { continue };
+            if entry.size > COUNTED {
+                return Ok(Some((at, Misplaced::TooLarge)));
+            }
             if !long.contains_key(&entry.id) {
                 let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
                 long.insert(&entry.id, lines(&bytes));
@@ -335,6 +341,8 @@ pub enum Misplaced {
     NoFile,
     /// It has only so many lines.
     Ends(u64),
+    /// Nobody counted its lines.
+    TooLarge,
 }
 
 /// A file of a commit.

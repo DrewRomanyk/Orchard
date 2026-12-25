@@ -28,7 +28,7 @@ Do not start the project's programs, scripts, tests or installation. Any of them
 
 Put each finding into the list findings of finish_phase, the heaviest first: how much it weighs, its place, what is wrong and who it hurts, and how you know. **blocks** means that it must not be taken like this. **matters** means that it should be repaired. Whatever is **small** can stay. Keep taste out.
 
-The place is the file and the line in the reviewed commit, counted in the whole file and not in the difference. For the files that a coding tool follows, your folder has older ones, so count with git show. Orchard refuses a place that is not there. For something that the pull request removed, leave the place out and name it in the text. The list holds 50. If you have more, say in a gap what you left out.
+The place is the file and the line in the reviewed commit, counted in the whole file and not in the difference. For the files that a coding tool follows, your folder has older ones, so count with git show. Write the real path. Git puts quotes and escapes around some names, such as those with an umlaut, and git ls-files -z shows them as they are. Orchard refuses a place that is not there. For something that the pull request removed, or a name that cannot be written, leave the place out and name it in the text. The list holds 50. If you have more, say in a gap what you left out.
 
 Whatever you should have read and did not, or could not tell, is a gap. That you did not start their code is none.
 

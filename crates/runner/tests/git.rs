@@ -486,6 +486,8 @@ fn a_place_is_a_line_of_a_file_in_that_commit() {
     });
     desk.write("sub/new file.txt", "one\ntwo");
     desk.write("empty", "");
+    desk.write("grüße \"1\".txt", "one\n");
+    desk.write("large", &"\n".repeat(2 * 1024 * 1024 + 1));
     symlink("/etc/hosts", desk.folder.join("link")).unwrap();
     let commit = desk.save();
     let found = |file: &str, line| {
@@ -497,12 +499,19 @@ fn a_place_is_a_line_of_a_file_in_that_commit() {
             why
         })
     };
-    for (file, line) in [("a.txt", None), ("empty", None), ("link", Some(1))] {
+    for (file, line) in [
+        ("a.txt", None),
+        ("empty", None),
+        ("link", Some(1)),
+        ("grüße \"1\".txt", Some(1)),
+        ("large", None),
+    ] {
         assert_eq!(found(file, line), None, "{file}");
     }
     assert_eq!(found("sub/new file.txt", Some(3)), Some(Misplaced::Ends(2)));
     assert_eq!(found("empty", Some(1)), Some(Misplaced::Ends(0)));
     assert_eq!(found("link", Some(2)), Some(Misplaced::Ends(1)));
+    assert_eq!(found("large", Some(1)), Some(Misplaced::TooLarge));
     for file in ["sub", "vendor", "gone.txt", "/a.txt", "./a.txt", "*.txt"] {
         assert_eq!(found(file, None), Some(Misplaced::NoFile), "{file}");
     }
