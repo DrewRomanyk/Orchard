@@ -144,6 +144,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **The Host's port leads only to the tools of this run,** and only for the session that calls one first.
 - **The log names each connection,** its time and its size, and never its content.
 - **A room cannot hold up the connections of another.** All rooms together use half of the files that the Host may open, and one at most a sixteenth of that and 100 connections. With a limit of 1,024 files some eight rooms are too many. `orchard serve` raises it to 8,192 where it may.
+- **A program that left gives its place back** after about a minute, and after about seven if a server takes nothing. One that waits for its answer keeps its place. The server still gets the rest of an upload, as long as it takes something every 60 seconds. Otherwise it sees a connection that broke off, never a normal end.
 - **A run gets one room at most,** and it ends with its guard. After a restart of the computer every room counts as ended.
 - The kernel refuses an agent what it refuses a check, except namespaces and the limit for copies of memory, which Codex needs for its own sandbox.
 

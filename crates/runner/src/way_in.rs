@@ -20,10 +20,7 @@ use std::{
     ops::RangeInclusive,
     os::fd::{AsFd, OwnedFd},
     process::{Command, Stdio},
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -42,8 +39,9 @@ use rustix::{
 };
 
 use crate::{
+    both_ways::{Until, both_ways},
     error::{Result, refused},
-    way_out::{Files, for_all, pass, pass_by, share, stands},
+    way_out::{Files, for_all, share, stands},
 };
 
 /// The variable with the port of the server. Only the first process in there gets it.
@@ -56,8 +54,6 @@ const TICK: Duration = Duration::from_millis(2);
 /// What one side gets to take what is left, or to say something more, once the other has left.
 /// Without an end, a server that never closes anything would soon have all places.
 const LAST_WORDS: Duration = Duration::from_secs(10);
-/// How often to ask whether a browser left whose bytes nobody takes.
-const LOOK: Duration = Duration::from_secs(2);
 
 /// What the first process answers: the number of the question, and one of the words below.
 type Said = [u8; 5];
@@ -386,7 +382,7 @@ impl Placed {
         if let Ok(Some((to, address))) = self.shared.ask()
             && let Ok(to) = self.connect(to, &address)
         {
-            both_ways(&self.from, &to);
+            let _ = both_ways(&self.from, &to, until(), || {});
         }
     }
 
@@ -426,86 +422,15 @@ impl Placed {
     }
 }
 
-/// Comes back when nothing goes through any more. `one` is the browser.
-fn both_ways(one: &Arc<TcpStream>, other: &Arc<TcpStream>) {
-    let ((there, is_there), (back, is_back)) = (channel(), channel());
-    let (from, to) = (Arc::clone(one), Arc::clone(other));
-    let sends = thread::Builder::new().spawn(move || {
-        let was_found = Cell::new(false);
-        let send = |bytes: &[u8]| send_on(&from, &to, bytes, |one| has_left(one, &was_found));
-        pass_by(&from, &to, send);
-        last_words(&from, &to, there, &is_back);
-    });
-    if let Ok(sends) = sends {
-        // If the browser leaves with something unread, the system ends this by itself.
-        pass(other, one);
-        last_words(one, other, back, &is_there);
-        let _ = sends.join();
+fn until() -> Until<impl Fn(&TcpStream) -> bool + Send + 'static> {
+    let was_found = Cell::new(false);
+    Until {
+        says: PollFlags::RDHUP,
+        // The system says it only after everything that the browser had sent before was taken.
+        has_left: move |browser: &TcpStream| has_left(browser, &was_found),
+        takes_something: LAST_WORDS,
+        last_words: Some(LAST_WORDS),
     }
-    let _ = (one.shutdown(Shutdown::Both), other.shutdown(Shutdown::Both));
-}
-
-/// `own` is dropped when this side is done. The other one does the same.
-fn last_words(one: &TcpStream, two: &TcpStream, own: Sender<()>, other: &Receiver<()>) {
-    drop(own);
-    if other.recv_timeout(LAST_WORDS) == Err(RecvTimeoutError::Timeout) {
-        let _ = (one.shutdown(Shutdown::Both), two.shutdown(Shutdown::Both));
-    }
-}
-
-/// As long as the browser is there, the server may pause however long it likes. Once the browser has
-/// left, nobody would see that any more. Then the server has to take something in every
-/// [`LAST_WORDS`], or this ends. The system tells who left only after everything that they had sent
-/// before was taken, so `has_left` is asked too.
-fn send_on(
-    browser: &TcpStream,
-    server: &TcpStream,
-    mut rest: &[u8],
-    has_left: impl Fn(&TcpStream) -> bool,
-) -> io::Result<()> {
-    let mut left_alone: Option<Instant> = None;
-    // By the system, which never takes it back.
-    let mut is_told = false;
-    while !rest.is_empty() {
-        match send(server, rest, SendFlags::DONTWAIT) {
-            Ok(count) => {
-                rest = &rest[count..];
-                left_alone = left_alone.map(|_| Instant::now());
-                continue;
-            }
-            Err(Errno::INTR) => continue,
-            Err(Errno::AGAIN) => {}
-            Err(why) => return Err(why.into()),
-        }
-        let left = match left_alone {
-            Some(since) => LAST_WORDS.saturating_sub(since.elapsed()),
-            None => LOOK,
-        };
-        if left.is_zero() {
-            // A list can miss somebody once, while others come and go.
-            if is_told || has_left(browser) {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            left_alone = None;
-            continue;
-        }
-        let left = Timespec::try_from(left).map_err(|_| io::ErrorKind::InvalidInput)?;
-        let mut both = [
-            PollFd::new(server, PollFlags::OUT),
-            PollFd::new(browser, PollFlags::RDHUP),
-        ];
-        // Whoever left stays gone, and asking for them again would come back at once every time.
-        let asked = if left_alone.is_some() { 1 } else { 2 };
-        let changes = match poll(&mut both[..asked], Some(&left)) {
-            Err(Errno::INTR) => continue,
-            changes => changes?,
-        };
-        is_told |= !both[1].revents().is_empty();
-        if left_alone.is_none() && (is_told || changes == 0 && has_left(browser)) {
-            left_alone = Some(Instant::now());
-        }
-    }
-    Ok(())
 }
 
 /// Whether the browser sends nothing any more. The kernel's list has its end only if it is in the
@@ -677,15 +602,12 @@ mod tests {
         io::{Read, Write},
         net::UdpSocket,
         os::unix::net::UnixStream,
-        sync::atomic::{AtomicUsize, Ordering},
     };
 
-    use rustix::net::{
-        bind, listen,
-        sockopt::{set_socket_recv_buffer_size, set_socket_send_buffer_size},
-    };
+    use rustix::net::{bind, listen};
 
     use super::*;
+    use crate::both_ways::tests::{UPLOAD, ended, pair};
 
     /// What a first process that somebody took over could answer.
     fn ask(answer: impl FnOnce(&OwnedFd, [u8; 4]) + Send + 'static) -> io::Result<Option<u16>> {
@@ -919,108 +841,15 @@ mod tests {
         let (to, _server) = pair(true);
         let to = Arc::new(to);
         place.begin(&to, || Ok(())).unwrap();
-        let goes = thread::spawn(move || both_ways(&place.from, &to));
+        let goes = thread::spawn(move || both_ways(&place.from, &to, until(), || {}));
         browser.write_all(&[7; UPLOAD]).unwrap();
         thread::sleep(Duration::from_millis(300));
         assert!(!goes.is_finished() && way_in.shared.state().open.len() == 1);
         let began = Instant::now();
         way_in.close();
-        ended(goes);
+        let _ = ended(goes);
         assert!(began.elapsed() < Duration::from_secs(1));
         assert!(way_in.shared.state().open.is_empty());
-    }
-
-    /// Two ends of one connection. If it is narrow, a pause of the second one is soon felt.
-    fn pair(is_narrow: bool) -> (TcpStream, TcpStream) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        if is_narrow {
-            set_socket_recv_buffer_size(&listener, 16 * 1024).unwrap();
-        }
-        let one = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        if is_narrow {
-            set_socket_send_buffer_size(&one, 16 * 1024).unwrap();
-        }
-        (one, listener.accept().unwrap().0)
-    }
-
-    fn ended<T>(one: JoinHandle<T>) -> T {
-        let end = Instant::now() + 3 * LAST_WORDS;
-        while !one.is_finished() {
-            assert!(Instant::now() < end, "it goes on");
-            thread::sleep(Duration::from_millis(20));
-        }
-        one.join().unwrap()
-    }
-
-    /// Too much for the server to take at once, and little enough that all of it leaves the client.
-    const UPLOAD: usize = 110 * 1024;
-
-    /// Something is on its way from the first to the last, and the last one reads nothing yet.
-    fn upload(
-        has_left: impl Fn(&TcpStream) -> bool + Send + 'static,
-    ) -> (TcpStream, JoinHandle<u64>, TcpStream) {
-        let ((mut client, from), (to, server)) = (pair(false), pair(true));
-        let passes = thread::spawn(move || {
-            pass_by(&from, &to, |bytes| send_on(&from, &to, bytes, &has_left))
-        });
-        client.write_all(&[7; UPLOAD]).unwrap();
-        thread::sleep(Duration::from_millis(300));
-        (client, passes, server)
-    }
-
-    #[test]
-    fn whoever_leaves_during_an_upload_is_noticed() {
-        let (client, passes, _server) = upload(|_| false);
-        let left = Instant::now();
-        drop(client);
-        assert!(ended(passes) < UPLOAD as u64);
-        let took = left.elapsed();
-        assert!(took >= LAST_WORDS && took < LAST_WORDS * 2, "{took:?}");
-    }
-
-    #[test]
-    fn a_server_that_only_pauses_is_not_cut_off() {
-        let (client, passes, mut server) = upload(|_| false);
-        // Longer than any limit that begins with the first look.
-        thread::sleep(LOOK + LAST_WORDS + Duration::from_secs(2));
-        assert!(!passes.is_finished());
-        client.shutdown(Shutdown::Write).unwrap();
-        let mut all = Vec::new();
-        server.read_to_end(&mut all).unwrap();
-        assert_eq!((all.len(), ended(passes)), (UPLOAD, UPLOAD as u64));
-    }
-
-    /// The kernel's list missed it once.
-    #[test]
-    fn whoever_only_seemed_to_leave_is_not_cut_off() {
-        let asked = Arc::new(AtomicUsize::new(0));
-        let asks = Arc::clone(&asked);
-        let once = move |_: &TcpStream| asks.fetch_add(1, Ordering::SeqCst) == 0;
-        let (client, passes, mut server) = upload(once);
-        thread::sleep(LOOK + LAST_WORDS + Duration::from_secs(1));
-        assert!(asked.load(Ordering::SeqCst) >= 2 && !passes.is_finished());
-        drop(client);
-        let mut all = Vec::new();
-        server.read_to_end(&mut all).unwrap();
-        assert_eq!((all.len(), ended(passes)), (UPLOAD, UPLOAD as u64));
-    }
-
-    /// Also if that takes longer altogether than a silent one would have, and in one piece.
-    #[test]
-    fn a_slow_server_gets_everything_after_the_client_has_left() {
-        let ((client, from), (to, mut server)) = (pair(false), pair(true));
-        drop(client);
-        let sends = thread::spawn(move || send_on(&from, &to, &[7; 2 * UPLOAD], |_| false));
-        let (mut all, began) = (0, Instant::now());
-        while began.elapsed() < LAST_WORDS + Duration::from_secs(4) {
-            all += server.read(&mut [0; 4096]).unwrap();
-            thread::sleep(Duration::from_millis(500));
-        }
-        assert!(!sends.is_finished(), "too fast to tell");
-        let mut rest = Vec::new();
-        server.read_to_end(&mut rest).unwrap();
-        assert_eq!(all + rest.len(), 2 * UPLOAD);
-        ended(sends).unwrap();
     }
 
     #[test]
