@@ -3,13 +3,12 @@
 
 use orchard_core::{
     RunFor,
-    artifact::{Entry, Event, Field, How, Look, Reading, Signed, Type, Value, When},
+    artifact::{Entry, Event, Field, How, Look, Reading, Signed, Type, Value, Values, When},
 };
 use orchard_store::{
-    About, Kept, LinkIds, NewLink, OfEvent, OfKind, Seen, Store, Tap, Tapped, TaskNews,
+    About, CanAct, Kept, LinkIds, NewLink, OfEvent, OfKind, Seen, Store, Tap, Tapped, TaskNews,
 };
 use sqlx::Result;
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TAPS: AtomicU64 = AtomicU64::new(0);
@@ -34,6 +33,8 @@ pub struct Letter {
     pub to: Option<&'static str>,
     pub remarks: Vec<Remark>,
     pub more: bool,
+    /// Where it lies, if anybody said so.
+    pub place: Option<&'static str>,
 }
 
 impl Letter {
@@ -80,7 +81,18 @@ impl Letter {
             signed: self.remarks.iter().map(signed).collect(),
             data: "null".into(),
             parts: None,
+            place: self.place.map(Into::into),
         }
+    }
+}
+
+pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
+    CanAct {
+        digest: digest.into(),
+        runs: action.into(),
+        fixed: vec![],
+        who: None,
+        later: None,
     }
 }
 
@@ -122,7 +134,11 @@ pub fn letters(digest: &str) -> OfKind {
         sets: [("address", vec!["to"]), ("sign", vec!["signed"])]
             .map(|(action, sets)| (action.into(), sets.into_iter().map(Into::into).collect()))
             .into(),
-        later: BTreeMap::new(),
+        acts: ["send", "print", "address", "sign", "remark"]
+            .map(|action| (action.into(), as_the_kind_has_it(action, digest)))
+            .into(),
+        settings: Values::new(),
+        over: 0,
     }
 }
 

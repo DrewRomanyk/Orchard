@@ -161,7 +161,9 @@ impl Desk {
     /// The pause before the next try is over.
     fn pause_over(&self) {
         let place = &self.outside.place;
-        place.sql("UPDATE action_requests SET next_at=unixepoch()*1000+1000 WHERE next_at IS NOT NULL");
+        place.sql(
+            "UPDATE action_requests SET next_at=unixepoch()*1000+1000 WHERE next_at IS NOT NULL",
+        );
     }
 
     fn tap(&self) -> Value {
@@ -295,9 +297,7 @@ fn the_last_failure_stands_under_needs_you_and_one_tap_asks_again() {
     };
     assert_eq!(inbox(), <[Value; 0]>::default());
     // A tap changes nothing about what is open.
-    let (status, why) = desk
-        .host
-        .refused(&at(&desk.artifact, "/act"), &desk.tap());
+    let (status, why) = desk.host.refused(&at(&desk.artifact, "/act"), &desk.tap());
     assert!(
         status == 422 && why.contains("asked for already"),
         "{status} {why}"

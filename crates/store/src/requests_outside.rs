@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use orchard_core::{
     artifact::{FAILED, Followed, HAPPENED, How, Look, NO_ANSWER, OF_REQUESTS},
     delivery::NEWS,
-    effective::{Later, PartState},
+    effective::{Again, Later, PartState},
     request::{Last, Request, Seen, State, Unmet, Why, after, next_try},
 };
 use serde::{Deserialize, Serialize};
@@ -42,8 +42,10 @@ pub enum Stopped {
     Condition,
     NoRule,
     LastTry,
-    /// The files of the kind are other ones than at the yes.
+    /// What the action does is something else than at the yes.
     Kind,
+    /// The artifact is somewhere else than at the yes.
+    Place,
     /// The rule is another one, or is over.
     Rule,
     /// The owner said how it went.
@@ -51,13 +53,14 @@ pub enum Stopped {
 }
 
 impl Stopped {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::NewVersion,
         Self::Real,
         Self::Condition,
         Self::NoRule,
         Self::LastTry,
         Self::Kind,
+        Self::Place,
         Self::Rule,
         Self::Settled,
     ];
@@ -70,6 +73,7 @@ impl Stopped {
             Self::NoRule => "no_rule",
             Self::LastTry => "last_try",
             Self::Kind => "kind",
+            Self::Place => "place",
             Self::Rule => "rule",
             Self::Settled => "settled",
         }
@@ -168,17 +172,53 @@ fn later(text: &str) -> Result<Later> {
 /// What let a request happen. A next try needs the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Bound {
-    /// The files of the kind.
-    kind: String,
-    /// The rule that lets it happen by itself: its project and its number.
-    rule: Option<(String, i64)>,
+    /// What the action was here, see [`crate::CanAct::digest`].
+    action: Option<String>,
+    /// Where the artifact was, if nobody had to doubt it.
+    place: Option<String>,
+    /// The rule that lets it happen by itself.
+    rule: Option<BoundRule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct BoundRule {
+    project: String,
+    number: i64,
+    /// All of what an override says has the number 0, so its words tell one from another.
+    says: String,
+    tries: u32,
+    minutes: u32,
 }
 
 impl Bound {
-    pub fn to(kind: &OfKind, rule: Option<&RuleView>) -> Self {
+    pub async fn to(
+        tx: &mut SqliteConnection,
+        (space, artifact, action): Here<'_>,
+        kind: &OfKind,
+        rule: Option<&RuleView>,
+    ) -> Result<Self> {
+        let place = sqlx::query_scalar(
+            "SELECT iif(place_before IS NULL,lower(place),NULL) FROM artifacts
+            WHERE space=? AND id=?",
+        );
+        let place = place.bind(space).bind(artifact).fetch_one(tx).await?;
+        Ok(Self {
+            action: kind.acts.get(action).map(|act| act.digest.clone()),
+            place,
+            rule: rule.map(BoundRule::from),
+        })
+    }
+}
+
+impl From<&RuleView> for BoundRule {
+    fn from(rule: &RuleView) -> Self {
+        let Again { tries, minutes } = rule.choice.again.unwrap_or_default();
         Self {
-            kind: kind.digest.clone(),
-            rule: rule.map(|rule| (rule.project.clone(), rule.number)),
+            project: rule.project.clone(),
+            number: rule.number,
+            says: rule.says.clone(),
+            tries,
+            minutes,
         }
     }
 }
@@ -715,16 +755,25 @@ async fn next(
     let Some(bound) = &one.bound.rule else {
         return Ok(Err(Stopped::NoRule));
     };
-    if kind.is_some_and(|kind| kind.digest != one.bound.kind) {
-        return Ok(Err(Stopped::Kind));
+    // Without the kind the next look finds out whether something else counts now.
+    if let Some(kind) = kind {
+        let here = (space, artifact, &*one.name);
+        let now = Bound::to(tx, here, kind, None).await?;
+        if now.place != one.bound.place {
+            return Ok(Err(Stopped::Place));
+        }
+        if now.action != one.bound.action {
+            return Ok(Err(Stopped::Kind));
+        }
+        let rules = rules_by_itself(tx, here, kind).await?;
+        if !rules.iter().any(|rule| BoundRule::from(rule) == *bound) {
+            return Ok(Err(Stopped::Rule));
+        }
     }
-    let rules = rules_by_itself(tx, space, artifact, &one.name).await?;
-    let mut rules = rules.into_iter();
-    let rule = rules.find(|rule| (&rule.project, rule.number) == (&bound.0, bound.1));
-    let Some(rule) = rule else {
-        return Ok(Err(Stopped::Rule));
+    let again = Again {
+        tries: bound.tries,
+        minutes: bound.minutes,
     };
-    let again = rule.choice.again.unwrap_or_default();
     let tries = tries(tx, (space, artifact, &one.name), version).await?;
     let ended = one.ended_at.unwrap_or_default();
     Ok(next_try(again, tries, ended).ok_or(Stopped::LastTry))

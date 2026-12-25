@@ -1039,6 +1039,8 @@ const STILL: &[(&str, &str)] = &[
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),
     ("next_try_waits", "only says that a rule waits"),
+    ("set_override", "about a kind of artifact"),
+    ("confirm_place", "about a thing outside, which has no task"),
     ("choose_person", "about people"),
     ("begin_look", "about a thing outside, which has no task"),
     ("keep_look", "what is new there waits, and nobody gets it"),
@@ -1323,7 +1325,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         },
         kind: &outside::letters("one"),
         operation: "o",
-        words: &|_| Ok(words.clone()),
+        words: &|given, _| Ok((given.clone(), words.clone())),
     };
     let said = store.begin_by_rule("home", by_itself, 4).await?;
     let over = Allowed::No(NotNow::TaskIsOver);

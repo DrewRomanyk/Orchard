@@ -258,10 +258,12 @@ async fn an_end_is_a_reason_until_it_is_taken_back() -> Result<()> {
     let yes = orchard_store::NewAction {
         artifact: &ids.artifact,
         action: "send",
+        runs: "send",
+        given: &draft.input,
         input: &draft.input,
         version: &draft.version,
         reading: 1,
-        digest: "files",
+        shown: "files",
         kind: &outside::letters("files"),
         words: &draft.words,
         operation: "one",

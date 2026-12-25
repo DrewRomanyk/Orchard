@@ -121,6 +121,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
  * POST   /api/kinds/:kind/agree AgreeToKind → Kinds   Orchard may run its program from now on
  * POST   /api/kinds/:kind/take-back TakeBackKind → Kinds   It never runs again before the next yes. Its artifacts stay as they were read last
+ * POST   /api/kinds/:kind/override/look LookAtOverride → OverrideLook   What this text would change. Keeps nothing
+ * POST   /api/kinds/:kind/override SetOverride → Kinds   This is different for the owner from now on
+ * POST   /api/kinds/:kind/override/remove RemoveOverride → Kinds   The kind is as its maker made it again
  * POST   /api/kinds/:kind/people ChoosePerson → Kinds   What this person writes goes to agents without a tap, or not any more
  * GET    /api/artifacts                    ArtifactSummary[]   The one that changed last comes first
  * GET    /api/artifacts/find?text=x        Found       Asks the kinds about a pasted link or path, which can take a minute. Keeps nothing
@@ -128,6 +131,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/artifacts/:id                Artifact
  * POST   /api/artifacts/:id/seen SeeNews → Artifact   The page showed its news up to this one
  * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
+ * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact

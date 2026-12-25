@@ -12,7 +12,7 @@ use orchard_store::{
 
 use super::{
     Orchard, Reply, SPACE,
-    acting::{read_input, shown, words},
+    acting::{can_happen, read_values, sent, shown, words},
     artifacts::{entry, news, summary, wants},
     fault,
     kinds::{AllKinds, actions, how},
@@ -149,7 +149,7 @@ impl Orchard {
             }),
             actions: known.map_or_else(Vec::new, |known| {
                 let all = actions(known, known.actions_at(&whole.artifact));
-                let all = all.into_iter();
+                let all = all.into_iter().filter(|one| one.rests.is_none());
                 all.map(|one| ActionThere {
                     action: one.name,
                     title: one.title,
@@ -357,6 +357,7 @@ impl Orchard {
             };
             return refuse(Problem::Invalid, why);
         };
+        can_happen(&action)?;
         let given = wanted.input.into_iter().map(|one| {
             let of = action.inputs.iter().find(|input| input.name == one.name);
             Ok(InputValue {
@@ -364,9 +365,13 @@ impl Orchard {
                 name: one.name,
             })
         });
-        let input = read_input(&action, given.collect::<Reply<_>>()?)?;
+        let mut given = read_values(given.collect::<Reply<_>>()?)?;
+        for (name, value) in &action.starts {
+            given.entry(name.clone()).or_insert_with(|| value.clone());
+        }
+        let input = sent(&action, &given, &whole.version)?;
         let nameable = self.nameable(&wanted.artifact).await?;
-        if let Err(why) = nameable.check(&action, &input) {
+        if let Err(why) = nameable.check(&action, &given) {
             let why = format!(
                 "{why} Use the `id` of one of the `entries` in the answer of read_artifact."
             );
@@ -436,7 +441,7 @@ impl Orchard {
             let shown: &ArtifactNewsView = view;
             let known = all.named(&artifact.kind);
             let field = known.and_then(|known| known.kind.field_of_event(&shown.event));
-            let news = news(known, &artifact.version, shown);
+            let news = news(known, artifact, shown);
             let ((was, is), theirs) = match field.is_some_and(|one| one.field.of.is_closed()) {
                 true => ((news.was, news.is), (None, None)),
                 // Nobody held it for the owner, so no word goes along that the action was not given.

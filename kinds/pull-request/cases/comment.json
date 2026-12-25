@@ -41,7 +41,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
-          "sends": { "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
+          "sends": { "body": "Thank you!\n\nThe order is fine.\n\n<!-- orchard:op-7 -->" },
           "status": 201,
           "body": { "id": 390 }
         }
@@ -128,7 +128,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
-          "sends": { "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
+          "sends": { "body": "Thank you!\n\nThe order is fine.\n\n<!-- orchard:op-7 -->" },
           "status": 403,
           "body": { "message": "Unable to create comment because issue is locked." }
         }
@@ -175,7 +175,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
-          "sends": { "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
+          "sends": { "body": "Thank you!\n\nThe order is fine.\n\n<!-- orchard:op-7 -->" },
           "status": 502,
           "body": ""
         }

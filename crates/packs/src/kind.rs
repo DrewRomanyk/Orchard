@@ -14,7 +14,7 @@ use orchard_core::artifact::{
     Test, Titled, Type, VERSION, Value, ValueTitles, Values, When, check_input,
 };
 pub use orchard_core::effective::Action as KindAction;
-use orchard_core::effective::{Later, Part, PartState, Ready};
+use orchard_core::effective::{Later, MINUTES, Part, PartState, Ready};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
@@ -43,7 +43,6 @@ pub const MOST_ASKED: usize = 16;
 pub const MOST_FOLLOWED: usize = 16;
 const MOST_RUNS: usize = 20;
 /// How long a request goes without an answer if nobody says it, in minutes.
-const LATER: u32 = 60;
 /// How long to wait for a program that was asked to end.
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -51,6 +50,7 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const TITLE: usize = 300;
 const NAME: usize = 200;
 const SAYS: usize = 500;
+const PLACE: usize = 300;
 const TEXT: usize = 16_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -117,6 +117,10 @@ pub struct Kind {
     pub events: Vec<KindEvent>,
     pub parts: Option<Parts>,
     pub actions: Vec<KindAction>,
+    /// It says for each artifact where that is, and the owner can want something else at one place.
+    pub place: Option<PlaceOfKind>,
+    /// What its program needs and only the owner knows, each with the value that counts otherwise.
+    pub settings: Vec<(Input, Value)>,
     pub moments: BTreeSet<Moment>,
     pub reaches: Vec<String>,
     pub token: Option<Vec<String>>,
@@ -152,11 +156,21 @@ pub struct Follow {
 }
 
 /// One artifact of a look.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToLook {
     pub id: String,
+    /// Only for a kind with settings, and then all of them.
+    pub settings: Values,
     /// Only for a kind with [`Parts`].
     pub follow: Vec<Follow>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceOfKind {
+    /// Such as "Repository".
+    pub title: String,
+    pub example: String,
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +217,7 @@ pub struct Named {
     pub id: String,
     pub title: String,
     pub link: Option<String>,
+    pub place: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,6 +245,7 @@ pub struct Act<'a> {
     pub action: &'a str,
     pub input: &'a Values,
     pub operation: &'a str,
+    pub settings: &'a Values,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,6 +275,7 @@ pub struct AtMoment<'a> {
     pub commit: Option<&'a str>,
     pub artifact: &'a str,
     pub version: &'a str,
+    pub settings: &'a Values,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +306,9 @@ struct KindFile {
     parts: Option<Parts>,
     #[serde(default)]
     actions: Vec<ActionFile>,
+    place: Option<PlaceOfKind>,
+    #[serde(default)]
+    settings: Vec<SettingFile>,
     #[serde(default)]
     moments: Vec<Moment>,
     reaches: Vec<String>,
@@ -390,6 +410,8 @@ struct ActionFile {
     later: Option<LaterFile>,
     #[serde(default)]
     choices: Vec<ReadyFile>,
+    #[serde(default)]
+    can_ask: bool,
 }
 
 #[derive(Deserialize)]
@@ -408,6 +430,22 @@ struct ReadyFile {
     title: String,
     says: String,
     conditions: Vec<ConditionFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingFile {
+    name: String,
+    title: String,
+    #[serde(rename = "type")]
+    of: TypeFile,
+    #[serde(default)]
+    values: Vec<String>,
+    #[serde(default)]
+    value_titles: ValueTitles,
+    at_least: Option<f64>,
+    at_most: Option<f64>,
+    value: Json,
 }
 
 #[derive(Deserialize)]
@@ -433,11 +471,11 @@ struct InputFile {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ConditionFile {
-    field: String,
-    is: Option<Json>,
-    at_least: Option<f64>,
-    at_most: Option<f64>,
+pub(crate) struct ConditionFile {
+    pub field: String,
+    pub is: Option<Json>,
+    pub at_least: Option<f64>,
+    pub at_most: Option<f64>,
 }
 
 impl Kind {
@@ -566,7 +604,21 @@ impl Kind {
             .actions
             .into_iter()
             .map(|one| action(one, &fields, &entries));
-        let actions = actions.collect::<Result<_, _>>()?;
+        let mut actions = actions.collect::<Result<Vec<_>, _>>()?;
+        if let Some(parts) = &file.parts {
+            let ends: BTreeSet<_> = parts.outcomes.keys().cloned().collect();
+            for one in &mut actions {
+                one.parts = Some(ends.clone());
+            }
+        }
+        if let Some(place) = &file.place {
+            check_line("title", &place.title, 60)?;
+            check_line("example", &place.example, PLACE)?;
+        }
+        count("settings", file.settings.len(), 0, 16)?;
+        check_names("settings", file.settings.iter().map(|one| &one.name))?;
+        let settings = file.settings.into_iter().map(setting);
+        let settings = settings.collect::<Result<_, _>>()?;
         let moments: BTreeSet<_> = file.moments.iter().copied().collect();
         ensure(moments.len() == file.moments.len(), || {
             "moments has one twice".into()
@@ -587,6 +639,8 @@ impl Kind {
             events,
             parts: file.parts,
             actions,
+            place: file.place,
+            settings,
             moments,
             reaches: file.reaches,
             token: file.token,
@@ -662,13 +716,14 @@ impl Kind {
 
     pub fn find(&self, ask: Ask<'_>, text: &str) -> Result<Find, Problem> {
         let said = self.ask(ask, &json!({"question": "find", "text": text}))?;
-        said.read(found)
+        said.read(|lines| self.found(lines))
     }
 
     /// Exactly one answer for each of these. One that does not fit makes only that one unknown.
     pub fn look(&self, ask: Ask<'_>, all: &[ToLook]) -> Result<BTreeMap<String, Seen>, Problem> {
         let asked = all.iter().map(|one| {
             let mut asked = json!({"id": one.id});
+            self.tell(&mut asked, &one.settings);
             if !one.follow.is_empty() {
                 let follow = one.follow.iter().map(|part| {
                     let mut asked = json!({"name": part.name, "version": part.version});
@@ -684,6 +739,13 @@ impl Kind {
         let asked: Vec<_> = asked.collect();
         let said = self.ask(ask, &json!({"question": "look", "artifacts": asked}))?;
         said.read(|lines| self.looked(all, lines))
+    }
+
+    /// Only a kind that has settings hears of them, so the others get the same lines as ever.
+    fn tell(&self, line: &mut Json, settings: &Values) {
+        if !self.settings.is_empty() {
+            line["settings"] = to_json(settings);
+        }
     }
 
     pub(crate) fn looked(
@@ -725,17 +787,18 @@ impl Kind {
     }
 
     fn acted(&self, ask: Ask<'_>, act: &Act<'_>, question: &str) -> (Acted, String) {
-        let body = json!({
+        let mut body = json!({
             "question": question,
             "artifact": {"id": act.artifact, "version": act.version},
             "action": act.action,
             "input": to_json(act.input),
             "operation": act.operation,
         });
+        self.tell(&mut body, act.settings);
         let answered = self.ask(ask, &body).and_then(|said| {
             let log = said.log.clone();
             Ok((
-                said.read(|lines| self.acted_by(act.action, question, lines))?,
+                said.read(|lines| self.acted_as(act.action, question, lines))?,
                 log,
             ))
         });
@@ -747,26 +810,6 @@ impl Kind {
             };
             (acted, problem.log)
         })
-    }
-
-    /// `question` is `act` or `did_it`.
-    pub(crate) fn acted_by(
-        &self,
-        action: &str,
-        question: &str,
-        lines: Vec<Line>,
-    ) -> Result<Acted, String> {
-        let (answer, body) = one_answer(lines)?;
-        match (&*answer, question) {
-            ("did", _) => {
-                let can_ask = self.action(action).is_some_and(|one| one.later.is_some());
-                did(&body, can_ask)
-            }
-            ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
-            ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
-            ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
-            _ => Err(other(&answer)),
-        }
     }
 
     pub fn at_moment(&self, ask: Ask<'_>, at: &AtMoment<'_>) -> Result<Vec<Proposed>, Problem> {
@@ -783,7 +826,8 @@ impl Kind {
             moment["commit"] = json!(commit);
         }
         let artifact = json!({"id": at.artifact, "version": at.version});
-        let body = json!({"question": "moment", "moment": moment, "artifact": artifact});
+        let mut body = json!({"question": "moment", "moment": moment, "artifact": artifact});
+        self.tell(&mut body, at.settings);
         let said = self.ask(ask, &body)?;
         said.read(|lines| self.proposals(lines))
     }
@@ -873,8 +917,9 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 9] = [
-            "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "parts",
+        const KNOWN: [&str; 10] = [
+            "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "place",
+            "parts",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -937,6 +982,7 @@ impl Kind {
                 TITLE,
             )?),
             link: link_of(body.get("link"))?,
+            place: self.place_of(body.get("place"))?,
             acts_as: acts_as.map(|name| one_line(&name)),
             reading: Reading {
                 version,
@@ -998,6 +1044,78 @@ impl Kind {
                 .map(|one| (one.name.clone(), one.version.clone()))
                 .collect(),
             runs: parts,
+        })
+    }
+
+    fn place_of(&self, value: Option<&Json>) -> Result<Option<String>, String> {
+        ensure(value.is_none() || self.place.is_some(), || {
+            "it has a place, and kind.json says nothing about places".into()
+        })?;
+        value.map(|_| line_of(value, "place", PLACE)).transpose()
+    }
+
+    pub(crate) fn found(&self, lines: Vec<Line>) -> Result<Find, String> {
+        let (answer, body) = one_answer(lines)?;
+        match &*answer {
+            "found" => Ok(Find::Found(self.named(&body)?)),
+            "not_mine" => Ok(Find::NotMine(says(&body)?)),
+            "failed" => Ok(Find::Failed(says(&body)?)),
+            _ => Err(other(&answer)),
+        }
+    }
+
+    /// `question` is `act` or `did_it`.
+    pub(crate) fn acted_as(
+        &self,
+        action: &str,
+        question: &str,
+        lines: Vec<Line>,
+    ) -> Result<Acted, String> {
+        let (answer, body) = one_answer(lines)?;
+        match (&*answer, question) {
+            ("did", _) => {
+                let can_ask = self.action(action).is_some_and(|one| one.later.is_some());
+                self.did(&body, can_ask)
+            }
+            ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
+            ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
+            ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
+            _ => Err(other(&answer)),
+        }
+    }
+
+    fn did(&self, body: &Json, can_ask: bool) -> Result<Acted, String> {
+        let body = fields_of(body, &["says", "asked", "version", "made", "entry"])?;
+        let asked = match body.get("asked") {
+            None => false,
+            Some(Json::Bool(true)) if can_ask => true,
+            Some(_) => return Err("asked has to be true, and its action needs later".into()),
+        };
+        let optional = |name: &str| {
+            body.get(name)
+                .map(|_| line_of(body.get(name), name, 200))
+                .transpose()
+        };
+        Ok(Acted::Did {
+            says: says(body.get("says").unwrap_or(&Json::Null))?,
+            asked,
+            version: optional("version")?,
+            made: body.get("made").map(|made| self.named(made)).transpose()?,
+            entry: optional("entry")?,
+        })
+    }
+
+    fn named(&self, body: &Json) -> Result<Named, String> {
+        let body = fields_of(body, &["id", "title", "link", "place"])?;
+        Ok(Named {
+            id: line_of(body.get("id"), "id", 500)?,
+            title: one_line(&prose(
+                body.get("title").unwrap_or(&Json::Null),
+                "title",
+                TITLE,
+            )?),
+            link: link_of(body.get("link"))?,
+            place: self.place_of(body.get("place"))?,
         })
     }
 
@@ -1073,16 +1191,6 @@ fn one_answer(lines: Vec<Line>) -> Result<(String, Json), String> {
     }
 }
 
-pub(crate) fn found(lines: Vec<Line>) -> Result<Find, String> {
-    let (answer, body) = one_answer(lines)?;
-    match &*answer {
-        "found" => Ok(Find::Found(named(&body)?)),
-        "not_mine" => Ok(Find::NotMine(says(&body)?)),
-        "failed" => Ok(Find::Failed(says(&body)?)),
-        _ => Err(other(&answer)),
-    }
-}
-
 fn unknown(why: &str) -> Seen {
     Seen::Unknown(why.into(), None)
 }
@@ -1096,40 +1204,6 @@ fn other(answer: &str) -> String {
         "an answer{} does not fit this question",
         crate::named(answer, "")
     )
-}
-
-fn did(body: &Json, can_ask: bool) -> Result<Acted, String> {
-    let body = fields_of(body, &["says", "asked", "version", "made", "entry"])?;
-    let asked = match body.get("asked") {
-        None => false,
-        Some(Json::Bool(true)) if can_ask => true,
-        Some(_) => return Err("asked has to be true, and its action needs later".into()),
-    };
-    let optional = |name: &str| {
-        body.get(name)
-            .map(|_| line_of(body.get(name), name, 200))
-            .transpose()
-    };
-    Ok(Acted::Did {
-        says: says(body.get("says").unwrap_or(&Json::Null))?,
-        asked,
-        version: optional("version")?,
-        made: body.get("made").map(named).transpose()?,
-        entry: optional("entry")?,
-    })
-}
-
-fn named(body: &Json) -> Result<Named, String> {
-    let body = fields_of(body, &["id", "title", "link"])?;
-    Ok(Named {
-        id: line_of(body.get("id"), "id", 500)?,
-        title: one_line(&prose(
-            body.get("title").unwrap_or(&Json::Null),
-            "title",
-            TITLE,
-        )?),
-        link: link_of(body.get("link"))?,
-    })
 }
 
 fn fields_of<'a>(value: &'a Json, known: &[&str]) -> Result<&'a Map<String, Json>, String> {
@@ -1455,10 +1529,8 @@ fn action(
         "sets names a field that is not in fields".into()
     })?;
     let later = file.later.map(|later| {
-        let minutes = later.minutes.unwrap_or(LATER);
-        ensure((1..=10_080).contains(&minutes), || {
-            "minutes must be 1 to 10080".into()
-        })?;
+        let minutes = later.minutes.unwrap_or(MINUTES);
+        check_minutes(minutes)?;
         count("happened", later.happened.len(), 1, 12)?;
         Ok::<_, String>(Later {
             part: None,
@@ -1503,10 +1575,47 @@ fn action(
         sets: file.sets,
         later: later.transpose()?,
         choices,
+        can_ask: file.can_ask,
+        parts: None,
     })
 }
 
-fn conditions(
+pub(crate) fn check_minutes(minutes: u32) -> Result<(), String> {
+    ensure((1..=10_080).contains(&minutes), || {
+        "minutes must be 1 to 10080".into()
+    })
+}
+
+fn setting(file: SettingFile) -> Result<(Input, Value), String> {
+    check_kind("settings", &file.name)?;
+    check_line("title", &file.title, 60)?;
+    check_values(file.of, &file.values, &file.value_titles)?;
+    ensure(!matches!(file.of, TypeFile::LongText), || {
+        "a setting cannot be a long_text".into()
+    })?;
+    let bounds = file.at_least.or(file.at_most).is_some();
+    ensure(!bounds || matches!(file.of, TypeFile::Number), || {
+        "only a number has atLeast and atMost".into()
+    })?;
+    let input = Input {
+        title: file.title,
+        of: file.of.into(),
+        values: file.values,
+        value_titles: file.value_titles,
+        at_least: file.at_least,
+        at_most: file.at_most,
+        optional: false,
+        starts_with: None,
+        values_from: None,
+        entries: vec![],
+        name: file.name,
+    };
+    let value = value_of(&file.value).filter(|value| input.takes(value));
+    let value = value.ok_or("the value of a setting is none that it can have")?;
+    Ok((input, value))
+}
+
+pub(crate) fn conditions(
     what: &str,
     given: Vec<ConditionFile>,
     fields: &[Titled],

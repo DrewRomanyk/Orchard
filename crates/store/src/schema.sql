@@ -281,6 +281,24 @@ CREATE TABLE IF NOT EXISTS kind_yes (
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_kind_yes ON kind_yes (space, kind) WHERE ended_at IS NULL;
 
+-- What is different for the owner at one kind, as the owner said yes to it. `files` are those of the kind
+-- at the last yes for both. One never changes besides, and its number is never used again.
+CREATE TABLE IF NOT EXISTS kind_overrides (
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    text TEXT NOT NULL CHECK (json_valid(text)),
+    files TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    set_at INTEGER NOT NULL,
+    ended_by TEXT,
+    ended_at INTEGER,
+    PRIMARY KEY (space, kind, number),
+    CHECK ((ended_by IS NULL) = (ended_at IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_override ON kind_overrides (space, kind) WHERE ended_at IS NULL;
+
 -- Whose words go to an agent without a tap, from then on. `person` is the account as the source knows
 -- it. Everyone is its own flag, so a missing name can never mean everyone.
 CREATE TABLE IF NOT EXISTS news_people (
@@ -305,8 +323,9 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `digest` is the kind's files at that reading. `looks` counts the looks that began and `kept` is the
 -- newest one that was kept, so an older one never replaces it. `seen` is the newest news that the
 -- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
--- it. `none_of_more` is 1 if that reading had no entry and said that there are more. `parts` is there if
--- that reading said something about named parts. All times are Unix milliseconds.
+-- it. `none_of_more` is 1 if that reading had no entry and said that there are more. `place` is what
+-- that reading said, and `place_before` another one that counted, until the owner confirms the new one.
+-- `parts` is there if that reading said something about named parts. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -335,6 +354,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     kept INTEGER NOT NULL DEFAULT 0,
     seen INTEGER NOT NULL DEFAULT 0,
     in_a_row INTEGER NOT NULL DEFAULT 0,
+    place TEXT,
+    place_before TEXT,
     parts TEXT CHECK (json_valid(parts)),
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
@@ -471,6 +492,10 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     reading INTEGER,
     done INTEGER,
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
+    -- The action of the kind that its program got, if that is another one than `action`.
+    runs TEXT,
+    -- What its program was told besides the input.
+    settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),

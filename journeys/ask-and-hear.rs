@@ -24,8 +24,8 @@ use orchard_core::{
 };
 use orchard_store::{
     ActionEnd, ActionState, ActionView, ActionWords, Allowed, ArtifactNewsView, AskedView, ByRule,
-    ComesLater, LinkIds, NewAction, NewRule, NewSending, NotNow, OfKind, Refusal, RulePlace,
-    Running, Seen, Stopped, Store, Tapped, ToActFor, UpstreamView,
+    CanAct, ChosenOver, ComesLater, LinkIds, NewAction, NewRule, NewSending, NotNow, OfKind,
+    Refusal, RulePlace, Running, Seen, Stopped, Store, Tapped, ToActFor, UpstreamView,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -95,7 +95,10 @@ fn pulls(files: &str) -> OfKind {
         real: vec!["action_required".into()],
         ..later(JOB)
     };
-    let comes = |later, holds| ComesLater { later, holds };
+    let comes = |action, later, holds| CanAct {
+        later: Some(ComesLater { later, holds }),
+        ..outside::as_the_kind_has_it(action, files)
+    };
     OfKind {
         digest: files.into(),
         fields: vec![
@@ -104,11 +107,13 @@ fn pulls(files: &str) -> OfKind {
         ],
         events: vec![],
         sets: BTreeMap::new(),
-        later: [
-            (MERGE.into(), comes(merge, true)),
-            (CI.into(), comes(later(E2E), false)),
+        acts: [
+            (MERGE.into(), comes(MERGE, merge, true)),
+            (CI.into(), comes(CI, later(E2E), false)),
         ]
         .into(),
+        settings: Values::new(),
+        over: 0,
     }
 }
 
@@ -122,6 +127,7 @@ struct World {
     version: Cell<i64>,
     state: Cell<&'static str>,
     checks: Cell<&'static str>,
+    place: Cell<Option<&'static str>>,
     /// `None` if the source cannot tell.
     runs: RefCell<Option<Vec<Part>>>,
 }
@@ -143,6 +149,7 @@ impl World {
             version: Cell::new(1),
             state: Cell::new("open"),
             checks: Cell::new("passed"),
+            place: Cell::new(Some("github.com/acme/site")),
             runs: Some(vec![]).into(),
         };
         world.look().await?;
@@ -156,6 +163,12 @@ impl World {
             .rule(MERGE, vec![is(field("checks"), text("passed"))], None)
             .await?;
         Ok(world)
+    }
+
+    /// Nothing that it does has an outcome to come.
+    fn only_does(&mut self) {
+        let acts = self.kind.acts.values_mut();
+        acts.for_each(|act| act.later = None);
     }
 
     async fn rule(
@@ -185,7 +198,7 @@ impl World {
             place: RulePlace::Project,
             choice,
             says: "As soon as it can",
-            digest: &self.kind.digest,
+            digest: &self.kind.acts[action].digest,
             was: was.map_or(0, |rule| rule.number),
         };
         done(store.set_rule(tap(), project, new, self.now.get()).await?);
@@ -237,6 +250,7 @@ impl World {
             },
             signed: vec![],
             data: "null".into(),
+            place: self.place.get().map(Into::into),
             parts: runs.map(|runs| Followed {
                 asked: asked.collect(),
                 runs,
@@ -258,7 +272,13 @@ impl World {
         let look = self.look().await?;
         let (store, now, id) = (&self.desk.store, self.now.get(), &self.ids.artifact);
         for here in store.rules_here("home", id, &self.kind, now).await? {
-            let part = self.kind.later[action].later.part.as_deref();
+            let part = self.kind.acts[action]
+                .later
+                .as_ref()
+                .unwrap()
+                .later
+                .part
+                .as_deref();
             let none = Values::new();
             let may =
                 (here.rule.choice).allows(Asker::Orchard, &none, &here.fields, here.standing, part);
@@ -283,7 +303,7 @@ impl World {
             },
             kind: &self.kind,
             operation: &outside::request(),
-            words: &|_| Ok(words(action)),
+            words: &|given, _| Ok((given.clone(), words(action))),
         };
         (self.desk.store)
             .begin_by_rule("home", wanted, self.now.get())
@@ -328,10 +348,12 @@ impl World {
         let new = NewAction {
             artifact: &self.ids.artifact,
             action,
+            runs: action,
+            given: &Values::new(),
             input: &Values::new(),
             version: &there.version,
             reading: there.reading,
-            digest: &self.kind.digest,
+            shown: &self.kind.acts[action].digest,
             kind: &self.kind,
             words: &words(action),
             operation: &outside::request(),
@@ -827,10 +849,18 @@ async fn one_at_a_time_and_a_next_try_needs_what_allowed_it() -> Result<()> {
     let mut world = World::by_itself().await?;
     let id = world.asks(MERGE).await?.unwrap();
     world.job("1", PartState::Failed, None).await?;
-    world.kind.digest = "other files".into();
+    world.kind.acts.get_mut(MERGE).unwrap().digest = "another comment".into();
     world.wait(5);
     assert_eq!(world.asks(MERGE).await?, None);
     assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Kind));
+
+    let world = World::by_itself().await?;
+    let id = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, None).await?;
+    world.place.set(Some("github.com/acme/handbook"));
+    world.wait(5);
+    world.look().await?;
+    assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Place));
 
     // Without a rule nothing is tried again, and whoever asked hears of it.
     let world = World::open().await?;
@@ -838,6 +868,50 @@ async fn one_at_a_time_and_a_next_try_needs_what_allowed_it() -> Result<()> {
     world.job("1", PartState::Failed, None).await?;
     assert_eq!(world.request(&id).await?.stopped, Some(Stopped::NoRule));
     assert_eq!(world.told().await?, [told(FAILED, Some("unknown"))]);
+    Ok(())
+}
+
+/// What an override says has no number that tells one from another.
+#[tokio::test]
+async fn a_next_try_goes_by_what_the_override_said() -> Result<()> {
+    let mut world = World::open().await?;
+    let who = |says: &str| {
+        Some(ChosenOver {
+            choice: Choice {
+                who: Who::ByItself,
+                conditions: vec![is(field("checks"), text("passed"))],
+                input: BTreeMap::new(),
+                every_hours: None,
+                ready: None,
+                again: Some(Again {
+                    tries: 2,
+                    minutes: 7,
+                }),
+            },
+            says: says.into(),
+            by: "drew".into(),
+            at: 1,
+        })
+    };
+    world.kind.acts.get_mut(MERGE).unwrap().who = who("Everywhere");
+    let first = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, None).await?;
+    let next = world.request(&first).await?.next_at;
+    assert_eq!(next, Some(world.now.get() + 7 * MINUTE));
+    world.wait(7);
+    let second = world.asks(MERGE).await?.expect("the same words");
+    world.job("2", PartState::Failed, None).await?;
+    let stopped = world.request(&second).await?.stopped;
+    assert_eq!(stopped, Some(Stopped::LastTry));
+
+    let mut world = World::open().await?;
+    world.kind.acts.get_mut(MERGE).unwrap().who = who("Everywhere");
+    let first = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, None).await?;
+    world.kind.acts.get_mut(MERGE).unwrap().who = who("Only in one place");
+    world.wait(7);
+    assert_eq!(world.asks(MERGE).await?, None);
+    assert_eq!(world.request(&first).await?.stopped, Some(Stopped::Rule));
     Ok(())
 }
 
@@ -882,7 +956,7 @@ async fn nothing_is_tried_again_where_nothing_may_happen() -> Result<()> {
 #[tokio::test]
 async fn an_action_without_an_outcome_to_come_stays_once_for_each_version() -> Result<()> {
     let mut world = World::by_itself().await?;
-    world.kind.later.clear();
+    world.only_does();
     let Allowed::Now { id, .. } = world.begins_after(world.look().await?, MERGE).await? else {
         panic!("it is ready");
     };
@@ -1084,7 +1158,7 @@ async fn opens_what_it_is_given() -> Result<()> {
 async fn data_from_before_keeps_every_action_or_stays_as_it_was() -> Result<()> {
     let mut world = World::open().await?;
     // Nothing could ask then.
-    world.kind.later.clear();
+    world.only_does();
     let states = [ActionState::Did, ActionState::Refused, ActionState::Unsure];
     for (at, state) in states.into_iter().enumerate() {
         world.look().await?;

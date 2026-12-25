@@ -16,7 +16,7 @@ use crate::{
     Invalid, ensure,
     kind::{
         Acted, Ask, Find, Follow, Kind, Line, MOST_ASKED, MOST_FOLLOWED, Moment, Seen, ToLook,
-        found, values_of,
+        values_of,
     },
     outside::{Exchange, Outside},
     program::inert,
@@ -81,6 +81,7 @@ enum Question {
     Moment {
         moment: AtMoment,
         artifact: At,
+        settings: Option<Json>,
     },
 }
 
@@ -88,6 +89,7 @@ enum Question {
 #[serde(deny_unknown_fields)]
 struct Asked {
     id: String,
+    settings: Option<Json>,
     #[serde(default)]
     follow: Vec<Followed>,
 }
@@ -117,6 +119,7 @@ struct Action {
     action: String,
     input: Json,
     operation: String,
+    settings: Option<Json>,
 }
 
 #[derive(Deserialize)]
@@ -389,9 +392,23 @@ impl<'a> Play<'a> {
         Ok(self.folder.join(name))
     }
 
+    /// Whoever has settings gets all of them each time, and nobody else gets any.
+    fn has_settings(&self, given: Option<&Json>) -> Result<(), String> {
+        let settings: Vec<_> = (self.kind.settings.iter())
+            .map(|(input, _)| input.clone())
+            .collect();
+        ensure(given.is_some() != settings.is_empty(), || {
+            "ask has to have settings if kind.json does, and only then".into()
+        })?;
+        given.map_or(Ok(()), |given| check_input(&settings, &values_of(given)?))
+    }
+
     fn check(&self, question: &Question) -> Result<(), String> {
         match question {
             Question::Look { artifacts } => {
+                for one in artifacts {
+                    self.has_settings(one.settings.as_ref())?;
+                }
                 let mut ids = BTreeSet::new();
                 let fits = (1..=MOST_ASKED).contains(&artifacts.len())
                     && artifacts.iter().all(|one| ids.insert(&one.id));
@@ -405,6 +422,7 @@ impl<'a> Play<'a> {
                 })
             }
             Question::Act(act) | Question::DidIt(act) => {
+                self.has_settings(act.settings.as_ref())?;
                 let action = self.kind.action(&act.action);
                 let action = action.ok_or("ask has an action that kind.json does not have")?;
                 let can = !matches!(question, Question::DidIt(_)) || action.did_it;
@@ -419,7 +437,10 @@ impl<'a> Play<'a> {
                     _ => Ok(()),
                 }
             }
-            Question::Moment { moment, .. } => {
+            Question::Moment {
+                moment, settings, ..
+            } => {
+                self.has_settings(settings.as_ref())?;
                 let asked = self.kind.moments.contains(&moment.name);
                 ensure(asked, || {
                     "ask has a moment that kind.json does not have".into()
@@ -449,11 +470,11 @@ impl<'a> Play<'a> {
         let refused = |why: String| format!("Orchard refuses the answer: {why}.");
         match question {
             Question::Find { .. } => {
-                shown.found |= matches!(found(lines).map_err(refused)?, Find::Found(_));
+                shown.found |= matches!(self.kind.found(lines).map_err(refused)?, Find::Found(_));
             }
             Question::Act(act) => {
                 let name = act.action.clone();
-                match self.kind.acted_by(&name, "act", lines).map_err(refused)? {
+                match self.kind.acted_as(&name, "act", lines).map_err(refused)? {
                     Acted::Did { asked, .. } => {
                         if asked {
                             shown.asked.insert(name.clone());
@@ -468,7 +489,7 @@ impl<'a> Play<'a> {
                 let name = act.action.clone();
                 match self
                     .kind
-                    .acted_by(&name, "did_it", lines)
+                    .acted_as(&name, "did_it", lines)
                     .map_err(refused)?
                 {
                     Acted::Did { .. } => shown.did_it.insert(name),
@@ -477,7 +498,9 @@ impl<'a> Play<'a> {
                     Acted::Refused(_) => false,
                 };
             }
-            Question::Moment { moment, artifact } => {
+            Question::Moment {
+                moment, artifact, ..
+            } => {
                 for one in self.kind.proposals(lines).map_err(refused)? {
                     self.names_entries(&artifact.id, &one.action, &one.input)
                         .map_err(refused)?;
@@ -499,6 +522,8 @@ impl<'a> Play<'a> {
             .iter()
             .map(|one| ToLook {
                 id: one.id.clone(),
+                // They were in the question already.
+                settings: Values::new(),
                 follow: one
                     .follow
                     .iter()

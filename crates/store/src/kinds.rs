@@ -8,6 +8,7 @@ use crate::{
     Store,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    overrides::agreed_with,
     values::{from_json, json},
 };
 
@@ -82,6 +83,7 @@ impl Store {
             .bind(tap.owner)
             .execute(&mut *tx)
             .await?;
+        agreed_with(&mut tx, tap.space, kind, digest).await?;
         tap.record(&mut tx, &what, kind, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

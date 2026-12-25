@@ -133,6 +133,18 @@ const FAULTS = [
   ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
   ["token.json", "github.mjs", 'redirect: "manual",', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
+  ["asked.json", "look.mjs", " && submittedAt > at", ""],
+  ["asked.json", "look.mjs", "if (!one) return null;", "if (!one) continue;"],
+  ["asked.json", "look.mjs", 'if (one.__typename !== "Bot") ', ""],
+  ["asked.json", "look.mjs", 'waits: __typename === "ReviewRequestedEvent"', "waits: true"],
+  ["asked.json", "look.mjs", '"APPROVED" && commit?.oid === version', '"APPROVED"'],
+  ["asked.json", "look.mjs", "hidden.size || ", ""],
+  ["parts.json", "checks.mjs", " || at === 0", ""],
+  ["parts.json", "checks.mjs", 'state !== "pending" || ', "true || "],
+  ["parts.json", "checks.mjs", "(one.at < other.at ? 1 : -1)", "0"],
+  ["parts.json", "look.mjs", "counted.every(isFine) && ", ""],
+  ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
+  ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],
 ];
 
 async function withFault([name, file, right, wrong]) {

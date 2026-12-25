@@ -64,6 +64,10 @@ desk! {
         /// From then on Orchard may run its program, as long as its files are those on screen.
         agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
         take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;
+        /// What this text would change. It keeps nothing.
+        look_at_override(owner: &str, kind: &str, look: LookAtOverride) -> OverrideLook;
+        set_override(owner: &str, kind: &str, new: SetOverride) -> Kinds;
+        remove_override(owner: &str, kind: &str, remove: RemoveOverride) -> Kinds;
         /// Whether what this person writes goes to agents without a tap.
         choose_person(owner: &str, kind: &str, choose: ChoosePerson) -> Kinds;
         /// The one that changed last comes first.
@@ -76,6 +80,8 @@ desk! {
         see_news(owner: &str, artifact: &str, see: SeeNews) -> Artifact;
         /// Reads it now, and answers once that is kept.
         look_again(owner: &str, artifact: &str, look: LookAgain) -> Artifact;
+        /// What is different at its new place counts from then on.
+        confirm_place(owner: &str, artifact: &str, confirm: ConfirmPlace) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;

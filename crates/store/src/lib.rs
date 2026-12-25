@@ -17,6 +17,7 @@ mod kinds;
 mod lead_accepts;
 mod leads;
 mod left_out;
+mod overrides;
 mod pauses;
 mod plugins;
 mod projects;
@@ -53,8 +54,8 @@ pub use artifact_links::{
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
-    ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, OwnAction, Seen, ToLook,
-    WholeArtifact,
+    ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
+    OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -72,6 +73,7 @@ pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use overrides::OverrideView;
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
@@ -503,6 +505,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "read",
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
+        ("artifact_actions", "runs", "TEXT"),
+        (
+            "artifact_actions",
+            "settings",
+            "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))",
+        ),
+        ("artifacts", "place", "TEXT"),
+        ("artifacts", "place_before", "TEXT"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)

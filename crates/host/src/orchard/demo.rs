@@ -312,6 +312,7 @@ impl Visitor {
             let agree = AgreeToKind {
                 request_id: Self::tap(),
                 shown: kind.shown,
+                over: None,
             };
             desk.agree_to_kind(owner, &kind.id, agree).await?;
         }

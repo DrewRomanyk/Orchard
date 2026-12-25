@@ -676,6 +676,7 @@ fn a_part_that_was_asked_about_is_missing_only_if_the_program_answered() {
         link: None,
     };
     let look = |parts| Look {
+        place: None,
         title: String::new(),
         link: None,
         acts_as: None,

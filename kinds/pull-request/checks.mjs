@@ -1,4 +1,5 @@
 // Which automatic checks count for a pull request, and what they come to.
+import { send } from "./github.mjs";
 
 const OUTCOMES = { SUCCESS: "passed", NEUTRAL: "skipped", SKIPPED: "skipped", PENDING: "running", EXPECTED: "running" };
 
@@ -100,4 +101,33 @@ export function outcome(checks, known) {
 export function notPassed(checks) {
   const names = checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(({ name, on }) => `${name.slice(0, 80)}${on === "test_merge" ? " (test merge)" : ""}`);
   return [...names.slice(0, 20), ...(names.length > 20 ? [`and ${names.length - 20} more`] : [])].join("; ");
+}
+
+/** Every run of the checks with one of these names on one commit, the newest first and 20 of each at most. None is left out, also if GitHub does not count it. */
+export async function partsOf(host, repository, version, names) {
+  const commit = `/repos/${repository}/commits/${version}`;
+  const list = async (path, of = (page) => page) => {
+    const all = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const some = of(await send(host, "GET", `${commit}/${path}per_page=100&page=${page}`));
+      all.push(...some);
+      if (some.length < 100) return all;
+    }
+    throw new Error("This commit has too many checks to be sure about one.");
+  };
+  const statuses = await list("statuses?");
+  const parts = [];
+  for (const name of names) {
+    const runs = (await list(`check-runs?check_name=${encodeURIComponent(name)}&filter=all&`, (page) => page.check_runs)).filter((one) => one.name === name);
+    const messages = statuses.filter(({ context }) => context === name);
+    parts.push(...[
+      ...runs.map((one) => ({ run: `check-${one.id}`, at: one.started_at ?? "", said: one.status === "completed" ? one.conclusion : "pending", link: one.details_url ?? one.html_url })),
+      // Each message about a commit has its own number, so a "pending" is over once another one follows.
+      ...messages.filter(({ state }, at) => state !== "pending" || at === 0).map((one) => ({ run: `status-${one.id}`, at: one.created_at, said: one.state, link: one.target_url })),
+    ].sort((one, other) => (one.at < other.at ? 1 : -1)).slice(0, 20).map(({ run: id, said, link }) => {
+      const state = OUTCOMES[said.toUpperCase()] ?? "failed";
+      return { name, version, run: id, state, ...(["failed", "skipped"].includes(state) && { outcome: said }), ...(web(link) && { link }) };
+    }));
+  }
+  return parts;
 }
