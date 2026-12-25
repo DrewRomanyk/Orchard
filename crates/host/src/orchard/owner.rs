@@ -860,7 +860,7 @@ impl OwnerDesk for Orchard {
             return Ok(unknown(why));
         }
         let now = self.store.now().await?;
-        let known = match self.tools.left(account) {
+        let known = match self.tools.left(account, &now) {
             Ok(known) => known,
             Err(why) => return Ok(unknown(&why)),
         };

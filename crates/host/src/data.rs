@@ -156,6 +156,27 @@ pub(crate) fn only_ours(path: &Path, lock: &File) -> io::Result<()> {
     private::check(&path.join("host.lock"), &lock.metadata()?)
 }
 
+/// The lock of a Host that had its data in `folder/data`, if surely none has it any more. Only a
+/// running one holds it. Each writes its key once it holds that, so a folder without a key may
+/// belong to one that only starts. No Host starts there while the caller keeps this.
+pub(crate) fn hold_left_behind(folder: &Path) -> Option<File> {
+    let look = || -> io::Result<Option<File>> {
+        let data = folder.join("data");
+        for place in [folder, &data] {
+            let about = fs::symlink_metadata(place)?;
+            private::check(place, &about)?;
+            if !about.is_dir() {
+                return Ok(None);
+            }
+        }
+        read_private(&data.join("private/host.key"))?;
+        let lock = private::open_file(&data.join("host.lock"))?;
+        only_ours(&data, &lock)?;
+        Ok(lock.try_lock().is_ok().then_some(lock))
+    };
+    look().ok().flatten()
+}
+
 pub(crate) fn refused(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
@@ -314,6 +335,29 @@ mod tests {
 
     fn mode(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn what_was_left_behind_is_held_until_it_is_let_go() {
+        let folder = tempfile::tempdir().unwrap();
+        mode(folder.path(), 0o700);
+        let data = folder.path().join("data");
+        let running = DataFolder::open(&data).unwrap();
+        running.host_key().unwrap();
+        assert!(hold_left_behind(folder.path()).is_none());
+        drop(running);
+        // A program that another test starts can have the lock for a moment.
+        let until = Instant::now() + LEFT_BEHIND;
+        let held = loop {
+            match hold_left_behind(folder.path()) {
+                None if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+                held => break held,
+            }
+        };
+        assert!(held.is_some());
+        assert!(hold_left_behind(folder.path()).is_none());
+        drop(held);
+        DataFolder::open(&data).unwrap();
     }
 
     #[test]

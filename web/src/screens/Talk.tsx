@@ -219,7 +219,7 @@ export const ranAs = (run: Run | undefined) =>
 
 /** So that nobody takes another start for the first one. */
 export function LastRun({ to: { is, run } }: { to: Pick<Partner, "is" | "run"> }) {
-  return run && <p>{is === "Lead" ? "The Lead’s last run" : "The last run"} {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.</p>;
+  return run && <p>{is === "Lead" ? "The Lead’s last run" : "The last run"} {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.ending !== "finished" && run.detail && <> <Inert text={run.detail} /></>}</p>;
 }
 
 export const lookFirst = ({ is }: Pick<Partner, "is">) => `First confirm that you looked at the ${is}’s log.`;
