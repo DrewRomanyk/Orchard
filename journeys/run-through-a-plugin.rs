@@ -948,6 +948,11 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     let task = shop.begin();
     shop.until_said(&task, "It waits for your permission.");
     let log = shop.log(&task);
+    let told = shop.notes()["ask"]["message"].to_string();
+    assert!(
+        told.contains("search for `get_brief`") && told.contains("start no other agent"),
+        "{told}"
+    );
     let words = "settle it in Workshop, in the conversation \"Quiet hours: Implement\" (thread-7). \
                  It asks: May I ring at night?";
     assert!(log.contains(words), "{log}");

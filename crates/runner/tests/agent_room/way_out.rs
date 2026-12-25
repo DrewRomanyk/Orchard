@@ -1,10 +1,13 @@
 //! What a room can reach: tried from inside, with servers of this test as all that is outside.
 
 use std::{
-    io::{Read, Write},
+    io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs, UdpSocket},
     os::unix::net::UnixStream,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{TryRecvError, channel},
+    },
 };
 
 use super::*;
@@ -261,7 +264,7 @@ print(json.dumps(sorted(back)), flush=True)
 fn behind_a_proxy_each_server_has_one_way_and_nobody_gets_to_the_proxy_itself() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (send, asked) = std::sync::mpsc::channel();
+    let (send, asked) = channel();
     thread::spawn(move || {
         for mut one in listener.incoming().flatten() {
             let (mut head, mut byte) = (vec![], [0]);
@@ -547,6 +550,56 @@ print(json.dumps({{"stuck": code, "sent": sent > 100000, "beside": beside, "clos
         .iter()
         .filter(|line| line.contains("already had 100 connections"));
     assert_eq!(full.count(), 1, "{lines:?}");
+}
+
+/// The system of a program that left in order forgets the connection after a while, and tells nobody.
+/// Then its place is free, and a slow server still gets all of the upload.
+#[test]
+fn the_place_of_a_program_that_left_is_free_again_and_its_upload_goes_on() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut stage = Stage::new();
+    let name = format!("127.1:{}", listener.local_addr().unwrap().port());
+    stage.servers = [(name.clone(), Reach::ThisComputer)].into();
+    let sizes = [3_200_000, 5, 2_000_000];
+    // It forgets after one second here, instead of 60.
+    let program = format!(
+        "for size in {sizes:?}:\n    one, _ = open_to('CONNECT {name} HTTP/1.1')\n    \
+         one.setsockopt(socket.IPPROTO_TCP, socket.TCP_LINGER2, 1)\n    \
+         one.sendall(b'7' * size)\n    one.close()\ntime.sleep(90)"
+    );
+    let (both_free, waits) = channel();
+    let servers = thread::spawn(move || {
+        let mut one = listener.accept().unwrap().0;
+        // These neither read nor answer, and stay open until the end.
+        let _silent = [listener.accept().unwrap(), listener.accept().unwrap()];
+        let mut all = 0;
+        while waits.try_recv() == Err(TryRecvError::Empty) {
+            all += one.read(&mut [0; 1_000]).unwrap() as u64;
+            thread::sleep(Duration::from_millis(100));
+        }
+        all + io::copy(&mut one, &mut io::sink()).unwrap()
+    });
+    let (_run, events) = play(&stage, &program);
+    let mut free = vec![];
+    while free.len() < sizes.len() {
+        match events
+            .recv_timeout(40 * SECOND)
+            .expect("a place stays taken")
+        {
+            Event::Line(line) if line.text.starts_with("Connected to") => free.push(line.text),
+            Event::Ended(_) => panic!("{free:?}"),
+            _ => {}
+        }
+        if free.len() == 2 {
+            let _ = both_free.send(());
+        }
+    }
+    let sent =
+        |place: usize, size| free[place].ends_with(&format!(" {size} bytes sent, 0 received"));
+    assert!(sent(0, 5) || sent(1, 5), "{free:?}");
+    assert!(sent(0, sizes[2]) || sent(1, sizes[2]), "{free:?}");
+    assert!(sent(2, sizes[0]), "{free:?}");
+    assert_eq!(servers.join().unwrap(), sizes[0]);
 }
 
 /// Also if a little more of it comes again and again.

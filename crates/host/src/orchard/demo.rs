@@ -21,6 +21,22 @@ macro_rules! files {
     };
 }
 
+/// A kind as it is in this repository.
+macro_rules! kind {
+    ($name:literal: $($file:literal)*) => {
+        &[$(($file, include_str!(concat!("../../../../kinds/", $name, "/", $file)))),*]
+    };
+}
+
+const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
+/// The real one, but the module that talks to GitHub is the demo's.
+const PULL_REQUEST: &[(&str, &str)] =
+    kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "act.mjs" "panel.html");
+/// The only pull request there.
+const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
+const GITHUB: &[(&str, &str)] = files!("github": "github.mjs");
+const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
+
 const PROJECT: &[(&str, &str)] = files!("project":
     "package.json" "README.md" "src/duration.js" "src/timer.js" "tests/tide.test.js"
     "scripts/readme.js");
@@ -43,6 +59,11 @@ impl Demo {
         crate::data::private_folder(&demo.0)?;
         write(&demo.repository(), PROJECT)?;
         write(&demo.scripts(), SCRIPTS)?;
+        let [pull_request, flag_file] = demo.kinds();
+        write(&flag_file, FLAG_FILE)?;
+        write(&pull_request, PULL_REQUEST)?;
+        write(&pull_request, GITHUB)?;
+        write(&demo.0.join("flags"), FLAGS)?;
         let git = |args: &[&str]| {
             let done = Command::new("git")
                 .args(["-c", "user.name=Tide", "-c", "user.email=tide@example.com"])
@@ -67,6 +88,16 @@ impl Demo {
 
     pub fn data(&self) -> PathBuf {
         self.0.join("data")
+    }
+
+    /// The only kinds of artifacts in a demo.
+    pub fn kinds(&self) -> [PathBuf; 2] {
+        ["pull-request", "flag-file"].map(|kind| self.0.join("kinds").join(kind))
+    }
+
+    /// A flag that one can really change, as its kind names it.
+    pub fn flag(&self) -> String {
+        format!("{}#long-times", self.0.join("flags/flags.json").display())
     }
 
     pub fn repository(&self) -> PathBuf {
@@ -285,5 +316,67 @@ impl Visitor {
             sleep(Duration::from_millis(100)).await;
         }
         Err(Refusal::new(Problem::Failed, "A stand-in took too long."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn ask(folder: &Path, program: &[&str], question: &Value) -> Value {
+        let mut child = Command::new(program[0])
+            .args(&program[1..])
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(question.to_string().as_bytes()).unwrap();
+        drop(input);
+        let said = child.wait_with_output().unwrap().stdout;
+        let first = said.split(|byte| *byte == b'\n').next().unwrap();
+        serde_json::from_slice(first).unwrap()
+    }
+
+    /// The demo has its own part in one of them, so a change of the kind could leave it behind.
+    #[test]
+    fn both_kinds_of_the_demo_answer() {
+        let demo = Demo::new(&std::env::var("PATH").unwrap()).unwrap();
+        let loaded = orchard_packs::load_kinds(&demo.kinds());
+        assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
+
+        let [pull, flag] = demo.kinds();
+        let node = &["node", "main.mjs"];
+        let find = json!({ "question": "find", "text": PULL_REQUEST_LINK });
+        let id = ask(&pull, node, &find)["found"]["id"].clone();
+        let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+        let reading = ask(&pull, node, &look)["reading"].clone();
+        let fields = &reading["fields"];
+        let now = [&fields["checks"], &fields["review"]];
+        assert_eq!(now, ["waiting", "changes_requested"], "{reading}");
+        let answer = json!({
+            "question": "act", "action": "answer", "operation": "one",
+            "artifact": { "id": id, "version": reading["version"] },
+            "input": { "comment": "line-9001", "text": "It shows 1:00:00." },
+        });
+        let did = ask(&pull, node, &answer);
+        assert_eq!(did["did"]["says"], "The answer is there.", "{did}");
+        let after = ask(&pull, node, &look)["reading"]["fields"].clone();
+        let now = [&after["approvals"], &after["open_conversations"]];
+        assert_eq!(now, [&json!(1), &json!(0)], "{after}");
+
+        let python = &["python3", "-B", "main.py"];
+        let find = json!({ "question": "find", "text": demo.flag() });
+        let id = ask(&flag, python, &find)["found"]["id"].clone();
+        let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+        let reading = ask(&flag, python, &look)["reading"].clone();
+        let fields = &reading["fields"];
+        assert_eq!(fields["variant"], "hours", "{reading}");
+        assert_eq!(fields["percent"], 15.0, "{reading}");
     }
 }

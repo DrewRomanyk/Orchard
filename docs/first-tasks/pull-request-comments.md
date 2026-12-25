@@ -10,7 +10,7 @@ Drew has a decided design for how comments and checks from a GitHub pull request
 - The recommendation keeps every rule in decision 003: nobody is chosen at first, a Claude subscription always asks, ten batches and then ask, and a comment never gives permission.
 - It says how a sender is proven to be who they claim, and what happens to a comment that is edited or deleted later.
 - It names what must be stricter first, including the names of revisions and connections that a worker sees.
-- It ends with one decision for Drew and the smallest first change to build.
+- It ends with one decision for Drew and the first complete change to build.
 
 ## Scope
 
