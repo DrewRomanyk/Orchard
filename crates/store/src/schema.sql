@@ -1181,6 +1181,29 @@ CREATE TABLE IF NOT EXISTS threads (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
 
+-- The one folder that the agents of a thread read. The owner chose it when they began the thread, and
+-- it never changes. `git` is where its branches really are, as the owner confirmed it.
+CREATE TABLE IF NOT EXISTS thread_folders (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    git TEXT NOT NULL,
+    PRIMARY KEY (space, phase),
+    FOREIGN KEY (space, phase) REFERENCES threads (space, phase)
+) STRICT;
+
+-- The commit of that folder that a run got a copy of.
+CREATE TABLE IF NOT EXISTS thread_reads (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    version TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (space, phase) REFERENCES thread_folders (space, phase)
+) STRICT;
+
 -- The same as `lead_messages`, for a thread.
 CREATE TABLE IF NOT EXISTS thread_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

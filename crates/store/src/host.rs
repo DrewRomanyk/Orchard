@@ -14,6 +14,7 @@ use crate::{
     projects::kind_name,
     read::{JoinedView, SaveView},
     sessions::{Admitted, Role, admitted},
+    threads::FolderRead,
     values::{PhaseFacts, is_for, json, new_id},
     who_accepts::end_with_account,
     workers::{Asks, Worker},
@@ -77,6 +78,8 @@ pub struct Standing {
     /// Set if the task reviews a pull request: where that left its branch. The folder has the files
     /// that steer a tool from there, so it is not exactly `files`.
     pub before: Option<String>,
+    /// What it reads, if it runs in a thread with a folder.
+    pub reads: Option<FolderRead>,
 }
 
 /// Something a worker was handed.
@@ -404,6 +407,16 @@ impl Store {
         .bind(worker.generation)
         .fetch_optional(&self.0)
         .await?;
+        let reads = sqlx::query(
+            "SELECT f.folder, f.git, a.branch, a.version FROM thread_reads a
+            JOIN thread_folders f USING(space,phase) WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_optional(&self.0)
+        .await?;
+        let reads = reads.as_ref().map(FolderRead::from).transpose()?.flatten();
         Ok(row.map(
             |(
                 project,
@@ -429,6 +442,7 @@ impl Store {
                 files: files.unwrap_or(base),
                 asks: Asks { model, effort },
                 before,
+                reads,
             },
         ))
     }

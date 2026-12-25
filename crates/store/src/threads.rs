@@ -17,8 +17,29 @@ use crate::{
     read::{LeadStatus, RunView, models},
     talk::{Talk, TalkShown, TalkView},
     values::{json, new_id, one_line},
-    workers::{Handed, Order, review},
+    workers::{Handed, Order, Worker, review},
 };
+
+/// A folder of the owner's that a thread reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder {
+    pub path: String,
+    /// Where its branches really are, as the owner confirmed it.
+    pub git: String,
+}
+
+/// The commit that a run got, and the branch that the folder stood on then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadAt {
+    pub branch: String,
+    pub commit: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderRead {
+    pub folder: Folder,
+    pub at: ReadAt,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadView {
@@ -43,20 +64,29 @@ pub struct ThreadView {
     pub needs_review: bool,
     /// The newest one. It says on which account, and with what the owner chose.
     pub run: RunView,
+    /// What that run reads.
+    pub reads: Option<FolderRead>,
 }
 
 impl Store {
     /// The owner begins a thread, which starts its agent with the same tap. This gives the ID of the
-    /// thread, and so does the same tap again. `base` is what its folder holds.
+    /// thread, and so does the same tap again. `base` is what its own folder holds. The thread reads the
+    /// folder in `reads` for good, and this run reads it at that commit.
     pub async fn start_thread(
         &self,
         tap: Tap<'_>,
         says: &str,
+        reads: Option<&FolderRead>,
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<(String, Handed)>> {
         let (space, says) = (tap.space, says.trim());
-        let what = json(&("start-thread", says, order.account, order.asks));
+        let sent = ("start-thread", says, order.account, order.asks);
+        // Not the commit, because the same tap again can find a newer one.
+        let what = match reads {
+            None => json(&sent),
+            Some(FolderRead { folder, .. }) => json(&(sent, &folder.path, &folder.git)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -86,7 +116,19 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         keep(&mut tx, tap, &phase, says).await?;
+        if let Some(FolderRead { folder, .. }) = reads {
+            sqlx::query("INSERT INTO thread_folders(space,phase,folder,git) VALUES (?,?,?,?)")
+                .bind(space)
+                .bind(&phase)
+                .bind(&folder.path)
+                .bind(&folder.git)
+                .execute(&mut *tx)
+                .await?;
+        }
         let handed = next_run(&mut tx, space, &phase, None, base, &order, false).await?;
+        if let Some(FolderRead { at, .. }) = reads {
+            reads_at(&mut tx, &handed.worker, at).await?;
+        }
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done((id, handed)))
@@ -97,13 +139,15 @@ impl Store {
     /// before it can finish.
     ///
     /// As with [`Store::write_to_lead`], a message that is left over starts nothing. It needs another
-    /// tap, which may come without `says`. The next run can be on another account.
+    /// tap, which may come without `says`. The next run can be on another account. If the thread has a
+    /// folder, `reads` is what the next run gets of it.
     pub async fn write_in_thread(
         &self,
         tap: Tap<'_>,
         thread: &str,
         says: Option<&str>,
         shown: TalkShown,
+        reads: Option<&ReadAt>,
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<Option<Handed>>> {
@@ -167,8 +211,23 @@ impl Store {
             if let Err(why) = may_start_for_owner(answer, run.last, run.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }
+            let has_folder: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM thread_folders WHERE space=? AND phase=?)",
+            )
+            .bind(space)
+            .bind(&phase)
+            .fetch_one(&mut *tx)
+            .await?;
+            // It would answer as if it had read the folder.
+            if has_folder != reads.is_some() {
+                return Ok(Refusal::Outdated.into());
+            }
             let last = run.worker.as_ref();
-            handed = Some(next_run(&mut tx, space, &phase, last, base, &order, false).await?);
+            let next = next_run(&mut tx, space, &phase, last, base, &order, false).await?;
+            if let Some(at) = reads {
+                reads_at(&mut tx, &next.worker, at).await?;
+            }
+            handed = Some(next);
         }
         tap.record(&mut tx, &what, thread, None).await?;
         tx.commit().await?;
@@ -257,6 +316,20 @@ async fn keep(tx: &mut SqliteConnection, tap: Tap<'_>, phase: &str, says: &str) 
     Ok(())
 }
 
+async fn reads_at(tx: &mut SqliteConnection, worker: &Worker, at: &ReadAt) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO thread_reads(space,phase,generation,branch,version) VALUES (?,?,?,?,?)",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .bind(&at.branch)
+    .bind(&at.commit)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 async fn phase_of(tx: &mut SqliteConnection, space: &str, thread: &str) -> Result<Option<String>> {
     sqlx::query_scalar("SELECT phase FROM threads WHERE space=? AND id=?")
         .bind(space)
@@ -276,17 +349,39 @@ const THREADS: &str = concat!(
         (SELECT m.at FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.speaker='owner' AND m.answer IS NULL ORDER BY m.seq LIMIT 1) AS waits,
         EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
-            AND m.seq>t.seen AND m.speaker='agent') AS unread, ",
+            AND m.seq>t.seen AND m.speaker='agent') AS unread,
+        f.folder, f.git, a.branch, a.version, ",
     models!(),
     "
     FROM threads t JOIN runs r ON r.space=t.space AND r.phase=t.phase AND r.generation=
         (SELECT max(generation) FROM runs o WHERE o.space=t.space AND o.phase=t.phase)
     JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
     JOIN ran_on o ON o.space=r.space AND o.phase=r.phase AND o.generation=r.generation
+    LEFT JOIN thread_folders f ON f.space=t.space AND f.phase=t.phase
+    LEFT JOIN thread_reads a ON a.space=r.space AND a.phase=r.phase AND a.generation=r.generation
     JOIN thread_messages n ON n.space=t.space AND n.seq=
         (SELECT max(seq) FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase)
     WHERE t.space=?1 AND t.id=coalesce(?2,t.id) ORDER BY n.seq DESC"
 );
+
+impl FolderRead {
+    /// Each run in a thread with a folder has all four.
+    pub(crate) fn from(row: &SqliteRow) -> Result<Option<Self>> {
+        let Some(path) = row.try_get("folder")? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            folder: Folder {
+                path,
+                git: row.try_get("git")?,
+            },
+            at: ReadAt {
+                branch: row.try_get("branch")?,
+                commit: row.try_get("version")?,
+            },
+        }))
+    }
+}
 
 impl ThreadView {
     fn from(row: &SqliteRow) -> Result<Self> {
@@ -310,6 +405,7 @@ impl ThreadView {
             needs_review: status == LeadStatus::Stopped && row.try_get("unseen")?,
             status,
             run: RunView::from(row)?,
+            reads: FolderRead::from(row)?,
         })
     }
 }

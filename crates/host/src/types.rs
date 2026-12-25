@@ -1187,6 +1187,21 @@ sent! {
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
         /// for it. This is when the owner wrote the oldest of them.
         waits: String,
+        /// The folder that it reads for good. Absent if it reads none.
+        reads: FolderRead,
+    }
+
+    /// A folder of the owner's, and the commit of it that the newest run got a copy of.
+    struct FolderRead {
+        /// Absolute real path.
+        folder: String,
+        at: ReadAt,
+    }
+
+    struct ReadAt {
+        /// The one that the folder stood on when the run started.
+        branch: String,
+        commit: String,
     }
 
     struct ThreadMessage {
@@ -1199,6 +1214,8 @@ sent! {
         ;
         /// Only for the owner's. `with_lead` means that the agent at work has read it.
         state: TalkState,
+        /// Only for an agent's, in a thread that reads a folder: what it had of it.
+        read: ReadAt,
     }
 
     /// A new task that a connected tool wrote down. It is only a text until the owner creates a task
@@ -2561,6 +2578,12 @@ received! {
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
         asks: Option<Asks>,
+        /// The full path of a git repository that every run in this thread reads. It gets a copy of the
+        /// last commit there, and nothing changes the folder.
+        folder: Option<String>,
+        /// `Repository.git` of it as it was on screen. Refused as outdated if the folder leads
+        /// elsewhere now.
+        git: Option<String>,
     }
 
     /// Starts the agent with the same tap, unless one is at work. Then the message waits for it.

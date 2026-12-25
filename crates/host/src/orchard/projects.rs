@@ -9,7 +9,9 @@ use std::{
 
 use orchard_core::RunFor;
 use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
-use orchard_store::{Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker};
+use orchard_store::{
+    self as store, Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker,
+};
 
 use tokio::{
     sync::OwnedMutexGuard,
@@ -181,6 +183,53 @@ impl Orchard {
     /// here.
     pub(super) async fn empty_place(&self) -> Reply<Project> {
         self.open_copy(self.places.threads()).await
+    }
+
+    /// Orchard's copy of a repository that threads read. It is made again if it is missing.
+    pub(super) async fn copy_to_read(&self, git: &str) -> Reply<Project> {
+        self.open_copy(self.places.read_by_threads(git)).await
+    }
+
+    /// The last commit in a folder that a thread reads, on the branch where it stands now. This can
+    /// take long, so no tap waits for it.
+    pub(super) async fn read_folder(&self, folder: &store::Folder) -> Reply<store::ReadAt> {
+        let copy = self.copy_to_read(&folder.git).await?;
+        let reading = self.reading(&folder.git);
+        let _reading = reading.lock().await;
+        let store::Folder { path, git } = folder.clone();
+        let (path, git) = (PathBuf::from(path), PathBuf::from(git));
+        let read = runner(move || {
+            let there = path.display();
+            if !path.exists() {
+                return Err(Error::Refused(format!(
+                    "The folder of this thread is not there: {there}. Put it back, or start another \
+                     thread"
+                )));
+            }
+            let found = Repository::of(&path)?;
+            if found.git != git {
+                return Err(Error::Refused(format!(
+                    "{there} belongs to the repository at {} now, and this thread reads the one at \
+                     {}. Put the folder back as it was, or start another thread",
+                    found.git.display(),
+                    git.display()
+                )));
+            }
+            let Some(branch) = found.branch else {
+                return Err(Error::Refused(format!(
+                    "{there} stands on no branch, so Orchard cannot tell its last commit. Check out a \
+                     branch there first"
+                )));
+            };
+            // The runner looks once more, and accepts only this path.
+            let chosen = Chosen {
+                folder: &path,
+                confirmed: Some(&git),
+            };
+            let commit = copy.fetch_base(chosen, &branch)?.as_str().to_owned();
+            Ok(store::ReadAt { branch, commit })
+        });
+        read.await
     }
 
     async fn open_copy(&self, folder: PathBuf) -> Reply<Project> {

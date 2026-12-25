@@ -49,7 +49,11 @@ trait Threads {
 
 impl Threads for Desk {
     async fn begin(&self, says: &str, order: Order<'_>) -> Result<(String, Worker)> {
-        let (id, handed) = done(self.store.start_thread(tap(), says, "empty", order).await?);
+        let (id, handed) = done(
+            self.store
+                .start_thread(tap(), says, None, "empty", order)
+                .await?,
+        );
         Ok((id, handed.worker))
     }
 
@@ -59,7 +63,7 @@ impl Threads for Desk {
 
     async fn write(&self, id: &str, says: Option<&str>) -> Result<Tapped<Option<Handed>>> {
         let shown = shown(&self.thread(id).await?);
-        let wrote = (self.store).write_in_thread(tap(), id, says, shown, "empty", order());
+        let wrote = (self.store).write_in_thread(tap(), id, says, shown, None, "empty", order());
         wrote.await
     }
 
@@ -199,14 +203,15 @@ async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> R
     let once = named("once");
     let shown = shown(&view);
     let wrote = async || {
-        let wrote = (desk.store).write_in_thread(once, &id, None, shown, "empty", order());
+        let wrote = (desk.store).write_in_thread(once, &id, None, shown, None, "empty", order());
         wrote.await
     };
     assert_eq!(done(wrote().await?).unwrap().worker.generation, 2);
     assert_eq!(wrote().await?, Tapped::Repeat(id.clone()));
     assert_eq!(desk.thread(&id).await?.run.generation, 2);
     // Another page still shows the run before.
-    let old = (desk.store).write_in_thread(tap(), &id, Some("Three"), shown, "empty", order());
+    let old =
+        (desk.store).write_in_thread(tap(), &id, Some("Three"), shown, None, "empty", order());
     assert_eq!(old.await?, OLD);
     assert_eq!(desk.says(&id).await?.len(), 3);
     Ok(())
@@ -321,7 +326,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
         ..order()
     };
     let write = async |shown| {
-        let wrote = store.write_in_thread(tap(), &id, None, shown, "empty", other);
+        let wrote = store.write_in_thread(tap(), &id, None, shown, None, "empty", other);
         wrote.await
     };
     assert_eq!(write(shown(&view)).await?, NOT_REVIEWED.into());
@@ -338,7 +343,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
     // Whoever writes to the agent at work names the account that gets the words.
     let says = Some("A word for the first one only.");
     let write = async |order| {
-        let wrote = store.write_in_thread(tap(), &id, says, shown(&view), "empty", order);
+        let wrote = store.write_in_thread(tap(), &id, says, shown(&view), None, "empty", order);
         wrote.await
     };
     assert_eq!(write(order()).await?, OLD);
@@ -351,7 +356,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
 async fn a_start_needs_words_and_an_account_that_may_and_comes_once() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
-    let start = async |tap, says, order| store.start_thread(tap, says, "empty", order).await;
+    let start = async |tap, says, order| store.start_thread(tap, says, None, "empty", order).await;
     let nothing = start(tap(), " \n", order()).await?;
     assert_eq!(nothing, Refusal::NoteNeeded.into());
     let unknown = Order {

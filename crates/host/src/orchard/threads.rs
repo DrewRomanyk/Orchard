@@ -6,8 +6,9 @@ use orchard_store::{self as store, LeadStatus as Status, TalkShown, TalkView, Th
 use super::{
     Orchard, Reply, SPACE,
     asks::{self, For},
-    fault, nothing_here,
-    owner::{Did, did, fits, needs_words, tap},
+    blocking, fault, nothing_here,
+    owner::{Did, did, fits, needs_words, outdated, tap},
+    projects::{real_folder, repository_of},
     runner,
     runs::Why,
     show,
@@ -79,8 +80,14 @@ impl Orchard {
         fits("The message", start.text.trim(), LONGEST_MESSAGE)?;
         let tap = tap(owner, &start.request_id);
         let asks = asks::asked(start.asks.as_ref());
+        let mut reads = None;
         if !self.store.was_made(tap).await? {
+            let folder = self.folder_to_read(&start).await?;
             self.may_begin(&start.account_id, &asks).await?;
+            if let Some(folder) = folder {
+                let at = self.read_folder(&folder).await?;
+                reads = Some(store::FolderRead { folder, at });
+            }
         }
         let _turn = self.owner_turn.lock().await;
         let (account, base) = if self.store.was_made(tap).await? {
@@ -91,7 +98,7 @@ impl Orchard {
             (account, self.no_files().await?)
         };
         let order = self.order(&account, 0, 0, &asks);
-        let begun = (self.store).start_thread(tap, &start.text, &base, order);
+        let begun = (self.store).start_thread(tap, &start.text, reads.as_ref(), &base, order);
         let id = match did(begun.await?).map_err(about_a_thread)? {
             Did::Now((id, handed)) => {
                 fault::point("thread started");
@@ -114,12 +121,16 @@ impl Orchard {
             needs_words("The message", text)?;
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
         }
-        self.thread_view(thread).await?;
+        let view = self.thread_view(thread).await?;
         let tap = tap(owner, &write.request_id);
         let asks = asks::asked(write.asks.as_ref());
+        let mut reads = None;
         // An agent at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
             self.may_begin(&write.account_id, &asks).await?;
+            if let Some(read) = &view.reads {
+                reads = Some(self.read_folder(&read.folder).await?);
+            }
         }
         let _turn = self.owner_turn.lock().await;
         // Only a run that starts needs a base.
@@ -138,7 +149,8 @@ impl Orchard {
         };
         let order = self.order(&account, 0, 0, &asks);
         let text = write.text.as_deref();
-        let wrote = (self.store).write_in_thread(tap, thread, text, shown, &base, order);
+        let wrote =
+            (self.store).write_in_thread(tap, thread, text, shown, reads.as_ref(), &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_a_thread)? {
             fault::point("thread started");
             self.launch(handed.worker, account.id, write.signed_in);
@@ -172,6 +184,33 @@ impl Orchard {
         self.ask_before_start(account).await?;
         let account = self.account(account).await?;
         self.can_ask(&account, asks, For::Tap).await
+    }
+
+    /// The folder that a new thread reads, if it still is the one on screen.
+    async fn folder_to_read(&self, start: &StartThread) -> Reply<Option<store::Folder>> {
+        let (folder, git) = match (&start.folder, &start.git) {
+            (None, None) => return Ok(None),
+            (Some(folder), Some(git)) => (folder.clone(), git.clone()),
+            _ => {
+                let why = "A thread that reads a folder needs `folder` and `git`.";
+                return Err(Refusal::new(Problem::Invalid, why));
+            }
+        };
+        let real = blocking(move || real_folder(&folder)).await??;
+        if self.options.demo.as_ref().is_some_and(|own| *own != real) {
+            let why = "This is a demo, and it reads only its own project. Start Orchard without \
+                       --demo to choose a folder of yours.";
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        let path = real.to_string_lossy().into_owned();
+        let found = blocking(move || repository_of(&real)).await??;
+        if found.git.to_str() != Some(&git) {
+            return Err(outdated(&format!(
+                "This folder belongs to the repository at {} now, not to the one the page showed.",
+                found.git.display()
+            )));
+        }
+        Ok(Some(store::Folder { path, git }))
     }
 
     /// The commit that every run in a thread begins with.
@@ -243,6 +282,10 @@ fn shown(view: &ThreadView) -> Thread {
         needs_review: view.needs_review,
         unread: view.unread,
         run: show::run(&view.run),
+        reads: view.reads.as_ref().map(|read| FolderRead {
+            folder: read.folder.path.clone(),
+            at: read_at(&read.at),
+        }),
     }
 }
 
@@ -252,7 +295,15 @@ pub(super) fn needs_a_tap(view: &ThreadView) -> bool {
     view.waits.is_some() && view.status != Status::Working && !view.is_ending
 }
 
+fn read_at(at: &store::ReadAt) -> ReadAt {
+    ReadAt {
+        branch: at.branch.clone(),
+        commit: at.commit.clone(),
+    }
+}
+
 fn message(view: TalkView) -> ThreadMessage {
+    let read = view.read.as_ref().map(read_at);
     let told = show::talk(view);
     ThreadMessage {
         n: told.n,
@@ -264,6 +315,7 @@ fn message(view: TalkView) -> ThreadMessage {
         at: told.at,
         text: told.text,
         state: told.state,
+        read,
     }
 }
 
@@ -297,6 +349,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             asks: store::Asks::default(),
             models: None,
         },
+        reads: None,
     };
     assert!(needs_a_tap(&view(true, Status::Stopped, false)));
     assert!(needs_a_tap(&view(true, Status::Idle, false)));
@@ -316,6 +369,7 @@ fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
         says: "ä".repeat(long),
         at: String::new(),
         state,
+        read: None,
     };
     let (answered, waits) = (
         Some(store::TalkState::Answered),

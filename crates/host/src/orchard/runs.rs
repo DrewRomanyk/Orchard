@@ -66,8 +66,9 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
 pub const THREAD: &str = "You talk with the owner of this computer in a thread of Orchard. It \
     belongs to no project. The MCP server `orchard` offers Orchard's tools. Call get_brief first, \
     and then take_messages, which holds what you both wrote. Answer with reply_to_owner: nothing \
-    else that you write reaches the owner. This folder is empty, and nothing in it is kept. End \
-    with finish, and then end your turn.";
+    else that you write reaches the owner. This folder is empty, and nothing in it is kept. If the \
+    brief has `projectFiles`, the owner gave you those files to read. End with finish, and then end \
+    your turn.";
 
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -543,7 +544,7 @@ impl Orchard {
     ) -> Reply<Assignment> {
         let copy = self.copy_for(standing).await?;
         let start = standing.clone();
-        let (role, task, project) = match &standing.is_for {
+        let (role, task, reads) = match &standing.is_for {
             RunFor::Task { .. } => (Role::Worker, WORKER, None),
             RunFor::Lead { project } => {
                 let project = self.project_view(project).await?;
@@ -551,7 +552,18 @@ impl Orchard {
                 let project = (self.copy_of(&project.id).await?, head);
                 (Role::Lead, LEAD, Some(project))
             }
-            RunFor::Thread => (Role::Thread, THREAD, None),
+            RunFor::Thread => {
+                let reads = standing.reads.as_ref();
+                let reads = reads.map(async |reads| {
+                    let copy = self.copy_to_read(&reads.folder.git).await?;
+                    Ok::<_, Refusal>((copy, Commit::parse(&reads.at.commit)?))
+                });
+                let reads = match reads {
+                    Some(reads) => Some(reads.await?),
+                    None => None,
+                };
+                (Role::Thread, THREAD, reads)
+            }
         };
         let (folder, scratch) = (self.places.work(worker), self.places.scratch(worker));
         let (readable, private) = (self.places.readable(worker), self.places.private());
@@ -581,8 +593,8 @@ impl Orchard {
                 strange,
             );
             let mut read = tools.readable;
-            if let Some((project, head)) = project {
-                project.copy(&head, &readable)?;
+            if let Some((copy, commit)) = reads {
+                copy.copy(&commit, &readable)?;
                 read.push(readable);
             }
             Ok(Assignment {
