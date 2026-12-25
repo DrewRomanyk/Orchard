@@ -139,13 +139,14 @@ Each gets its own choice and conditions, and the format refuses them until Orcha
 ## What remains
 
 - **A text can talk the Lead into a yes.** Checks and a review make that harder, because the Lead writes neither. They do not show that the Lead judged for itself. The page says so where the owner confirms.
+- Somebody who writes to the agent in its plugin's product at the moment of the Lead's yes can come too late. The result says so only afterwards.
 - The reviewer may be the same model as the maker and miss the same mistake.
 - How often normal work reaches the owner is not known.
 - Each change of a pack asks again in every project that handed something over. So does an update of Orchard that changes its own skill for workers.
 
 ## Open, for Drew
 
-**May "the checks" be a choice?** Orchard would accept a result by itself if every check passed and it names no gap. It costs no run of a model, but it is a right that nobody had before. It would be off until the owner sets it for one phase, and never offered for the review or the last phase. Nothing of it is built.
+**May "the checks" be a choice?** Orchard would accept a result by itself if every check passed and it names no gap. It costs no run of a model, but it is a right that nobody had before. It would be off until the owner sets it for one phase, and never offered for the review or the last phase. It would never hold without a check, or if one was skipped or never seen to run. Nothing of it is built.
 
 **May the Lead be started for such a decision?** Today the [rule for questions](003-dispatch.md#a-question-may-start-the-project-lead) holds, so a Lead on a Claude plan gets no result at all, and the owner decides. Proposed: the tap that approves a task to start by itself also covers one start of the Lead for each result that it decides, if that tap named it with the account.
 
