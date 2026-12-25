@@ -96,7 +96,7 @@ Pass it up if any of these holds, even if the worker called it routine. The Host
 
 Give the answer first, then the basis with its exact place, then its limit. Write as the Lead, never as if the owner had said it.
 
-> Good: "Put them in journeys/. The approved design, publication 2, Scope: 'new end-to-end cases join the existing journeys'. This covers where the tests go, not which cases to add."
+> Good: "Put them in journeys/. The approved design, r2, Scope: 'new end-to-end cases join the existing journeys'. This covers where the tests go, not which cases to add."
 
 > Bad: "Either is fine, use your judgment." It has no basis and leaves the worker where it was.
 
