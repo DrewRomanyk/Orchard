@@ -64,12 +64,13 @@ test("one that passes says why it was not tried, and all it said if somebody wan
   assert.match(run(programs, "--verbose").said, /quiet/);
 });
 
-test("one that dies does not pass, and neither does one that never ran", () => {
+test("one that dies does not pass, also after its last word, and neither does one that never ran", () => {
   const never = "true); echo 'test result: ok. 0 passed; 0 failed;'; exit 0; (true";
-  const { status, said } = run({ one: { dies: "true); kill -9 $$; (true", never, fine: "true" } });
+  const late = "true); echo 'test result: ok. 1 passed; 0 failed;'; exit 3; (true";
+  const { status, said } = run({ one: { dies: "true); kill -9 $$; (true", late, never, fine: "true" } });
   assert.equal(status, 1);
   assert.match(said, /It ended with SIGKILL\./);
-  assert.match(said, /^test result: FAILED\. 1 passed; 2 failed/m);
+  assert.match(said, /^test result: FAILED\. 1 passed; 3 failed/m);
 });
 
 test("what took the longest last time comes first, and nothing stays behind", () => {
