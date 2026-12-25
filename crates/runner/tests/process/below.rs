@@ -291,6 +291,46 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     wait_for("nothing is left", || again().confirmed);
 }
 
+/// A program with a control group of its own, as a desktop starts it. False where nobody is signed in
+/// with systemd, as in most containers.
+fn opens_as_a_desktop(nap: &str) -> bool {
+    let script = format!("exec setsid -f {nap} >/dev/null 2>&1 </dev/null");
+    let opened = Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "/bin/sh", "-c", &script])
+        .stderr(Stdio::null())
+        .status();
+    opened.is_ok_and(|status| status.success())
+}
+
+#[test]
+fn what_the_owner_opens_after_a_killed_guard_does_not_count() {
+    if !is_alone("below::what_the_owner_opens_after_a_killed_guard_does_not_count") {
+        return;
+    }
+    let stage = Stage::new();
+    let (hidden, owners) = (nap(7721), nap(7722));
+    let script = format!("{}; sleep 0.3; kill -9 $PPID; sleep 60", hide(&hidden));
+    let (run, events) = stage.start_shell(&script);
+    let (_, ended) = rest(&events);
+    if !opens_as_a_desktop(&owners) {
+        println!("Not tried: no control group of its own to be had here.");
+        kill(number(&hidden));
+        return;
+    }
+    wait_for("the owner opens something", || alive(&owners));
+    let again = || {
+        let record = stage.path("guard");
+        stop_guarded(run.recorded(), &record, &ended.stopped.known, SECOND).unwrap()
+    };
+    let (hidden, owners) = (number(&hidden), number(&owners));
+    let stopped = again();
+    kill(hidden);
+    wait_for("nothing is left", || again().confirmed);
+    kill(owners);
+    assert!(!stopped.confirmed);
+    assert_eq!(stopped.left, [hidden], "{owners} is the owner's");
+}
+
 #[test]
 fn a_host_that_started_again_waits_for_the_guard() {
     let stage = Stage::new();
