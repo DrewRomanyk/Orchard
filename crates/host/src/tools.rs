@@ -25,6 +25,7 @@ pub enum Tool {
     ReadArtifact,
     LinkArtifact,
     WaitFor,
+    ProposeAction,
     Finish,
 }
 
@@ -62,7 +63,7 @@ macro_rules! contract {
 }
 
 impl Tool {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::GetBrief,
         Self::TakeMessages,
         Self::SaveProgress,
@@ -80,6 +81,7 @@ impl Tool {
         Self::ReadArtifact,
         Self::LinkArtifact,
         Self::WaitFor,
+        Self::ProposeAction,
         Self::Finish,
     ];
 
@@ -310,6 +312,19 @@ impl Tool {
                     nothing changes. Your run continues.",
                 schema: contract!("worker-tools/link_artifact.schema.json"),
             },
+            Self::ProposeAction => About {
+                name: "propose_action",
+                roles: BOTH,
+                description: "Propose something that is done outside, with one of the `actions` of an \
+                    artifact, such as a comment. Nothing happens by this: the owner reads exactly this \
+                    input, and sends it, changes it or declines it. Read the artifact with `look`: true \
+                    first and name its `reading`. If the artifact changes before the owner answers, \
+                    the proposal goes away. Write what people read there in full, because it appears \
+                    under the name of an account. The answer has `state`, and read_artifact shows it \
+                    later in `earlier`. Never propose the same again after `declined`. Your run \
+                    continues.",
+                schema: contract!("worker-tools/propose_action.schema.json"),
+            },
             Self::WaitFor => About {
                 name: "wait_for",
                 roles: WORKER,
@@ -492,7 +507,8 @@ mod tests {
                 "finish_phase",
                 "read_artifact",
                 "link_artifact",
-                "wait_for"
+                "wait_for",
+                "propose_action"
             ]
         );
         assert_eq!(
@@ -511,6 +527,7 @@ mod tests {
                 "submit_feedback",
                 "read_artifact",
                 "link_artifact",
+                "propose_action",
                 "finish"
             ]
         );

@@ -360,6 +360,100 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     host.stop();
 }
 
+/// Without the right to act, an agent leaves a draft. The owner can change it, and an old one is over.
+#[test]
+fn an_agent_proposes_and_the_owner_decides() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    let ask = |tool: &str, given: Value| call(&outside.place, run, tool, &given);
+    let read = || {
+        ask(
+            "read_artifact",
+            json!({"artifact": artifact["id"], "look": true}),
+        )
+        .unwrap()
+    };
+    let propose = |reading: &Value, percent: &str| {
+        let input = json!([{"name": "percent", "value": percent}]);
+        let wanted = json!({
+            "artifact": artifact["id"], "action": "set_percent", "input": input,
+            "reading": reading, "why": "The test passed.",
+        });
+        ask("propose_action", wanted)
+    };
+    let drafts = || {
+        let items = host.get("/api/inbox")["items"].clone();
+        let items = items.as_array().unwrap().iter();
+        items.filter(|item| item["kind"] == "action").count()
+    };
+    let there = read();
+    let why = propose(&there["reading"], "many").unwrap_err();
+    assert!(why.contains("has to be a number"), "{why}");
+    assert!(propose(&there["reading"], "101").is_err());
+    assert!(
+        propose(&json!(99), "20")
+            .unwrap_err()
+            .contains("has changed")
+    );
+    assert_eq!(drafts(), 0);
+
+    let one = propose(&there["reading"], "20").unwrap();
+    assert_eq!(one["state"], "asks", "{one}");
+    assert_eq!(
+        propose(&there["reading"], "20").unwrap(),
+        one,
+        "twice is once"
+    );
+    assert_eq!(drafts(), 1);
+    let shown = host.get(&at(&artifact, ""));
+    let draft = &shown["actions"][0];
+    assert_eq!(
+        (&draft["by"], &draft["why"]),
+        (&json!("agent"), &json!("The test passed."))
+    );
+    assert_eq!(draft["taskId"], json!(task));
+    assert!(!outside.asked().contains(&"act".into()));
+
+    // The owner sends another number, so it is theirs.
+    let mut yes = to(&host, &shown, 15);
+    yes["proposal"] = draft["id"].clone();
+    let done = host.tap(&at(&artifact, "/act"), &yes);
+    assert_eq!(
+        (&done["id"], &done["state"]),
+        (&one["id"], &json!("did")),
+        "{done}"
+    );
+    assert_eq!(done["by"], "owner");
+    assert_eq!(outside.says("new-menu")["percent"], 15);
+    assert_eq!(drafts(), 0);
+
+    // One that the owner declines, and one that is late.
+    let there = read();
+    assert_eq!(there["earlier"][0]["state"], "did", "{there}");
+    let no = propose(&there["reading"], "30").unwrap();
+    let path = |draft: &Value, what: &str| format!("/api/actions/{}/{what}", text(&draft["id"]));
+    assert_eq!(
+        host.tap(&path(&no, "decline"), &json!({}))["state"],
+        "declined"
+    );
+    let late = propose(&there["reading"], "40").unwrap();
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    let shown = look(&host, &artifact);
+    assert_eq!(shown["actions"][0]["state"], "outdated", "{shown}");
+    assert_eq!(drafts(), 0);
+    let mut yes = to(&host, &shown, 40);
+    yes["proposal"] = late["id"].clone();
+    assert_eq!(host.refused(&at(&artifact, "/act"), &yes).0, 409);
+    assert_eq!(outside.says("new-menu")["percent"], 15);
+    host.stop();
+}
+
 /// Nobody has to have the page open, and one that breaks the program takes no other with it.
 #[test]
 fn orchard_looks_by_itself_and_one_that_fails_fails_alone() {

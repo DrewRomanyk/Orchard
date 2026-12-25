@@ -454,6 +454,24 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
 
 CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
 
+CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
+    WHERE proposed_by IS NOT NULL;
+
+-- A draft is for the version that it was written for, and for a task that still has the artifact.
+CREATE TRIGGER IF NOT EXISTS drafts_of_other_version AFTER UPDATE OF version, gone ON artifacts
+WHEN new.version <> old.version OR new.gone > old.gone BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = iif(new.gone = 1,
+        'It is not there any more.', 'It has changed since.')
+    WHERE space = new.space AND artifact = new.id AND state = 'asks'
+        AND (new.gone = 1 OR version <> new.version);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_without_link AFTER UPDATE OF ended ON artifact_links
+WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'It is no longer linked to this task.'
+    WHERE space = new.space AND artifact = new.artifact AND task = new.task AND state = 'asks';
+END;
+
 -- Those that are not over. An unsure one is over once it was tried again.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
@@ -1714,6 +1732,11 @@ CREATE TABLE IF NOT EXISTS drops (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS drafts_of_dropped_task AFTER INSERT ON drops BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'Its task was dropped.'
+    WHERE space = new.space AND task = new.task AND state = 'asks';
+END;
 
 -- The owner approved that phases of a task start by themselves. The newest one of a task counts. It
 -- is for one approval, the newest revision and one version of the plan, and a drop ends it too, so

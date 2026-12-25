@@ -1695,16 +1695,21 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
     }
     let mine = |one: &&store::ActionView| one.for_task.as_ref() == Some(&task.id);
     for one in around.actions.iter().filter(mine) {
+        // The row names the task too, and often both are called the same.
+        let same = one.of == task.title;
+        let title = &one.words.title;
         items.push(InboxItem {
             id: format!("{}:action:{}", task.id, one.id),
             section: Section::NeedsYou,
             kind: InboxKind::Action,
-            title: one.of.clone(),
+            title: if same { title } else { &one.of }.clone(),
             detail: match one.state {
+                store::ActionState::Unsure if same => "Nobody knows whether this happened.".into(),
                 store::ActionState::Unsure => {
-                    format!("Nobody knows whether this happened: {}", one.words.title)
+                    format!("Nobody knows whether this happened: {title}")
                 }
-                _ => format!("{}?", one.words.title),
+                _ if same => "This waits for your yes.".into(),
+                _ => format!("{title}?"),
             },
             artifact_id: Some(one.artifact.clone()),
             action_id: Some(one.id.clone()),
@@ -1717,7 +1722,10 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
             id: format!("{}:news:{}", task.id, news.artifact),
             section: Section::NeedsYou,
             kind: InboxKind::News,
-            title: news.title.clone(),
+            title: match news.title == task.title {
+                true => "News from outside".into(),
+                false => news.title.clone(),
+            },
             detail: match news.many {
                 1 => "One piece of news waits for you.".into(),
                 many => format!("{many} pieces of news wait for you."),

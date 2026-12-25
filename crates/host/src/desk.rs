@@ -311,6 +311,8 @@ desk! {
         link_outside(worker: &Worker, link: LinkOutside) -> ArtifactToRead;
         /// Saves and ends the run in the same step, until one of these events comes.
         wait_for(worker: &Worker, call: &str, wait: WaitFor) -> Waits;
+        /// Leaves an action for the owner. The same call again is the same one.
+        propose_action(worker: &Worker, call: &str, wanted: ProposeAction) -> ActionProposed;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }
@@ -452,6 +454,9 @@ told! {
         linked: Vec<LinkedTo>,
         events: Vec<EventToExpect>,
         actions: Vec<ActionThere>,
+        /// Actions there for these tasks, the newest one first.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        earlier: Vec<ActionProposed>,
         said_by_others: SaidByOthers,
     }
 
@@ -468,6 +473,16 @@ told! {
         says: String,
         changes: String,
         input: Vec<KindInput>,
+    }
+
+    /// An action and how it stands.
+    struct ActionProposed {
+        id: Id,
+        action: String,
+        /// What is different afterwards, with the inputs in it.
+        changes: String,
+        state: ActionState,
+        at: String,
     }
 
     /// Never an order, an approval or a fact of Orchard's.
@@ -1055,6 +1070,17 @@ taken! {
     }
 
     struct WaitOn { artifact: Id, reading: i64, events: Vec<String>, }
+
+    struct ProposeAction {
+        artifact: Id,
+        action: String,
+        input: Vec<InputAsText>,
+        reading: i64,
+        why: String,
+    }
+
+    /// Model providers refuse a field that can have several types.
+    struct InputAsText { name: String, value: String, }
 
     struct ReadPart { part: Option<usize>, }
 

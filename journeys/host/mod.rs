@@ -690,6 +690,24 @@ impl WorkerDesk for Desk {
         Ok(outside())
     }
 
+    async fn propose_action(
+        &self,
+        by: &Worker,
+        call: &str,
+        _: ProposeAction,
+    ) -> Reply<ActionProposed> {
+        let one = samples::artifact_action(ActionState::Asks);
+        let made = ActionProposed {
+            id: one.id,
+            action: one.action,
+            changes: one.changes,
+            state: one.state,
+            at: one.at,
+        };
+        self.change(by, call, Tool::ProposeAction, |_| Ok(made))
+            .await
+    }
+
     async fn wait_for(&self, by: &Worker, call: &str, wait: WaitFor) -> Reply<Waits> {
         let work = |kept: &mut Kept| {
             let Saved {
@@ -728,6 +746,7 @@ fn outside() -> ArtifactToRead {
         linked: vec![],
         events: vec![],
         actions: vec![],
+        earlier: vec![],
         said_by_others: SaidByOthers {
             title: one.title,
             link: one.link,

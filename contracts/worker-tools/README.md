@@ -11,6 +11,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [finish_phase](finish_phase.schema.json) | worker | yes |
 | [read_artifact](read_artifact.schema.json) | both | no |
 | [link_artifact](link_artifact.schema.json) | both | no |
+| [propose_action](propose_action.schema.json) | both | no |
 | [wait_for](wait_for.schema.json) | worker | yes |
 | `read_plan`, with a [part](read_part.schema.json) | Lead | no |
 | [answer_question](answer_question.schema.json) | Lead | no |
@@ -31,6 +32,8 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 `read_artifact` and `link_artifact` answer with the same: the number of the reading, its age, `facts`, the events and actions of its [kind](../artifact/README.md), and `saidByOthers`. Only a [closed field](../artifact/README.md#fields) is a fact. The title, other fields and entries stand in `saidByOthers`, because anybody who can write there wrote them. The answer has at most about 12,000 bytes of entries, and says how many it left out. A run reads only what is linked to its own task, and a Lead what is linked to a task of its project. A kind that the owner did not agree to is refused, and nothing of it runs.
 
 What changed there comes with `take_messages` in `artifacts`. Each has an ID for `handled`, as a message does.
+
+`propose_action` leaves a [draft](../artifact/README.md#who-may-trigger-it) for the owner. It is refused unless `reading` is the present one, so nobody proposes something for a state that they did not see. The same proposal twice is one, and at most ten wait at an artifact. `earlier` in the answer of `read_artifact` says how each stands, and never what the program said about it, because those can be words of others.
 
 `wait_for` saves and ends the run. It is refused before the brief and the messages were read whole, for an artifact whose news does not come to the phase, and for a `reading` that does not exist. Nothing is saved then, and the run goes on.
 

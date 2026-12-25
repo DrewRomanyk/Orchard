@@ -776,7 +776,7 @@ pub fn condition_says(condition: &Condition, fields: &[Titled]) -> String {
         Test::Is(value) => {
             let value = field.map_or_else(
                 || shown(value, &ValueTitles::new()),
-                |one| shown(value, &one.value_titles),
+                |one| within(value, &one.value_titles),
             );
             format!("{title} is {value}")
         }
@@ -795,6 +795,23 @@ pub fn shown(value: &Value, titles: &ValueTitles) -> String {
     }
 }
 
+/// The same in the middle of a sentence. The kind may have written "As one commit" for a list.
+fn within(value: &Value, titles: &ValueTitles) -> String {
+    let said = shown(value, titles);
+    let is_title = matches!(value, Value::Text(text) if titles.contains_key(text));
+    let mut letters = said.chars();
+    match letters.next() {
+        Some(first)
+            if is_title
+                && first.is_uppercase()
+                && !letters.next().is_some_and(char::is_uppercase) =>
+        {
+            first.to_lowercase().chain(said.chars().skip(1)).collect()
+        }
+        _ => said,
+    }
+}
+
 /// `{name}` in a sentence of the kind stands for that input. An optional one that is not there is a
 /// dash.
 pub fn filled(sentence: &str, inputs: &[Input], given: &Values) -> String {
@@ -809,8 +826,9 @@ pub fn filled(sentence: &str, inputs: &[Input], given: &Values) -> String {
         });
         match named {
             Some((input, after)) => {
+                let words = if text.is_empty() { shown } else { within };
                 let value = given.get(&input.name);
-                text += &value.map_or_else(|| "–".into(), |v| shown(v, &input.value_titles));
+                text += &value.map_or_else(|| "–".into(), |v| words(v, &input.value_titles));
                 rest = after;
             }
             None => {

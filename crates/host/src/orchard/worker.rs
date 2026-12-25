@@ -1166,6 +1166,15 @@ impl WorkerDesk for Orchard {
         self.wait_outside(worker, call, wait).await
     }
 
+    async fn propose_action(
+        &self,
+        worker: &Worker,
+        call: &str,
+        wanted: ProposeAction,
+    ) -> Reply<ActionProposed> {
+        self.propose_outside(worker, call, wanted).await
+    }
+
     async fn read_result(&self, worker: &Worker, read: ReadResult) -> Reply<ResultPart> {
         let worker = holder(worker);
         let _call = self.live.arrives(&worker).ok_or_else(over)?;

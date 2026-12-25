@@ -16,7 +16,7 @@
 //! | Step | Does |
 //! |---|---|
 //! | `say TEXT` | Prints what an agent would say |
-//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, and `"$id"` the first one. |
+//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
@@ -185,9 +185,7 @@ impl Actor<'_> {
 
     fn call(&mut self, tool: &str, input: &str) -> Fallible<()> {
         let mut input: Value = serde_json::from_str(if input.is_empty() { "{}" } else { input })?;
-        let mut ids = Vec::new();
-        collect_ids(&self.answer, &mut ids);
-        fill_ids(&mut input, &ids);
+        fill_in(&mut input, &self.answer);
         if self.connection.is_none() {
             self.connection = Some(Connection::open(self.mcp)?);
         }
@@ -237,23 +235,34 @@ fn tell(kind: &str, text: &str) -> io::Result<()> {
     writeln!(io::stdout(), "{}", event(kind, text))
 }
 
-fn collect_ids(value: &Value, ids: &mut Vec<Value>) {
+fn collect(name: &str, value: &Value, found: &mut Vec<Value>) {
     match value {
         Value::Object(map) => {
-            ids.extend(map.get("id").cloned());
-            map.values().for_each(|v| collect_ids(v, ids));
+            found.extend(map.get(name).cloned());
+            map.values().for_each(|v| collect(name, v, found));
         }
-        Value::Array(list) => list.iter().for_each(|v| collect_ids(v, ids)),
+        Value::Array(list) => list.iter().for_each(|v| collect(name, v, found)),
         _ => {}
     }
 }
 
-fn fill_ids(value: &mut Value, ids: &[Value]) {
+fn fill_in(value: &mut Value, answer: &Value) {
     match value {
-        Value::String(text) if text == "$ids" => *value = Value::Array(ids.to_vec()),
-        Value::String(text) if text == "$id" => *value = ids.first().cloned().unwrap_or_default(),
-        Value::Object(map) => map.values_mut().for_each(|v| fill_ids(v, ids)),
-        Value::Array(list) => list.iter_mut().for_each(|v| fill_ids(v, ids)),
+        Value::String(text) => {
+            let Some(name) = text.strip_prefix('$') else {
+                return;
+            };
+            let mut found = Vec::new();
+            if name == "ids" {
+                collect("id", answer, &mut found);
+                *value = Value::Array(found);
+            } else {
+                collect(name, answer, &mut found);
+                *value = found.into_iter().next().unwrap_or_default();
+            }
+        }
+        Value::Object(map) => map.values_mut().for_each(|v| fill_in(v, answer)),
+        Value::Array(list) => list.iter_mut().for_each(|v| fill_in(v, answer)),
         _ => {}
     }
 }

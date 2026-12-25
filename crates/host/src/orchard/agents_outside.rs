@@ -1,12 +1,15 @@
 //! What agents get to know of things outside, and what they may do about them: link one to their task
 //! and wait for it. What others wrote stays apart from the facts.
 
+use orchard_core::artifact::{Input, Type};
 use orchard_store::{
     self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, Waiting, WaitsFor,
+    WantedAction,
 };
 
 use super::{
     Orchard, Reply, SPACE,
+    acting::{read_input, shown, words},
     artifacts::{entry, news, summary, wants},
     fault,
     kinds::{AllKinds, how},
@@ -20,6 +23,7 @@ use crate::{Tool, desk::*, types::*};
 const MOST_WORDS: usize = 12_000;
 const LONGEST_WORDS: usize = 3_000;
 const DAYS: i64 = 7;
+const MOST_EARLIER: usize = 10;
 
 /// Its beginning, and whether that is all.
 fn beginning(text: &str) -> (String, bool) {
@@ -106,6 +110,12 @@ impl Orchard {
             }
             entries.push(one);
         }
+        let mut earlier = self.store.actions_of(SPACE, id).await?;
+        earlier.retain(|one| {
+            let task = one.for_task.as_ref();
+            linked.iter().any(|link| Some(&link.task) == task)
+        });
+        let earlier = earlier.into_iter().take(MOST_EARLIER).map(proposed);
         Ok(ArtifactToRead {
             artifact: short.id,
             kind: short.kind,
@@ -145,6 +155,7 @@ impl Orchard {
                 })
                 .collect()
             }),
+            earlier: earlier.collect(),
             said_by_others: SaidByOthers {
                 title: short.title,
                 link: short.link,
@@ -315,6 +326,76 @@ impl Orchard {
         waits(&self.just_made(&worker, call).await?)
     }
 
+    /// The owner answers it. Nothing of the kind runs before that.
+    pub(super) async fn propose_outside(
+        &self,
+        worker: &Worker,
+        call: &str,
+        wanted: ProposeAction,
+    ) -> Reply<ActionProposed> {
+        let worker = holder(worker);
+        let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        let refuse = |problem, why: String| Err(Refusal::new(problem, why));
+        let all = self.all_kinds().await?;
+        // It says so if the artifact is none of their business.
+        let there = self.outside_for(&worker, &all, &wanted.artifact).await?;
+        let whole = self.store.artifact(SPACE, &wanted.artifact).await?;
+        let whole = whole.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let known = all.usable(&whole.kind)?;
+        let Some(action) = known.kind.action(&wanted.action) else {
+            let names: Vec<_> = there.actions.iter().map(|one| &*one.action).collect();
+            let why = match names.is_empty() {
+                true => "Nothing can be done there through Orchard.".into(),
+                false => format!("There is no such action. Use one of: {}.", names.join(", ")),
+            };
+            return refuse(Problem::Invalid, why);
+        };
+        let given = wanted.input.into_iter().map(|one| {
+            let of = action.inputs.iter().find(|input| input.name == one.name);
+            Ok(InputValue {
+                value: of_text(of, &one)?,
+                name: one.name,
+            })
+        });
+        let input = read_input(action, given.collect::<Reply<_>>()?)?;
+        let words = words(action, &input, whole.acts_as.clone());
+        let new = WantedAction {
+            artifact: &wanted.artifact,
+            action: &wanted.action,
+            input: &input,
+            reading: wanted.reading,
+            digest: &known.digest,
+            words: &words,
+            why: wanted.why.trim(),
+            call,
+        };
+        let id = match self.store.propose_action(&worker, new, now()).await? {
+            store::Wanted::There(id) => id,
+            store::Wanted::Fenced => return Err(over()),
+            store::Wanted::NotLinked => return Err(nothing_here("artifact")),
+            store::Wanted::Newer(reading) => {
+                return refuse(
+                    Problem::Outdated,
+                    format!(
+                        "It has changed since. Read it again, and propose this for reading {reading} if \
+                         it is still right."
+                    ),
+                );
+            }
+            store::Wanted::TooMany => {
+                let why = "So many proposals wait there for the owner that this one was not kept.";
+                return refuse(Problem::Blocked, why.into());
+            }
+            store::Wanted::Refused(_) => {
+                let why = "This task takes nothing any more, so nothing was proposed.";
+                return refuse(Problem::Blocked, why.into());
+            }
+        };
+        self.changed();
+        let kept = self.store.action(SPACE, &id).await?;
+        kept.map(proposed).ok_or_else(lost)
+    }
+
     /// The news in what an agent takes now.
     pub(super) async fn changes_for(&self, given: &[GivenNews]) -> Reply<Vec<ChangeOutside>> {
         if given.is_empty() {
@@ -367,6 +448,34 @@ impl Orchard {
         });
         Ok(linked.collect())
     }
+}
+
+fn proposed(view: store::ActionView) -> ActionProposed {
+    let one = shown(view);
+    ActionProposed {
+        id: one.id,
+        action: one.action,
+        changes: one.changes,
+        state: one.state,
+        at: one.at,
+    }
+}
+
+/// An agent sends each value as text. The kind says what it is.
+fn of_text(of: Option<&Input>, given: &InputAsText) -> Reply<Scalar> {
+    let text = &given.value;
+    let value = match of.map(|input| input.of) {
+        Some(Type::YesNo) => text.parse().ok().map(Scalar::YesNo),
+        Some(Type::Number) => text.trim().parse().ok().map(Scalar::Number),
+        _ => Some(Scalar::Text(text.clone())),
+    };
+    value.ok_or_else(|| {
+        let is = match of.map(|input| input.of) {
+            Some(Type::YesNo) => "`true` or `false`",
+            _ => "a number",
+        };
+        Refusal::new(Problem::Invalid, format!("{} has to be {is}.", given.name))
+    })
 }
 
 /// The answer that the call got, made again from what the store knows.

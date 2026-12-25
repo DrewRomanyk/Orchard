@@ -500,3 +500,33 @@ fn a_choice_and_an_action_read_as_sentences() {
         "Writes {percent}."
     );
 }
+
+#[test]
+fn a_value_reads_as_a_part_of_its_sentence() {
+    let titles = [("squash", "As one commit"), ("ff", "FF only")];
+    let titles = titles.map(|(value, title)| (value.to_owned(), title.to_owned()));
+    let how = Input {
+        name: "how".into(),
+        of: Type::Choice,
+        value_titles: titles.into(),
+        ..percent()
+    };
+    let says = |sentence: &str, value: &str| {
+        filled(
+            sentence,
+            std::slice::from_ref(&how),
+            &of([("how", word(value))]),
+        )
+    };
+    assert_eq!(
+        says("It goes in {how}.", "squash"),
+        "It goes in as one commit."
+    );
+    assert_eq!(
+        says("{how}: it goes in.", "squash"),
+        "As one commit: it goes in."
+    );
+    assert_eq!(says("It goes in {how}.", "ff"), "It goes in FF only.");
+    // What somebody wrote stays as it is.
+    assert_eq!(says("It goes into {how}.", "Main"), "It goes into Main.");
+}
