@@ -2049,7 +2049,7 @@ export type Run = {
   lastSign?: string,
   endedAt?: string,
   ending?: Ending,
-  /** One line, such as "Usage limit reached until 23:08". */
+  /** One line, such as "The usage limit is reached until 23:08." */
   detail?: string,
   /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
   setAside?: SetAside,

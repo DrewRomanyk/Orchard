@@ -1,5 +1,5 @@
-//! Git, processes and agent tools for the Host. It keeps no state and knows no store.
-//! Read the README beside this crate for what each tool's sandbox does and does not stop.
+//! Git, processes and agent tools for the Host. The README beside this crate says what each tool's
+//! sandbox does and does not stop.
 
 mod adapter;
 mod agent_room;

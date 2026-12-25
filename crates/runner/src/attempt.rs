@@ -12,8 +12,8 @@ use crate::{
     leash::{Record, boot},
 };
 
-/// The folders of one try of one check. No other try ever gets the same ones, so nothing that an
-/// earlier check left behind, on disk or running, can reach them.
+/// No other try ever gets the same folders, so nothing that an earlier check left behind, on disk
+/// or running, can reach them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attempt {
     folder: PathBuf,
@@ -39,8 +39,8 @@ impl Attempt {
         Ok(attempt)
     }
 
-    /// Every try whose folder is still there. After a restart, call [`Attempt::stop`] and then
-    /// [`Attempt::remove`] on each before any check starts.
+    /// After a restart, call [`Attempt::stop`] and then [`Attempt::remove`] on each before any
+    /// check starts.
     pub fn left(root: &Path) -> Result<Vec<Self>> {
         if fs::symlink_metadata(root).is_err() {
             return Ok(Vec::new());
@@ -68,10 +68,10 @@ impl Attempt {
         self.folder.join("output")
     }
 
-    /// Stops what the record names, after a restart or when the leash was ended by force. Confirmed
-    /// means that the leash finished its work, or that the computer started again since. Without
-    /// that, `left` can be empty and still something hidden may run. It then has no folder left
-    /// to write to once this one is removed, and no network. Only its result is worth nothing.
+    /// After a restart or when the leash was ended by force. Confirmed means that the leash
+    /// finished its work, or that the computer started again since. Without that, `left` can be
+    /// empty and still something hidden may run. It then has no folder left to write to once this
+    /// one is removed, and no network. Only its result is worth nothing.
     pub fn stop(&self, grace: Duration) -> Result<Stopped> {
         let gone = Stopped {
             confirmed: true,
@@ -104,7 +104,7 @@ impl Attempt {
         }
     }
 
-    /// Removes the folders, whatever a check left in them. No link in them is followed.
+    /// No link in them is followed.
     pub fn remove(self) -> Result<()> {
         remove(&self.folder)
     }

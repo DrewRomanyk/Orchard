@@ -1,7 +1,5 @@
-//! Everything below a guard, on Linux. The guard takes in whatever detaches from an agent, so that
-//! nothing gets away from it by losing its parent. It ends only when the system says that it has no
-//! child left. A file says so for as long as that is not the case, also to a Host that started
-//! again.
+//! Everything below a guard, on Linux. It ends only when the system says that it has no child left.
+//! A file says so for as long as that is not the case, also to a Host that started again.
 //!
 //! If somebody ends the guard itself by force, what it had taken in goes to the next process above
 //! that takes in others, usually the first one. Then nobody can tell for sure any more, and
@@ -38,15 +36,13 @@ use crate::{
 
 /// How long what an agent left running gets to end by itself.
 const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
-/// How much longer than the agent's own time the Host waits for a guard. The guard goes on after
-/// that, so the Host can ask again.
+/// On top of the agent's own time. The guard goes on after that, so the Host can ask again.
 const PATIENCE: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(50);
 /// How often the Host has to see nothing after a guard was killed.
 const LOOKS: usize = 3;
-/// Between two tries to end something by force.
 const QUICK: Duration = Duration::from_millis(10);
-/// In how many places a guard is told apart from others. Each is one more list to write and compare.
+/// Each is one more list to write and compare.
 const MOST_PLACES: usize = 100;
 /// How often the guard asks for its own children before it looks at every process again.
 const ASKS: usize = 20;
@@ -55,22 +51,22 @@ const ASKS: usize = 20;
 /// needs no space on a full disk.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Record {
-    /// What stood above the guard. One of these takes over if the guard is ended by force.
+    /// One of these takes over if the guard is ended by force.
     above: Vec<u32>,
     /// `None` if nobody could read them.
     #[serde(default)]
     control_groups: Option<ControlGroups>,
-    /// The agent's exit code, if it has ended but something that it left has not.
+    /// Set if it has ended but something that it left has not.
     pub agent: Option<u8>,
 }
 
-/// Where the guard was so far. Whatever starts below it begins in the same place, but somebody can
-/// move the guard, such as systemd.
+/// Whatever starts below the guard begins in the same place, but somebody can move the guard, such
+/// as systemd.
 #[derive(Clone, Serialize, Deserialize)]
 struct ControlGroups {
     /// Paths are told as seen from here, so those from elsewhere cannot be compared.
     namespace: String,
-    /// Each as Linux lists it, with a line for each hierarchy.
+    /// With a line for each hierarchy.
     lists: Vec<String>,
 }
 
@@ -100,7 +96,6 @@ impl ControlGroups {
 }
 
 impl Record {
-    /// Looks where the guard is now, and writes that down if it is new.
     fn look_around(&mut self, path: &Path) {
         let Some(so_far) = &self.control_groups else {
             return;
@@ -120,7 +115,6 @@ impl Record {
             Some(groups)
         });
         if self.write(path, false).is_err() {
-            // The next look tries it again.
             self.control_groups = before;
         }
     }
@@ -151,7 +145,6 @@ impl Record {
     }
 }
 
-/// The guard's whole work once the Host said go.
 pub(crate) fn run(
     launch: &Launch,
     stdin: io::BufReader<Stdin>,
@@ -179,7 +172,6 @@ pub(crate) fn run(
     code
 }
 
-/// Collects whatever ends, and ends whatever is left once the agent has ended or the Host says so.
 /// Comes back with the agent's code when the system says that nothing is left, however long that
 /// takes: a program that starts the next one and ends can be faster than a look.
 ///
@@ -264,8 +256,8 @@ fn collect(agent: Pid, code: &mut Option<u8>) -> bool {
     }
 }
 
-/// Waits a moment for the Host's word to stop, which says how many milliseconds the agent has. An
-/// end without a word means that the Host is gone.
+/// The word says how many milliseconds the agent has. An end without a word means that the Host is
+/// gone.
 fn heard(
     stdin: &mut io::BufReader<Stdin>,
     word: &mut Vec<u8>,
@@ -302,8 +294,6 @@ fn code_of(status: WaitStatus) -> u8 {
     u8::try_from(status.exit_status().unwrap_or_else(signal)).unwrap_or(1)
 }
 
-/// Waits for a guard that was told to stop, or that has no Host any more, and says what is left.
-///
 /// Nobody else ends the guard by force, because only the guard can find everything. An agent can
 /// keep it from working. So once the time is over, this also ends what runs below it.
 ///
@@ -346,7 +336,6 @@ pub(crate) fn finish(
     // The list is not read in one moment, so a program that goes on in another one can be missed.
     for _ in 0..LOOKS {
         let Ok(table) = Table::read() else {
-            // What is known must not get lost.
             stopped.confirmed = false;
             break;
         };
@@ -388,7 +377,7 @@ fn is_elsewhere(record: &Record, id: u32) -> bool {
     }
 }
 
-/// Whether this process gets what loses its parent. In a container the Host can be the first one.
+/// In a container the Host can be the first process, which gets what loses its parent.
 fn takes_in() -> bool {
     std::process::id() == 1 || !matches!(child_subreaper(), Ok(None))
 }
@@ -403,8 +392,8 @@ pub(crate) fn remember_guard(guard: &Recorded) {
     }
 }
 
-/// What may be left of a run, as far as the system tells. If the Host takes in others, its own
-/// children that are no guards, such as git, count too for the moment that they run.
+/// As far as the system tells. If the Host takes in others, its own children that are no guards,
+/// such as git, count too for the moment that they run.
 fn strangers(table: &Table, started: &str, above: &[u32]) -> Vec<u32> {
     let mut guards = GUARDS.lock().unwrap_or_else(PoisonError::into_inner);
     guards.retain(|guard| table.started(guard.id) == Some(&guard.started));
@@ -412,7 +401,6 @@ fn strangers(table: &Table, started: &str, above: &[u32]) -> Vec<u32> {
     table.orphans_since(started, above, std::process::id(), children)
 }
 
-/// See [`crate::stop_guarded`].
 pub(crate) fn stop(
     recorded: &Recorded,
     path: &Path,
@@ -450,7 +438,6 @@ mod tests {
         assert!(!elsewhere(None, own));
         // No process ever has this number.
         assert!(!elsewhere(Some(here), u32::MAX));
-        // What an earlier Orchard wrote.
         for old in [
             r#"{"above":[1],"agent":null}"#,
             r#"{"above":[1],"groups":"0::/a\n","agent":null}"#,

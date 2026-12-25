@@ -1,12 +1,11 @@
 import { fileURLToPath } from "node:url";
-import { expect } from "@playwright/test";
-import { test } from "./real.ts";
+import { expect, test } from "./orchard.ts";
 
 test.use({ web: fileURLToPath(new URL("../../.components", import.meta.url)) });
 
 // The fixture fails on anything that the Host's policy refuses.
-test("every component opens under the policy of the real Host", async ({ page, real }) => {
-  await page.goto(real.url);
+test("every component opens under the policy of the real Host", async ({ page, orchard }) => {
+  await page.goto(orchard.url);
   for (const [role, name, opened] of [
     ["button", "Task", "menu"], ["button", "Search ⌘K", "dialog"], ["button", "Send it back", "dialog"],
   ] as const) {

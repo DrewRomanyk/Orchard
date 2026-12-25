@@ -1,10 +1,9 @@
-//! The only way into a room, for a server in it that the owner opens in a browser. Linux only: there
-//! a room has a network of its own, which nothing outside reaches.
+//! The only way into a room, for a server in it that the owner opens in a browser. Linux only.
 //!
-//! Orchard itself listens on this computer. For each connection it asks the first process of the
-//! room for a new socket. That one belongs to the network of the room for ever, so it reaches the
-//! server there and nothing else. Orchard connects it and passes the bytes. **It never hands a
-//! socket or a file into the room:** a connection from outside would be a way out.
+//! For each connection Orchard asks the first process of the room for a new socket. That one
+//! belongs to the network of the room for ever, so it reaches the server there and nothing else.
+//! Orchard connects it and passes the bytes. **It never hands a socket or a file into the room:** a
+//! connection from outside would be a way out.
 //!
 //! They talk over a pair of sockets without a name, so no other program can find it. The first
 //! process has its end as standard input and passes it on to nobody. What comes out of there is
@@ -44,7 +43,7 @@ use crate::{
     way_out::{Files, for_all, share, stands},
 };
 
-/// The variable with the port of the server. Only the first process in there gets it.
+/// Only the first process in the room gets it.
 const WAY_IN: &str = "ORCHARD_WAY_IN";
 /// For the first process of the room to answer. It only looks at a list and makes a socket.
 const ANSWER: Duration = Duration::from_secs(2);
@@ -55,14 +54,14 @@ const TICK: Duration = Duration::from_millis(2);
 /// Without an end, a server that never closes anything would soon have all places.
 const LAST_WORDS: Duration = Duration::from_secs(10);
 
-/// What the first process answers: the number of the question, and one of the words below.
+/// The number of the question, and one of the words below.
 type Said = [u8; 5];
 const NOBODY: u8 = 0;
 const FOUR: u8 = 4;
 const SIX: u8 = 6;
 const UNKNOWN: u8 = 255;
 
-/// Orchard's side. Dropping this closes it with all that is open, and gives the port back.
+/// Dropping this closes it with all that is open, and gives the port back.
 pub struct WayIn {
     shared: Arc<Shared>,
     /// Until the room starts.
@@ -130,7 +129,7 @@ impl WayIn {
         self.shared.port
     }
 
-    /// Gives this room its end, before it starts. Not for the program in it.
+    /// Before the room starts. Not for the program in it.
     pub(crate) fn lead_into(&mut self, room: &mut Command) -> Result<()> {
         let Some(end) = self.of_the_room.take() else {
             return refused("This way in already leads into a room");
@@ -140,7 +139,6 @@ impl WayIn {
         Ok(())
     }
 
-    /// Lets connections in from now on.
     pub(crate) fn begin(&mut self) -> io::Result<()> {
         for listener in std::mem::take(&mut self.listeners) {
             let shared = Arc::clone(&self.shared);
@@ -150,7 +148,7 @@ impl WayIn {
         Ok(())
     }
 
-    /// Whether a server in the room listens on the port. An error means that nobody knows.
+    /// An error means that nobody knows.
     pub(crate) fn is_answered(&self) -> io::Result<bool> {
         Ok(self.shared.ask()?.is_some())
     }
@@ -303,7 +301,7 @@ fn something_else() -> io::Error {
     io::Error::other("the room answered something else than a new connection")
 }
 
-/// Exactly one answer. The system closes whatever does not fit.
+/// The system closes whatever does not fit.
 fn hear(from: &OwnedFd) -> io::Result<(Said, Vec<OwnedFd>)> {
     let mut said = Said::default();
     let mut space = [MaybeUninit::uninit(); cmsg_space!(ScmRights(1))];
@@ -362,7 +360,7 @@ fn is_new(file: &OwnedFd, family: u8) -> io::Result<bool> {
     Ok(socket.peer_addr().is_err() && socket.local_addr()?.port() == 0)
 }
 
-/// One connection. Dropping this closes it and makes place for another.
+/// Dropping this closes the connection and makes place for another.
 struct Placed {
     shared: Arc<Shared>,
     number: u64,
@@ -455,7 +453,7 @@ fn has_left(browser: &TcpStream, was_found: &Cell<bool>) -> bool {
     }
 }
 
-/// The end at `from` that is connected with `to`. `None` if the list does not have it.
+/// `None` if the list does not have it.
 fn still_sends(list: impl BufRead, from: &SocketAddr, to: &SocketAddr) -> io::Result<Option<bool>> {
     // It stands, or only the other side is done.
     const SENDS: [&str; 2] = ["01", "08"];
@@ -476,7 +474,6 @@ fn still_sends(list: impl BufRead, from: &SocketAddr, to: &SocketAddr) -> io::Re
     Ok(None)
 }
 
-/// The side of the first process of the room.
 pub(crate) struct Inside {
     port: u16,
     end: OwnedFd,
@@ -494,7 +491,7 @@ impl Inside {
         Ok(Some(Self { port, end }))
     }
 
-    /// Answers from now on, and until this process ends. `program` gets nothing of it.
+    /// Until this process ends. `program` gets nothing of it.
     pub(crate) fn give(self, program: &mut Command) -> io::Result<()> {
         // Otherwise a program of the same user could take the open files of this process where the
         // system lets it look into others, and then answer in its name.
@@ -539,8 +536,7 @@ fn reply(to: &OwnedFd, number: [u8; 4], word: u8, file: Option<&OwnedFd>) -> io:
     Ok(())
 }
 
-/// Where a server listens that the address of this family reaches, from the kernel's own list. So
-/// no server has to answer a connection that nobody uses.
+/// From the kernel's own list. So no server has to answer a connection that nobody uses.
 fn listens(port: u16) -> io::Result<u8> {
     let list = |name| fs::File::open(name).map(BufReader::new);
     in_lists(
@@ -707,7 +703,6 @@ mod tests {
         }
     }
 
-    /// A way in, and what the first process of its room does on a thread of its own.
     fn played(first: impl FnOnce(OwnedFd) + Send + 'static) -> (WayIn, JoinHandle<()>) {
         let mut way_in = WayIn::open(24000..=24999).unwrap().unwrap();
         let end = way_in.of_the_room.take().unwrap();
@@ -776,7 +771,6 @@ mod tests {
         assert!(began.elapsed() < ANSWER / 2, "{:?}", began.elapsed());
     }
 
-    /// A way in, and a browser that has a place there.
     fn placed() -> (WayIn, TcpStream, Placed) {
         let way_in = WayIn::open(24000..=24999).unwrap().unwrap();
         let (browser, from) = pair(false);
@@ -802,7 +796,6 @@ mod tests {
         assert_eq!(begun.unwrap_err().kind(), io::ErrorKind::NotConnected);
         assert!(cut_off(&first) && cut_off(&late));
         assert!(server.accept().is_ok());
-        // From then on none begins.
         assert!(place.connect(new(AddressFamily::INET), &there).is_err());
         let nobody = server.accept().unwrap_err();
         assert_eq!(nobody.kind(), io::ErrorKind::WouldBlock);
@@ -863,7 +856,6 @@ mod tests {
             while browser.write(&[7; 64 * 1024]).is_ok() {}
             let found = Cell::new(false);
             assert!(!has_left(&own, &found), "{address}");
-            // Done with one side, this server still gets what the browser sends.
             own.shutdown(Shutdown::Write).unwrap();
             assert!(!has_left(&own, &found), "{address}");
             drop(browser);

@@ -1,5 +1,4 @@
-//! What the kernel refuses a check or an agent in a room, as a small program for seccomp. Namespaces
-//! close files, the network and other processes. This closes what they leave open.
+//! Namespaces close files, the network and other processes. This closes what they leave open.
 
 use libc::{c_long, c_uint};
 
@@ -15,7 +14,7 @@ const RISKY: [c_long; 6] = [
     libc::SYS_io_uring_register,
 ];
 
-/// The number of this processor in the kernel's own list.
+/// In the kernel's own list.
 #[cfg(target_arch = "x86_64")]
 const PROCESSOR: Option<u32> = Some(0xC000_003E);
 #[cfg(target_arch = "aarch64")]

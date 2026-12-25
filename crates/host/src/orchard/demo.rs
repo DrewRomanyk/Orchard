@@ -31,16 +31,37 @@ const SCRIPTS: &[(&str, &str)] = files!("scripts":
     "sort-timers-by-their-end.implement.txt" "sort-timers-by-their-end.implement.own-words.txt"
     "lead.txt" "verify.txt" "review.txt" "default.txt");
 
-/// Where the demo lives. Dropping it removes everything.
-pub struct Demo(PathBuf);
+/// Where the demo lives. Dropping it removes everything, unless it was made to stay.
+pub struct Demo {
+    folder: PathBuf,
+    stays: bool,
+}
 
 impl Demo {
     /// Makes the folder with the sample project. `path` is where to find Git.
     pub fn new(path: &str) -> io::Result<Self> {
         let name = format!("orchard-demo-{}", &secret::random::<8>()[..8]);
-        let demo = Self(std::env::temp_dir().canonicalize()?.join(name));
+        let folder = std::env::temp_dir().canonicalize()?.join(name);
+        Self::make(folder, false, path)
+    }
+
+    /// The same in a new folder, where it stays. For tests that start from what the demo did.
+    pub fn at(folder: &Path, path: &str) -> io::Result<Self> {
+        if folder.exists() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let folder = std::path::absolute(folder)?;
+        let (parent, name) = (folder.parent(), folder.file_name());
+        let (Some(parent), Some(name)) = (parent, name) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        Self::make(parent.canonicalize()?.join(name), true, path)
+    }
+
+    fn make(folder: PathBuf, stays: bool, path: &str) -> io::Result<Self> {
+        let demo = Self { folder, stays };
         // The computer's folder for temporary files may be open to everyone.
-        crate::data::private_folder(&demo.0)?;
+        crate::data::private_folder(&demo.folder)?;
         write(&demo.repository(), PROJECT)?;
         write(&demo.scripts(), SCRIPTS)?;
         let git = |args: &[&str]| {
@@ -66,21 +87,23 @@ impl Demo {
     }
 
     pub fn data(&self) -> PathBuf {
-        self.0.join("data")
+        self.folder.join("data")
     }
 
     pub fn repository(&self) -> PathBuf {
-        self.0.join("tide")
+        self.folder.join("tide")
     }
 
     pub fn scripts(&self) -> PathBuf {
-        self.0.join("scripts")
+        self.folder.join("scripts")
     }
 }
 
 impl Drop for Demo {
     fn drop(&mut self) {
-        let _ = orchard_runner::remove(&self.0);
+        if !self.stays {
+            let _ = orchard_runner::remove(&self.folder);
+        }
     }
 }
 
@@ -106,15 +129,20 @@ struct Visitor {
 }
 
 impl Orchard {
-    /// Does what an owner would have done before. Goes on in the background.
+    /// Does what an owner would have done before. The stand-ins still work when it returns.
+    pub async fn play(&self, repository: &Path, owner: &str) -> Reply<()> {
+        let (orchard, owner) = (self.clone(), owner.to_owned());
+        Visitor { orchard, owner }.play(repository).await
+    }
+
+    /// The same in the background.
     pub fn play_demo(&self, demo: &Demo, owner: &str) {
         let repository = demo.repository();
         let owner = owner.to_owned();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
-            let visitor = Visitor { orchard, owner };
             let played = tokio::select! {
-                played = visitor.play(&repository) => played,
+                played = orchard.play(&repository, &owner) => played,
                 _ = closing.wait_for(|closing| *closing) => return,
             };
             if let Err(refusal) = played {

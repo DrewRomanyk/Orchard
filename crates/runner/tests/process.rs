@@ -389,7 +389,10 @@ fn a_crash_is_told_apart_from_a_finish() {
     let stage = Stage::new();
     let (_run, events) = stage.start("say Working\ncrash 7");
     let (_, ended) = rest(&events);
-    let Ending::Failed { failure, detail } = ended.ending else {
+    let Ending::Failed {
+        failure, detail, ..
+    } = ended.ending
+    else {
         panic!("{:?}", ended.ending)
     };
     assert_eq!(failure, Failure::Unknown);

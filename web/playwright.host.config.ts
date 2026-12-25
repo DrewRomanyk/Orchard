@@ -5,6 +5,7 @@ import base from "./playwright.config.ts";
 export default defineConfig({
   ...base,
   testDir: "tests/host",
+  globalSetup: "./tests/host/prepared.ts",
   timeout: 60_000,
   expect: { timeout: 20_000 },
 });

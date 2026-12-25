@@ -17,9 +17,9 @@ use crate::{
 /// A repository can be large, or made to never finish.
 const FETCHING: Duration = Duration::from_secs(600);
 
-/// Where Orchard's branches are. A branch of this very name leaves no room for them.
+/// A branch of this very name leaves no room for Orchard's.
 const OURS: &str = "refs/heads/orchard";
-/// The start of the names that then cannot exist. [`Branch::beside`] makes others.
+/// Names that then cannot exist. [`Branch::beside`] makes others.
 const BELOW: &str = "refs/heads/orchard/";
 const BLOCKED: &str = "The repository has a branch named orchard, so git cannot add Orchard's own \
                        branches, which start with \"orchard/\". Give that branch another name.";
@@ -33,7 +33,7 @@ impl Branch {
     }
 }
 
-/// The folder the owner chose. Without `confirmed` its repository must be inside it.
+/// Without `confirmed` the folder's repository must be inside it.
 #[derive(Debug, Clone, Copy)]
 pub struct Chosen<'a> {
     pub folder: &'a Path,
@@ -62,8 +62,8 @@ pub struct Repository {
     pub git: PathBuf,
     /// Whether that is inside the folder. If not, show `git` to the owner before using it.
     pub inside: bool,
-    /// The branch the folder stands on, such as `next`. `None` if it stands on none, or if that
-    /// cannot be told from its `HEAD` alone.
+    /// Such as `next`. `None` if the folder stands on none, or if that cannot be told from its
+    /// `HEAD` alone.
     pub branch: Option<String>,
     /// The newest commit of that branch. `None` if it has none yet, or if git's own small files do
     /// not say it plainly. Reading the branch then says why.
@@ -177,7 +177,6 @@ impl Repository {
         all_plain(&self.git)
     }
 
-    /// Whether any folder of the owner has this branch checked out.
     fn checked_out(&self, branch: &Branch) -> Result<bool> {
         let mut heads = vec![self.git.join("HEAD")];
         match fs::read_dir(self.git.join("worktrees")) {
@@ -253,7 +252,7 @@ fn git_folder(folder: &Path) -> Result<Option<PathBuf>> {
     }
 }
 
-/// The branch in the HEAD of a git folder. Whatever is odd there is no reason to refuse the folder.
+/// Whatever is odd in the HEAD is no reason to refuse the folder.
 fn stands_on(git: &Path) -> Option<String> {
     let head = git.join("HEAD");
     // Git takes the name of a link as the branch, whatever the file behind it says.
@@ -266,8 +265,7 @@ fn stands_on(git: &Path) -> Option<String> {
     is_branch_name(name).then(|| name.to_owned())
 }
 
-/// The newest commit of a branch, from the file that holds it or else from the packed ones. Nothing
-/// is read through a link.
+/// From the file that holds it or else from the packed ones. Nothing is read through a link.
 fn newest(git: &Path, branch: &str) -> Option<Commit> {
     let reference = format!("refs/heads/{branch}");
     let mut at = git.to_owned();
@@ -325,7 +323,7 @@ fn read_line(path: &Path) -> Result<Option<PathBuf>> {
 }
 
 impl Project {
-    /// Reads the newest commit of a branch from the owner's repository, which stays as it is.
+    /// The owner's repository stays as it is.
     pub fn fetch_base<'a>(&self, owner: impl Into<Chosen<'a>>, branch: &str) -> Result<Commit> {
         let from = format!("refs/heads/{branch}");
         let valid = self.git().args(["check-ref-format", &from]).output(b"")?;
@@ -365,9 +363,9 @@ impl Project {
             .map_or_else(|| refused("The base branch was not read"), Ok)
     }
 
-    /// Adds an accepted commit to the owner's repository as Orchard's branch and touches nothing
-    /// else there. `before` is the commit Orchard put there last time, if any. A branch that is
-    /// there moves only from that commit. One that is gone is made again. Safe to repeat.
+    /// Touches nothing else in the owner's repository. `before` is the commit Orchard put there
+    /// last time, if any. A branch that is there moves only from that commit. One that is gone is
+    /// made again. Safe to repeat.
     pub fn accept<'a>(
         &self,
         owner: impl Into<Chosen<'a>>,

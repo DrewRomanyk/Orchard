@@ -10,7 +10,7 @@ use super::{
 };
 use crate::adapter::{Effort, LineKind};
 
-/// What a runner says. All of it is a report, and all text in it is untrusted.
+/// All of it is a report, and all text in it is untrusted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum Answer {
@@ -133,7 +133,6 @@ pub struct Seen {
     pub thread: Option<Id>,
     pub state: State,
     pub facts: Facts,
-    /// What came after the place that was asked for.
     pub lines: Few<Line, 0, 200>,
     pub missing: Missing,
     /// The place after the last of these lines.
@@ -272,7 +271,6 @@ pub enum Missing {
     Sent,
 }
 
-/// What is left after a stop.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "left", rename_all = "snake_case")]
 pub enum Left {
@@ -299,7 +297,6 @@ pub enum Because {
     Other,
 }
 
-/// What became of a hint, a decision or an answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Settled {
@@ -318,8 +315,8 @@ pub enum Planned {
     Refused { why: Why },
 }
 
-/// What an empty room gets besides the system's programs, the run's own folders and Orchard's
-/// tools. The owner confirms exactly this. See [`RoomPlan::check`] for what is refused.
+/// Besides the system's programs, the run's own folders and Orchard's tools. The owner confirms
+/// exactly this. See [`RoomPlan::check`] for what is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomPlan {
     /// All of the room ends with it.

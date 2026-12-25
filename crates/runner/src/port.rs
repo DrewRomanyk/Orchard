@@ -1,5 +1,5 @@
-//! Whose program listens on a port. An answer there says nothing: another program can have the same
-//! number at another address, or take it later.
+//! An answer on a port says nothing: another program can have the same number at another address,
+//! or take it later.
 
 use std::{
     fs, io,

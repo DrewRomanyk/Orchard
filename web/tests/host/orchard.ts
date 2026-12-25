@@ -1,0 +1,154 @@
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { expect, test as base } from "@playwright/test";
+import { tapsLikeAPerson } from "../browser/orchard.ts";
+import { preparedDemo } from "./prepared.ts";
+import { Proxy } from "./proxy.ts";
+
+const PROGRAM = fileURLToPath(new URL("../../../target/debug/orchard", import.meta.url));
+/** The page's build. A test can take another one with `test.use`. */
+const DIST = fileURLToPath(new URL("../../dist", import.meta.url));
+
+const SCRIPT = `
+call get_brief {}
+write quiet.txt At night nothing rings.
+call request_help {"kind": "decision", "goal": "Know when night is", "situation": "People travel.", "ask": "Which clock counts?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "blocking": true, "options": [{"label": "The phone's", "consequence": "It follows them."}, {"label": "The one at home", "consequence": "It stays."}], "recommendation": "The phone's", "safeDefault": "Nothing is muted."}
+finish
+
+== run 2
+call take_messages {}
+append quiet.txt The phone decides.
+call finish_phase {"summary": "Quiet at night", "gaps": ["Holidays"], "handled": "$ids"}
+finish
+`;
+
+/** The numbers of the owner's messages are 1, 3 and 5, because an answer has one too. */
+const THREAD = `
+call get_brief {}
+call take_messages {}
+call reply_to_owner {"answers": 1, "text": "The cache is missing."}
+call finish {"note": "Said why"}
+finish
+
+== run 2
+call take_messages {}
+call reply_to_owner {"answers": 3, "text": "One line is enough."}
+call finish {"note": "Said how much"}
+finish
+
+== run 3
+call take_messages {}
+call reply_to_owner {"answers": 5, "text": "Then it is fast again."}
+call finish {"note": "Said what then"}
+finish
+`;
+
+/** A restricted PATH, so Orchard finds none of the owner's own agent tools. */
+const ENV = { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, USER: "Drew", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` };
+
+/** An Orchard that knows nothing yet, and a repository for it. */
+function empty(): { dir: string; repo: string } {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-")));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  mkdirSync(join(dir, "scripts"));
+  for (const [name, text] of [["default", "crash 3\n"], ["implement", SCRIPT], ["thread", THREAD]] as const) writeFileSync(join(dir, "scripts", `${name}.txt`), text);
+  writeFileSync(join(repo, "README.md"), "Bells\n");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
+  git("init", "--quiet", "--initial-branch=main");
+  git("add", ".");
+  git("commit", "--quiet", "--message=Bells");
+  return { dir, repo };
+}
+
+/** The Host as it runs, without the proxy. */
+interface Real { url: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
+
+export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
+  /** Signs in and opens an address such as `tasks/t-late`. */
+  open: (address?: string) => Promise<void>;
+}
+
+/**
+ * Each test gets its own Orchard, repository and data. `orchard` has a proxy in front of it, with which a test sees and breaks
+ * what is between the page and the Host. With `prepared` it begins with what the demo's stand-ins did, and else empty. `start` is for a test that needs the real port, a certain one, or something before it.
+ */
+export const test = base.extend<{ web: string; prepared: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
+  web: [DIST, { option: true }],
+  prepared: [false, { option: true }],
+  wrong: [async ({ page }, use) => {
+    const wrong: string[] = [];
+    page.on("pageerror", (error) => wrong.push(error.message));
+    page.on("console", (message) => {
+      if (/Content Security Policy|React|Base UI|Warning/i.test(message.text())) wrong.push(message.text());
+    });
+    // Without the Host, the page's own service worker answers with an error.
+    page.on("response", (response) => {
+      if (response.status() >= 400 && !response.fromServiceWorker()) wrong.push(`${response.status()} ${response.url()}`);
+    });
+    await use(wrong);
+    expect(wrong, "errors, blocked content, refused requests or requests to elsewhere").toEqual([]);
+  }, { auto: true }],
+  orchard: async ({ page, start, wrong }, use) => {
+    const real = await start();
+    const proxy = new Proxy(Number(new URL(real.url).port));
+    const url = await proxy.listen();
+    page.on("request", (request) => {
+      if (!request.url().startsWith(url)) wrong.push(`Asked for ${request.url()}`);
+    });
+    const link = async () => (await real.link()).replace(real.url, url);
+    const open = async (address = "") => {
+      await page.goto(await link());
+      await expect(page.locator("#main")).toBeVisible();
+      if (address) await page.goto(`${url}#/${address}`);
+    };
+    await use(Object.assign(proxy, { ...real, url, link, open }));
+    await proxy.close();
+    if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
+  },
+  start: async ({ page, web, prepared }, use) => {
+    const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "tide") }; };
+    const { dir, repo } = prepared ? played() : empty();
+    const script = (name: string, text: string) => writeFileSync(join(dir, "scripts", `${name}.txt`), text);
+    let stop = async () => {};
+    const start = async (port = 0): Promise<Real> => {
+      const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, "--data", join(dir, "data"), "--stand-in", join(dir, "scripts")], {
+        env: ENV,
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      const ended = new Promise((done) => orchard.once("exit", done));
+      stop = async () => { orchard.kill("SIGINT"); await ended; };
+      const links = createInterface(orchard.stdout)[Symbol.asyncIterator]();
+      const next = async (): Promise<string> => {
+        for (;;) {
+          const { value, done } = await links.next();
+          if (done) throw new Error("Orchard ended without a link");
+          const link = /^Sign in: (.*)$/.exec(value)?.[1];
+          if (link) return link;
+        }
+      };
+      let shown: string | undefined = await next();
+      const link = async () => {
+        const first = shown;
+        shown = undefined;
+        if (first) return first;
+        orchard.stdin.write("\n"); // Each works once, and Enter shows another one.
+        return next();
+      };
+      return { url: shown.split("#")[0]!, repo, link, script };
+    };
+    tapsLikeAPerson(page);
+    try {
+      await use(start);
+    } finally {
+      await stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+});
+
+export { expect };

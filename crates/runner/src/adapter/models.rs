@@ -3,10 +3,9 @@ use serde_json::Value;
 use super::at;
 use crate::text::one_line;
 
-/// One model that a tool offers, in the tool's own words.
+/// In the tool's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
-    /// What a run asks for.
     pub name: String,
     /// What people call it. Empty if the tool has no other word.
     pub title: String,
@@ -16,7 +15,7 @@ pub struct Model {
     pub efforts: Vec<String>,
 }
 
-/// A model that worked, as the tool named it.
+/// As the tool named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answered {
     pub model: String,
@@ -47,7 +46,7 @@ fn is_same(asked: &str, model: &str) -> bool {
     })
 }
 
-/// Whether this can be the name of a model or of an effort. It becomes an argument of a program.
+/// It becomes an argument of a program.
 pub fn is_a_model(name: &str) -> bool {
     (1..=200).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_graphic())
@@ -80,7 +79,7 @@ fn words<'a>(list: &'a Value, word: impl Fn(&'a Value) -> &'a Value) -> Vec<Stri
     words.map(str::to_owned).collect()
 }
 
-/// What `codex debug models` prints. It hides some, such as one for its own reviews.
+/// From `codex debug models`. It hides some, such as one for its own reviews.
 pub fn of_codex(out: &str) -> Option<Vec<Model>> {
     let catalog: Value = serde_json::from_str(out).ok()?;
     let mut models: Vec<&Value> = catalog["models"].as_array()?.iter().collect();
@@ -98,7 +97,7 @@ pub fn of_codex(out: &str) -> Option<Vec<Model>> {
     }))
 }
 
-/// What Claude Code answers to [`ASK_CLAUDE`], among other lines.
+/// From its answer to [`ASK_CLAUDE`], among other lines.
 pub fn of_claude(out: &str) -> Option<Vec<Model>> {
     let answers = out
         .lines()

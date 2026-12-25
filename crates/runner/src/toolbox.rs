@@ -23,8 +23,7 @@ use crate::{
 /// How long one program may take to say its version.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// How long mise may take to say what the owner chose. It needs a hundredth of a second and no
-/// network.
+/// It needs a hundredth of a second and no network.
 const MISE_ANSWERS: Duration = Duration::from_secs(5);
 
 /// Where a project pins versions for mise. The others in [`MISE_ASKS`] are rare for that.
@@ -40,20 +39,18 @@ const MISE_ASKS: [&str; 6] = [
     ".config/mise/config.local.toml",
 ];
 
-/// Who installs tools from npm. mise keeps such a tool in another place for some of them, so without
-/// this choice of the owner it takes an installed one for missing. No other setting is passed on.
+/// mise keeps such a tool in another place for some of them, so without this choice of the owner it
+/// takes an installed one for missing. No other setting is passed on.
 const NPM_BY: &str = "MISE_NPM_PACKAGE_MANAGER";
-/// What it can be. `auto` is what mise does by itself.
+/// `auto` is what mise does by itself.
 const NPM_MANAGERS: [&str; 5] = ["npm", "aube", "aube_cli", "bun", "pnpm"];
 
-/// The programs that the commands of workers and checks find.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toolbox {
-    /// `PATH`, with what the project pins first.
+    /// With what the project pins first.
     pub path: String,
     /// What the programs need to run where they cannot read the owner's settings.
     pub env: Vec<(String, String)>,
-    /// The folders where they are.
     pub readable: Vec<PathBuf>,
     /// Single files that they need. Apart, because a tool can remove one of its cache at any time.
     pub files: Vec<PathBuf>,
@@ -62,7 +59,7 @@ pub struct Toolbox {
 }
 
 impl Toolbox {
-    /// What this computer has on this `PATH`. Asks Apple's tools where they really are.
+    /// Asks Apple's tools where they really are.
     pub fn new(path: &str, home: &Path) -> Self {
         let (readable, mut files): (Vec<_>, Vec<_>) =
             installed(home).into_iter().partition(|path| path.is_dir());
@@ -93,10 +90,9 @@ impl Toolbox {
         toolbox
     }
 
-    /// The same with the owner's choice of who installs tools from npm. It is in mise's own settings,
-    /// which are closed to workers and checks because they can hold tokens. So mise itself is asked,
-    /// the one on `path`, and only a word that it can be is taken over. `private` is a folder that no
-    /// worker reaches.
+    /// The choice is in mise's own settings, which are closed to workers and checks because they
+    /// can hold tokens. So mise itself is asked, the one on `path`, and only a word that it can be
+    /// is taken over. `private` is a folder that no worker reaches.
     #[must_use]
     pub fn with_choice_for_npm(&self, path: &str, home: &Path, private: &Path) -> Self {
         let mut toolbox = self.clone();
@@ -107,8 +103,8 @@ impl Toolbox {
         toolbox
     }
 
-    /// The same with the versions that a project pins for mise. This only reads its files,
-    /// because mise itself can run commands that a worker wrote there.
+    /// With the versions that a project pins for mise. This only reads its files, because mise
+    /// itself can run commands that a worker wrote there.
     #[must_use]
     pub fn for_project(&self, project: &Path, home: &Path) -> Self {
         let mut toolbox = self.clone();
@@ -134,7 +130,6 @@ impl Toolbox {
     }
 }
 
-/// These folders and then the path.
 fn first(mut folders: Vec<PathBuf>, path: &str) -> String {
     folders.extend(env::split_paths(path).filter(|folder| folder.is_absolute()));
     let joined = env::join_paths(folders).ok();
@@ -143,7 +138,7 @@ fn first(mut folders: Vec<PathBuf>, path: &str) -> String {
         .unwrap_or_else(|| path.into())
 }
 
-/// The mise that this path leads to, without links.
+/// Without links.
 fn mise_on(path: &str) -> Option<PathBuf> {
     let mut folders = env::split_paths(path).filter(|folder| folder.is_absolute());
     let runs = |file: &PathBuf| {
@@ -159,11 +154,10 @@ fn mise_itself(path: &str, home: &Path) -> Option<PathBuf> {
     (mise_on(path)? == usual).then_some(usual)
 }
 
-/// What mise says about the owner's own choice. It starts in a new, empty folder and looks at none
-/// above it, because the settings of a project can make it run commands that a worker wrote. Of the
-/// owner's settings it runs no hooks and nothing in `[env]`. It may run a command that they name in
-/// `[tools]` or `[vars]`, outside every sandbox, as in the owner's own terminal. What it says on the
-/// side is thrown away.
+/// It starts in a new, empty folder and looks at none above it, because the settings of a project
+/// can make it run commands that a worker wrote. Of the owner's settings it runs no hooks and
+/// nothing in `[env]`. It may run a command that they name in `[tools]` or `[vars]`, outside every
+/// sandbox, as in the owner's own terminal. What it says on the side is thrown away.
 fn choice_for_npm(mise: &Path, home: &Path, private: &Path) -> Option<String> {
     let empty = private.join(format!("ask-mise-{}", unique()));
     // mise takes a colon for the start of another folder, and would then look above this one.
@@ -220,10 +214,10 @@ pub fn mise_trust(project: &Path, scratch: &Path) -> Vec<(String, String)> {
     ]
 }
 
-/// The opposite, for a folder that somebody else can have written. `mise exec` and `mise run` trust
-/// the folder they start in without asking, and then run what its settings say. With the first
-/// variable mise reads no settings there. The second one covers a copy of them in another place:
-/// mise trusts nothing by itself. Neither gives a right, so an agent tool can get them too.
+/// For a folder that somebody else can have written. `mise exec` and `mise run` trust the folder
+/// they start in without asking, and then run what its settings say. With the first variable mise
+/// reads no settings there. The second one covers a copy of them in another place: mise trusts
+/// nothing by itself. Neither gives a right, so an agent tool can get them too.
 pub fn mise_ignores(folder: &Path) -> [(String, String); 2] {
     let folder = folder.to_string_lossy().into_owned();
     [
@@ -313,7 +307,7 @@ fn of_pnpm(folder: &Path) -> Vec<PathBuf> {
     inside(folder, "store").into_iter().chain(stores).collect()
 }
 
-/// Every folder that a toolbox can name on this computer. Asks no program.
+/// Asks no program.
 pub(crate) fn tool_folders(home: &Path) -> Vec<PathBuf> {
     let apple = [
         "/var/db/xcode_select_link",
@@ -368,7 +362,7 @@ fn before(path: &str, own: &Path, more: &[PathBuf]) -> String {
         .unwrap_or(path.into())
 }
 
-/// A small text file in this folder. A link on the way could lead to another file of the owner.
+/// A link on the way could lead to another file of the owner.
 pub fn small_file(folder: &Path, name: &str) -> Option<String> {
     let plain = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let mut at = openat(
@@ -424,7 +418,6 @@ fn open_first(path: &str, readable: &[PathBuf]) -> String {
         .unwrap_or_else(|| path.into())
 }
 
-/// Tools and versions, in the order the project names them.
 fn pins(project: &Path) -> Vec<(String, String)> {
     let read = |name: &str| small_file(project, name);
     let mut pins: Vec<(String, String)> = Vec::new();
@@ -461,8 +454,8 @@ fn plain_name(text: &str) -> bool {
         && text.chars().all(plain)
 }
 
-/// The `[tools]` of mise's settings, in the forms `node = "22"`, `node = ["22", "20"]` and
-/// `node = { version = "22" }`, of which the first version counts. Skips every other form.
+/// The forms `node = "22"`, `node = ["22", "20"]` and `node = { version = "22" }`, of which the
+/// first version counts. Skips every other form.
 fn mise_tools(text: &str) -> Vec<(String, String)> {
     let mut inside = false;
     let mut tools = Vec::new();
@@ -542,7 +535,6 @@ fn unpacked(version: PathBuf) -> PathBuf {
     only.map_or(version, |entry| entry.path())
 }
 
-/// One program that was started inside a worker's sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tried {
     pub name: String,
@@ -558,7 +550,6 @@ pub enum Outcome {
     Fails(String),
 }
 
-/// How the programs were tried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Where {
     /// In the sandbox that the agent tool puts around the worker's commands.
