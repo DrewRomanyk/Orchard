@@ -78,6 +78,8 @@ pub(crate) enum For<'a> {
     Phase(&'a str),
     /// The project's own Lead, for no task in particular.
     Lead(&'a str),
+    /// A thread. It belongs to no project, so no pause counts for it.
+    Thread,
     /// Nothing starts with this answer. It is about what the owner saves for later, or what a
     /// Lead that runs already may keep.
     Nothing,
@@ -268,7 +270,7 @@ impl Store {
 /// on it, so that no tap of the owner lands in between.
 pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>) -> Result<Pace> {
     let (held, id) = match start {
-        For::Nothing => return Ok(Pace::Runs),
+        For::Thread | For::Nothing => return Ok(Pace::Runs),
         For::Phase(id) => (
             "SELECT EXISTS (SELECT 1 FROM held_tasks h JOIN phases p USING(space,task)
                 WHERE p.space=? AND p.id=?)",

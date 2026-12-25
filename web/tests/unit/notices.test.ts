@@ -8,7 +8,7 @@ const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem =>
   id: "p-1", section: "needs_you", kind: "question", title: `Which ${requestId}?`, detail: "Ring at night", taskId: "t-1", project: "Bells",
   at: "2026-12-21T22:20:00Z", phaseId: "p-1", requestId, ...more,
 });
-const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf({ items: [inInbox(requestId, more)], leads: [], proposals: [], asks: [] }, [], [])[0]!;
+const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf({ items: [inInbox(requestId, more)], leads: [], proposals: [], drafts: [], asks: [], threads: [] }, [], [])[0]!;
 const initiative = (state: InitiativeSummary["state"], id = "i-1"): InitiativeSummary =>
   ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [] });
 const result = (at: string) => item("", { kind: "result", title: "Build: Ring at night", detail: "Done", requestId: undefined as never, at });
@@ -36,12 +36,14 @@ test("a notification says the project, the task and the question, and whose word
   assert.equal(noticeOf([], "all"), undefined);
 });
 
-test("only what is the owner's to decide needs them, and an initiative that asks and a Lead that only they start do", () => {
-  const needs = needsOf({ items: [inInbox("lead", { section: "waiting" }), inInbox("q")], leads: ["pr-1"], proposals: ["pr-1"], asks: ["i-1"] }, [initiative("asks", "i-0"), initiative("asks")], [{ id: "pr-1", name: "Bells" }] as never);
+test("only what is the owner's to decide needs them, and an initiative that asks, and a Lead and a thread that only they start, do", () => {
+  const needs = needsOf({ items: [inInbox("lead", { section: "waiting" }), inInbox("q")], leads: ["pr-1"], proposals: ["pr-1"], drafts: [3], asks: ["i-1"], threads: ["h-1"] }, [initiative("asks", "i-0"), initiative("asks")], [{ id: "pr-1", name: "Bells" }] as never);
   assert.deepEqual(needs.map(({ title, body, to }) => [title, body, to]), [
     ["Question · Bells", "Ring at night\nAsked: “Which q?”", "#/tasks/t-1?phase=p-1&question=q"],
     ["New tasks · Bells", "The Lead proposes a list of new tasks", "#/projects/pr-1/proposal"],
+    ["Draft of a task", "A connected tool wrote down a new task for you", "#/needs-you?kind=draft"],
     ["Lead · Bells", "Your message waits until you start the Lead", "#/needs-you"],
+    ["Thread", "Your message waits until you start an agent", "#/threads/h-1"],
     ["Initiative · Bells", "Is it complete? Quiet nights", "#/initiatives/i-1"],
   ]);
 });

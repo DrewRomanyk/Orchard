@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Project, TaskSummary } from "../../src/api/types.ts";
+import type { Project, TaskSummary, Thread } from "../../src/api/types.ts";
 import { find } from "../../src/frame/find.ts";
 import type { State } from "../../src/frame/state.ts";
 
@@ -14,9 +14,9 @@ const names = (query: string, target: string | undefined = "o") =>
   Object.fromEntries(find(query, { projects, tasks, states }, target).map(({ label, hits }) => [label, hits.map((hit) => hit.name)]));
 
 test("without words it shows what needs the owner and what they can start", () => {
-  assert.deepEqual(names(""), { "Needs you": ["Keep long logs readable", "Zeit für später"], Start: ["New task", "New project"] });
+  assert.deepEqual(names(""), { "Needs you": ["Keep long logs readable", "Zeit für später"], Start: ["New task", "New project", "New thread"] });
   assert.deepEqual(names("  "), names(""));
-  assert.deepEqual(find("", {}, undefined), [{ label: "Start", hits: [{ to: "#/projects/new", name: "New project", starts: true }] }]);
+  assert.deepEqual(find("", {}, undefined), [{ label: "Start", hits: [{ to: "#/projects/new", name: "New project", starts: true }, { to: "#/threads/new", name: "New thread", starts: true }] }]);
 });
 
 test("what is most urgent comes first, so the end of a long list cuts off the rest", () => {
@@ -40,11 +40,23 @@ test("every word has to fit, in any order, by the project too, and accents make 
   assert.deepEqual(names(".*"), {});
 });
 
+test("a thread is found by what it begins with", () => {
+  const threads = [{ id: "h1", begins: "Why is the export slow?" }] as Thread[];
+  assert.deepEqual(find("slow export", { projects, tasks, states, threads }, "o"), [{ label: "Threads", hits: [{ to: "#/threads/h1", name: "Why is the export slow?" }] }]);
+  assert.deepEqual(names("all threads"), { Threads: ["All threads"] });
+});
+
 test("a long list says how long it is", () => {
   const all = Array.from({ length: 1200 }, (_, i) => task(`t${i}`, `Task ${i}`));
   const [found] = find("task", { projects, tasks: all, states }, undefined);
   assert.equal(found!.label, "Tasks, the first 20 of 1200");
   assert.equal(found!.hits.length, 20);
+});
+
+test("who accepts results is found for the project one is in, and for another one by its name", () => {
+  const found = (query: string) => find(query, { projects }, "o").find(({ label }) => label === "Who accepts results")?.hits.map((hit) => hit.to);
+  assert.deepEqual(found("accept"), ["#/projects/o/accepts"]);
+  assert.deepEqual(found("accepts kalender"), ["#/projects/k/accepts"]);
 });
 
 test("the Lead is found for the project one is in, and for another one by its name", () => {

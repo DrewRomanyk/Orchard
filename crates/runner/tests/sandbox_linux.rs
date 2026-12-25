@@ -466,21 +466,25 @@ fn the_script_for_a_real_computer_looks_before_it_says_that_nothing_is_left() {
         "Nothing is left when a check ends",
         "Nothing is left when its leash is ended by force",
     ];
-    let look = "        seen = running(left)\n";
+    let look = "        end = time.monotonic() + 10\n";
+    let starts = "subprocess.Popen([\"sleep\", sys.argv[1]], start_new_session=True)";
 
-    // It gets to look late.
+    // It gets to look late, or what should end can only be seen late.
     let late = format!("        time.sleep(1.5)\n{look}");
-    let (code, said) = try_it(&changed(&[(look, &late)]));
-    assert_eq!(code, Some(0), "{said}");
-    for what in both {
-        assert!(said.contains(&format!("kept    {what}\n")), "{said}");
+    let slow = "subprocess.Popen([\"sh\", \"-c\", \"sleep 1; exec sleep $0\", sys.argv[1]], start_new_session=True)";
+    for change in [(look, &*late), (starts, slow)] {
+        let (code, said) = try_it(&changed(&[change]));
+        assert_eq!(code, Some(0), "{said}");
+        for what in both {
+            assert!(said.contains(&format!("kept    {what}\n")), "{said}");
+        }
     }
 
     // What should end is over before the look.
-    let (code, said) = try_it(&changed(&[(
-        "subprocess.Popen([\"sleep\", sys.argv[1]], start_new_session=True)",
-        "subprocess.run([\"sleep\", \"0\"])",
-    )]));
+    let (code, said) = try_it(&changed(&[
+        (starts, "subprocess.run([\"sleep\", \"0\"])"),
+        (look, "        end = time.monotonic() + 1\n"),
+    ]));
     assert_eq!(code, Some(3), "{said}");
     for what in both {
         assert!(said.contains(&format!("UNKNOWN {what}: ")), "{said}");

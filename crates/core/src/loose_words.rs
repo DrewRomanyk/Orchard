@@ -65,10 +65,19 @@ pub fn seen(text: &str) -> String {
 /// takes out. Ask it for the whole text at once, because a word at the end of one part does
 /// something with the start of the next one.
 pub fn apart(text: &str) -> String {
+    until_none(text, has_plain_code)
+}
+
+/// The same for a text that programs may read as it stands. So a name in backticks calls too.
+pub fn taken_apart(text: &str) -> String {
+    until_none(text, |_| false)
+}
+
+fn until_none(text: &str, has_code: fn(&str) -> bool) -> String {
     let mut text = seen(text);
     // A space that breaks one word can end an address, and with it what the address hid.
     for _ in 0..MOST_ROUNDS {
-        let found = find(&text, has_plain_code(&text));
+        let found = find(&text, has_code(&text));
         if found.is_empty() {
             break;
         }

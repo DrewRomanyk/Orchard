@@ -143,6 +143,15 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Initiative", vec![json(&initiative()), json(&confirmed)]);
     add("NewsLine", vec![json(&news())]);
     let talk = all(TalkState::ALL, |state| json(&lead_message(Some(state))));
+    let said = all(TalkState::ALL, |state| json(&thread_message(Some(state))));
+    add(
+        "ThreadMessage",
+        [vec![json(&thread_message(None))], said].concat(),
+    );
+    add(
+        "Thread",
+        all(LeadStatus::ALL, |status| json(&thread(status))),
+    );
     add(
         "LeadMessage",
         [vec![json(&lead_message(None))], talk].concat(),
@@ -199,6 +208,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             plugins: 1,
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
+            threads: vec!["h1".into()],
+            drafts: vec![7],
             paused: vec![waits_there()],
         })],
     );
@@ -284,6 +295,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..reader()
     };
     add("Reader", vec![json(&reader()), json(&unused)]);
+    let short = Draft {
+        design: None,
+        ..draft()
+    };
+    add("Draft", vec![json(&draft()), json(&short)]);
+    add("Mentions", vec![json(&draft().mentions)]);
     add("Plugin", vec![json(&plugin()), json(&silent)]);
     add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
@@ -347,6 +364,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "SentPullRequest",
         all(SendingState::ALL, |state| json(&sent(state))),
     );
+    add("ReviewText", vec![json(&review_text())]);
     add("PullRequest", vec![json(&pull_request()), json(&fine)]);
     add(
         "Refusal",
@@ -357,6 +375,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&Changed {
             tasks: vec![s("t-1")],
             projects: vec![],
+            threads: vec![],
         })],
     );
     samples
@@ -423,6 +442,8 @@ const PARTS: &[&str] = &[
     "CompletionWarning",
     "Corrected",
     "Decided",
+    "Finding",
+    "FoundAt",
     "HelpOption",
     "LeadOffer",
     "LeadShown",
@@ -545,14 +566,21 @@ fn the_host_reads_what_the_client_sends() {
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
+            "StartThread" => reads::<StartThread>(name, &body, required),
+            "WriteInThread" => reads::<WriteInThread>(name, &body, required),
+            "SeeThread" => reads::<SeeThread>(name, &body, required),
             "AllowReader" => reads::<AllowReader>(name, &body, required),
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
+            "LetDraft" => reads::<LetDraft>(name, &body, required),
+            "OpenedDraft" => reads::<OpenedDraft>(name, &body, required),
+            "ThrowAwayDraft" => reads::<ThrowAwayDraft>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
+            "SeenSetting" => reads::<SeenSetting>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),
             "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),

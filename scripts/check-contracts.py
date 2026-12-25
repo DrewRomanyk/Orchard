@@ -35,6 +35,7 @@ SIZED = {
     "texts": lambda size: [f"t {n}" for n in range(size)],
     "refs": lambda size: [f"r{n}" for n in range(size)],
     "options": lambda size: [{"label": f"{n}", "consequence": "c"} for n in range(size)],
+    "findings": lambda size: [{"weight": "small", "text": f"{n}", "evidence": "e"} for n in range(size)],
     "number": lambda size: size,
 }
 
@@ -329,7 +330,9 @@ class ContractTests(unittest.TestCase):
                 schema = json.loads(path.read_text(encoding="utf-8"))
                 Draft202012Validator.check_schema(schema)
                 self.assertFalse(schema["additionalProperties"])
-                self.assertFalse(Draft202012Validator(schema).is_valid({}))
+                # Only a tool that reads can be called with nothing, and then it gives the first part.
+                takes_nothing = path.name == "read_part.schema.json"
+                self.assertEqual(Draft202012Validator(schema).is_valid({}), takes_nothing)
 
     def test_the_limits_of_worker_tools(self):
         """The Host's own checker reads the same list."""

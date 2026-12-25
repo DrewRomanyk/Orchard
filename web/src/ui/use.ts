@@ -30,6 +30,12 @@ export function useDemo(): boolean {
   return phase.kind === "signed_in" && phase.demo;
 }
 
+/** True while what stands here can be from before the owner's own last change. */
+export function useRenewing(): boolean {
+  const host = useHost();
+  return useSyncExternalStore(host.subscribe, host.isRenewing, host.isRenewing);
+}
+
 export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   const host = useHost();
   const snapshot = () => host.peek(path);
@@ -98,6 +104,8 @@ export interface Then<T> {
   /** What to say, or how to say it once the answer is known. */
   say: string | ((value: T) => string);
   shows?: Read<T>;
+  /** What a repeat is known by, where several forms send to one address. */
+  at?: string;
   /** The draft that was sent. It is dropped unless the owner has written more since. */
   sent?: string;
   done?: (value: T) => void;
@@ -123,20 +131,21 @@ export function useChange(near = FRAME, keep = false): Change {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    const paths = used.current;
+    const all = used.current;
     return () => {
       mounted.current = false;
-      if (!keep) for (const path of paths) host.forget(path);
+      if (!keep) for (const at of all) host.forget(at);
     };
   }, [host, keep]);
 
   const send: Change["send"] = async (path, body, then) => {
-    used.current.add(path);
+    const at = then.at ?? path;
+    used.current.add(at);
     setBusy(true);
     troubles.set(undefined);
     const from = location.hash;
     const draft = then.sent === undefined ? undefined : host.draft(then.sent);
-    const outcome = await host.change(path, body, then.shows);
+    const outcome = await host.change(path, body, then.shows, at);
     const stayed = location.hash === from;
     const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
     if (mounted.current) setBusy(false);
@@ -152,15 +161,22 @@ export function useChange(near = FRAME, keep = false): Change {
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."
       : undefined;
-    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false });
+    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true, at } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false, at });
   };
   return { busy, place, send };
 }
 
-/** True while nobody knows whether the creation at this address happened. */
-export function useUnsure(path: string): boolean {
+/** True while nobody knows whether the creation at this address, or by this form, happened. */
+export function useUnsure(at: string): boolean {
   const host = useHost();
-  const snapshot = () => host.isUnsure(path) && !host.isBusy(path);
+  const snapshot = () => host.isUnsure(at) && !host.isBusy(at);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
+/** True while a change is on its way, also one that was sent before the owner left this page and came back. */
+export function useSending(at: string): boolean {
+  const host = useHost();
+  const snapshot = () => host.isBusy(at);
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 

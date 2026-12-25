@@ -137,6 +137,9 @@ export class Host {
   #busy = new Set<string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. */
   #unsure = new Map<string, { body: string; requestId: string }>();
+  /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
+  #changes = 0;
+  #renewed = 0;
   /** Aborted when the session ends. Its identity also tells old answers from new ones. */
   #life = new AbortController();
   /** One event stream and every read made under it. Aborted when the stream is lost. */
@@ -333,19 +336,21 @@ export class Host {
 
   /**
    * Sends one change. A second tap while the first is on its way is ignored. `shows` is the read
-   * that has the same shape as the answer, so the screen can use the answer at once.
+   * that has the same shape as the answer, so the screen can use the answer at once. `at` is what a
+   * repeat is known by. Where several forms send to one address, each has its own.
    */
   async change<T, B extends Command>(
     path: string,
     body: Omit<B, "requestId">,
     shows?: Read<T>,
+    at: string = path,
   ): Promise<Outcome<T>> {
-    if (!this.#status.online || this.#busy.has(path)) return { kind: "ignored" };
+    if (!this.#status.online || this.#busy.has(at)) return { kind: "ignored" };
     const life = this.#life;
     const text = JSON.stringify(body);
-    const unsure = this.#unsure.get(path);
+    const unsure = this.#unsure.get(at);
     const requestId = unsure?.body === text ? unsure.requestId : this.#newId();
-    this.#busy.add(path);
+    this.#busy.add(at);
     this.#tell();
     const patience = new AbortController();
     const outside = asksOutside(path);
@@ -355,34 +360,37 @@ export class Host {
       if (!answer.ok) {
         const refusal = await refusalOf(answer);
         if (life !== this.#life) return { kind: "ignored" };
-        this.#unsure.delete(path);
+        this.#unsure.delete(at);
         if (refusal.error === "signed_out") this.#end("itself");
-        else void this.#reload(true);
+        else void this.#changed();
         return { kind: "refused", refusal };
       }
       const value = (await answer.json()) as T;
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.delete(path);
-      void this.#reload(true);
+      this.#unsure.delete(at);
+      void this.#changed();
       if (shows !== undefined) this.#entry(shows).loaded = { value };
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.set(path, { body: text, requestId });
+      this.#unsure.set(at, { body: text, requestId });
       // It can be GitHub that took so long, and that says nothing about the Host.
-      if (outside && patience.signal.aborted) void this.#reload(true);
-      else this.#lost();
+      if (outside && patience.signal.aborted) void this.#changed();
+      else {
+        this.#changes += 1;
+        this.#lost();
+      }
       return { kind: "unknown" };
     } finally {
       clearTimeout(timer);
-      if (life === this.#life) this.#busy.delete(path);
+      if (life === this.#life) this.#busy.delete(at);
       this.#tell();
     }
   }
 
-  /** True while nobody knows whether the last change at this address happened. */
-  isUnsure(path: string): boolean {
-    return this.#unsure.has(path);
+  /** True while nobody knows whether the last change at this address, or of this form, happened. */
+  isUnsure(at: string): boolean {
+    return this.#unsure.has(at);
   }
 
   /** What became of the newest look at this path. Undefined once it has an answer. */
@@ -413,13 +421,13 @@ export class Host {
     return now + this.#ahead;
   }
 
-  /** The owner moved on, so the next tap at this address is a new one. */
-  forget(path: string): void {
-    if (this.#unsure.delete(path)) this.#tell();
+  /** The owner moved on, so the next tap here is a new one. */
+  forget(at: string): void {
+    if (this.#unsure.delete(at)) this.#tell();
   }
 
-  isBusy(path: string): boolean {
-    return this.#busy.has(path);
+  isBusy(at: string): boolean {
+    return this.#busy.has(at);
   }
 
   async #ask(method: string, path: string, body?: unknown, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Response> {
@@ -561,6 +569,28 @@ export class Host {
   }
 
   /**
+   * True from a change of the owner's until everything on screen was loaded after it. What still stands there can be from
+   * before, so nobody begins to decide on that.
+   */
+  isRenewing = (): boolean => this.#renewed < this.#changes;
+
+  #changed(): Promise<boolean> {
+    this.#changes += 1;
+    return this.#renewAll();
+  }
+
+  /** After a change, or once the connection is back. */
+  async #renewAll(): Promise<boolean> {
+    const upTo = this.#changes;
+    const all = await this.#reload(true);
+    if (all && this.#renewed < upTo) {
+      this.#renewed = upTo;
+      this.#tell();
+    }
+    return all;
+  }
+
+  /**
    * Loads everything on screen again, and says whether all of it arrived that the Host knows itself. Nothing waits
    * for the rest, or a tool that hangs would turn every button off. After a change, answers already on their way are too old.
    */
@@ -577,6 +607,8 @@ export class Host {
         if (!asksTool(path)) loads.push(load);
       }
       else if (!entry.loading) this.#entries.delete(path);
+      // Its load goes on for nobody. Whoever comes next must not get what was here before.
+      else if (discard) entry.loaded = NOTHING;
     }
     return (await Promise.all(loads)).every(Boolean);
   }
@@ -627,7 +659,7 @@ export class Host {
         opened = true;
         failures = 0;
         heard();
-        if (!(await Promise.race([this.#reload(true), lost]))) throw new Error("Not everything was loaded");
+        if (!(await Promise.race([this.#renewAll(), lost]))) throw new Error("Not everything was loaded");
         if (life !== this.#life) return;
         this.#set({ ...this.#status, online: true });
         const read = eventReader();
@@ -693,6 +725,7 @@ export class Host {
     this.#ends.clear();
     this.#busy.clear();
     this.#unsure.clear();
+    this.#renewed = this.#changes;
     life.abort();
     line.abort();
   }

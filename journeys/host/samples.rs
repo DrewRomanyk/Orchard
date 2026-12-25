@@ -201,11 +201,13 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 with: With::Lead,
                 because: None,
                 note: None,
+                repair: None,
             }),
             Some(ResultVerdict::SentBack) => Some(LeadOffer {
                 with: With::Owner,
                 because: Some(s("The Lead leaves it to you.")),
                 note: Some(s("The words on the button are a matter of taste.")),
+                repair: Some(s("Test the alarm at 23:00.")),
             }),
             Some(ResultVerdict::Accepted) => None,
         },
@@ -220,6 +222,20 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 ResultVerdict::SentBack => ReviewWord::Findings,
             },
             generation: 1,
+        }),
+        findings: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            let found = |weight, place| Finding {
+                weight,
+                text: s("It rings late."),
+                evidence: s("Ran it."),
+                place,
+            };
+            let (file, line) = (s("ring.txt"), Some(3));
+            vec![
+                found(Weight::Blocks, Some(FoundAt { file, line })),
+                found(Weight::Matters, None),
+                found(Weight::Small, None),
+            ]
         }),
     }
 }
@@ -536,6 +552,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pull_request: None,
         left_out: None,
         rest: None,
+        drafted_by: None,
         review: None,
     }
 }
@@ -650,6 +667,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
         },
         lead_account_id: counts.then(|| s("codex")),
         ended_at: (!counts).then(|| s(AT)),
+        fingerprint: (since != SinceSet::Gone).then(|| s("f1")),
     }
 }
 
@@ -987,6 +1005,38 @@ pub fn missing_plugin() -> MissingPlugin {
     }
 }
 
+pub fn thread(status: LeadStatus) -> Thread {
+    let stopped = status == LeadStatus::Stopped;
+    Thread {
+        id: s("h1"),
+        begins: s("Why is the export slow?"),
+        newest: 4,
+        at: s(AT),
+        status,
+        waits: stopped.then(|| s(AT)),
+        is_ending: false,
+        needs_review: stopped,
+        unread: !stopped,
+        run: run(),
+    }
+}
+
+/// One of the owner in this state, or one of the agent.
+pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
+    let (from, by) = match state {
+        Some(_) => (Speaker::Owner, "Drew"),
+        None => (Speaker::Agent, "codex"),
+    };
+    ThreadMessage {
+        n: 2,
+        from,
+        by: s(by),
+        at: s(AT),
+        text: s("Why is the export slow?"),
+        state,
+    }
+}
+
 pub fn reader() -> Reader {
     Reader {
         id: s("e1"),
@@ -999,7 +1049,29 @@ pub fn reader() -> Reader {
             s("/Users/drew/.orchard/private/readers/e1"),
         ],
         cut_off: false,
+        may_draft: true,
+        choice: 1,
+        drafts: 1,
         last_used_at: Some(s("2026-07-28T10:00:00.000Z")),
+    }
+}
+
+pub fn draft() -> Draft {
+    Draft {
+        number: 7,
+        reader_id: s("e1"),
+        tool: s("Claude Code"),
+        project_id: s("project-1"),
+        title: s("Quiet hours"),
+        outcome: s("Nothing rings at night."),
+        at: s("2026-07-28T10:00:00.000Z"),
+        goes_at: s("2026-08-27T10:00:00.000Z"),
+        mentions: Mentions {
+            under: vec![s("Money")],
+            somewhere: vec![s("Release")],
+            unclear: true,
+        },
+        design: Some(s("## Outcome\n\nNothing rings at night.")),
     }
 }
 
@@ -1108,10 +1180,26 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
         (
+            "StartThread",
+            json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks()}),
+        ),
+        (
+            "WriteInThread",
+            json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
+            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+        ),
+        ("SeeThread", json!({"requestId": "1", "newest": 4})),
+        (
             "AllowReader",
             json!({"requestId": "1", "name": "Claude Code"}),
         ),
         ("TakeBackReader", json!({"requestId": "1"})),
+        (
+            "LetDraft",
+            json!({"requestId": "1", "allow": true, "choice": 0}),
+        ),
+        ("OpenedDraft", json!({"requestId": "1"})),
+        ("ThrowAwayDraft", json!({"requestId": "1"})),
         (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
@@ -1175,14 +1263,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetAccepts",
             json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
             "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
-            "leadAccountId": "codex", "was": 2}),
+            "leadAccountId": "codex", "was": {"number": 2, "ended": true}}),
         ),
         ("TakeBackAccepts", json!({"requestId": "1", "numbers": [2]})),
         ("TakeResult", json!({"requestId": "1", "resultId": "r-1"})),
         (
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
-            "design": "# d"}),
+            "design": "# d", "draft": 7}),
         ),
         (
             "StartReview",
@@ -1202,6 +1290,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "asks": asks()}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
+        ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
         (
             "NewInitiative",
@@ -1500,6 +1589,14 @@ pub fn would_bring() -> WouldBring {
     }
 }
 
+pub fn review_text() -> ReviewText {
+    ReviewText {
+        start: s("**Review of commit c1.**"),
+        parts: vec![s("It rings late.")],
+        end: s("A model wrote it."),
+    }
+}
+
 pub fn pull_request() -> PullRequest {
     PullRequest {
         sends: Sends {
@@ -1614,6 +1711,7 @@ pub fn full_task() -> Task {
             phase_ids: vec![s("p-2")],
             last: Some(s("l-1")),
         }),
+        drafted_by: Some(s("Claude Code")),
         review: Some(review()),
         ..task
     }

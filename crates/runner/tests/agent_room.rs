@@ -19,12 +19,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{alone::is_alone, own_program::own};
+use common::{
+    alone::is_alone,
+    comes_first::{LATE, NOT_THE_ROOM, comes_first},
+    own_program::own,
+};
 use orchard_runner::{
     AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Run, RunFolder, Tools,
     contract::RoomPlan, end_room,
 };
 use serde_json::{Value, json};
+use sha2::Digest;
 use tempfile::TempDir;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -478,6 +483,13 @@ fn a_guard_that_is_killed_while_the_room_starts_leaves_no_agent() {
     }
 }
 
+/// For a room with the secret "of this test" that has the network of this test.
+fn proof_of_the_host() -> [u8; 32] {
+    let network = fs::read_link("/proc/self/ns/net").unwrap();
+    let words = format!("host {} of this test", network.display());
+    sha2::Sha256::digest(words).into()
+}
+
 #[test]
 fn a_room_ends_when_nobody_holds_it() {
     let (end, held) = std::io::pipe().unwrap();
@@ -486,19 +498,20 @@ fn a_room_ends_when_nobody_holds_it() {
     let dir = tempfile::tempdir().unwrap();
     let door = dir.path().join("out");
     let host = UnixListener::bind(&door).unwrap();
-    let inside = json!({"made_of": [], "door": door, "ports": []}).to_string();
+    let inside = json!({"made_of": [], "door": dir.path(), "ports": []}).to_string();
     let start = || {
         Command::new(helper().program)
             .args([&inside, "/usr/bin/sleep", "60"])
             .env("ORCHARD_LEASH_END", end.as_raw_fd().to_string())
+            .env("ORCHARD_ROOM_SECRET", "of this test")
             .stderr(Stdio::null())
             .spawn()
             .unwrap()
     };
     let mut room = start();
     let (mut to, _) = host.accept().unwrap();
-    to.read_exact(&mut [0]).unwrap();
-    to.write_all(b"k").unwrap();
+    to.read_exact(&mut [0; 32]).unwrap();
+    to.write_all(&proof_of_the_host()).unwrap();
     thread::sleep(Duration::from_millis(200));
     assert!(room.try_wait().unwrap().is_none(), "it is still held");
     drop(held);
@@ -633,6 +646,7 @@ fn a_run_gets_one_room_at_most() {
     // An end that comes first is one, too.
     let stage = Stage::new();
     fs::write(stage.path("tool/program.py"), "").unwrap();
+    stage.run().write_token_for_room("a token").unwrap();
     assert!(stage.nothing_is_left());
     refused(&stage);
     assert!(stage.nothing_is_left());
@@ -800,6 +814,28 @@ fn a_file_that_somebody_removed_does_not_end_a_room() {
     assert!(runs(&nap));
     assert!(stage.nothing_is_left());
     assert!(!runs(&nap), "it counted as ended, and still runs");
+}
+
+/// Then it looks as if there never was a room. But the token was there before.
+#[test]
+fn a_run_whose_folder_was_emptied_is_not_free() {
+    let (stage, nap) = (Stage::new(), nap("emptied"));
+    let (_run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    fs::remove_dir_all(stage.path("private/runs/p1-1")).unwrap();
+    // Also not at the second try.
+    for _ in 0..2 {
+        let why = end_room(&stage.run(), &now(), &[], SECOND).unwrap_err();
+        assert!(why.to_string().contains("Somebody removed"), "{why}");
+        assert!(runs(&nap));
+    }
+    assert!(
+        end_room(&stage.run(), EARLIER, &[], SECOND)
+            .unwrap()
+            .confirmed
+    );
 }
 
 /// The first program in the room compares them, so they have to be those of what was looked at.

@@ -1,4 +1,4 @@
-import type { InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
+import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { href } from "../ui/route.ts";
 import { byUrgency, isQuiet, type State } from "./state.ts";
 
@@ -29,7 +29,7 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Sign out", "settings", "settings log out leave"],
   ["Accounts", "accounts", "settings budget limit agent"],
   ["Packs and bundles", "packs", "settings skills workflows"],
-  ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation take back"],
+  ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation disconnect"],
   ["All projects", "projects", "settings list repositories"],
 ];
 
@@ -66,10 +66,11 @@ export function findTasks(query: string, projects: Project[], tasks: TaskSummary
  * What fits the words, in any order and also in the middle of others. A task is found by its project too.
  * Without words it is what needs the owner and what they can start.
  */
-export function find(query: string, { projects = [], tasks = [], initiatives, states }: {
+export function find(query: string, { projects = [], tasks = [], initiatives, threads = [], states }: {
   projects?: Project[] | undefined;
   tasks?: TaskSummary[] | undefined;
   initiatives?: { value?: InitiativeSummary[] } | undefined;
+  threads?: Thread[] | undefined;
   states?: Map<string, State> | undefined;
 }, target: string | undefined): Hits[] {
   const names = new Map(projects.map((project) => [project.id, project.name]));
@@ -81,6 +82,7 @@ export function find(query: string, { projects = [], tasks = [], initiatives, st
     ...(target === undefined ? [] : [[{ to: href(["projects", target, "new"]), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
     ...(projects.find((project) => project.id === target)?.upstream ? [[{ to: href(["projects", target!, "review"]), name: "Review a pull request", starts: true }, "github link others look"] satisfies [Hit, string]] : []),
     [{ to: href(["projects", "new"]), name: "New project", starts: true }, "create add folder repository"],
+    [{ to: href(["threads", "new"]), name: "New thread", starts: true }, "create ask talk think chat"],
   ];
   const words = wordsOf(query);
   if (!words.length) {
@@ -93,18 +95,24 @@ export function find(query: string, { projects = [], tasks = [], initiatives, st
   // Only for a project that the words name too, or "settings" alone would find those of every project.
   const settings = projects.filter(({ name }) => rank(name) === undefined && words.some((word) => fold(name).includes(word)));
   // The project one is in needs no name.
-  const leads = projects.filter((project) => project.lead && (project.id === target || settings.includes(project)));
+  const near = projects.filter((project) => project.id === target || settings.includes(project));
+  const leads = near.filter(({ lead }) => lead);
   const done = (task: TaskSummary) => (["done", "dropped"].includes(states?.get(task.id) ?? "") ? .5 : 0);
   return [
     ...group("Start", best(start, ([one, more]) => rank(one.name, more)).map(([one]) => one)),
     ...group("Projects", best(projects, (project) => rank(project.name)).map(({ id, name }) => ({ to: href(["projects", id]), name })), 6),
     ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map(({ id, name }) => ({ to: href(["projects", id, "settings"]), name: `Settings of ${name}` })), 6),
+    ...group("Who accepts results", best(near, ({ name }) => rank(`Who accepts results in ${name}`, "approve decide")).map(({ id, name }) => ({ to: href(["projects", id, "accepts"]), name: `Who accepts results in ${name}` })), 6),
     ...group("Leads", best(leads, ({ name }) => rank(`The Lead of ${name}`, "write message talk ask")).map(({ id, name }) => ({ to: href(["projects", id, "lead"]), name: `The Lead of ${name}` })), 6),
     ...group("Initiatives", best(initiatives?.value ?? [], (one) => rank(one.name, names.get(one.projectId))).map(({ id, name, projectId }) => {
       const beside = names.get(projectId);
       return { to: href(["initiatives", id]), name, ...(beside !== undefined && { beside }) };
     }), 6),
     ...group("Tasks", best(tasks, (task) => { const at = rank(task.title, names.get(task.projectId)); return at === undefined ? at : at + done(task); }).map(hit)),
+    ...group("Threads", [
+      ...best(threads, (one) => rank(one.begins)).map(({ id, begins }) => ({ to: href(["threads", id]), name: begins })),
+      ...(rank("All threads", "list talks chats") === undefined ? [] : [{ to: href(["threads"]), name: "All threads" }]),
+    ], 6),
     ...group("Settings", best(PLACES, ([name, , more]) => rank(name, more)).map(([name, page]) => ({ to: href([page]), name }))),
   ];
 }

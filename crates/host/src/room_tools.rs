@@ -88,13 +88,29 @@ impl RoomTools {
         }
     }
 
-    /// Takes the connections of the run that has this token. It never waits, and closes those that
-    /// are too many. It says each thing about the sessions once.
-    pub fn of(
+    /// For a closed room, in which a product can have more than one session. As [`Self::of`], but
+    /// only the first one that calls a tool can use them. `tell` hears what the owner should know.
+    pub fn of_one_session(
         &self,
         token: &str,
         tell: impl Fn(AboutSessions) + Send + Sync + 'static,
     ) -> Arc<dyn Fn(TcpStream) + Send + Sync> {
+        let session = Arc::new(OneSession {
+            first: OnceLock::new(),
+            tell: Box::new(tell),
+            told: Once::new(),
+        });
+        let router = self.router.clone().layer(Extension(session));
+        let all = Self {
+            router,
+            ..self.clone()
+        };
+        all.of(token)
+    }
+
+    /// Takes the connections of the run that has this token. It never waits, and closes those that
+    /// are too many.
+    pub fn of(&self, token: &str) -> Arc<dyn Fn(TcpStream) + Send + Sync> {
         let own = hash(token);
         let only_this_run = from_fn(move |request: Request, next: Next| {
             let is_own = guard::bearer(request.headers()).is_some_and(|token| hash(token) == own);
@@ -105,13 +121,7 @@ impl RoomTools {
                 }
             }
         });
-        let session = Arc::new(OneSession {
-            first: OnceLock::new(),
-            tell: Box::new(tell),
-            told: Once::new(),
-        });
-        let router = self.router.clone();
-        let router = router.layer(Extension(session)).layer(only_this_run);
+        let router = self.router.clone().layer(only_this_run);
         // A bridge has one for each call, and a client starts few bridges.
         let places = Arc::new(Semaphore::new(MOST_TO_TOOLS));
         let all = self.clone();

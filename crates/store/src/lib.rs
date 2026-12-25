@@ -4,6 +4,7 @@ mod board;
 mod checks;
 mod commands;
 mod comments;
+mod drafts;
 mod drops;
 mod events;
 mod host;
@@ -26,6 +27,7 @@ mod sendings;
 mod sessions;
 mod talk;
 mod tasks;
+mod threads;
 mod values;
 mod waits;
 mod who_accepts;
@@ -38,6 +40,7 @@ pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
+pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use host::{
@@ -59,7 +62,8 @@ pub use read::*;
 pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
-    Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
+    Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
+    Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
@@ -70,8 +74,11 @@ pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
+pub use threads::ThreadView;
 pub use waits::{Impossible, NewWait, Plan, Planned};
-pub use who_accepts::{Accepts, InForce, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView};
+pub use who_accepts::{
+    Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
+};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
@@ -141,7 +148,7 @@ const OFFERED: i64 = 27;
 const REVIEWS: i64 = 28;
 
 /// The version that says which runs had a closed room.
-const ROOMS: i64 = 29;
+const ROOMS: i64 = 34;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -407,11 +414,29 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (review IN ('clear', 'findings'))",
         ),
         (
+            "results",
+            "findings",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings))",
+        ),
+        (
             "accounts",
             "by_use",
             "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
         ),
         ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "readers",
+            "may_draft",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (may_draft IN (0, 1))",
+        ),
+        ("readers", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        // Only a build that was never merged has threads without it.
+        ("threads", "seen", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "result_offers",
+            "repair",
+            "TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> '')",
+        ),
         ("plugin_runs", "room", "TEXT CHECK (room <> '')"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
@@ -432,6 +457,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP VIEW IF EXISTS ran_on").await?;
     }
     rebuild::phases(&mut tx).await?;
+    // The view says whether it is the old one, because data can have this number from another build.
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
+        AND sql NOT LIKE '%threads%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP VIEW phase_owners").await?;
+    }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;

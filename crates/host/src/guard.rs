@@ -323,10 +323,17 @@ pub async fn worker<D: WorkerDesk>(
     Ok(run(&app, request, next, turn).await)
 }
 
-/// The credential of a connected tool, which only reads. It is none of a run and none of the owner.
+/// Who asks, as the store knows it, and the ID of the call. Reading needs none.
+#[derive(Clone)]
+pub(crate) struct ReaderToken {
+    pub hash: String,
+    pub call: Option<RequestId>,
+}
+
+/// The credential of a connected tool. It is none of a run and none of the owner.
 pub async fn reader<D: ReaderDesk>(
     State(app): State<App<D>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, Refusal> {
     let headers = request.headers();
@@ -338,11 +345,15 @@ pub async fn reader<D: ReaderDesk>(
         Refusal::new(Problem::SignedOut, message)
     };
     let token = token_hash(headers).ok_or_else(over)?;
+    let call = only(headers, &CALL).and_then(|call| RequestId::try_from(call.to_string()).ok());
     if !app.desk.may_read(&token).await.map_err(plainly)? {
         return Err(over());
     }
     known(&request);
     is_json(&request)?;
+    request
+        .extensions_mut()
+        .insert(ReaderToken { hash: token, call });
     Ok(run(&app, request, next, ()).await)
 }
 

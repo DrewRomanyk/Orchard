@@ -88,6 +88,33 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   });
 });
 
+test("several checks are pasted at once, read in their fields and only then saved", async ({ page, orchard }) => {
+  const had = structuredClone(project(orchard).checks);
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByText("Paste several checks").click();
+  const table = page.getByLabel("Table with a name and a command in each row");
+  const fill = page.getByRole("button", { name: "Fill them in" });
+  await table.fill("Ports\tjust ports\nand more");
+  await fill.click();
+  await expect(page.getByText("Line 2 is not a name and a command. Nothing was added.")).toBeVisible();
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(table).toHaveValue("Ports\tjust ports\nand more");
+
+  await table.fill("| Name | Command |\n|---|---|\n| Ports | `just ports` |\n| Both | `sh -c 'a && b'` |");
+  await audit(page);
+  await fill.click();
+  const n = had.length + 1;
+  await expect(page.getByLabel(`Name of check ${n}`, { exact: true })).toBeFocused();
+  await expect(page.getByText("2 added. Read them above, then save.")).toBeVisible();
+  await expect(page.getByLabel(`Command of check ${n}`)).toHaveValue("just ports");
+  await expect(page.getByLabel(`Command of check ${n + 1}`)).toHaveValue("sh -c 'a && b'");
+  expect(orchard.sent()).toHaveLength(0);
+  await saving(page).click();
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]!.body).toMatchObject({ checks: [...had, { name: "Ports", command: ["just", "ports"] }, { name: "Both", command: ["sh", "-c", "a && b"] }] });
+});
+
 test("a command is tried as it is typed, and its end is never shown under another one", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard/settings");

@@ -11,12 +11,17 @@ export const phase = (id: T.Id) => `/api/phases/${segment(id)}`;
 export const request = (id: T.Id) => `/api/requests/${segment(id)}`;
 export const project = (id: T.Id) => `/api/projects/${segment(id)}`;
 export const leadTalk = (id: T.Id) => `${project(id)}/lead/messages`;
+export const threads = "/api/threads";
+export const thread = (id: T.Id) => `${threads}/${segment(id)}`;
 export const initiative = (id: T.Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: T.Id) => `/api/accounts/${segment(id)}`;
 export const plugin = (id: T.Id) => `/api/plugins/${segment(id)}`;
 
 export const readers = "/api/readers";
 export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
+
+export const drafts = "/api/drafts";
+export const draft = (number: number) => `${drafts}/${number}`;
 
 export const read = {
   inbox: "/api/inbox" as Read<T.Inbox>,
@@ -27,8 +32,10 @@ export const read = {
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   plugins: "/api/plugins" as Read<T.Plugins>,
-  /** The connected tools, which only read. Oldest first. */
+  /** The connected tools, oldest first. */
   readers: readers as Read<T.Reader[]>,
+  /** What they wrote down for the owner, oldest first. */
+  drafts: drafts as Read<T.Draft[]>,
   packs: "/api/packs" as Read<T.Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,
@@ -36,6 +43,7 @@ export const read = {
   allTasks: "/api/tasks" as Read<T.TaskSummary[]>,
   task: (id: T.Id) => task(id) as Read<T.Task>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
+  reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
   pullRequest: (id: T.Id) => `${task(id)}/pull-request` as Read<T.PullRequest>,
   /** What a pull request of others would change. The Host reads it at GitHub now, and every answer is a new look. */
   incoming: (id: T.Id, link: string) => `${project(id)}/pull-request?link=${encodeURIComponent(link)}` as Read<T.Incoming>,
@@ -55,11 +63,19 @@ export const read = {
   changes: (id: T.Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<T.Changes>,
   /** What Continue would bring in. `of` is `Phase.newerBase` and `save` the number of the newest one, or 0. */
   newerBase: (id: T.Id, of: string, save: number) => `${phase(id)}/newer-base?of=${encodeURIComponent(of)}&save=${save}` as Read<T.WouldBring>,
+  /** Who accepts the results of each workflow. The Host reads the packs for it each time. */
+  accepts: (id: T.Id) => `${project(id)}/accepts` as Read<T.WhoAccepts>,
   leadLog: (id: T.Id) => `${project(id)}/lead/log` as Read<T.LogLine[]>,
   /** Newest first. */
   feedback: (id: T.Id) => `${project(id)}/feedback` as Read<T.Feedback[]>,
   /** What the owner and the Lead wrote to each other: the newest 100, oldest first. */
   leadTalk: (id: T.Id) => leadTalk(id) as Read<T.LeadMessage[]>,
+  threads: threads as Read<T.Thread[]>,
+  thread: (id: T.Id) => thread(id) as Read<T.Thread>,
+  /** The newest 100, oldest first. The owner's words go to the same address. */
+  threadTalk: (id: T.Id) => `${thread(id)}/messages` as Read<T.ThreadMessage[]>,
+  /** Of all its runs. */
+  threadLog: (id: T.Id) => `${thread(id)}/log` as Read<T.LogLine[]>,
   /** The newest list of tasks that the Lead proposed, or none. */
   proposals: (id: T.Id) => `${project(id)}/proposals` as Read<T.Proposal[]>,
   /** What pausing it, or going on, would be about now. */

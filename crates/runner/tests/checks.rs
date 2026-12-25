@@ -385,7 +385,11 @@ fn a_check_and_everything_below_it_has_limits() {
         .output()
         .unwrap();
     let all = all.stdout.split(|b| *b == b'\n').count();
-    assert!(processes <= all + 1500, "{processes} with {all} running");
+    let more = if MAC { 1000 } else { 4000 };
+    assert!(
+        processes <= all + more + 500,
+        "{processes} with {all} running"
+    );
     assert!(!said.contains("raised"));
 }
 

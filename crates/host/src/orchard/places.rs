@@ -36,6 +36,10 @@ impl Places {
         Ok(places)
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn private(&self) -> PathBuf {
         self.root.join("private")
     }
@@ -54,6 +58,11 @@ impl Places {
     /// What a project's Lead wrote down.
     pub fn notes(&self, project: &str) -> PathBuf {
         self.private().join("notes").join(format!("{project}.git"))
+    }
+
+    /// Where the folders of all threads come from. It holds no files of a project.
+    pub fn threads(&self) -> PathBuf {
+        self.private().join("threads.git")
     }
 
     pub fn runs(&self) -> PathBuf {

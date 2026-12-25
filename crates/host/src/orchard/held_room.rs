@@ -110,7 +110,7 @@ impl Orchard {
         };
         let tools = Tools {
             port: outside.port,
-            take: outside.room_tools.of(own.token, tell),
+            take: outside.room_tools.of_one_session(own.token, tell),
         };
         let command = |name: &str| GuardCommand {
             program: self.options.program.clone(),

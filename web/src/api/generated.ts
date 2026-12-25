@@ -49,8 +49,16 @@ export type AcceptSetting = {
   changes: Array<WorkflowChange>,
   /** The account that the Lead has to work on. Absent if it accepts nothing. */
   leadAccountId?: string,
-  /** The owner took it back. It counts for nothing. */
+  /**
+   * Since then it counts for nothing: the owner took it back, gave the project another Lead
+   * or none, or the Lead's account is gone or has other settings.
+   */
   endedAt?: string,
+  /**
+   * `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
+   * again sends it. Absent if the workflow is gone.
+   */
+  fingerprint?: string,
 };
 
 /** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
@@ -310,9 +318,10 @@ export type ChangeProject = {
 };
 
 export type Changed = {
-  /** Load these again. An empty list means load everything again. */
+  /** Load these again. If all three are empty, load everything again. */
   tasks: Array<string>,
   projects: Array<string>,
+  threads: Array<string>,
 };
 
 /** The same as in a `FileChange`. */
@@ -529,6 +538,27 @@ export type Downloads = {
   more: number,
 };
 
+/**
+ * A new task that a connected tool wrote down. It is only a text until the owner creates a task
+ * with it. The tool also reads what workers wrote, so any of this can be their idea.
+ */
+export type Draft = {
+  number: number,
+  readerId: string,
+  /** The owner's name for the tool. */
+  tool: string,
+  /** What the tool named. The project can be paused by now, or not be there any more. */
+  projectId: string,
+  title: string,
+  outcome: string,
+  at: string,
+  /** It is thrown away then, if the owner does not open it before. */
+  goesAt: string,
+  mentions: Mentions,
+  /** Absent if the tool wrote none. */
+  design?: string,
+};
+
 /** Nothing of the task can start until it is taken up again. Its work is kept. */
 export type DropTask = {
   requestId: string,
@@ -606,12 +636,28 @@ export type FileKind = "program" | "ordinary" | "link";
 
 export type FileWas = "added" | "changed" | "removed";
 
+/** Words of a reviewer who read what somebody else wrote. The place was in the reviewed commit. */
+export type Finding = {
+  weight: Weight,
+  /** What is wrong and who it hurts. */
+  text: string,
+  /** How the reviewer knows. */
+  evidence: string,
+  place?: FoundAt,
+};
+
 export type FinishPullRequest = {
   requestId: string,
   shown: SendingShown,
 };
 
 export type FolderKind = "bundle" | "pack" | "runner";
+
+export type FoundAt = {
+  file: string,
+  /** Of the whole file, from 1. */
+  line?: number,
+};
 
 /** The project goes on, and with it what starts by itself. */
 export type GoOn = {
@@ -724,6 +770,13 @@ export type Inbox = {
    * `GET /api/projects/:id/proposals` has it.
    */
   proposals: Array<string>,
+  /** The threads in which a message waits for a tap of the owner. See `Thread.waits`. */
+  threads: Array<string>,
+  /**
+   * The numbers of the drafts of connected tools that wait for the owner. `GET /api/drafts`
+   * has them.
+   */
+  drafts: Array<number>,
   /**
    * The paused projects in which something waits that would ask otherwise. None of it is in
    * the numbers and lists above.
@@ -893,6 +946,8 @@ export type LeadOffer = {
   because?: string,
   /** What the Lead wrote when it left it to the owner. */
   note?: string,
+  /** What the Lead would ask the worker to change. The worker gets only what the owner sends. */
+  repair?: string,
 };
 
 export type LeadShown = {
@@ -940,6 +995,14 @@ export type LeftOut = {
   sent: boolean,
 };
 
+/** Whether a connected tool may leave drafts from now on. Those that it left stay. */
+export type LetDraft = {
+  requestId: string,
+  allow: boolean,
+  /** `Reader.choice` as it was on screen. */
+  choice: number,
+};
+
 export type LineStart = {
   key: string,
   accountId: string,
@@ -956,6 +1019,22 @@ export type LogLine = {
   at: string,
   kind: LogKind,
   text: string,
+};
+
+/**
+ * What an outcome and a design say about Money, Permissions, Personal data and Release. It is
+ * shown and decides nothing.
+ */
+export type Mentions = {
+  /** Something stands under these headings. */
+  under: Array<string>,
+  /** These words stand somewhere, in a text whose headings nobody can tell for certain. */
+  somewhere: Array<string>,
+  /**
+   * Nobody can tell the headings for certain, so one can say something that is in neither
+   * list. Also without this, two empty lists do not mean that it says nothing.
+   */
+  unclear: boolean,
 };
 
 export type Message = {
@@ -1040,6 +1119,8 @@ export type NewTask = {
   /** `Workflow.fingerprint` as it was on screen. */
   fingerprint: string,
   design: string,
+  /** The draft that the owner began with. It ends with this. */
+  draft?: number,
 };
 
 export type NewWait = {
@@ -1111,6 +1192,11 @@ export type OnlyByTap = "plan" | "plugin" | "spent" | "no_budget" | "account_ask
 export type OpenInitiative = {
   requestId: string,
   version: number,
+};
+
+/** The owner has the draft before them, so its 30 days begin again. */
+export type OpenedDraft = {
+  requestId: string,
 };
 
 export type Original = {
@@ -1289,6 +1375,8 @@ export type PhaseResult = {
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
   review?: Reviewed,
+  /** What the review of a pull request found, the heaviest first. Absent if it has no such list. */
+  findings?: Array<Finding>,
 };
 
 /**
@@ -1641,7 +1729,8 @@ export type PullRequest = {
 
 /**
  * A connected tool: any tool that the owner lets read what needs them and how every project
- * stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+ * stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
+ * read the file that `command` names can do the same.
  */
 export type Reader = {
   id: string,
@@ -1654,6 +1743,12 @@ export type Reader = {
    * start or somebody changed it. It reads nothing until the owner connects it again.
    */
   cutOff: boolean,
+  /** The owner lets it leave drafts of new tasks. */
+  mayDraft: boolean,
+  /** Goes up with each tap about that. Send it back with the next one. */
+  choice: number,
+  /** How many of its drafts wait for the owner. Taking the tool back throws them away. */
+  drafts: number,
   /** Absent if it did not read since Orchard started. Nobody writes that down. */
   lastUsedAt?: string,
 };
@@ -1761,8 +1856,24 @@ export type Review = {
 };
 
 /**
+ * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
+ * Each part is Markdown in which no word of the reviewer does anything on GitHub.
+ */
+export type ReviewText = {
+  /** Which commit it is about, and what the review says. */
+  start: string,
+  /**
+   * The summary, each finding with the heaviest first, and what could not be checked. If
+   * `Review.whose` is `others_copy`, the owner chooses each one.
+   */
+  parts: Array<string>,
+  /** That a model wrote it. */
+  end: string,
+};
+
+/**
  * - `clear`: nothing has to be repaired before going on.
- * - `findings`: something has to be, or could not be checked. `gaps` names each one.
+ * - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
  */
 export type ReviewWord = "clear" | "findings";
 
@@ -1817,10 +1928,10 @@ export type Run = {
   asks?: Asks,
   /**
    * When the tool last wrote anything, while a phase's worker runs. That can be more than the
-   * log shows. Absent before the first time, and for a Lead. An open page hears of it once a
-   * minute at least. A long command gives no sign, and a tool that tries again after an
-   * error of its provider gives one. So minutes of silence are no proof that it hangs, and
-   * a sign is none that it gets on.
+   * log shows. Absent before the first time, for a Lead and in a thread. An open page hears of
+   * it once a minute at least. A long command gives no sign, and a tool that tries again
+   * after an error of its provider gives one. So minutes of silence are no proof that it
+   * hangs, and a sign is none that it gets on.
    */
   lastSign?: string,
   endedAt?: string,
@@ -1898,6 +2009,13 @@ export type SayPoint = {
 /** `paused` would need the owner, but its project is paused. So it waits there and asks nobody. */
 export type Section = "needs_you" | "working" | "waiting" | "settled" | "paused";
 
+/** The page showed the thread. It starts nothing and approves nothing. */
+export type SeeThread = {
+  requestId: string,
+  /** The last message that was on screen. What came after it stays unread. */
+  newest: number,
+};
+
 /** A check of the project as it was on screen. One that did not run yet waits, with attempt 0. */
 export type SeenCheck = {
   name: string,
@@ -1921,6 +2039,12 @@ export type SeenRequest = {
 export type SeenSave = {
   phaseId: string,
   number: number,
+};
+
+/** Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there. */
+export type SeenSetting = {
+  number: number,
+  ended: boolean,
 };
 
 export type SeenStart = {
@@ -2077,8 +2201,8 @@ export type SetAccepts = {
   phases: Array<AcceptBy>,
   /** The account of the project's Lead on screen, if the Lead accepts anything. */
   leadAccountId?: string,
-  /** The number of the workflow's newest setting on screen, also if it was taken back. */
-  was?: number,
+  /** The workflow's newest setting on screen, also if it had ended. */
+  was?: SeenSetting,
 };
 
 export type SetAside = {
@@ -2174,6 +2298,9 @@ export type SkillText = {
   text: string,
 };
 
+/** Who wrote in a thread. */
+export type Speaker = "owner" | "agent";
+
 export type Stands = "open" | "closed" | "merged";
 
 export type Start = {
@@ -2252,6 +2379,16 @@ export type StartReview = {
    * the project is not paused.
    */
   pause?: number,
+  asks?: Asks,
+};
+
+/** Begins a thread and starts its agent with the same tap. */
+export type StartThread = {
+  requestId: string,
+  text: string,
+  accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   asks?: Asks,
 };
 
@@ -2399,6 +2536,8 @@ export type Task = {
   leftOut?: LeftOut,
   /** What the owner can go on without now. */
   rest?: Rest,
+  /** The connected tool that wrote its first text, by the owner's name for it. */
+  draftedBy?: string,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
   id: string,
@@ -2483,6 +2622,56 @@ export type TheirFile = {
   holds: FileHolds,
   /** A coding tool would follow what it says, such as `AGENTS.md`. */
   steers: boolean,
+};
+
+/**
+ * The owner writes, an agent answers, and it goes on. It belongs to no project, and its agent
+ * sees none. Only the owner's tap starts a run in it, and each run reads the talk anew.
+ */
+export type Thread = {
+  id: string,
+  /** The first line of its first message, which is what the page calls it. */
+  begins: string,
+  /** The number of its last message, and when that was written. */
+  newest: number,
+  at: string,
+  /** `stopped` says that the last run did not end normally, also if the owner stopped it. */
+  status: LeadStatus,
+  /**
+   * Orchard still cleans up after the last run, so no other one can start yet. That takes a
+   * moment. If it takes long, the log says why.
+   */
+  isEnding: boolean,
+  /** The next run needs the owner to say that they looked at what the last one did. */
+  needsReview: boolean,
+  /**
+   * An agent wrote something that the owner did not have on screen yet, on any device. Never
+   * for the owner's own words.
+   */
+  unread: boolean,
+  /** The newest one. */
+  run: Run,
+  /**
+   * A message of the owner has no answer, no agent is at work and nothing of the last run is
+   * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
+   * for it. This is when the owner wrote the oldest of them.
+   */
+  waits?: string,
+};
+
+export type ThreadMessage = {
+  n: number,
+  from: Speaker,
+  /** The owner's name, or the ID of the account that the agent ran on. */
+  by: string,
+  at: string,
+  text: string,
+  /** Only for the owner's. `with_lead` means that the agent at work has read it. */
+  state?: TalkState,
+};
+
+export type ThrowAwayDraft = {
+  requestId: string,
 };
 
 /** What came of asking a tool now. */
@@ -2607,6 +2796,13 @@ export type WarnedTask = {
 };
 
 /**
+ * - `blocks`: it must not be taken like this.
+ * - `matters`: it should be repaired.
+ * - `small`: it can stay, also beside the word `clear`.
+ */
+export type Weight = "blocks" | "matters" | "small";
+
+/**
  * Who accepts the results of each workflow in a project, as the owner set it. Without a setting
  * the owner does.
  */
@@ -2692,8 +2888,8 @@ export type WorkflowPhase = {
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
   /**
-   * Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
-   * acts on it: the owner accepts every result.
+   * Whom the workflow suggests to accept its result. Absent if that is the owner. It
+   * counts only once the owner chose it for a project.
    */
   accept?: SuggestedAccept,
 };
@@ -2711,6 +2907,28 @@ export type WouldBring = {
    * lose it too.
    */
   takenBack: Array<string>,
+};
+
+/** Starts the agent with the same tap, unless one is at work. Then the message waits for it. */
+export type WriteInThread = {
+  requestId: string,
+  /** Left out, the tap only starts an agent for the messages that have no answer. */
+  text?: string,
+  /** The account that this may start, which can be another one than before. */
+  accountId: string,
+  /**
+   * `Account.signedIn` on screen. Not compared if an agent was at work, because nothing
+   * starts. The same goes for `asks`.
+   */
+  signedIn?: string,
+  asks?: Asks,
+  /** `Thread.run` on screen, and whether it was at work. */
+  generation: number,
+  working: boolean,
+  /** `Thread.newest` on screen. */
+  newest: number,
+  /** The owner looked at what the last run did. */
+  reviewed: boolean,
 };
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */

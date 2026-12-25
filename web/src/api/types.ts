@@ -47,6 +47,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/previews/stop {previewId} → Preview[]
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
+ * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
  * GET    /api/initiatives/:id              Initiative  Also what completing it now would mean
@@ -109,9 +110,21 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
  * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
+ * GET    /api/threads                      Thread[]    Talks that belong to no project. The one with the newest message comes first
+ * POST   /api/threads            StartThread → Thread  Also starts its agent
+ * GET    /api/threads/:id                  Thread
+ * GET    /api/threads/:id/messages?before=n ThreadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
+ * POST   /api/threads/:id/messages WriteInThread → Thread   Also starts an agent, unless one is at work
+ * POST   /api/threads/:id/stop   {generation} → Thread
+ * POST   /api/threads/:id/seen   SeeThread → Thread  The page showed the thread up to this message
+ * GET    /api/threads/:id/log              LogLine[]   The same for all runs in a thread
  * GET    /api/readers                      Reader[]    Connected tools, which only read. Oldest first
  * POST   /api/readers            AllowReader → Reader[]   Makes a credential that can only read
- * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused
+ * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused, and its drafts are gone
+ * POST   /api/readers/:id/drafts LetDraft → Reader[]   It may leave drafts of new tasks, or not any more
+ * GET    /api/drafts                       Draft[]     What connected tools wrote down for the owner. Oldest first
+ * POST   /api/drafts/:id/opened OpenedDraft → Draft[]   It is on screen, so its 30 days begin again
+ * POST   /api/drafts/:id/throw-away ThrowAwayDraft → Draft[]
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.
@@ -124,7 +137,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  *
  * A log answers with at most 500 lines at a time. `?after=n` asks for the ones after line n, and
  * `?before=n` for the ones right before it. Line 1 is the first one. The news and the messages
- * of a Lead work the same, with at most 100 at a time.
+ * of a Lead and in a thread work the same, with at most 100 at a time.
  *
  * The event stream without a cursor first sends an empty `Changed`, which means load everything.
  * It also sends an event named "ping" every 15 seconds. A client that hears nothing for 40 seconds

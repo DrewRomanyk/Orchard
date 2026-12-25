@@ -108,7 +108,7 @@ impl Stage {
             reach: &BTreeMap::<String, Reach>::new(),
             tools: Tools {
                 port: self.host.port,
-                take: self.host.room_tools.of(WORKER, tell),
+                take: self.host.room_tools.of_one_session(WORKER, tell),
             },
         };
         room.start(&needs, &command("guard"), &command("room"))

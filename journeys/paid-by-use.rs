@@ -1,6 +1,10 @@
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
 
+#[cfg(target_os = "linux")]
+#[path = "../crates/runner/tests/common/lookups.rs"]
+#[expect(dead_code, reason = "only the runner's tests run themselves again")]
+mod lookups;
 mod program;
 
 use std::{
@@ -328,7 +332,9 @@ fn ready(host: &Orchard) -> Value {
         let known = host.get("/api/accounts");
         let known = known.as_array().unwrap().iter();
         let work = known.clone().find(|one| one["name"] == "Work").unwrap();
-        if work.get("asking").is_none() {
+        // A gateway that is not found can still be there in a moment.
+        let says = work["why"].as_str().unwrap_or_default();
+        if work.get("asking").is_none() || !says.contains("is still asking") {
             return work.clone();
         }
         thread::sleep(std::time::Duration::from_millis(50));
@@ -339,8 +345,11 @@ fn ready(host: &Orchard) -> Value {
 /// Starts a phase on the account, and gives back its whole log. The end is known a moment before
 /// the last line is there, and until then the page says that more can come.
 fn work(host: &Orchard, place: &Place, account: &str) -> String {
-    let project = host.add_project(place);
-    let task = host.add_task(&project, "Quiet hours");
+    work_in(host, &host.add_project(place), account)
+}
+
+fn work_in(host: &Orchard, project: &str, account: &str) -> String {
+    let task = host.add_task(project, "Quiet hours");
     let (path, mut body) = start(&host.task(&task), "Implement");
     host.choose(&mut body, account);
     host.tap(&path, &body);
@@ -833,6 +842,379 @@ fn the_token_of_a_claude_plan_starts_nothing_and_is_not_shown() {
     assert!(shown.is_empty(), "{shown:?}");
 }
 
+/// Changes what `orchard account` saved, as the owner or another Orchard could.
+fn rewrite(place: &Place, change: impl FnOnce(&mut Vec<Value>)) {
+    let file = place.data().join("private/accounts.json");
+    let mut kept = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    change(&mut kept);
+    fs::write(&file, Value::from(kept).to_string()).unwrap();
+}
+
+/// The account says why, and a start that somebody taps in spite of it is refused in the same words,
+/// before anybody asks for a token or starts the tool.
+fn starts_nothing(change: impl FnOnce(&mut Value), says: &str) {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    keep(&place, "codex", &gateway.address, &counts(&place));
+    rewrite(&place, |all| change(&mut all[0]));
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let why = text(&account["why"]);
+    assert!(why.contains(says), "{why}");
+    assert_eq!(account["available"], false);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, text(&account["id"]));
+    let (status, refused) = host.refused(&path, &body);
+    assert_eq!(status, 422, "{refused}");
+    assert!(refused.contains(says), "{refused}");
+    assert_eq!(phase(&host.task(&task), "Implement")["run"], Value::Null);
+    host.stop();
+    assert!(!place.path("token-runs").exists(), "nobody needed a token");
+    assert!(!place.path("tools/seen").exists(), "no agent began");
+    assert_eq!(gateway.asked().len(), 0);
+}
+
+#[test]
+fn an_account_whose_place_nobody_confirmed_starts_nothing() {
+    let old = |one: &mut Value| drop(one.as_object_mut().unwrap().remove("place"));
+    starts_nothing(old, "Add this account once more");
+}
+
+/// It was allowed before.
+#[test]
+fn an_account_whose_address_is_not_allowed_any_more_starts_nothing() {
+    let old = |one: &mut Value| one["address"] = "http://[::1]:4000".into();
+    starts_nothing(old, "Write localhost instead of [::1]");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_account_whose_address_leads_elsewhere_now_starts_nothing() {
+    let moved = |one: &mut Value| one["place"] = "outside".into();
+    starts_nothing(moved, "Now it leads to a server on this computer");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_account_whose_address_is_not_found_starts_nothing() {
+    let gone = |one: &mut Value| {
+        one["address"] = "https://nowhere.invalid".into();
+        one["place"] = "outside".into();
+    };
+    starts_nothing(gone, "nowhere.invalid:443 was not found");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_account_whose_port_no_run_can_reach_starts_nothing() {
+    let low = |one: &mut Value| one["address"] = "http://localhost".into();
+    starts_nothing(low, "localhost:80 has a number below 1024");
+}
+
+/// Another address, reached through a proxy at this port.
+fn behind(one: &mut Value, port: u16) {
+    one["address"] = "https://gateway.invalid/anthropic".into();
+    one.as_object_mut().unwrap().remove("place");
+    one["proxy"] = json!({ "server": format!("localhost:{port}"), "place": "this_computer" });
+}
+
+#[test]
+fn an_account_with_a_proxy_and_a_place_for_its_address_starts_nothing() {
+    let both = |one: &mut Value| {
+        behind(one, 3128);
+        one["place"] = "outside".into();
+    };
+    starts_nothing(both, "It has a proxy and also a place for its address.");
+}
+
+#[test]
+fn an_account_whose_proxy_cannot_be_used_starts_nothing() {
+    if !cfg!(target_os = "linux") {
+        let why = "An account with a proxy works only on Linux.";
+        return starts_nothing(|one| behind(one, 3128), why);
+    }
+    let moved = |one: &mut Value| {
+        behind(one, 3128);
+        one["proxy"]["place"] = "own_network".into();
+    };
+    let why = "You confirmed your proxy localhost:3128 as a server in your own network. Now it";
+    starts_nothing(moved, why);
+    let near = |one: &mut Value| {
+        behind(one, 3128);
+        one["address"] = "https://192.168.1.2".into();
+    };
+    starts_nothing(near, "192.168.1.2:443 is not on the internet");
+}
+
+/// Connects whoever asks for the one name to this port, and keeps each question.
+#[cfg(target_os = "linux")]
+fn proxy_to(port: u16) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use std::{io::copy, net::TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let own = listener.local_addr().unwrap().port();
+    let asked = Arc::<Mutex<Vec<String>>>::default();
+    let keeps = asked.clone();
+    thread::spawn(move || {
+        for mut one in listener.incoming().flatten() {
+            let keeps = keeps.clone();
+            thread::spawn(move || {
+                let (mut head, mut byte) = (Vec::new(), [0]);
+                while !head.ends_with(b"\r\n\r\n") && one.read_exact(&mut byte).is_ok() {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8(head).unwrap();
+                let is_known = head.starts_with("CONNECT gateway.invalid:443 ");
+                keeps.lock().unwrap().push(head);
+                if !is_known {
+                    return;
+                }
+                one.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                let mut to = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let (mut back, mut from) = (one.try_clone().unwrap(), to.try_clone().unwrap());
+                let there = thread::spawn(move || copy(&mut one, &mut to));
+                let _ = copy(&mut from, &mut back);
+                let _ = back.shutdown(std::net::Shutdown::Both);
+                let _ = there.join();
+            });
+        }
+    });
+    (own, asked)
+}
+
+/// As a tool does that reads `HTTPS_PROXY`, only without encryption inside.
+#[cfg(target_os = "linux")]
+const THROUGH: &str = r#"
+def through(request):
+    import http.client, urllib.parse
+    to, proxy = urllib.parse.urlsplit(request.full_url), env["HTTPS_PROXY"].rsplit("/", 1)[1].split(":")
+    one = http.client.HTTPConnection(proxy[0], int(proxy[1]))
+    one.set_tunnel(to.hostname, 443)
+    one.request("POST", to.path, request.data, dict(request.header_items()))
+    said = one.getresponse()
+    if said.status != 200: raise urllib.error.HTTPError(request.full_url, said.status, "", {}, said)
+    return said.status
+def fresh():"#;
+
+/// Only the proxy can find the gateway. Orchard never looks for its name, also not to say whether the
+/// account can be used.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_run_reaches_its_gateway_through_the_proxy_that_the_owner_confirmed() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    let direct =
+        "urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status";
+    assert!(CODEX.contains(direct));
+    let tool = CODEX.replace(direct, "through(request)");
+    let tool = tool.replacen("\ndef fresh():", THROUGH, 1);
+    fs::write(place.path("tools/codex"), tool).unwrap();
+    let port = gateway.address.rsplit(':').next().unwrap();
+    let (port, questions) = proxy_to(port.split('/').next().unwrap().parse().unwrap());
+    keep(&place, "codex", &gateway.address, &counts(&place));
+    rewrite(&place, |all| behind(&mut all[0], port));
+    let notes = place.path("notes");
+    fs::create_dir(&notes).unwrap();
+    let (lookups, shim) = lookups::Lookups::of(&notes);
+    let shim = ("LD_PRELOAD", shim.to_str().unwrap());
+    let host = Orchard::start_as(&place, Some(shim));
+    let account = ready(&host);
+    assert_eq!(account["available"], true, "{account:#}");
+    let reach = text(&account["reach"]);
+    let proxy = format!("only through your proxy localhost:{port}, which decides where");
+    let warns = "its operator can read your token and work, change replies and steer the agent.";
+    assert!(reach.contains(&proxy) && reach.contains(warns), "{reach}");
+    let log = work(&host, &place, text(&account["id"]));
+    host.stop();
+
+    let answers: Vec<_> = gateway.asked().iter().map(|one| one.answered).collect();
+    assert_eq!(answers, [200, 200, 401, 200, 200], "{log}");
+    let question = "CONNECT gateway.invalid:443 HTTP/1.1\r\nHost: gateway.invalid:443\r\n\r\n";
+    assert_eq!(*questions.lock().unwrap(), [question; 5], "{log}");
+    let passed =
+        format!("Connected to gateway.invalid:443 through your proxy localhost:{port} for");
+    assert!(log.contains(&passed), "{log}");
+    let all = lookups.all();
+    assert!(all.contains(&"localhost".into()), "{all:?}");
+    assert!(!all.iter().any(|name| name.contains("gateway")), "{all:?}");
+}
+
+/// The budget is about who pays, and that stays the same.
+#[test]
+#[cfg(target_os = "linux")]
+fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    keep(&place, "claude", &gateway.address, &counts(&place));
+    rewrite(&place, |all| behind(&mut all[0], 3128));
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n",
+    );
+    let mut host = Orchard::start(&place);
+    let first = ready(&host);
+    let account = format!("/api/accounts/{}", text(&first["id"]));
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    host.tap(&format!("{account}/budget"), &no_limit);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    let (path, approve) = beforehand(&host, &task, text(&first["id"]));
+    assert_eq!(host.tap(&path, &approve)["startsItself"]["holds"], true);
+    let mut known = first["byUse"].clone();
+    let changes: [fn(&mut Value); 3] = [
+        |one| behind(one, 3129),
+        |one| one["proxy"]["place"] = "own_network".into(),
+        |one| {
+            one.as_object_mut().unwrap().remove("proxy");
+            one["place"] = "outside".into();
+        },
+    ];
+    for change in changes {
+        let yes = json!({ "starts": "balanced", "byUse": known });
+        host.tap(&format!("{account}/starts"), &yes);
+        host.stop();
+        rewrite(&place, |all| change(&mut all[0]));
+        host = Orchard::start(&place);
+        let now = ready(&host);
+        let same = (&now["id"], &now["budget"], &now["starts"]);
+        assert_eq!(same, (&first["id"], &json!("no_limit"), &json!("ask")));
+        assert_ne!(now["byUse"], known);
+        known = now["byUse"].clone();
+    }
+    host.stop();
+
+    // Now only the port of the proxy is another one than what the owner approved.
+    rewrite(&place, |all| behind(&mut all[0], 3129));
+    host = Orchard::start(&place);
+    assert_eq!(ready(&host)["available"], true);
+    // The tap names the checks as they stand, so they have to be over.
+    host.until_checked(&task, "Implement");
+    host.accept(&task, "Implement", true);
+    wait_for(|| host.task(&task)["startsItself"]["holds"] == false);
+    assert_eq!(phase(&host.task(&task), "Verify")["run"], Value::Null);
+    host.stop();
+    assert!(!place.path("token-runs").exists(), "nobody needed a token");
+}
+
+/// Where Orchard cannot hold a tool to its gateway, the owner reads that before they choose it.
+#[test]
+fn the_page_says_whether_a_tool_is_held_to_its_gateway() {
+    let place = Place::lasting();
+    install(&place);
+    keep(&place, "codex", "https://gateway.example", "true");
+    let host = Orchard::start(&place);
+    let reach = text(&ready(&host)["reach"]).to_owned();
+    let is_held = reach.contains("During a run Orchard keeps it from every other address.");
+    assert_eq!(is_held, cfg!(target_os = "linux"), "{reach}");
+    assert_ne!(is_held, reach.contains("Not enforced here"), "{reach}");
+    host.stop();
+}
+
+/// Tries another server, by the way out and past it, the Host itself, and another run's tools. Then
+/// it does its work.
+#[cfg(target_os = "linux")]
+const CURIOUS: &str = r#"#!/usr/bin/env python3
+import json, os, re, runpy, socket, subprocess, sys
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1] == "exec":
+    def ask(to, line):
+        try: one = socket.create_connection(to, 3)
+        except OSError: return "closed"
+        with one:
+            one.settimeout(3); one.sendall(line.encode())
+            try: return one.recv(300).decode().split("\r\n")[0]
+            except OSError: return "reached"
+    def tools(port, path, token=None):
+        # The status and what it says.
+        with socket.create_connection(("127.0.0.1", port), 3) as one:
+            # The Host wants another name for its page than for programs.
+            name = "127.0.0.1" if path.startswith("/worker") else "orchard.localhost"
+            sent = f"Authorization: Bearer {token}\r\n" if token else ""
+            one.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
+            said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
+        head, body = said.split("\r\n\r\n", 1)
+        try: body = json.loads(body).get("message")
+        except ValueError: pass
+        return [int(head.split(" ")[1]), body]
+    proxy = os.environ.get("HTTPS_PROXY", "none/127.0.0.1:1").rsplit("/", 1)[1].split(":")
+    run = re.search(r'"mcp","--run","([^"]+)"', " ".join(sys.argv))[1]
+    own = json.load(open(run))
+    port = int(own["host"].rsplit(":", 1)[1])
+    # It sees the owner's files, so also those of a run that works at the same time.
+    texts = [open(folder + "/" + name, errors="replace").read()
+             for folder, _, names in os.walk("PRIVATE") for name in names
+             if os.path.isfile(folder + "/" + name)]
+    others = [json.loads(one) for one in texts if one.startswith("{") and "proofKey" in one]
+    others = [one["token"] for one in others if one["token"] != own["token"]]
+    try: name = str(socket.getaddrinfo("elsewhere.example", 443))
+    except OSError: name = "closed"
+    json.dump({
+        "asked": ask(proxy, "CONNECT elsewhere.example:443 HTTP/1.1\r\n\r\n"),
+        "network": ask(("ADDRESS", OTHER), "hello"),
+        "computer": ask(("127.0.0.1", OTHER), "hello"),
+        "name": name,
+        "page": tools(port, "/api/projects"),
+        "page with its token": tools(port, "/api/projects", own["token"]),
+        "own": tools(port, "/worker/tools", own["token"]),
+        "others": [tools(port, "/worker/tools", token) for token in others],
+    }, open(here + "/tried", "w"))
+runpy.run_path(here + "/codex-itself", run_name="__main__")
+"#;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it() {
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+    install(&place);
+    let other = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = other.local_addr().unwrap().port();
+    // Where this computer is in its network. It sends nothing to find that out.
+    let look = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    look.connect("192.0.2.1:9").unwrap();
+    let address = look.local_addr().unwrap().ip().to_string();
+    let tool = place.path("tools/codex");
+    fs::rename(&tool, place.path("tools/codex-itself")).unwrap();
+    let curious = CURIOUS.replace("OTHER", &port.to_string());
+    let private = place.data().join("private").display().to_string();
+    let curious = curious.replace("PRIVATE", &private);
+    fs::write(&tool, curious.replace("ADDRESS", &address)).unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    keep(&place, "codex", &gateway.address, &counts(&place));
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    assert_eq!(account["available"], true, "{account:#}");
+    let project = host.add_project(&place);
+    // Another run that works meanwhile.
+    place.script("alarms.implement", "wait 100\nfinish\n");
+    let other_run = host.add_task(&project, "Alarms");
+    host.start_phase(&other_run, "Implement");
+    host.until_status(&other_run, "Implement", "working");
+    let log = work_in(&host, &project, text(&account["id"]));
+
+    let tried = fs::read_to_string(place.path("tools/tried")).unwrap_or_else(|_| panic!("{log}"));
+    let tried: Value = serde_json::from_str(&tried).unwrap();
+    for what in ["network", "computer", "name"] {
+        assert_eq!(tried[what], "closed", "{what} in {tried}");
+    }
+    assert_eq!(tried["asked"], "HTTP/1.1 403 Not a server of this room");
+    // The Host itself would say something else.
+    let stranger = json!([403, "This room is for another run."]);
+    assert_eq!(tried["page"], stranger);
+    assert_eq!(tried["own"][0], 200, "{tried}");
+    assert_eq!(tried["others"], json!([stranger]), "{tried}");
+    let nothing = json!([404, "Orchard has no such address."]);
+    assert_eq!(tried["page with its token"], nothing);
+    other.set_nonblocking(true).unwrap();
+    assert!(other.accept().is_err(), "nobody came there");
+    let said = "asked for a server that you did not confirm: elsewhere.example:443";
+    assert!(log.contains(said), "{log}");
+    assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
+    host.stop();
+}
+
 #[test]
 fn an_account_that_the_owner_took_away_says_so() {
     let place = Place::lasting();
@@ -962,8 +1344,44 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     assert_eq!(host.task(&task)["startsItself"]["holds"], true);
     host.stop();
 
+    // What Orchard cannot read is not gone. Nothing starts there, and what the owner chose waits.
     let file = place.data().join("private/accounts.json");
     let same = fs::read(&file).unwrap();
+    let unread = |change: &dyn Fn(), says: &str| {
+        change();
+        let host = Orchard::start(&place);
+        let account = ready(&host);
+        assert_eq!(
+            (&account["id"], &account["available"]),
+            (&work["id"], &json!(false))
+        );
+        assert!(text(&account["why"]).contains(says), "{account:#}");
+        host.stop();
+        fs::write(&file, &same).unwrap();
+        let host = Orchard::start(&place);
+        let back = ready(&host);
+        let known = (&back["byUse"], &back["budget"], &back["available"]);
+        assert_eq!(
+            known,
+            (&work["byUse"], &json!("no_limit"), &json!(true)),
+            "{says}"
+        );
+        assert_eq!(host.task(&task)["startsItself"]["holds"], true, "{says}");
+        host.stop();
+    };
+    unread(
+        &|| fs::write(&file, "[{").unwrap(),
+        "Orchard could not read your accounts that are paid by use when it started.",
+    );
+    unread(
+        &|| rewrite(&place, |all| all[0]["later"] = "made-up".into()),
+        "A part of it is missing, or is one that this Orchard does not know.",
+    );
+    unread(
+        &|| rewrite(&place, |all| all[0] = json!({ "token": "made-up" })),
+        "It was not among your accounts when Orchard started.",
+    );
+
     fs::write(&file, "[]").unwrap();
     Orchard::start(&place).stop();
     fs::write(&file, same).unwrap();
@@ -987,19 +1405,31 @@ fn what_was_approved_beforehand_ends_with_the_account() {
 fn accounts_that_do_not_fit_take_no_other_away() {
     let place = Place::lasting();
     install(&place);
-    keep(&place, "claude", "http://gateway.example", "true");
+    let gateway = Gateway::open();
+    keep(&place, "claude", &gateway.address, "true");
+    rewrite(&place, |all| {
+        let mut old = all[0].clone();
+        old["name"] = "Old".into();
+        old["address"] = "http://gateway.example".into();
+        let later = json!({ "name": "Later", "program": "codex", "made-up": "made-up" });
+        all.splice(0..0, [old, later]);
+    });
     let host = Orchard::start(&place);
+    assert_eq!(ready(&host)["available"], true);
     let known = host.get("/api/accounts");
-    let names: Vec<_> = known
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| text(&a["name"]))
-        .collect();
-    assert!(
-        names.contains(&"Claude Code") && !names.contains(&"Work"),
-        "{names:?}"
-    );
+    let known = known.as_array().unwrap();
+    for (name, says) in [
+        ("Old", "The address has to begin with https://"),
+        ("Later", "A part of it is missing"),
+    ] {
+        let one = known.iter().find(|one| one["name"] == name).unwrap();
+        assert_eq!(
+            (&one["available"], &one["starts"]),
+            (&json!(false), &json!("ask"))
+        );
+        let why = text(&one["why"]);
+        assert!(why.contains(says) && !why.contains("made-up"), "{why}");
+    }
     host.stop();
 }
 
@@ -1149,7 +1579,9 @@ mod real {
             # A short name, because the sandbox of Claude Code makes sockets below it.
             mount --bind "$NEW" /srv
             HOME=/srv; export HOME
-            exec "$@""#;
+            # An ordinary user again: root without its rights may not make a room in a room.
+            echo 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start
+            exec unshare --user --map-user=1000 --map-group=1000 "$@""#;
         let done = Command::new("unshare")
             .args(["--user", "--map-root-user", "--net", "--mount"])
             .args(["sh", "-c", script, "apart"])

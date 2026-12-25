@@ -55,6 +55,10 @@ impl RunFolder {
         self.write("for-room/token", token.as_bytes())
     }
 
+    pub(crate) fn has_token_for_room(&self) -> Result<bool> {
+        Ok(self.dir.join("for-room/token").try_exists()?)
+    }
+
     /// Everything about the run, token included. Call it once the worker is confirmed stopped.
     pub fn remove(self) -> Result<()> {
         Ok(fs::remove_dir_all(self.dir)?)

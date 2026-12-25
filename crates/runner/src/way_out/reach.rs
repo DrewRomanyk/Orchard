@@ -4,6 +4,9 @@
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
+    sync::mpsc::channel,
+    thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -22,12 +25,37 @@ pub enum Reach {
 }
 
 impl Reach {
+    pub(super) fn shown(self) -> &'static str {
+        match self {
+            Self::Outside => "a server on the internet",
+            Self::OwnNetwork => "a server in your own network",
+            Self::ThisComputer => "a server on this computer",
+        }
+    }
+
     /// Where `server`, a name with a port, leads now. For the owner, before they agree to it. With
     /// addresses of several kinds it is the farthest one, and then only those are ever used.
     /// `None` if a room can reach none of them.
     pub fn of(server: &str) -> io::Result<Option<Self>> {
         let all: Vec<_> = server.to_socket_addrs()?.collect();
-        Ok(Here::now()?.farthest(&all))
+        Ok(farthest(&Here::now()?.kinds(&all)))
+    }
+
+    /// The same, also where there are no rooms. There only the address tells. `None` also if nobody
+    /// finds the server within `limit`.
+    pub fn within(limit: Duration, server: &str) -> Option<Self> {
+        farthest(&Self::all_within(limit, server)?)
+    }
+
+    /// The kind of each address of this server. `None` for all if nobody finds it within `limit`.
+    pub(super) fn all_within(limit: Duration, server: &str) -> Option<Vec<Option<Self>>> {
+        let server = server.to_owned();
+        let all = in_time(limit, move || {
+            server.to_socket_addrs().map(Iterator::collect::<Vec<_>>)
+        });
+        let all = all?.ok()?;
+        // A room asks for the list itself and connects to nothing without it.
+        Some(Here::now().unwrap_or_default().kinds(&all))
     }
 }
 
@@ -49,15 +77,13 @@ impl Here {
         all.into_iter().filter(fits).collect()
     }
 
-    fn farthest(&self, all: &[SocketAddr]) -> Option<Reach> {
-        let kinds: Vec<_> = all.iter().map(|one| self.kind(one.ip())).collect();
-        let far = [Reach::Outside, Reach::OwnNetwork, Reach::ThisComputer];
-        far.into_iter().find(|one| kinds.contains(&Some(*one)))
+    fn kinds(&self, all: &[SocketAddr]) -> Vec<Option<Reach>> {
+        all.iter().map(|one| self.kind(one.ip())).collect()
     }
 
     /// `None` for what no room ever reaches: the addresses of a single cable, where clouds answer
     /// with sign-ins, those of many computers at once, and those that nobody has.
-    fn kind(&self, address: IpAddr) -> Option<Reach> {
+    pub fn kind(&self, address: IpAddr) -> Option<Reach> {
         let known = match address {
             IpAddr::V4(four) => kind_of_four(four),
             IpAddr::V6(six) => match four_in(six) {
@@ -73,6 +99,26 @@ impl Here {
             known => known,
         })
     }
+}
+
+/// Nothing can interrupt the system while it looks for a name, so that has a thread of its own, which
+/// ends when the system answers.
+fn in_time<T: Send + 'static>(
+    limit: Duration,
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (send, found) = channel();
+    let looks = thread::Builder::new().spawn(move || {
+        // Whoever asked may be gone.
+        let _ = send.send(look());
+    });
+    looks.ok()?;
+    found.recv_timeout(limit).ok()
+}
+
+fn farthest(kinds: &[Option<Reach>]) -> Option<Reach> {
+    let far = [Reach::Outside, Reach::OwnNetwork, Reach::ThisComputer];
+    far.into_iter().find(|one| kinds.contains(&Some(*one)))
 }
 
 /// Whether the first `bits` are the same. A network of version 6 has at least 64 for its devices, and
@@ -180,6 +226,19 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_is_not_found_in_time_has_no_place() {
+        let limit = Duration::from_secs(5);
+        let near = Some(Reach::ThisComputer);
+        assert_eq!(Reach::within(limit, "127.0.0.1:1"), near);
+        assert_eq!(Reach::within(limit, "127.0.0.1"), None, "it has no port");
+        let hangs = || thread::sleep(Duration::from_secs(5));
+        assert_eq!(in_time(Duration::from_millis(20), hangs), None);
+        let clouds = "169.254.169.254:80";
+        assert_eq!(Reach::all_within(limit, clouds), Some(vec![None]));
+        assert_eq!(Reach::within(limit, clouds), None);
+    }
+
+    #[test]
     fn of_several_addresses_only_those_of_the_confirmed_kind_are_left() {
         let all = [
             "1.1.1.1:1",
@@ -200,7 +259,7 @@ mod tests {
         assert_eq!(shown(Reach::ThisComputer), all[2..3]);
         let farthest = |some: &[usize]| {
             let some: Vec<_> = some.iter().map(|n| all[*n].parse().unwrap()).collect();
-            here().farthest(&some)
+            super::farthest(&here().kinds(&some))
         };
         assert_eq!(farthest(&[2, 4, 0]), Some(Reach::Outside));
         assert_eq!(farthest(&[2, 3, 1]), Some(Reach::OwnNetwork));

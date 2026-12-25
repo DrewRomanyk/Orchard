@@ -177,6 +177,12 @@ impl Orchard {
         self.open_copy(self.places.notes(project)).await
     }
 
+    /// Every thread begins with its empty commit. What an agent leaves in its folder is set aside
+    /// here.
+    pub(super) async fn empty_place(&self) -> Reply<Project> {
+        self.open_copy(self.places.threads()).await
+    }
+
     async fn open_copy(&self, folder: PathBuf) -> Reply<Project> {
         let mut copies = self.copies.lock().await;
         if let Some(copy) = copies.get(&folder).filter(|_| folder.join("HEAD").exists()) {
@@ -355,7 +361,8 @@ impl Orchard {
                 Branch::new(&places::name("lead")?, &places::name("notes")?),
                 self.notes_of(&project).await?,
             ),
-            RunFor::Thread => return Err(super::no_threads_yet()),
+            // Its files never change, so no branch has to follow.
+            RunFor::Thread => return Ok(()),
         };
         let to = Commit::parse(commit)?;
         let step = (copy.clone(), branch.clone(), to.clone());

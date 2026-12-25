@@ -263,7 +263,7 @@ function ProjectForm() {
       </fieldset>
       </fieldset>
       {asked && missing && <p className="note bad" role="alert">{missing}</p>}
-      {unsure && <Unsure path={PROJECTS} what="project" where="Projects" />}
+      {unsure && <Unsure at={PROJECTS} what="project" where="Projects" />}
       {missing
         ? <Act look="go" change={change} shown={shown} onAct={() => setAsked(true)}>Add project</Act>
         : <Connect key={repo} found={found} typed={draft.base !== undefined} change={change} onAct={save} />}

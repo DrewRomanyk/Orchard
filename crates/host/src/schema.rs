@@ -339,6 +339,9 @@ mod tests {
             "options" => each
                 .map(|n| json!({"label": n.to_string(), "consequence": "c"}))
                 .collect(),
+            "findings" => each
+                .map(|n| json!({"weight": "small", "text": n.to_string(), "evidence": "e"}))
+                .collect(),
             "number" => size.into(),
             other => panic!("{other}"),
         }
@@ -427,13 +430,15 @@ mod tests {
 
     /// Nothing the Host refuses for its size alone would pass the published contract, with every
     /// character as long as JSON can make it. Only a list of twenty long designs has to be in
-    /// plain letters for that.
+    /// plain letters for that, and a full list of findings beside full gaps in any script that is
+    /// not escaped.
     #[test]
     fn the_largest_call_a_contract_allows_gets_through() {
         for tool in crate::Tool::ALL {
             let around = 4096; // The rest of the message: its ID, `_meta` and the tool's name.
             let sign = match tool {
                 crate::Tool::ProposeTasks => 1,
+                crate::Tool::FinishPhase => 4,
                 _ => 12,
             };
             let largest = around + largest(&for_a_model(&tool.contract()), sign);

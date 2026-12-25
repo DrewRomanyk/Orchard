@@ -703,6 +703,29 @@ fn a_run_that_ends_between_its_room_and_its_agent_keeps_its_place_until_both_hav
     shop.host.stop();
 }
 
+/// Its plugin cannot be asked any more. The owner reads that a stop helps all the same, and it does.
+#[test]
+fn a_stop_ends_the_room_of_an_agent_that_orchard_does_not_see() {
+    let shop = Workshop::new("", HANGS);
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let script = shop.place.path("runners/workshop/plugin.py");
+    let original = fs::read_to_string(&script).unwrap();
+    fs::write(&script, format!("{original}# Changed.\n")).unwrap();
+    let words = "Before that is settled Orchard does not see this agent. Stop still ends its closed \
+                 room, and the agent with it. What it hands in counts.";
+    shop.until_said(&task, words);
+    assert!(shop.works());
+    shop.stop(&task);
+    until(|| !shop.works(), || "the room goes on".into());
+    shop.until_said(&task, "is left outside its closed room, which has ended.");
+    shop.is_taken(&task);
+    fs::write(&script, original).unwrap();
+    assert!(shop.ended(&task).contains("You stopped it"));
+    shop.until_clean();
+    shop.host.stop();
+}
+
 /// The room writes there, and the plugin has all rights of the owner.
 #[test]
 fn a_link_in_the_home_folder_of_a_room_leads_its_plugin_nowhere() {

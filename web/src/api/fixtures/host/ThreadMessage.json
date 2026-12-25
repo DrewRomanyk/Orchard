@@ -1,0 +1,33 @@
+[
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "codex",
+    "from": "agent",
+    "n": 2,
+    "text": "Why is the export slow?"
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "from": "owner",
+    "n": 2,
+    "state": "waits",
+    "text": "Why is the export slow?"
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "from": "owner",
+    "n": 2,
+    "state": "with_lead",
+    "text": "Why is the export slow?"
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "from": "owner",
+    "n": 2,
+    "state": "answered",
+    "text": "Why is the export slow?"
+  }
+]

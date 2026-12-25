@@ -428,11 +428,12 @@ impl Store {
     }
 
     /// The Lead saves its notes and ends its run. A question it took and did not handle goes to
-    /// the owner. One that arrived meanwhile waits for the next run.
+    /// the owner. One that arrived meanwhile waits for the next run. The agent of a thread ends its
+    /// run with this too.
     pub async fn finish_lead(&self, lead: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
         let facts = PhaseFacts::read(&mut tx, &lead.space, &lead.phase).await?;
-        if facts.is_some_and(|facts| !matches!(facts.is_for, RunFor::Lead { .. })) {
+        if facts.is_some_and(|facts| matches!(facts.is_for, RunFor::Task { .. })) {
             return Ok(Progress::WrongRole);
         }
         if !may_act(&mut tx, lead).await? {
@@ -500,8 +501,8 @@ impl Store {
         Ok(all)
     }
 
-    /// Give the owner every question that was with a Lead for too long, and end each Lead whose
-    /// time is up. The Host must stop the workers this returns. It returns each of them, whichever
+    /// Give the owner every question that was with a Lead for too long, and end each run of a Lead or
+    /// in a thread whose time is up. The Host must stop the workers this returns. It returns each of them, whichever
     /// step found it, until [`Store::end_run`] recorded its end.
     pub async fn hand_up_overdue(&self, space: &str) -> Result<Vec<Worker>> {
         let mut tx = self.write().await?;
@@ -531,7 +532,7 @@ pub(crate) struct Overdue {
     questions: u64,
 }
 
-/// The only place that applies the time limits, for one Lead or for all of a space. Each question
+/// The only place that applies the time limits, for one Lead or thread or for all of a space. Each question
 /// that was with a Lead for too long goes to the owner. A Lead that took such a question, or whose
 /// own time is up, is fenced. One that read a message of the owner and owes the answer only loses the question.
 pub(crate) async fn end_overdue(
@@ -546,7 +547,7 @@ pub(crate) async fn end_overdue(
     let fenced: Vec<(String, i64)> = sqlx::query_as(
         "UPDATE workers AS w SET state='fenced' WHERE space=?1 AND state='active'
         AND phase IN (SELECT id FROM phases WHERE space=?1 AND task IS NULL
-            AND project IS NOT NULL AND id=coalesce(?2,id))
+            AND id=coalesce(?2,id))
         AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
                 AND q.taken=1 AND q.deadline<=?3)
             AND NOT EXISTS (SELECT 1 FROM lead_messages m WHERE m.space=w.space
@@ -594,7 +595,7 @@ pub(crate) async fn end_overdue(
     })
 }
 
-/// Whether this worker may still change anything. A Lead whose time is up is fenced here, so
+/// Whether this worker may still change anything. A Lead or an agent in a thread whose time is up is fenced here, so
 /// commit also if the answer is no.
 pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
     end_overdue(tx, &worker.space, Some(&worker.phase)).await?;
@@ -603,7 +604,7 @@ pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Resul
 
 /// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
 /// never less than before. Once it read a message of the owner, it has all the time that a run may
-/// have. Does nothing for a task's worker.
+/// have, and so does the agent of a thread. Does nothing for a task's worker.
 pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
@@ -622,8 +623,10 @@ pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Re
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
         SELECT space, phase, generation, unixepoch(started_at)+60*?1 FROM runs
-        WHERE space=?2 AND phase=?3 AND generation=?4 AND EXISTS (SELECT 1 FROM lead_messages
+        WHERE space=?2 AND phase=?3 AND generation=?4 AND (EXISTS (SELECT 1 FROM lead_messages
             WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
+            OR EXISTS (SELECT 1 FROM thread_messages
+            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner'))
         ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
     )
     .bind(RUN_MINUTES)
@@ -671,53 +674,19 @@ impl Lead {
         let Some((phase, account, allowed, questions, model, effort)) = setting else {
             return Ok(None);
         };
-        type Run = (i64, String, bool, bool, Option<String>, bool, String, bool);
-        let run: Option<Run> = sqlx::query_as(
-            "SELECT generation, state,
-            stopped=1 AND (let_go=0 OR aside_files IS NOT NULL),
-            own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account,
-            NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=workers.space
-                AND u.phase=workers.phase AND u.generation=workers.generation)
-            FROM workers JOIN runs USING(space,phase,generation)
-            JOIN ran_on USING(space,phase,generation)
-            WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
-        )
-        .bind(space)
-        .bind(&phase)
-        .fetch_optional(tx)
-        .await?;
-        let mut lead = Self {
+        let newest = Newest::read(tx, space, &phase, &account).await?;
+        Ok(Some(Self {
             space: space.into(),
             phase,
             account,
             allowed,
             asks: Asks { model, effort },
             questions,
-            worker: None,
-            last: LastRun::Never,
-            settled: true,
-            is_proven: true,
-        };
-        if let Some((generation, state, settled, reviewed, ending, limited, account, proven)) = run
-        {
-            lead.last = match (ending.as_deref(), limited) {
-                _ if state == "active" => LastRun::Working,
-                (Some("finished"), _) => LastRun::Finished,
-                // The owner chose this account since. What the other one did does not count
-                // against it, once it is reviewed.
-                _ if account != lead.account && reviewed => LastRun::Finished,
-                (Some("failed"), true) => LastRun::Limited { reviewed },
-                _ => LastRun::Failed { reviewed },
-            };
-            lead.settled = settled;
-            lead.is_proven = proven;
-            lead.worker = Some(Worker {
-                space: space.into(),
-                phase: lead.phase.clone(),
-                generation,
-            });
-        }
-        Ok(Some(lead))
+            worker: newest.worker,
+            last: newest.last,
+            settled: newest.settled,
+            is_proven: newest.is_proven,
+        }))
     }
 
     /// Whether a question may go to this Lead, now that it already got `questions`.
@@ -796,26 +765,107 @@ impl Lead {
             reach,
             asks: &self.asks,
         };
-        if let Some(old) = &self.worker {
-            let facts = PhaseFacts::read(tx, &self.space, &self.phase).await?;
-            let facts = facts.expect("a Lead always has its phase");
-            let handed = follow(tx, old, facts, &order, automatic).await?;
-            allow_time(tx, &handed.worker).await?;
-            return Ok(handed);
-        }
-        let handed = Handed {
-            worker: Worker {
-                space: self.space.clone(),
-                phase: self.phase.clone(),
-                generation: 1,
-            },
-            after: 0,
-            files: base.into(),
-        };
-        insert_worker(tx, &handed, &order, automatic).await?;
+        let (space, phase, last) = (&self.space, &self.phase, self.worker.as_ref());
+        let handed = next_run(tx, space, phase, last, base, &order, automatic).await?;
         allow_time(tx, &handed.worker).await?;
         Ok(handed)
     }
+}
+
+/// How the newest run of a Lead or of a thread stands. Each of theirs begins anew, so the next one
+/// is ordinary.
+pub(crate) struct Newest {
+    pub worker: Option<Worker>,
+    /// The account that it runs or ran on.
+    pub ran_on: Option<String>,
+    pub last: LastRun,
+    /// Nothing of it is left and its edits are kept.
+    pub settled: bool,
+    /// See [`Lead::is_proven`].
+    is_proven: bool,
+}
+
+impl Newest {
+    /// `account` is the one that the next run is for.
+    pub async fn read(
+        tx: &mut SqliteConnection,
+        space: &str,
+        phase: &str,
+        account: &str,
+    ) -> Result<Self> {
+        type Run = (i64, String, bool, bool, Option<String>, bool, String, bool);
+        let run: Option<Run> = sqlx::query_as(
+            "SELECT generation, state,
+            stopped=1 AND (let_go=0 OR aside_files IS NOT NULL),
+            own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account,
+            NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=workers.space
+                AND u.phase=workers.phase AND u.generation=workers.generation)
+            FROM workers JOIN runs USING(space,phase,generation)
+            JOIN ran_on USING(space,phase,generation)
+            WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_optional(tx)
+        .await?;
+        let Some((generation, state, settled, reviewed, ending, limited, ran_on, is_proven)) = run
+        else {
+            return Ok(Self {
+                worker: None,
+                ran_on: None,
+                last: LastRun::Never,
+                settled: true,
+                is_proven: true,
+            });
+        };
+        Ok(Self {
+            last: match (ending.as_deref(), limited) {
+                _ if state == "active" => LastRun::Working,
+                (Some("finished"), _) => LastRun::Finished,
+                // The owner chose this account since. What the other one did does not count
+                // against it, once it is reviewed.
+                _ if ran_on != account && reviewed => LastRun::Finished,
+                (Some("failed"), true) => LastRun::Limited { reviewed },
+                _ => LastRun::Failed { reviewed },
+            },
+            settled,
+            is_proven,
+            ran_on: Some(ran_on),
+            worker: Some(Worker {
+                space: space.into(),
+                phase: phase.into(),
+                generation,
+            }),
+        })
+    }
+}
+
+/// Another run in the place of the `last` one, or the first one, which begins at `base`.
+pub(crate) async fn next_run(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    last: Option<&Worker>,
+    base: &str,
+    order: &Order<'_>,
+    automatic: bool,
+) -> Result<Handed> {
+    if let Some(last) = last {
+        let facts = PhaseFacts::read(tx, space, phase).await?;
+        let facts = facts.expect("a run always has its phase");
+        return follow(tx, last, facts, order, automatic).await;
+    }
+    let handed = Handed {
+        worker: Worker {
+            space: space.into(),
+            phase: phase.into(),
+            generation: 1,
+        },
+        after: 0,
+        files: base.into(),
+    };
+    insert_worker(tx, &handed, order, automatic).await?;
+    Ok(handed)
 }
 
 /// Give a new question to the project's Lead if it may take it. Otherwise the owner has it, with
