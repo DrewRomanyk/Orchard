@@ -35,6 +35,8 @@ const PULL_REQUEST: &[(&str, &str)] =
 /// The only pull request there.
 const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
 const GITHUB: &[(&str, &str)] = files!("github": "github.mjs");
+/// What is different at "Acme", a made-up company.
+const ACME: &str = include_str!("../../demo/overrides/acme.json");
 const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
 
 const PROJECT: &[(&str, &str)] = files!("project":
@@ -311,10 +313,19 @@ impl Visitor {
         for kind in OwnerDesk::kinds(desk).await?.attached {
             let agree = AgreeToKind {
                 request_id: Self::tap(),
-                shown: kind.shown,
+                shown: kind.shown.clone(),
                 over: None,
             };
             desk.agree_to_kind(owner, &kind.id, agree).await?;
+            if kind.id == "orchard/pull-request" {
+                let acme = SetOverride {
+                    request_id: Self::tap(),
+                    text: ACME.into(),
+                    after: 0,
+                    files: kind.shown,
+                };
+                desk.set_override(owner, &kind.id, acme).await?;
+            }
         }
         for (text, role) in things {
             let known = desk.find_artifact(text).await?;
@@ -375,7 +386,7 @@ impl Visitor {
                 },
             ],
             every_hours: Some(24),
-            shown: kind.shown.clone(),
+            shown: steps.shown.clone(),
             number: 0,
         };
         desk.set_rule(owner, project, rule).await?;
@@ -484,6 +495,11 @@ mod tests {
         assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
+        let kind = loaded
+            .ready
+            .iter()
+            .find(|kind| kind.name == "orchard/pull-request");
+        orchard_packs::read_override(kind.unwrap(), ACME).unwrap();
 
         let [pull, flag] = demo.kinds();
         let node = &["node", "main.mjs"];

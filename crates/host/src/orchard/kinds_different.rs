@@ -173,7 +173,7 @@ fn changes(known: &Known, over: &Override) -> Vec<String> {
                 }
             }
             if said.says.is_some() {
-                say(format!("“{title}” says “{}”.", action.says));
+                say(format!("“{title}” says: {}", action.says));
             }
             if said.who.is_some()
                 && let Some(choice) = &action.who

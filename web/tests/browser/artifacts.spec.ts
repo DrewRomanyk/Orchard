@@ -554,7 +554,7 @@ test("what is different for the owner is one text, and they read what it changes
   await expect(page.getByText("Close without a merge")).toBeHidden();
   await expect(doing(page, "Show it to the others")).toContainText(`From you, for ${PLACE}: its name.`);
   const run = doing(page, "Run CI");
-  await expect(run).toContainText("From you, everywhere: its name, what it does and “Text”.");
+  await expect(run).toContainText("From you, everywhere: what it does, its name and “Text”.");
   await run.getByRole("button", { name: "Run CI…" }).click();
   const ask = question(page);
   await expect(ask.getByRole("textbox")).toHaveCount(0);

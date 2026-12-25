@@ -179,13 +179,14 @@ export const fromWord = (from: FromYou | undefined, place = "this place"): strin
 
 /** What of an action the owner changed, and where they said so. */
 export function differs({ from, input, fixed }: Pick<KindAction, "from" | "input" | "fixed">, place?: string): string[] {
-  const words: Record<string, string> = { title: "its name", says: "its description", does: "what it does", who: "who may trigger it" };
+  const words: Record<string, string> = { does: "what it does", title: "its name", says: "its description", who: "who may trigger it" };
+  const rank = (key: string) => (key in words ? Object.keys(words).indexOf(key) : 9);
   const word = (key: string) => {
     const name = key.slice(key.indexOf(".") + 1);
     return words[key] ?? `“${[...input, ...fixed].find((one) => one.name === name)?.title ?? name}”`;
   };
   return (["everywhere", "place"] as const).flatMap((layer) => {
-    const keys = Object.keys(from).filter((key) => from[key] === layer);
+    const keys = Object.keys(from).filter((key) => from[key] === layer).sort((a, b) => rank(a) - rank(b));
     return keys.length ? `${fromWord(layer, place).replace("from", "From")}: ${list(keys.map(word))}.` : [];
   });
 }

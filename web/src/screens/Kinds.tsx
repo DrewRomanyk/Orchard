@@ -95,7 +95,7 @@ function One({ kind }: { kind: Kind }) {
             )}</More>
           )}
           {kind.override && kind.override.rests.length > 0 && <p className="note bad"><b>Something that you changed does not fit any more, so it does nothing.</b> It stands under “What is different for you”.</p>}
-          <More title="What is different for you">{() => <Different kind={kind} />}</More>
+          <More title={<>What is different for you{kind.override && <span className="font-normal text-muted-foreground"> ({kind.override.changes.length})</span>}</>}>{() => <Different kind={kind} />}</More>
           <More title="Take back your yes">{() => <Back kind={kind} at={yesAt ?? agreedAt} />}</More>
         </>
       )}

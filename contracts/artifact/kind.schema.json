@@ -100,6 +100,124 @@
         }
       }
     },
+    "place": {
+      "description": "The program says of each artifact where it is, and the owner can want something else there.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "example"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/text",
+          "maxLength": 60
+        },
+        "example": {
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        }
+      }
+    },
+    "settings": {
+      "description": "Values that the program needs and only the owner knows.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "title",
+          "type",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/name"
+              },
+              {
+                "not": {
+                  "const": "version"
+                }
+              }
+            ]
+          },
+          "title": {
+            "$ref": "#/$defs/text",
+            "maxLength": 60
+          },
+          "type": {
+            "enum": [
+              "number",
+              "choice",
+              "time",
+              "yes_no",
+              "text",
+              "link"
+            ]
+          },
+          "values": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/name"
+            }
+          },
+          "valueTitles": {
+            "description": "Words for a value, as they stand inside a sentence, two or three of them. The page and agents show them, and everything else keeps the value.",
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/$defs/name"
+            },
+            "additionalProperties": {
+              "$ref": "#/$defs/text",
+              "maxLength": 60
+            }
+          },
+          "atLeast": {
+            "type": "number"
+          },
+          "atMost": {
+            "type": "number"
+          },
+          "value": {
+            "description": "What counts if the owner says nothing.",
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "if": {
+          "properties": {
+            "type": {
+              "const": "choice"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "values"
+          ]
+        },
+        "else": {
+          "properties": {
+            "values": false,
+            "valueTitles": false,
+            "valuesFrom": false
+          }
+        }
+      }
+    },
     "fields": {
       "type": "array",
       "minItems": 1,
@@ -506,6 +624,10 @@
           },
           "didIt": {
             "description": "The program answers `did_it` for this action.",
+            "type": "boolean"
+          },
+          "canAsk": {
+            "description": "Somebody else can do something because of it, such as a bot that reads a comment.",
             "type": "boolean"
           },
           "suggests": {

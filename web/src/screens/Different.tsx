@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Kind, KindOverride, Kinds, LookAtOverride, OverrideLook, OverrideProblem, RemoveOverride, SetOverride } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -57,7 +58,7 @@ function Would({ of: { problems, changes, atOnce } }: { of: OverrideLook }) {
   if (problems.length) return <div role="alert" className="note bad grid gap-1"><p className="font-semibold">Orchard cannot take this:</p><Sentences of={problems.map(problem)} /></div>;
   return (
     <section aria-label="What would change" className="grid gap-2 rounded-md bg-muted px-3 py-2.5">
-      {changes.length ? <><p className="font-semibold">With this:</p><Sentences of={changes} /></> : <p>Nothing would be different.</p>}
+      {changes.length ? <><p className="font-semibold">This is different for you then:</p><Sentences of={changes} /></> : <p>Nothing would be different.</p>}
       {atOnce.length > 0 && (
         <>
           <p className="font-semibold">Something would happen right after your yes, without another tap, at:</p>
@@ -99,7 +100,7 @@ export function Different({ kind }: { kind: Kind }) {
         {(ids) => <Textarea {...ids} className="max-h-96 font-mono text-sm" rows={6} value={text} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value === (override?.text ?? "") ? undefined : e.target.value)} />}
       </Field>
       <div className="flex flex-wrap gap-2.5">
-        <label className={`${buttonVariants({ variant: "outline" })} cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-ring`}>
+        <label className={cn(buttonVariants({ variant: "outline" }), "has-focus-visible:outline-2 has-focus-visible:outline-ring")}>
           Take it from a file…
           <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => {
             void e.target.files?.[0]?.text().then(set);
