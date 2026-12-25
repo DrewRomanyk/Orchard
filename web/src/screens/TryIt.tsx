@@ -111,8 +111,9 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
           <p><a className="font-semibold text-primary" href={link} target="_blank" rel="noopener noreferrer">Open the page in a new tab</a></p>
           {note && <p><Inert text={note} /></p>}
           <p className="text-sm text-muted-foreground">
-            It opens on the computer that Orchard runs on, at port {new URL(link).port}. If you sit at another one,
-            forward that port too, as you do for Orchard.
+            This link works on the computer that Orchard runs on. If you sit at another one, first forward
+            port {new URL(link).port} to it through ssh, with the same number on both sides. Close the tabs of
+            earlier tries: after a reload they could show this one.
           </p>
         </ForNow>
       )}

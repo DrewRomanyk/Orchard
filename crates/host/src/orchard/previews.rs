@@ -215,8 +215,10 @@ impl Orchard {
         }
         let sandbox = Sandbox::try_out(&self.places.private())?;
         let Some(way) = system::Way::free()? else {
-            let why = "Every port that Orchard may use for this is taken.";
-            return Ok((why.into(), String::new()));
+            let (first, last) = (PREVIEW_PORTS.start(), PREVIEW_PORTS.end());
+            let why =
+                format!("Every port that Orchard may use for this is taken: {first} to {last}.");
+            return Ok((why, String::new()));
         };
         let port = way.port();
         let attempt = Attempt::make(&self.places.checks())?;
@@ -244,6 +246,7 @@ impl Orchard {
             let mut program = way.start(&held)?;
             fault::point("preview started");
             let why = self.watch_preview(wanted, &attempt, &mut program, port, here);
+            fault::point("preview over");
             self.set_preview(&wanted.id, &wanted.project, |preview, _| {
                 preview.state = PreviewState::Stopping;
                 preview.address = None;

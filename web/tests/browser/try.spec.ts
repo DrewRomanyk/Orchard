@@ -40,7 +40,7 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   mock.previewIs("open");
   await expect(link(page)).toHaveAttribute("href", "http://try-1.localhost:21800/needs#code=orchard-demo");
   await expect(part(page)).toContainText(how.note!);
-  await expect(part(page)).toContainText("at port 21800. If you sit at another one, forward that port too");
+  await expect(part(page)).toContainText("first forward port 21800 to it through ssh, with the same number on both sides. Close the tabs of earlier tries");
   await audit(page);
   await context.route("http://try-1.localhost:21800/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>None</title><script>if (opener) document.title = 'opener'</script>" }));
   const opened = context.waitForEvent("page");

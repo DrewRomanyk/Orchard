@@ -31,9 +31,10 @@ call take_messages {}
 call request_help {\"kind\": \"clarification\", \"goal\": \"Test it\", \"situation\": \"One file.\", \"ask\": \"Where?\", \"blocking\": true, \"safeDefault\": \"Wait.\"}
 finish
 ";
-    /// Shows a file of the result, and prints what was asked for. The second word is the address, the third another port.
+    /// Shows a file of the result, and prints what was asked for. `/leave` ends it. The second word is the address, the third another port.
     const SERVE: &str = "const [at, port] = process.argv.slice(1);\
-        require('node:http').createServer((ask, answer) => { console.log(ask.url); answer.end(\
+        require('node:http').createServer((ask, answer) => { if (ask.url === '/leave') process.exit(3); \
+        console.log(ask.url); answer.end(\
         require('node:fs').readFileSync('quiet.txt')); }).listen(+(port ?? process.env.PORT), at, \
         () => console.log('Ready.'))";
 
@@ -278,31 +279,49 @@ finish
         assert_eq!(tries.count(), 0);
     }
 
-    /// Orchard has the port, so nobody else gets it, and it always takes the first free one.
+    /// Orchard has the port, so nobody else gets it. If somebody has it before, Orchard takes another.
     #[cfg(target_os = "linux")]
     #[test]
     fn no_other_program_can_have_its_port() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
-        shown.turn.lock().unwrap();
-        let is_free = |port: &u16| {
-            ["127.0.0.1", "::1"].map(|at| TcpListener::bind((at, *port)).is_ok()) == [true; 2]
-        };
-        let mut free = (21800..=21899).filter(is_free);
-        let (first, second) = (free.next().unwrap(), free.next().unwrap());
-        // Where a browser would meet it instead.
-        let stranger = TcpListener::bind(("::1", first)).unwrap();
         shown.tap();
-        let open = shown.until("open", 30);
-        assert_eq!(parts(&open).1, second);
+        let (_, port) = parts(&shown.until("open", 30));
         for at in ["127.0.0.1", "0.0.0.0", "::1", "::"] {
-            assert!(TcpListener::bind((at, second)).is_err(), "{at}");
+            assert!(TcpListener::bind((at, port)).is_err(), "{at}");
         }
-        assert!(page(&open, "/needs").ends_with("Nothing rings.\n"));
         shown.stop();
         assert_eq!(shown.why(), "You stopped it.");
-        drop(stranger);
+        // At `::1` a browser would meet it instead. If neither works, another program was faster.
+        let stranger = ["::1", "127.0.0.1"].map(|at| TcpListener::bind((at, port)));
         shown.tap();
-        assert_eq!(parts(&shown.until("open", 30)).1, first);
+        let open = shown.until("open", 30);
+        assert_ne!(parts(&open).1, port);
+        assert!(page(&open, "/needs").ends_with("Nothing rings.\n"));
+        drop(stranger);
+    }
+
+    /// Whoever got its number while the link is still there would be taken for the result.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_ends_by_itself_leaves_its_port_only_after_the_link() {
+        let (shown, hold) = Shown::held("preview over");
+        shown.tap();
+        let open = shown.until("open", 30);
+        let (_, port) = parts(&open);
+        hold.on();
+        let mut leaves = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        leaves
+            .write_all(b"GET /leave HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        hold.until_there();
+        let now = shown.orchard.get("/api/previews")[0].clone();
+        assert_eq!(now["address"], open["address"], "{now:#}");
+        let is_free = || TcpListener::bind(("127.0.0.1", port)).is_ok();
+        assert!(!is_free());
+        hold.go_on();
+        let why = shown.why();
+        assert_eq!(why, "The program ended by itself with exit code 3.");
+        assert!(is_free());
     }
 
     #[cfg(target_os = "macos")]

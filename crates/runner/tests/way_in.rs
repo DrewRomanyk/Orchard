@@ -290,13 +290,16 @@ fn a_room_that_is_killed_leaves_no_process_and_no_port() {
         assert!(began.elapsed() < 5 * SECOND);
         sleep(Duration::from_millis(20));
     }
-    assert!(is_free(one.port));
+    // A link may still lead there.
+    assert!(!is_free(one.port));
     // Its connection has ended too. That nothing comes would not say so.
     browser.set_read_timeout(Some(5 * SECOND)).unwrap();
     match browser.read(&mut [0; 9]) {
         Ok(count) => assert_eq!(count, 0),
         Err(why) => assert_eq!(why.kind(), ErrorKind::ConnectionReset),
     }
+    one.served.stop();
+    assert!(is_free(one.port));
 }
 
 const NAMES_ITS_PORT: &str = "ORCHARD_TEST_HOST";

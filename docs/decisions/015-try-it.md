@@ -121,13 +121,15 @@ There a check has a network of its own, which no browser reaches. That proves wh
 7. **Limits** for the number of connections and for every wait, so that no program holds up Orchard or another run.
 8. **A check has no way in,** and its room is built exactly as before.
 
-It always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on. The name of each try keeps them apart.
+It always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on. **The name of a try separates only what the browser keeps for it,** such as cookies. A tab of an earlier try goes on using the number, and after a reload it shows the program that has it now, under the old name. The page says beside the link to close such tabs. [Issue 457](https://github.com/DrewRomanyk/Orchard/issues/457) is about letting in only the link of this try.
+
+Orchard gives the number back only after it has taken the link away, also when the program ends by itself. Until then, whoever opens the link gets no answer from anybody else.
 
 **A case that has to fail.** The command listens on 5173, whatever `PORT` says, and another program of the owner answers there outside. No link appears, that program is asked nothing, and the try ends after two minutes with the reason.
 
 **Orchard passes every connection on** and does not look at `Host` or `Origin`. So another page that is open in the owner's browser can reach the program as well, on a Mac too, and the page of the try can use the browser's own network. There is no check of `Host`, because a real page may well use a name of its own.
 
-**Known limits:** in WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And whoever opens Orchard through `ssh` has to know that the port on their own computer is the one of this tunnel.
+**Known limits:** in WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And if a program on the owner's laptop has the number at one of the two addresses, the browser can meet it in place of the tunnel. So the [guide](../start-on-linux.md#4-open-it-on-your-laptop) has `ssh` ask for both addresses and end if one is taken.
 
 **Tried with Orchard's own page:** on 2026-12-24, on Ubuntu under WSL with Chromium 161 on the same computer. The link opened "Needs you" from a result in 0.6 seconds, with 170 requests and the live connection of Vite. Fifteen reloads lost nothing. A browser on another computer was not tried.
 
@@ -169,4 +171,4 @@ The present sessions end with the restart that brings step 1, as with every rest
 
 ## Not tried
 
-Safari itself: the WebKit of macOS ran in a small window without the owner's data. Firefox: the one here is from 2021. Linux. The sandbox for the tries closed the network like the one for checks but left files open, so Orchard's page in the full sandbox belongs to step 4.
+Safari itself: the WebKit of macOS ran in a small window without the owner's data. Firefox: the one here is from 2021. On Linux, a browser on another computer and one in Windows beside WSL. The sandbox for the tries closed the network like the one for checks but left files open, so Orchard's page in the full sandbox belongs to step 4.

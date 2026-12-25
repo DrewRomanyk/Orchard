@@ -67,15 +67,11 @@ impl Served {
         Ok(served)
     }
 
-    /// How it ended, or `None` while it runs.
+    /// How it ended, or `None` while it runs. A way in keeps its port until [`Self::stop`], so nobody
+    /// else answers there while a link still leads to it.
     pub fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.ended.is_none() {
             self.ended = self.leash.try_wait()?;
-        }
-        // Nobody is there any more, so the port is free for others.
-        #[cfg(target_os = "linux")]
-        if self.ended.is_some() {
-            self.way_in = None;
         }
         Ok(self.ended)
     }
