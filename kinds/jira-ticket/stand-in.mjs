@@ -25,6 +25,8 @@ export class Jira {
   /** `{ on: "POST /comment", does }`. Each happens once, and gives another answer or changes something first. */
   troubles = [];
   page = 100;
+  /** Who may not have the ticket. */
+  barred = [];
   minute = 0;
 
   constructor({ base = "acme.atlassian.net", api = `https://${base}/rest/api/3`, says = `Basic ${Buffer.from("kim@acme.example:a-recorded-token").toString("base64")}`, cloud = true } = {}) {
@@ -119,12 +121,22 @@ export class Jira {
       return path === "/myself" ? { status: 401, headers, body: "Client must be authenticated to access this resource." } : { ...gone, headers };
     }
     if (path === "/myself") return { body: this.people.kim };
-    if (path === "/user/assignable/search") {
-      const name = this.cloud ? "query" : "username";
-      only(name, "issueKey", "maxResults");
+    if (path === "/user/search" || path === "/user/assignable/search") {
+      const all = Object.values(this.people);
+      const begins = (query) => (one) => [one.displayName, one.emailAddress, one.name].some((text) => (
+        text?.toLowerCase().split(" ").some((_, at, words) => words.slice(at).join(" ").startsWith(query.toLowerCase()))));
+      const may = (one) => !this.barred.includes(one);
+      if (path === "/user/search") {
+        assert(this.cloud, "A server of one's own finds nobody by such a query");
+        only("query", "startAt", "maxResults");
+        const from = Number(asks.startAt ?? 0);
+        return { body: all.filter(begins(asks.query)).slice(0, 1000).slice(from, from + Math.min(Number(asks.maxResults ?? 50), this.page)) };
+      }
       assert.equal(asks.issueKey, this.ticket.key);
-      const begins = (text) => text?.toLowerCase().split(" ").some((_, at, all) => all.slice(at).join(" ").startsWith(asks[name].toLowerCase()));
-      return { body: Object.values(this.people).filter((one) => [one.displayName, one.emailAddress, one.name].some(begins)) };
+      // With a query the Cloud gives those of the first users who may have it, and nobody can tell how many it left out.
+      only(this.cloud ? "accountId" : "username", "issueKey", ...(this.cloud ? [] : ["maxResults"]));
+      if (this.cloud) return { body: all.filter((one) => one.accountId === asks.accountId && may(one)) };
+      return { body: all.filter(begins(asks.username)).filter(may).slice(0, Math.min(Number(asks.maxResults ?? 50), 100)) };
     }
     const mark = path.match(/^\/comment\/(\d+)\/properties\/([\w.-]+)$/);
     if (mark) {

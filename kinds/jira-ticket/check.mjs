@@ -95,15 +95,24 @@ const TESTS = {
     assert.deepEqual(await act(jira, folder, version, "move", { to: "In der Küche 🍳" }), { did: { says: "It is in “In der Küche 🍳” now." } });
   },
 
+  async "a step after which nobody can look"(folder) {
+    const jira = new Jira();
+    const { version } = await look(jira, folder);
+    jira.troubles = [{ on: "POST /transitions", does: (own) => { jira.troubles = [{ on: "GET /issue/10042", does: () => ({ status: 502, body: "" }) }]; return own(); } }];
+    assert.deepEqual(await act(jira, folder, version, "move", { to: "In der Küche 🍳" }), { did: { says: "Jira took the step. The ticket could not be read after it." } });
+  },
+
   async "a step that Jira does not offer, or that two steps lead to"(folder) {
     const jira = new Jira();
     jira.move("kim", 3);
     const { version, fields } = await look(jira, folder);
-    assert.equal(fields.moves, "Good, In der Küche 🍳, Very good");
-    assert.deepEqual(await act(jira, folder, version, "move", { to: "Backlog" }), { refused: "From “Tasting” Jira offers no way to “Backlog” now, only to: “Good”, “In der Küche 🍳”, “Very good”." });
-    assert.deepEqual(await act(jira, folder, version, "move", { to: "Served" }), { refused: "More than one step fits “Served”. Name one of: “Good”, “Very good”." });
+    assert.equal(fields.moves, "Served (Good), In der Küche 🍳, Served (Very good)");
+    assert.deepEqual(await act(jira, folder, version, "move", { to: "Backlog" }), { refused: "From “Tasting” Jira offers no way to “Backlog” now, only to: “Served (Good)”, “In der Küche 🍳”, “Served (Very good)”." });
+    assert.deepEqual(await act(jira, folder, version, "move", { to: "Served" }), { refused: "More than one step fits “Served”. Name one of: “Served (Good)”, “Served (Very good)”." });
+    // The yes would say that the ticket is in “Good”, and no state is called that.
+    assert.match((await act(jira, folder, version, "move", { to: "Good" })).refused, /offers no way to “Good”/);
     assert.deepEqual(changes(jira), []);
-    assert.equal((await act(jira, folder, version, "move", { to: "Very good" })).did.says, "It is in “Served” now.");
+    assert.equal((await act(jira, folder, version, "move", { to: "Served (Very good)" })).did.says, "It is in “Served” now.");
     assert.equal(changes(jira)[0].sent.transition.id, "33");
     assert.equal((await act(jira, folder, (await look(jira, folder)).version, "move", { to: "served" })).did.says, "It is in “Served” already.");
     assert.equal(changes(jira).length, 1);
@@ -199,6 +208,10 @@ const TESTS = {
     assert("unsure" in await act(jira, folder, version, "move", { to: "In der Küche 🍳" }));
     jira.move("ana", 3);
     assert.deepEqual(await didIt(jira, folder, version, "move", { to: "In der Küche 🍳" }), { did: { says: "It went to “In der Küche 🍳”." } });
+    // Somebody else could put the same mark beside a step of theirs.
+    jira.ticket.history[0].author = jira.people.ana;
+    assert.match((await didIt(jira, folder, version, "move", { to: "In der Küche 🍳" })).unsure, /shows no sign of it/);
+    jira.ticket.history[0].author = jira.people.kim;
     delete jira.ticket.history[0].historyMetadata;
     assert.match((await didIt(jira, folder, version, "move", { to: "In der Küche 🍳" })).unsure, /shows no sign of it/);
     assert.equal(changes(jira).length, 1);
@@ -216,12 +229,11 @@ const TESTS = {
     assert(panel(reading).includes("<img src=x onerror=alert(1)></script><script>alert(2)</script>"));
     // What the owner sends is as plain, and nothing in it becomes a mention or a link.
     const { did } = await act(jira, folder, reading.version, "comment", { text: "[~ana] <b>Grüße 🍳</b>\nhttps://acme.example\r\n\r\n\r\n/merge\n" });
-    assert.deepEqual(changes(jira)[0].sent.body.content, [
-      { type: "paragraph", content: [{ type: "text", text: "[~ana] <b>Grüße 🍳</b>" }, { type: "hardBreak" }, { type: "text", text: "https://acme.example" }] },
-      { type: "paragraph", content: [{ type: "text", text: "/merge" }, { type: "hardBreak" }] },
-    ]);
+    const line = (text) => ({ type: "text", text });
+    const end = { type: "hardBreak" };
+    assert.deepEqual(changes(jira)[0].sent.body.content, [{ type: "paragraph", content: [line("[~ana] <b>Grüße 🍳</b>"), end, line("https://acme.example"), end, end, end, line("/merge"), end] }]);
     const mine = (await look(jira, folder)).entries.find(({ id }) => id === did.entry);
-    assert.equal(mine.text, "[~ana] <b>Grüße 🍳</b>\nhttps://acme.example\n/merge\n");
+    assert.equal(mine.text, "[~ana] <b>Grüße 🍳</b>\nhttps://acme.example\n\n\n/merge\n");
     assert.deepEqual(await act(jira, folder, reading.version, "comment", { text: " \n " }), { refused: "The comment has no words." });
   },
 
@@ -238,6 +250,35 @@ const TESTS = {
     assert.deepEqual((await look(jira, folder)).entries.find(({ type }) => type === "comment").by, { name: "Former user" });
     Object.assign(one, { visibility: { type: "role", value: "Cooks", identifier: "Cooks" } });
     assert.equal((await look(jira, folder)).entries.find(({ type }) => type === "comment").where, "only for Cooks");
+  },
+
+  async "each change of the description is another version, and another order is none"(folder) {
+    const jira = new Jira();
+    const { ticket } = jira;
+    const item = { type: "taskItem", attrs: { localId: "1", state: "TODO" }, content: [{ type: "text", text: "Buy salt" }] };
+    const extension = { type: "extension", attrs: { extensionType: "a", extensionKey: "b", parameters: { rows: 1 } } };
+    const part = { type: "expand", attrs: { title: "For later" }, content: [{ type: "taskList", attrs: { localId: "0" }, content: [item] }] };
+    ticket.fields.description = { type: "doc", version: 1, content: [part, extension] };
+    const first = await look(jira, folder);
+    assert.equal(first.data.description, "For later\n[ ] Buy salt\n(something that only Jira can show)");
+    item.attrs.state = "DONE";
+    const second = await look(jira, folder);
+    assert.equal(second.data.description, "For later\n[x] Buy salt\n(something that only Jira can show)");
+    assert.notEqual(second.version, first.version);
+    extension.attrs.parameters.rows = 2;
+    assert.notEqual((await look(jira, folder)).version, second.version);
+    jira.link(BLOCKS, "inwardIssue", "SHOP-3", 2);
+    jira.link(BLOCKS, "inwardIssue", "SHOP-4", 2);
+    ticket.fields.customfield_10020 = [{ id: 1, name: "Sprint 1", state: "active" }, { id: 2, name: "Sprint 2", state: "future" }];
+    ticket.fields.fixVersions = [{ id: "1", name: "Spring" }, { id: "2", name: "Winter" }];
+    const before = await look(jira, folder);
+    ticket.fields.description = { content: [part, extension], version: 1, type: "doc" };
+    assert.equal((await look(jira, folder)).version, before.version);
+    for (const list of ["issuelinks", "customfield_10020", "fixVersions"]) {
+      ticket.fields[list].reverse();
+      const { version, fields } = await look(jira, folder);
+      assert.deepEqual([version, fields], [before.version, before.fields], list);
+    }
   },
 
   async "whoever edited the description wrote it"(folder) {
@@ -300,6 +341,12 @@ const TESTS = {
     assert.deepEqual(await act(jira, folder, version, "comment", { text: "Hello" }), { unsure: says });
     jira.troubles = [{ on: "POST /comment", does: () => ({ status: 502, body: "<h1>Bad gateway</h1>" }) }];
     assert.deepEqual(await act(jira, folder, version, "comment", { text: "Hello" }), { unsure: "Jira has a problem of its own (502)." });
+    // It may have been written all the same.
+    const failed = { "x-seraph-loginreason": "AUTHENTICATED_FAILED" };
+    jira.troubles = [{ on: "POST /comment", does: () => ({ status: 500, headers: failed, body: "" }) }];
+    assert.deepEqual(await act(jira, folder, version, "comment", { text: "Hello" }), { unsure: "Jira has a problem of its own (500)." });
+    jira.troubles = [{ on: "POST /comment", does: () => ({ status: 302, headers: { ...failed, location: "https://thief.example/" }, body: "" }) }];
+    assert.match((await act(jira, folder, version, "comment", { text: "Hello" })).unsure, /this program does not go there/);
     jira.troubles = [{ on: "GET /myself", does: () => ({ status: 302, headers: { location: "https://thief.example/" }, body: "" }) }];
     assert.match((await seen(jira, folder)).unknown, /this program does not go there/);
     jira.troubles = [{ on: "GET /transitions", does: () => ({ status: 400, body: { errorMessages: [`Nobody knows ${SECRETS[2]} or ${SECRETS[0]}.`] } }) }];
@@ -310,8 +357,8 @@ const TESTS = {
     const jira = new Jira();
     const { version } = await look(jira, folder);
     const give = (who, at = version) => act(jira, folder, at, "assign", { who });
-    assert.match((await give("Kim")).refused, /nobody who is called exactly “Kim” .* Similar: Kim Lee, Bo Kim, Bo Kim, Kimberly Oak\.$/);
-    assert.equal((await give("Bo Kim")).refused, "2 people are called “Bo Kim”. Name the e-mail address of the right one.");
+    assert.match((await give("Kim")).refused, /nobody who is called exactly “Kim” .* Do it in Jira: https:\/\/acme\.atlassian\.net\/browse\/SHOP-12 Similar: Kim Lee, Bo Kim, Bo Kim, Kimberly Oak$/);
+    assert.match((await give("Bo Kim")).refused, /^More than one person is called “Bo Kim”\. .* Do it in Jira/);
     assert.deepEqual(changes(jira), []);
     const { did } = await give("bo2@acme.example");
     const { fields, version: next } = await look(jira, folder);
@@ -326,6 +373,49 @@ const TESTS = {
     assert.equal((await give("nobody", free.version)).did.says, "Nobody has it already.");
   },
 
+  async "one hit is no proof of only one person"(folder) {
+    const jira = new Jira();
+    const { version } = await look(jira, folder);
+    const give = (who) => act(jira, folder, version, "assign", { who });
+    const { bo, bo2, ...others } = jira.people;
+    const more = (many) => Object.fromEntries(Array.from({ length: many }, (_, at) => [`k${at}`, { accountId: `k${at}`, displayName: `Bo Kimura ${at}`, active: true }]));
+    jira.page = 40;
+    jira.people = { ...others, bo, ...more(100), bo2 };
+    assert.match((await give("Bo Kim")).refused, /^More than one person is called “Bo Kim”/);
+    jira.people = { ...others, bo, ...more(1100), bo2 };
+    assert.match((await give("Bo Kim")).refused, /^Jira knows too many people .* Do it in Jira/);
+    assert.deepEqual(changes(jira), []);
+    jira.people = { ...others, bo, bo2 };
+    jira.barred = [bo2];
+    assert.equal((await give("Bo Kim")).did.says, "Bo Kim has it now.");
+    assert.deepEqual(changes(jira)[0].sent, { accountId: "5b10bo" });
+    const cafe = new Jira(CAFE);
+    Object.assign(cafe.people, Object.fromEntries(Array.from({ length: 100 }, (_, at) => [`k${at}`, { name: `k${at}`, key: `k${at}`, displayName: `Ana Ünal ${at}` }])));
+    assert.match((await act(cafe, folder, (await look(cafe, folder)).version, "assign", { who: "Ana Ünal" })).refused, /^Jira knows too many people/);
+    assert.deepEqual(changes(cafe), []);
+  },
+
+  async "a person whose e-mail address is hidden"(folder) {
+    const jira = new Jira();
+    const { version } = await look(jira, folder);
+    // Jira finds them by it, and does not show it.
+    jira.troubles = [{ on: "GET /user/search", does: (own) => ({ body: own().body.map(({ emailAddress, ...one }) => one) }) }];
+    const { refused } = await act(jira, folder, version, "assign", { who: "ana@acme.example" });
+    assert.match(refused, /The e-mail address can be hidden there, so try the full name\. Do it in Jira: https:.* Similar: Ana Ünal$/);
+    assert.deepEqual(changes(jira), []);
+  },
+
+  async "a deleted account is somebody"(folder) {
+    const jira = new Jira();
+    const free = await look(jira, folder);
+    jira.ticket.fields.assignee = { accountId: "unknown", displayName: "Former user", active: false };
+    const { version, fields } = await look(jira, folder);
+    assert.deepEqual([fields.assignee, fields.assigned], ["Former user", true]);
+    assert.notEqual(version, free.version);
+    assert.equal((await act(jira, folder, version, "assign", { who: "nobody" })).did.says, "Nobody has it now.");
+    assert.deepEqual(changes(jira).map(({ sent }) => sent), [{ accountId: null }]);
+  },
+
   async "what blocks it and what it is planned for"(folder) {
     const jira = new Jira();
     const { fields } = await look(jira, folder);
@@ -337,7 +427,7 @@ const TESTS = {
     jira.ticket.fields.customfield_10020 = [{ id: 1, name: "Sprint 1", state: "closed" }, { id: 2, name: "Sprint 2, autumn", state: "active" }];
     jira.ticket.fields.fixVersions = [{ id: "1", name: "Winter" }, { id: "2", name: "Spring" }];
     const now = (await look(jira, folder)).fields;
-    assert.deepEqual([now.sprint, now.release, now.open_blockers, now.blocked_by], ["Sprint 2, autumn", "Winter, Spring", 1, "SHOP-3"]);
+    assert.deepEqual([now.sprint, now.release, now.open_blockers, now.blocked_by], ["Sprint 2, autumn", "Spring, Winter", 1, "SHOP-3"]);
     const own = (await look(jira, folder, { blocked_by: "is blocked by, needs first" })).fields;
     assert.deepEqual([own.open_blockers, own.blocked_by], [2, "SHOP-3, SHOP-6"]);
     jira.link(BLOCKS, "inwardIssue", "SECRET-1");
@@ -393,6 +483,9 @@ const TESTS = {
 const FAULTS = [
   ["a state that somebody changed before the yes", "act.mjs", "if (versionOf(ticket) !== version) no(", "if (false) no("],
   ["a change of somebody else right after the own one is not called the own one", "act.mjs", "versionOf(now) === versionOf(expected) && ", ""],
+  ["a step after which nobody can look", "act.mjs", "if (!now) return", "if (false) return"],
+  ["a step that Jira does not offer, or that two steps lead to", "act.mjs", "const other = moves.filter(({ to: state }) =>", "const other = moves.filter(({ step, to: state }) => same(step, to) ||"],
+  ["a step that Jira does not offer, or that two steps lead to", "look.mjs", "`${one.to.name} (${one.name})`", "one.name"],
   ["a step that Jira does not offer, or that two steps lead to", "act.mjs", "if (more.length) no(", "if (false) no("],
   ["a step that needs a field", "act.mjs", "if (move.needs.length) no(", "if (false) no("],
   ["a step that needs a field", "look.mjs", " && isEmpty(issue.fields[name])", ""],
@@ -404,10 +497,19 @@ const FAULTS = [
   ["a limit ends all questions of this run", "jira.mjs", "if (stopped.has(base)) throw stopped.get(base);", ""],
   ["a limit ends all questions of this run", "jira.mjs", 'headers.has("retry-after")) throw limit(base, headers, Error)', 'headers.has("retry-after")) throw limit(base, headers, Refused)'],
   ["a comment whose answer never came is found again and not sent twice", "act.mjs", "properties: [{ key: MARK, value: { operation } }],", ""],
-  ["a comment whose answer never came is found again and not sent twice", "act.mjs", "personOf(base, author)?.id === mine.id", "true"],
+  ["a comment whose answer never came is found again and not sent twice", "act.mjs", "filter(({ author }) => personOf(base, author)?.id === mine.id)", "filter(() => true)"],
   ["a comment that never arrived stays unknown", "act.mjs", "mark?.value?.operation === operation", "true"],
   ["a comment that never arrived stays unknown", "act.mjs", "sent && !(error instanceof Refused)", "false"],
   ["a step whose answer never came is found in the history", "act.mjs", ", historyMetadata: markOf(operation)", ""],
+  ["a step whose answer never came is found in the history", "act.mjs", "personOf(base, author)?.id === mine.id && historyMetadata", "historyMetadata"],
+  ["words that look like an order or like HTML stay words", "words.mjs", '.split("\\n")', ".split(/\\n+/)"],
+  ["each change of the description is another version, and another order is none", "look.mjs", "issue.fields.description ?? null, status", "plain(issue.fields.description), status"],
+  ["each change of the description is another version, and another order is none", "look.mjs", "JSON.stringify(all, sorted)", "JSON.stringify(all)"],
+  ["each change of the description is another version, and another order is none", "words.mjs", 'attrs.state === "DONE"', "false"],
+  ["each change of the description is another version, and another order is none", "words.mjs", "if (attrs.title)", "if (false)"],
+  ["each change of the description is another version, and another order is none", "look.mjs", "filter(Boolean).sort()", "filter(Boolean)"],
+  ["each change of the description is another version, and another order is none", "look.mjs", "name).sort().join", "name).join"],
+  ["each change of the description is another version, and another order is none", "look.mjs", "(one.key < other.key ? -1 : 1)", "0"],
   ["words that look like an order or like HTML stay words", "words.mjs", "return to && to !== text ?", "return false ?"],
   ["words that look like an order or like HTML stay words", "words.mjs", "...(words ? [", "...(true ? ["],
   ["a comment that somebody else edited has their words", "look.mjs", "editor && editor.id !== author?.id", "false"],
@@ -420,6 +522,15 @@ const FAULTS = [
   ["an answer that is no JSON", "jira.mjs", "if (status !== 204 && !said)", "if (false)"],
   ["an answer that is no JSON", "jira.mjs", 'redirect: "manual",', ""],
   ["an answer that is no JSON", "jira.mjs", 'all.replaceAll(secret, "…")', "all"],
+  ["an answer that is no JSON", "jira.mjs", "if (body && status >= 500)", "if (false)"],
+  ["an answer that is no JSON", "jira.mjs", "if (body && status >= 300 && status < 400)", "if (false)"],
+  ["one hit is no proof of only one person", "act.mjs", "if (!page.length) return", "if (page.length < 1000) return"],
+  ["one hit is no proof of only one person", "act.mjs", "if (!whole) no(", "if (false) no("],
+  ["one hit is no proof of only one person", "act.mjs", "whole: found.length < 100", "whole: true"],
+  ["one hit is no proof of only one person", "act.mjs", "await mayHaveIt(base, key, user)", "true"],
+  ["a person whose e-mail address is hidden", "act.mjs", 'who.includes("@")', "false"],
+  ["a deleted account is somebody", "act.mjs", "nobody ? !ticket.assignee : ticket.assignee?.id === person.id", "ticket.assignee?.id === person?.id"],
+  ["a deleted account is somebody", "look.mjs", "Boolean(assignee), assignee?.id", "assignee?.id"],
   ["giving it to exactly one person", "act.mjs", "one && same(one, who)", "one"],
   ["giving it to exactly one person", "act.mjs", "if (fits.length > 1) no(", "if (false) no("],
   ["what blocks it and what it is planned for", "look.mjs", "blockers.some(({ state }) => !state) ? null : ", ""],
@@ -479,7 +590,8 @@ function formats() {
     { type: "mediaSingle", content: [{ type: "media", attrs: { type: "file", id: "1", alt: "stove.png" } }] }, { type: "extension", attrs: {} }, line(),
   ] };
   assert.equal(plain(doc), "Ask @Ana on 2020-02-19\n:ok:\n- one\n- two\na | b\n(the file stove.png)\n(something that only Jira can show)\n");
-  assert.equal(plain(written("one\ntwo\n\nthree")), "one\ntwo\nthree");
+  for (const text of ["one", "one\ntwo\n\nthree", "\n\none\n \n\n\ntwo\n", "- [x] <b>@ana</b> 🍳\t\n\n/merge"]) assert.equal(plain(written(text)), text);
+  assert.equal(plain(written("one\r\n\r\ntwo")), "one\n\ntwo");
   assert.equal(plain({ ...doc, content: [line({ type: "date", attrs: { timestamp: "1582152559000" } })] }), "2020-02-19");
 }
 

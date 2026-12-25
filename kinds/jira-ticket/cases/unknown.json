@@ -107,7 +107,7 @@
             "title": "SHOP-12: New menu",
             "link": "https://acme.atlassian.net/browse/SHOP-12",
             "place": "acme.atlassian.net/SHOP",
-            "version": "5299dd219637c642736b9cb6480d40e97df796c1",
+            "version": "bd5142733b789918990ceb85022e7f58fc6ec551",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "to_do",

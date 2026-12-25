@@ -4,7 +4,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "comment",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> is fine 🍳"},
         "operation": "op-7",
@@ -36,7 +36,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "comment",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> is fine 🍳"},
         "operation": "op-7",
@@ -109,8 +109,10 @@
               "type": "doc",
               "version": 1,
               "content": [
-                {"type":"paragraph","content":[{"type":"text","text":"Thank you, @ana!"}]},
-                {"type":"paragraph","content":[{"type":"text","text":"The <b>order</b> is fine 🍳"}]}
+                {
+                  "type": "paragraph",
+                  "content": [{"type":"text","text":"Thank you, @ana!"},{"type":"hardBreak"},{"type":"hardBreak"},{"type":"text","text":"The <b>order</b> is fine 🍳"}]
+                }
               ]
             },
             "properties": [{"key":"orchard.operation","value":{"operation":"op-7"}}]
@@ -138,8 +140,10 @@
               "type": "doc",
               "version": 1,
               "content": [
-                {"type":"paragraph","content":[{"type":"text","text":"Thank you, @ana!"}]},
-                {"type":"paragraph","content":[{"type":"text","text":"The <b>order</b> is fine 🍳"}]}
+                {
+                  "type": "paragraph",
+                  "content": [{"type":"text","text":"Thank you, @ana!"},{"type":"hardBreak"},{"type":"hardBreak"},{"type":"text","text":"The <b>order</b> is fine 🍳"}]
+                }
               ]
             },
             "created": "2026-12-20T08:00:00.000+0000",
@@ -152,7 +156,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "comment",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> is fine 🍳"},
         "operation": "op-7",
@@ -203,8 +207,10 @@
                   "type": "doc",
                   "version": 1,
                   "content": [
-                    {"type":"paragraph","content":[{"type":"text","text":"Thank you, @ana!"}]},
-                    {"type":"paragraph","content":[{"type":"text","text":"The <b>order</b> is fine 🍳"}]}
+                    {
+                      "type": "paragraph",
+                      "content": [{"type":"text","text":"Thank you, @ana!"},{"type":"hardBreak"},{"type":"hardBreak"},{"type":"text","text":"The <b>order</b> is fine 🍳"}]
+                    }
                   ]
                 },
                 "created": "2026-12-20T08:00:00.000+0000",
@@ -225,7 +231,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "comment",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> is fine 🍳"},
         "operation": "op-7",
@@ -298,8 +304,10 @@
               "type": "doc",
               "version": 1,
               "content": [
-                {"type":"paragraph","content":[{"type":"text","text":"Thank you, @ana!"}]},
-                {"type":"paragraph","content":[{"type":"text","text":"The <b>order</b> is fine 🍳"}]}
+                {
+                  "type": "paragraph",
+                  "content": [{"type":"text","text":"Thank you, @ana!"},{"type":"hardBreak"},{"type":"hardBreak"},{"type":"text","text":"The <b>order</b> is fine 🍳"}]
+                }
               ]
             },
             "properties": [{"key":"orchard.operation","value":{"operation":"op-7"}}]
@@ -313,7 +321,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "comment",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> is fine 🍳"},
         "operation": "op-7",

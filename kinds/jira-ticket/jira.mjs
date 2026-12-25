@@ -74,6 +74,9 @@ export async function send(base, method, path, body) {
   const words = [...(said?.errorMessages ?? []), ...Object.entries(said?.errors ?? {}).map(([field, why]) => `${field}: ${why}`)].join(" ");
   if (status === 429) throw limit(base, headers, Refused);
   if (status === 503 && headers.has("retry-after")) throw limit(base, headers, Error);
+  // A change can have happened before the trouble, or behind the address that somebody pointed away from.
+  if (body && status >= 500) throw new Error(`Jira has a problem of its own (${status}).`);
+  if (body && status >= 300 && status < 400) throw new Error(AWAY);
   // Jira answers somebody with a wrong sign-in like a stranger, also with 200, and says it only here.
   const login = headers.get("x-seraph-loginreason") ?? "";
   if (login.includes("AUTHENTICATION_DENIED") && !(ok && body)) throw new Refused(LOCKED);

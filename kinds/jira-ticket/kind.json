@@ -93,7 +93,7 @@
       "title": "Give it to somebody",
       "says": "Gives the ticket to one person who may have it, or to nobody.",
       "input": [
-        { "name": "who", "title": "Full name, e-mail address, me or nobody", "type": "text" }
+        { "name": "who", "title": "Full name, e-mail address if Jira shows it, me or nobody", "type": "text" }
       ],
       "changes": "Who has it afterwards: {who}",
       "protects": "The program checks right before that the ticket is what you saw, and that exactly one person is called that.",

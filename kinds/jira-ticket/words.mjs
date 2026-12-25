@@ -29,18 +29,20 @@ export function plain(node) {
     return to && to !== text ? `${text} (${to})` : text ?? "";
   }
   if (Object.hasOwn(ALONE, type)) return ALONE[type](attrs) ?? "";
-  if (!content) return type === "doc" || type === "tableCell" || ONE_LINE.includes(type) ? "" : "(something that only Jira can show)";
+  const box = type === "taskItem" || type === "blockTaskItem" ? (attrs.state === "DONE" ? "[x] " : "[ ] ") : "";
+  if (!content) return type === "doc" || type === "tableCell" || ONE_LINE.includes(type) ? box : "(something that only Jira can show)";
   const inside = content.map(plain);
-  if (ONE_LINE.includes(type)) return inside.join("");
+  if (ONE_LINE.includes(type)) return box + inside.join("");
+  // The title of a part that opens.
+  if (attrs.title) inside.unshift(attrs.title);
   if (type === "listItem") return `- ${inside.join("\n")}`;
-  return inside.join(type === "tableRow" ? " | " : "\n");
+  return box + inside.join(type === "tableRow" ? " | " : "\n");
 }
 
-/** Text stays text: nothing in it becomes a link, a mention or a format. An empty line begins a new paragraph. */
+/** Text stays text: nothing in it becomes a link, a mention or a format. It is one paragraph, because `plain` then gives back exactly these lines, and Orchard knows its own words. */
 export function written(text) {
   const line = (words, at) => [...(at ? [{ type: "hardBreak" }] : []), ...(words ? [{ type: "text", text: words }] : [])];
-  const paragraphs = text.replaceAll("\r\n", "\n").split(/\n{2,}/).filter((one) => one.trim());
-  return { type: "doc", version: 1, content: paragraphs.map((one) => ({ type: "paragraph", content: one.split("\n").flatMap(line) })) };
+  return { type: "doc", version: 1, content: [{ type: "paragraph", content: text.replaceAll("\r\n", "\n").split("\n").flatMap(line) }] };
 }
 
 /** One line, because a name can hold what Orchard refuses in a place. */

@@ -2,7 +2,7 @@
 // The rows are tried in order, and the first that fits a file counts.
 
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 
 /** Each file with browser tests, by its name, the tests against a real Host, and those of a panel's closed frame. */
 export const EVERY_SPEC = [
@@ -12,11 +12,16 @@ export const EVERY_SPEC = [
   "panel",
 ];
 
+/** The kinds that have tests of their own, in `check.mjs` of their folder. */
+export const EVERY_KIND = readdirSync(new URL("../kinds", import.meta.url))
+  .filter(name => existsSync(new URL(`../kinds/${name}/check.mjs`, import.meta.url)));
+
 /** The Rust tests that read files of the page. Nothing else in Rust can break when only those change. */
 export const READS_THE_PAGE = ["-p", "orchard-host", "-p", "orchard-packs", "--lib", "--test", "contract", "--test", "sign-in"];
 
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
+ * `kinds` names those whose own tests run.
  * `page` is for `READS_THE_PAGE`, unless `rust` has all of it.
  * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host
  * needs that comes back after its death.
@@ -34,7 +39,7 @@ const TABLE = [
   [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/[^/]+\.md$/, {}],
 
   // The page's mock reads the kinds as they are.
-  [/^kinds\//, { contracts: true, web: true, rust: ["orchard-packs"], browser: ["artifacts"] }],
+  [/^kinds\/([^/]+)/, ([, name]) => ({ contracts: true, web: true, kinds: [name], rust: ["orchard-packs"], browser: ["artifacts"] })],
 
   // The policy of the frame and Orchard's own lines in it, which the mock sends too.
   [/^crates\/host\/src\/panel/, { killed: true, rust: ["orchard-host"], browser: ["host", "panel", "artifacts"] }],
@@ -72,20 +77,23 @@ export const changedFiles = (folder, since) => [
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */
 export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, rust: new Set(), browser: new Set() };
+  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
       need.unknown.push(file);
       continue;
     }
-    const { rust = [], browser = [], ...others } = typeof says === "function" ? says(file.match(pattern)) : says;
+    const { kinds = [], rust = [], browser = [], ...others } = typeof says === "function" ? says(file.match(pattern)) : says;
     Object.assign(need, others);
+    // One that is gone, or has no tests of its own, needs only the others.
+    kinds.filter(name => EVERY_KIND.includes(name)).forEach(name => need.kinds.add(name));
     rust.forEach(name => need.rust.add(name));
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
     need.contracts = need.runners = need.pack = need.callers = need.join = need.web = need.page = need.killed = true;
+    need.kinds = new Set(EVERY_KIND);
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
   }
@@ -93,5 +101,5 @@ export function whatToCheck(files, uses) {
   for (const name of need.rust) {
     for (const other in uses) if (uses[other].includes(name)) need.rust.add(other);
   }
-  return { ...need, rust: [...need.rust].sort(), browser: [...need.browser].sort() };
+  return { ...need, kinds: [...need.kinds].sort(), rust: [...need.rust].sort(), browser: [...need.browser].sort() };
 }
