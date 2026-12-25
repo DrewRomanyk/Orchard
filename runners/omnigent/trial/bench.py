@@ -105,8 +105,8 @@ class Bench(Computer, Base):
         self.server.is_away = False
 
     def restart_product(self):
-        """A real one was started again while an agent worked. The room came back to it by itself, and
-        nothing in there ended or began. So there is nothing to do here."""
+        """With a real one, the room came back to it by itself, and nothing in there ended or began."""
+        self.server.restart()
 
     def freeze(self):
         (self.folder / "freeze").touch()

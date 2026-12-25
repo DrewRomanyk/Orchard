@@ -67,29 +67,41 @@ default_tools_approval_mode = "approve"
 ${names.map((name) => `[mcp_servers.orchard.tools.${name}]\noutput_token_limit = ${LONGEST_ANSWER}\n`).join("")}`;
 }
 
-// Each of these would start Codex without its sandbox, or let its commands write to more folders.
-const WIDER = ["--yolo", "--dangerously-bypass-approvals-and-sandbox", "-s*", "--sandbox*", "--add-dir*",
-  "-p*", "--profile*"];
+// What Omnigent 0.27.0 sets for the Codex of a run. Everything else could open the sandbox.
+const SET = ["model=*", "'model_provider=\"openai\"'", "mcp_servers.omnigent.*", "features.hooks=true",
+  "check_for_update_on_startup=false"];
 
 /** The `codex` that Omnigent finds. Only Codex's own sandbox keeps the agent's commands from the access
- * to Omnigent in this folder. Omnigent calls every project trusted, and then a `.codex` folder in it could
- * end that sandbox or start programs beside it. Of two settings with one name, Codex takes the last. */
+ * to Omnigent in this folder. So it takes only what Omnigent says to ask for the version and the models,
+ * and to start Codex's server and its window. It takes no `resume`, which would go on with what ended.
+ *
+ * Omnigent calls every project trusted, and then a `.codex` folder in it could end that sandbox or start
+ * programs beside it. Of two settings with one name, Codex takes the last. */
 function guarded(folder, codex) {
   const word = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
-  const last = [`projects={${quoted(folder)}={trust_level="untrusted"}}`];
-  const more = ['default_permissions="orchard"', 'approval_policy="never"'];
-  const said = (all) => all.map((one) => ` -c ${word(one)}`).join("");
+  const own = ['default_permissions="orchard"', 'approval_policy="never"',
+    `projects={${quoted(folder)}={trust_level="untrusted"}}`].map((one) => ` -c ${word(one)}`).join("");
   return `#!/bin/sh
-again=
+codex=${word(join(codex, "bin/codex"))}
+case "$#:$*" in
+  "1:--version" | "2:debug models") exec "$codex" "$@" ;;
+  # The first program in the room tries the sandbox with it.
+  *":sandbox -- "*) shift; exec "$codex" sandbox${own} "$@" ;;
+esac
+no() { echo "Orchard does not let Codex start with $1." >&2; exit 1; }
+next=
 for word; do
-  case "$word" in
-    ${WIDER.join("|")}) echo "Orchard starts Codex only in its sandbox, so not with $word." >&2; exit 1 ;;
-    resume) again=yes ;;
+  case "$next:$word" in
+    :-c) next=setting ;;
+    ${SET.map((one) => `setting:${one}`).join(" | ")}) next= ;;
+    :--listen | :--remote) next=address ;;
+    address:ws://127.0.0.1:*) next= ;;
+    :app-server | :--dangerously-bypass-hook-trust) ;;
+    *) no "$word" ;;
   esac
 done
-# Codex goes on with a conversation as it was, and takes no such setting then.
-[ -n "$again" ] || set -- "$@"${said(more)}
-exec ${word(join(codex, "bin/codex"))} "$@"${said(last)}
+[ -z "$next" ] || no "half an option"
+exec "$codex" "$@"${own}
 `;
 }
 

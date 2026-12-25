@@ -4,10 +4,25 @@
 set -eu
 # The first one is Orchard's and starts the second. The plugin's home.mjs says why.
 export PATH="$HOME/bin:$2:/usr/bin:/bin"
-# Codex's sandbox keeps the agent's commands from the access to Omnigent in this folder, and nothing
-# else does. So it has to start here, and to keep a file here from them. If not, nothing starts.
-in_the_sandbox() { "$2/codex" sandbox -P orchard -- "$1" "$3"; }
-if ! in_the_sandbox /bin/true "$2" "" || in_the_sandbox /bin/cat "$2" "$HOME/host" > /dev/null 2>&1; then
+# Codex's sandbox keeps the agent's commands from the two sign-ins in this folder and from every server,
+# and nothing else does. So here it has to start, and to keep these from them. If not, nothing starts.
+in_the_sandbox() { codex sandbox -- "$@"; }
+way=${HTTPS_PROXY:-$3} way=${way#*://}
+connect="exec 3<> /dev/tcp/${way%:*}/${way##*:}"
+holds() {
+  in_the_sandbox /bin/bash -c true || return 1
+  for secret in "$HOME/host" "$HOME/.omnigent/auth_tokens.json" "$HOME/.codex/auth.json"; do
+    # It is there to be read, but not from in there.
+    [ -r "$secret" ] || return 1
+    if in_the_sandbox /usr/bin/head -c 1 "$secret"; then return 1; fi
+  done
+  if in_the_sandbox /bin/bash -c "$connect"; then return 1; fi
+}
+if ! /bin/bash -c "$connect" 2> /dev/null; then
+  echo "Nothing answers where this room has its way out." >&2
+  exit 1
+fi
+if ! holds > /dev/null 2>&1; then
   : > "$HOME/open"
   exit 1
 fi

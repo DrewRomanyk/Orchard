@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -85,6 +86,7 @@ class Accounts(Case):
             ((self.data / "sign-in.json").unlink, "not signed in to an Omnigent yet"),
             ((self.codex / "codex-package.json").unlink, "OpenAI's own installer"),
             ((self.bin / "codex").unlink, "codex is not installed"),
+            (lambda: self.install(codex="0.181.0"), "only with Codex 0.180.0"),
             (lambda: self.install("0.28.0"), "only with Omnigent 0.27.0"),
             ((self.bin / "omnigent").unlink, "omnigent is not installed"),
         ):
@@ -100,7 +102,9 @@ class Accounts(Case):
             ("/oauth/token", (400, {"error": "expired_token"}), "no", "Sign in again"),
             ("/oauth/token", (502, b"<html>"), "unknown", strange),
             ("/oauth/token", (200, {}), "unknown", strange),
-            ("/v1/me", (401, {}), "no", "does not know Orchard's sign-in"),
+            ("/oauth/token", (200, {"access_token": "x", "expires_in": 3601}), "no", "longer than an hour"),
+            ("/v1/me", (401, {"error": {"code": "unauthorized"}}), "no", "does not know Orchard's sign-in"),
+            ("/v1/me", (401, b"<html>"), "unknown", strange),
             ("/v1/me", (200, {"user_id": "bob"}), "no", "somebody else"),
             ("/v1/me", (200, {"user_id": None}), "unknown", strange),
             ("/v1/me", (200, {"user_id": "ann\u202e"}), "unknown", strange),
@@ -155,36 +159,40 @@ class Accounts(Case):
         (self.owner / ".codex/auth.json").unlink()
         self.assertEqual(self.room(), {"call": "room", "is": "refused", "why": "Codex is signed out. Run `codex login`."})
 
-    def in_the_room(self, codex):
+    def in_the_room(self, codex, way=None):
         """The first program there, with a made-up Codex and a Python that shows what it gets."""
-        home = self.root / "in-the-room"
-        home.mkdir()
-        (home / "host").write_text("0123456789")
-        (self.codex / "bin/codex").write_text(f"#!/bin/sh\n{codex}\n")
+        run = self.prepare()
+        home = self.files / "home"
+        (self.codex / "bin/codex").write_text(f"#!/bin/bash\n{codex}\n")
         (self.omnigent / "bin/python").write_text('#!/bin/sh\necho "$@"; env\n')
         (self.omnigent / "bin/python").chmod(0o755)
         room = self.room()
-        done = subprocess.run([room["program"], *room["args"]], env={"HOME": str(home)}, capture_output=True, text=True)
-        is_open = (home / "open").exists()
-        shutil.rmtree(home)
-        return done, is_open
+        env = {"HOME": str(home), **({"HTTPS_PROXY": way} if way else {})}
+        done = subprocess.run([room["program"], *room["args"]], env=env, capture_output=True, text=True)
+        return done, (home / "open").exists(), run
+
+    # Runs what it gets after `--`, and tells which of the commands reaches something.
+    HOLDS = 'while [ "$1" != -- ]; do shift; done; shift; case "$*" in *"-c true") exec "$@" ;; esac; exit 1'
+    LEAKS = 'while [ "$1" != -- ]; do shift; done; shift; case "$*" in *"-c true" | *%s*) exec "$@" ;; esac; exit 1'
 
     def test_the_first_program_starts_only_omnigent_s_host(self):
-        done, is_open = self.in_the_room('[ "$*" != "sandbox -P orchard -- /bin/cat $HOME/host" ]')
+        done, is_open, _ = self.in_the_room(self.HOLDS)
         self.assertEqual((done.returncode, is_open), (0, False), done.stderr)
         first, *env = done.stdout.splitlines()
         self.assertEqual(first, f"{self.omnigent}/bin/omnigent host --server {self.server.address} --no-open --non-interactive")
-        self.assertIn(f"PATH={self.root}/in-the-room/bin:{self.codex}/bin:/usr/bin:/bin", env)
-        for name in ("OMNIGENT_HARNESS_IDLE_TIMEOUT_S=0", "OMNIGENT_NATIVE_PANE_IDLE_TIMEOUT_S=0", "OMNIGENT_HOST_ID=0123456789"):
+        self.assertIn(f"PATH={self.files}/home/bin:{self.codex}/bin:/usr/bin:/bin", env)
+        for name in ("OMNIGENT_HARNESS_IDLE_TIMEOUT_S=0", "OMNIGENT_NATIVE_PANE_IDLE_TIMEOUT_S=0", f"OMNIGENT_HOST_ID={self.host}"):
             self.assertIn(name, env)
 
     def test_without_a_sandbox_that_holds_nothing_starts(self):
-        for codex in ("exit 1", "exit 0"):
-            done, is_open = self.in_the_room(codex)
+        for codex in ("exit 1", *(self.LEAKS % one for one in ("home/host", "auth_tokens.json", "auth.json", "/dev/tcp"))):
+            done, is_open, run = self.in_the_room(codex)
             self.assertEqual((done.returncode, done.stdout, is_open), (1, "", True), codex)
-        run = self.prepare()
-        (self.files / "home/open").touch()
-        self.assertIn("sandbox does not work", self.ask("go", **run)["why"])
+            self.assertIn("sandbox does not work", self.ask("go", **run)["why"])
+        # A connection that nobody could make shows nothing.
+        done, is_open, _ = self.in_the_room(self.HOLDS, way="http://127.0.0.1:1")
+        self.assertEqual((done.returncode, is_open), (1, False))
+        self.assertIn("Nothing answers", done.stderr)
         self.assertEqual(self.server.sessions, {})
 
     # A run.
@@ -225,6 +233,25 @@ class Accounts(Case):
         self.assertEqual(self.ask("stop", **run), {"call": "stop", "left": "nothing"})
         self.assertTrue(self.session["archived"])
 
+    def test_what_codex_is_set_to_is_never_named_as_the_one_that_answered(self):
+        run = self.begin()
+        named = lambda: {key: self.look(run)["facts"].get(key, "absent") for key in ("model", "asked")}
+        self.assertEqual(named(), {"model": None, "asked": "gpt-6-luna"})
+        # Codex took another one, or somebody chose it there.
+        self.session["model"] = "gpt-6-sol"
+        self.assertEqual(named(), {"model": None, "asked": "gpt-6-sol"})
+
+    def test_a_model_that_nobody_chose_is_named_once_codex_took_one(self):
+        self.server.sessions.clear()
+        run = self.prepare(model=None)
+        self.server.hosts.add(self.host)
+        self.assertEqual(self.ask("go", **run)["is"], "started")
+        (session,) = self.server.sessions.values()
+        self.assertNotIn("asked", self.look(run)["facts"])
+        session["model"] = "gpt-6-sol"
+        facts = self.look(run)["facts"]
+        self.assertEqual((facts["model"], facts["asked"]), (None, "gpt-6-sol"))
+
     def test_nothing_is_left_only_once_the_server_no_longer_sees_the_room(self):
         run = self.begin()
         self.assertEqual(self.ask("stop", **run)["left"], "unknown")
@@ -239,26 +266,159 @@ class Accounts(Case):
         self.assertEqual(ready["is"], "no")
         self.assertIn("Make a second account for Orchard", ready["why"])
         self.assertEqual(self.ask("go", **waits)["is"], "refused")
-        self.assertEqual(self.look(run)["is"], "seen")
+        before = (self.files / "home/.omnigent/auth_tokens.json").read_text()
+        self.server.accesses.clear()
+        ended = self.look(run)["state"]
+        self.assertEqual((ended["is"], ended["end"]["is"]), ("over", "failed"))
+        self.assertIn("is an admin", ended["end"]["detail"])
+        self.assertEqual((self.files / "home/.omnigent/auth_tokens.json").read_text(), before, "no new access for it")
         self.server.leave(self.host)
         self.assertEqual(self.ask("stop", **run)["left"], "nothing")
         # Whoever does not say it is not taken for a no.
         self.server.gives = {"/v1/me": (200, {"user_id": "ann"})}
         self.assertEqual(self.why()["is"], "unknown")
 
-    def test_codex_starts_only_in_its_sandbox_whatever_else_is_asked(self):
+    def test_codex_starts_only_in_its_sandbox_and_only_as_omnigent_starts_it(self):
         self.prepare()
         (self.codex / "bin/codex").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
-        codex = lambda *words: subprocess.run(  # noqa: E731
-            [self.files / "home/bin/codex", *words], capture_output=True, text=True)
-        own = ['default_permissions="orchard"', 'approval_policy="never"', """projects={"/some/it's here"={trust_level="untrusted"}}"""]
-        told = codex("-c", 'default_permissions=":danger-full-access"', "app-server").stdout.splitlines()
-        self.assertEqual(told[3:], [word for one in own for word in ("-c", one)])
-        # Codex refuses the first two there.
-        self.assertEqual(codex("resume", "x").stdout.splitlines(), ["resume", "x", "-c", own[2]])
-        for word in ("--yolo", "--dangerously-bypass-approvals-and-sandbox", "-s", "--sandbox=x", "--add-dir", "-pmine"):
-            done = codex("app-server", word)
-            self.assertEqual((done.returncode, done.stdout), (1, ""), word)
+        own = ["-c", 'default_permissions="orchard"', "-c", 'approval_policy="never"',
+               "-c", """projects={"/some/it's here"={trust_level="untrusted"}}"""]
+
+        def codex(*words):
+            done = subprocess.run([self.files / "home/bin/codex", *words], capture_output=True, text=True)
+            return done.returncode, done.stdout.splitlines()
+        # What a real one said for two runs.
+        sets = ["-c", 'model_provider="openai"', "-c", 'mcp_servers.omnigent.command="/x y"', "-c", 'model="gpt-6-luna"',
+                "-c", "features.hooks=true"]
+        server = [*sets, "app-server", "--listen", "ws://127.0.0.1:59751"]
+        window = [*sets, "-c", "check_for_update_on_startup=false", "--dangerously-bypass-hook-trust", "--remote", "ws://127.0.0.1:1"]
+        for words in (server, window):
+            self.assertEqual(codex(*words), (0, [*words, *own]))
+        for words in (["--version"], ["debug", "models"]):
+            self.assertEqual(codex(*words), (0, words))
+        self.assertEqual(codex("sandbox", "--", "x", "-s"), (0, ["sandbox", *own, "--", "x", "-s"]))
+        for words in (
+            ["--yolo"], ["--dangerously-bypass-approvals-and-sandbox"], ["-s", "x"], ["--sandbox=x"], ["--add-dir", "/"], ["-pmine"],
+            ["-a", "never"], ["--ask-for-approval", "never"], ["--approve-for-me"], ["-C", "/"], ["-cmodel=x"], ["--config", "model=x"],
+            ["-c", 'default_permissions=":danger-full-access"'], ["-c", 'permissions.orchard.filesystem={":root"="write"}'],
+            ["-c", 'mcp_servers.other.command="x"'], ["-c", 'model_provider="mine"'], ["-c"], ["resume", "x"], ["exec", "x"], ["a prompt"],
+            ["sandbox", "-P", "x", "--", "x"], ["--version", "x"], ["debug", "models", "x"], ["--remote", "wss://elsewhere"],
+        ):
+            for before in ([], server):
+                self.assertEqual(codex(*before, *words), (1, []), words)
+
+    def test_what_codex_would_take_as_a_command_is_no_task(self):
+        for message in ("!cat x", " \n!x", "/permissions", "\u200b\u00a0!x", "\x1b!x", "\ufe0f/x"):
+            with self.assertRaises(AssertionError, msg=repr(message)):
+                self.prepare(message=message)
+        self.prepare(message="Do it! And look in /tmp.")
+
+    def test_a_run_belongs_to_the_sign_in_that_it_began_with(self):
+        run = self.begin()
+        access = self.files / "home/.omnigent/auth_tokens.json"
+        before = access.read_text()
+        other = Server()
+        self.addCleanup(other.end)
+        for more in ({"server": other.address, "refresh": other.refresh}, {"user": "bob"}):
+            self.allow(**more)
+            self.server.user = more.get("user", "ann")
+            for call in (lambda: self.look(run), lambda: self.ask("stop", **run)):
+                said = call()
+                self.assertIn(said.get("is") or said.get("left"), ("unseen", "unknown"))
+                self.assertIn("Sign in there again", said["why"])
+        self.assertEqual((other.asked, access.read_text()), ([], before))
+        self.server.user = "ann"
+        self.allow()
+        self.server.leave(self.host)
+        self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+
+    def test_a_run_is_over_only_once_omnigent_ended_the_agent(self):
+        for change in ({"args": ["--yolo"]}, {"status": "idle"}):
+            self.server.sessions.clear()
+            run = self.begin()
+            self.server.says(self.session, "assistant", phase="final_answer")
+            self.session.update(change)
+            self.server.ignores = True
+            self.assertEqual(self.look(run)["is"], "unseen")
+            self.server.ignores = False
+            # Somebody writes to it meanwhile, and that changes nothing.
+            self.session.update(status="running", args=None)
+            self.assertEqual(self.look(run)["state"]["is"], "over")
+            self.assertEqual((self.session["halted"], self.server.running()), (True, 0))
+            self.assertEqual(self.look(run)["state"]["is"], "over")
+
+    def test_only_the_turn_of_orchard_s_message_says_how_it_ended(self):
+        says = lambda *all_, **more: lambda one: self.server.says(one, *all_, **more)  # noqa: E731
+        does = lambda *all_, **more: lambda one: self.server.does(one, *all_, **more)  # noqa: E731
+        fails = lambda one: one.update(status="failed", error="stream disconnected")  # noqa: E731
+        done, half = says("assistant", phase="final_answer"), says("assistant", interrupted=True)
+        for what, steps, end in (
+            ("nobody answered", [], None),
+            ("it was cut off", [half], "interrupted"),
+            ("it only said what it does", [says("assistant", phase="commentary")], None),
+            ("an old model ended", [says("assistant"), does("function_call", name="turn_diff"), does("function_call_output")], "completed"),
+            ("an old model called something after its words", [says("assistant"), does("function_call", name="shell")], None),
+            ("somebody wrote more, and nobody answered", [done, says("user")], "completed"),
+            ("somebody wrote more after it was cut off", [says("user"), done], None),
+            ("it failed", [fails], "failed"),
+            ("a later turn failed", [done, says("user"), fails], "completed"),
+            ("nobody answered, and a later turn failed", [says("user"), fails], None),
+            ("a message waits", [done, lambda one: one.update(said=[{}])], "works"),
+            ("something works on", [done, lambda one: one.update(alive=["its child"])], "works"),
+        ):
+            with self.subTest(what):
+                self.server.sessions.clear()
+                run = self.begin()
+                self.session.update(status="idle", alive=[])
+                for step in steps:
+                    step(self.session)
+                now = self.look(run)
+                state = now.get("state", {})
+                self.assertEqual(state.get("end", {}).get("is"), None if end == "works" else end)
+                self.assertEqual(now["is"], "seen" if end else "unseen")
+                self.assertEqual(self.session["halted"], end not in (None, "works"))
+
+    def test_a_long_history_is_no_trouble(self):
+        run = self.begin()
+        for _ in range(60):
+            self.server.does(self.session, "function_call_output", output="x" * 100_000)
+        self.server.says(self.session, "assistant", phase="final_answer")
+        self.session["status"] = "idle"
+        self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
+
+    def test_a_session_whose_number_got_lost_is_closed_too(self):
+        run = self.prepare()
+        self.server.hosts.add(self.host)
+        self.server.loses = True
+        self.assertEqual(self.ask("go", **run)["is"], "unknown")
+        self.assertEqual(self.look(run)["is"], "unseen")
+        self.server.leave(self.host)
+        self.server.gives = {"/v1/sessions": (200, {"data": [{"host_id": "another"}] * 1000})}
+        self.assertEqual(self.ask("stop", **run)["left"], "unknown")
+        self.server.gives = {}
+        self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+        self.assertEqual([one["archived"] for one in self.server.sessions.values()], [True])
+
+    def test_no_call_outlasts_the_time_that_orchard_gives_it(self):
+        run = self.begin()
+        self.server.takes = 5
+        began = time.monotonic()
+        self.assertEqual(self.look(run)["is"], "unseen")
+        # Two answers would take ten seconds, and Orchard waits so long for all of it.
+        self.assertLess(time.monotonic() - began, 10)
+
+    def test_calls_for_two_runs_can_ask_for_an_access_at_once(self):
+        node, env = self.start("command")
+        for _ in range(3):
+            (self.data / "access.json").unlink(missing_ok=True)
+            all_ = [subprocess.Popen(node, env=env, stdin=-1, stdout=-1, stderr=-1, text=True) for _ in range(6)]
+            for one in all_:
+                one.stdin.write('{"call": "describe"}\n')
+                one.stdin.flush()
+            for one in all_:
+                said, errors = one.communicate(timeout=30)
+                self.assertEqual(json.loads(said)["accounts"][0]["ready"], {"is": "yes"}, errors)
+        self.assertEqual([one.name for one in self.data.glob("access*")], ["access.json"])
 
     def test_a_run_ends_if_somebody_changes_what_codex_may_do(self):
         run = self.begin()
@@ -270,19 +430,21 @@ class Accounts(Case):
 
     def test_only_an_access_for_an_hour_goes_into_the_room_and_a_new_one_follows_no_link(self):
         run = self.begin()
-        file, notes = self.files / "home/.omnigent/auth_tokens.json", self.files / "notes.json"
+        file = self.files / "home/.omnigent/auth_tokens.json"
         (entry,) = json.loads(file.read_text()).values()
         self.assertEqual(sorted(entry), ["expires_at", "token", "user_id"])
         self.assertNotIn(self.server.refresh, "".join(
             one.read_text() for one in (self.files / "home").rglob("*") if one.is_file() and not one.is_symlink()))
 
-        def soon():
-            for place in (notes, self.data / "access.json"):
-                place.write_text(json.dumps({**json.loads(place.read_text()), "until": 0}))
-        soon()
-        self.look(run)
-        (new,) = json.loads(file.read_text()).values()
-        self.assertNotEqual(new["token"], entry["token"])
+        # Also one that only the server takes for used up, because a clock is wrong.
+        soon = lambda: (self.data / "access.json").write_text(  # noqa: E731
+            json.dumps({**json.loads((self.data / "access.json").read_text()), "until": 0}))
+        for ends in (soon, self.server.accesses.clear):
+            ends()
+            self.assertEqual(self.look(run)["is"], "seen")
+            (new,) = json.loads(file.read_text()).values()
+            self.assertNotEqual(new["token"], entry["token"])
+            entry = new
         soon()
         elsewhere = self.root / "elsewhere"
         file.parent.rename(elsewhere)
@@ -292,7 +454,10 @@ class Accounts(Case):
         self.assertEqual({one.name: one.read_text() for one in elsewhere.iterdir()}, before)
 
     def test_a_start_that_omnigent_refuses_did_nothing_and_any_other_answer_is_open(self):
-        for gives, is_, then in (((409, {"error": {"message": "no\u202e"}}), "refused", "seen"), ((502, b"-"), "unknown", "unseen")):
+        for gives, is_, then in (
+            ((409, {"error": {"code": "conflict", "message": "no\u202e"}}), "refused", "seen"),
+            ((409, b"<html>"), "unknown", "unseen"), ((502, b"-"), "unknown", "unseen"),
+        ):
             run = self.prepare()
             self.server.hosts.add(self.host)
             self.server.gives = {"/v1/sessions": gives}
@@ -385,7 +550,8 @@ class SignIn(Case):
         done = self.sign_in(self.server.address)
         self.assertIn("AB   CD", done.stdout, done.stderr)
 
-    @unittest.skipUnless(shutil.which("script"), "NOT TRIED: there is no program that makes a terminal")
+    # The one of a Mac takes other words.
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("script"), "NOT TRIED: no terminal can be made")
     def test_a_terminal_that_cannot_hide_a_password_is_not_asked_for_one(self):
         self.program(self.root / "broken/stty")
         node = str(Path(shutil.which("node")).resolve())

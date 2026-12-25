@@ -7,10 +7,18 @@ import { label } from "./text.mjs";
 export class Away extends Error {}
 /** It answered, and does not take this sign-in. */
 export class SignedOut extends Error {}
+/** It takes the lasting sign-in, but not this access that came from it. */
+export class Expired extends SignedOut {}
 /** It answered, and did nothing. */
 export class Declined extends Error {}
 
-const PATIENCE = 8000, MOST = 1024 * 1024;
+const PATIENCE = 8000, MOST = 1024 * 1024, HISTORY = 16 * MOST;
+const HOUR = 3600;
+// One process answers one call, and Orchard ends it when its time is up.
+let end = Infinity;
+export const within = (time) => {
+  end = Date.now() + time;
+};
 const isText = (value) => typeof value === "string" && value !== "";
 // These steer a terminal, or turn the direction of a text.
 const STEERS = /[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
@@ -44,25 +52,29 @@ export function place(server) {
 }
 
 /** Whoever answers could go on for ever. */
-async function read(body) {
+async function read(body, most) {
   const parts = [];
   let size = 0;
   for await (const part of body ?? []) {
     parts.push(part);
     size += part.length;
-    if (size > MOST) throw new Error("This is too long.");
+    if (size > most) throw new Error("This is too long.");
   }
   return Buffer.concat(parts).toString("utf8");
 }
 
 /** Follows nothing, because a sign-in must not go to another address. */
-export async function ask(server, path, { method = "GET", headers = {}, body, patience = PATIENCE } = {}) {
+export async function ask(server, path, {
+  method = "GET", headers = {}, body, patience = PATIENCE, most = MOST,
+} = {}) {
   let answer, text;
+  const left = Math.min(patience, end - Date.now());
+  if (left < 1) throw new Away(`${place(server)} took too long.`);
   try {
     answer = await fetch(new URL(path, server), {
-      method, headers, body, redirect: "manual", signal: AbortSignal.timeout(patience),
+      method, headers, body, redirect: "manual", signal: AbortSignal.timeout(left),
     });
-    text = await read(answer.body);
+    text = await read(answer.body, most);
   } catch {
     if (answer) throw strange(server, answer.status);
     throw new Away(`${place(server)} does not answer.`);
@@ -78,6 +90,9 @@ export async function ask(server, path, { method = "GET", headers = {}, body, pa
 
 const strange = (server, status) =>
   new Away(`${place(server)} answered in a way that this plugin does not know (HTTP ${status}).`);
+
+// Something in between can answer with these numbers, too.
+const isItsOwn = (said) => isText(said.error?.code) || isText(said.login_url) || Array.isArray(said.detail);
 
 /** Ends the lasting sign-in there, and every access that came from it. */
 export async function revoke({ server, refresh }) {
@@ -95,6 +110,9 @@ export async function access({ server, refresh }) {
     method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh }),
   });
   if (status === 200 && isText(said.access_token) && said.expires_in > 0) {
+    if (said.expires_in > HOUR) {
+      throw new SignedOut("Omnigent gives an access for longer than an hour, and this trial takes none.");
+    }
     return { token: said.access_token, until: now + said.expires_in * 1000 };
   }
   if (status === 400 && ["invalid_grant", "expired_token"].includes(said.error)) {
@@ -109,7 +127,7 @@ export async function who(server, token) {
   const { status, said } = await ask(server, "/v1/me", { headers });
   const isName = isText(said.user_id) && plain(said.user_id) === said.user_id;
   if (status === 200 && isName) return { user: said.user_id, isAdmin: said.is_admin };
-  if (status === 401) throw new SignedOut("Omnigent does not know Orchard's sign-in.");
+  if (status === 401 && isItsOwn(said)) throw new Expired("Omnigent does not know Orchard's sign-in.");
   throw strange(server, status);
 }
 
@@ -151,17 +169,28 @@ function archive(name, text) {
 
 // Omnigent waits until its program in the room answers, and with a message until Codex runs there.
 const OPENS_WITHIN = 15_000, STARTS_WITHIN = 22_000;
+// The most that it lists at once.
+const MANY = 1000;
+
+/** Codex runs a message that starts with `!` as a command beside its sandbox. That was tried. One that
+ * starts with `/` is an order to its window. What nobody can see before that sign does not count. */
+export function refuseCommand(text) {
+  if (/^[\s\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]*[!/]/u.test(text)) {
+    throw new Declined("What the agent is told may not start with ! or /, because Codex would take that as a "
+      + "command.");
+  }
+}
 
 /** What Orchard asks there, as the owner. */
 export class Omnigent {
-  constructor(server, token) {
-    Object.assign(this, { server, token });
+  constructor(server, token, isAdmin) {
+    Object.assign(this, { server, token, isAdmin });
   }
 
-  async call(method, path, body, patience) {
+  async call(method, path, body, { patience, most } = {}) {
     const isForm = body instanceof FormData;
     const { status, said } = await ask(this.server, path, {
-      method, patience, body: isForm ? body : body && JSON.stringify(body),
+      method, patience, most, body: isForm ? body : body && JSON.stringify(body),
       headers: {
         authorization: `Bearer ${this.token}`,
         // Omnigent would ask a model for a title, and that can cost.
@@ -170,10 +199,10 @@ export class Omnigent {
       },
     });
     if (status >= 200 && status < 300) return said;
-    if (status === 401) throw new SignedOut("Omnigent no longer accepts Orchard's sign-in. Sign in again.");
-    if (status === 404) return null;
-    if (status >= 400 && status < 500) {
-      const why = plain(said.error?.message ?? said.detail, 500);
+    if (status >= 400 && status < 500 && isItsOwn(said)) {
+      if (status === 401) throw new Expired("Omnigent no longer accepts Orchard's sign-in. Sign in again.");
+      if (status === 404) return null;
+      const why = plain(said.error?.message, 500);
       throw new Declined(why ? `Omnigent refused: ${why}` : `Omnigent refused (HTTP ${status}).`);
     }
     throw strange(this.server, status);
@@ -194,27 +223,60 @@ export class Omnigent {
       ...model && { model_override: model }, ...effort && { reasoning_effort: effort },
     }));
     form.set("bundle", new Blob([archive("orchard-run.yaml", AGENT)]), "agent.tar.gz");
-    const made = await this.call("POST", "/v1/sessions", form, OPENS_WITHIN);
+    const made = await this.call("POST", "/v1/sessions", form, { patience: OPENS_WITHIN });
     const id = made?.session_id ?? made?.id;
     if (!isText(id)) throw strange(this.server, 200);
     return id;
   }
 
   async say(session, text) {
+    refuseCommand(text);
     const data = { role: "user", content: [{ type: "input_text", text }] };
     await this.event(session, "message", data);
   }
 
   async event(session, type, data = {}) {
-    const done = await this.call("POST", `${path(session)}/events`, { type, data }, STARTS_WITHIN);
+    const done = await this.call("POST", `${path(session)}/events`, { type, data }, { patience: STARTS_WITHIN });
     if (!done) throw new Declined("Omnigent no longer has this session.");
   }
 
-  /** The session as it is now, or null if somebody deleted it. */
+  /** The session as it is now, or null if somebody deleted it. Its history can be of any length. */
   async see(session) {
-    const now = await this.call("GET", path(session));
+    const now = await this.call("GET", `${path(session)}?include_items=false`);
     if (now && !isText(now.status)) throw strange(this.server, 200);
     return now;
+  }
+
+  async items(session, which) {
+    const { data } = await this.call("GET", `${path(session)}/items?${which}`, null, { most: HISTORY }) ?? {};
+    if (!Array.isArray(data)) throw strange(this.server, 200);
+    return data;
+  }
+
+  /** Which turn answers the first message, which is Orchard's. Undefined until Codex began with it. */
+  async turn(session) {
+    const [first] = await this.items(session, "type=message&order=asc&limit=1");
+    return label(first?.response_id) ?? undefined;
+  }
+
+  /** The newest first. */
+  async newest(session) {
+    return this.items(session, "order=desc&limit=50");
+  }
+
+  /** The one that this room was asked for, if the answer to that never came. Null if there is none. */
+  async find(host) {
+    const { data } = await this.call("GET", `/v1/sessions?include_archived=true&limit=${MANY}`, null,
+      { most: HISTORY }) ?? {};
+    if (!Array.isArray(data)) throw strange(this.server, 200);
+    const its = data.find(({ host_id: one }) => one === host);
+    if (!its && data.length >= MANY) throw new Away("Omnigent has too many sessions to find the one of this run.");
+    return its?.id ?? null;
+  }
+
+  /** Ends Codex there. Omnigent answers once its program in the room is gone. */
+  async halt(session) {
+    await this.event(session, "stop_session");
   }
 
   /** It leaves the list of open ones there. Its history stays. */

@@ -4,7 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { find, Missing } from "./programs.mjs";
+import { CODEX, find, Missing } from "./programs.mjs";
 
 // In a room nobody can renew the sign-in, because its file is only there to read. So what is left of
 // it has to be enough for a whole run.
@@ -13,13 +13,19 @@ const ENOUGH = 6 * 60 * 60 * 1000;
 /** The folder that OpenAI's own installer makes for each version, with everything that Codex needs. */
 export function program() {
   const file = find("codex"), folder = dirname(dirname(file));
+  let version, isWhole;
   try {
-    const { version, entrypoint } = JSON.parse(readFileSync(join(folder, "codex-package.json"), "utf8"));
-    if (typeof version === "string" && join(folder, entrypoint) === file) return { folder, version };
+    const its = JSON.parse(readFileSync(join(folder, "codex-package.json"), "utf8"));
+    ({ version } = its);
+    isWhole = join(folder, its.entrypoint) === file;
   } catch {
     // It came some other way.
   }
-  throw new Missing("This trial needs the Codex that OpenAI's own installer puts on this computer.");
+  if (!isWhole) {
+    throw new Missing("This trial needs the Codex that OpenAI's own installer puts on this computer.");
+  }
+  if (version !== CODEX) throw new Missing(`This trial works only with Codex ${CODEX}.`);
+  return { folder, version };
 }
 
 /** What a token says of itself. Only its maker can check that, so this protects nothing. It tells

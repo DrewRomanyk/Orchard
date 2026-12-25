@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -27,16 +28,29 @@ class Server(ThreadingHTTPServer):
         self.login_url, self.user, self.password = login_url, "ann", uuid.uuid4().hex
         self.refresh, self.accesses, self.gives = uuid.uuid4().hex, set(), {}
         self.asked, self.polls, self.late, self.is_admin = [], 0, None, False
-        self.hosts, self.sessions, self.starts = set(), {}, 0
-        self.is_away, self.holds, self.held = False, False, []
+        self.hosts, self.gone, self.sessions, self.starts, self.lasts = set(), set(), {}, 0, HOUR
+        self.takes = 0
+        self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def end(self):
         self.shutdown()
         self.server_close()
 
+    def restart(self):
+        """What it stored is still there. The rooms come back a moment after it."""
+        self.end()
+        came, self.hosts = self.hosts, set()
+        time.sleep(0.3)
+        self.socket = socket.socket(self.address_family, self.socket_type)
+        self.server_bind()
+        self.server_activate()
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Timer(0.5, lambda: self.hosts.update(came - self.gone)).start()
+
     def leave(self, host):
         """Its room has ended, and with it everything in there."""
+        self.gone.add(host)
         self.hosts.discard(host)
 
     def running(self):
@@ -47,8 +61,7 @@ class Server(ThreadingHTTPServer):
             return
         self.starts += 1
         what = text.split()[0]
-        said = {"type": "message", "data": {"role": "assistant", "content": []}}
-        session["items"].append({"type": "message", "data": {"role": "user"}})
+        self.says(session, "user")
         session.update({
             "works": {"status": "running", "alive": ["agent"]},
             "finishes": {"status": "idle"}, "talks": {"status": "idle"},
@@ -58,8 +71,16 @@ class Server(ThreadingHTTPServer):
             "limited": {"status": "failed", "error": "You\u2019ve hit your usage limit. Try again later."},
             "crashes": {"status": "failed", "error": "stream disconnected"},
         }[what])
-        if what != "works":
-            session["items"].append(said)
+        if what not in ("works", "limited", "crashes"):
+            self.says(session, "assistant", phase="final_answer")
+
+    def says(self, session, role, **more):
+        """Each message of somebody begins a turn."""
+        session["turn"] += role == "user"
+        self.does(session, "message", role=role, content=[], **more)
+
+    def does(self, session, kind, **more):
+        session["items"].append({"type": kind, "response_id": f"codex_{session['turn']}", **more})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -70,32 +91,51 @@ class Handler(BaseHTTPRequestHandler):
         error = session["error"] and {"code": "codex_turn_error", "message": session["error"]}
         wishes = [{"elicitation_id": "e-1", "params": {"message": "Run: cargo fetch"}}]
         return self.tell(200, {
-            "id": session["id"], "status": session["status"], "items": session["items"],
-            "host_online": session["host"] in self.server.hosts, "last_task_error": error or None,
+            "id": session["id"], "status": session["status"], "host_id": session["host"],
+            "host_online": session["host"] in self.server.hosts,
+            "runner_online": session["host"] in self.server.hosts and not session["halted"], "last_task_error": error or None,
             "pending_elicitations": wishes if session["status"] == "waiting" else [],
             "background_task_count": session["alive"].count("its child"),
-            "terminal_launch_args": session["args"], "usage_by_model": {},
+            "terminal_launch_args": session["args"], "model_override": session["model"],
+            "pending_inputs": session["said"],
+            "usage_by_model": {session["model"]: {}} if session["model"] else {},
         })
 
-    def about_a_run(self, way, body):
+    def about_a_run(self, way, body, asked):
         """The hosts and sessions of whoever signed in."""
-        all_, refuses = self.server, lambda status, why: self.tell(status, {"error": {"message": why}})
+        all_ = self.server
+        refuses = lambda status, why: self.tell(status, {"error": {"code": "refused", "message": why}})  # noqa: E731
         if way == ["hosts"]:
             return self.tell(200, {"hosts": [{"host_id": one, "status": "online"} for one in all_.hosts]})
+        if way == ["sessions"] and self.command == "GET":
+            assert asked["include_archived"] == ["true"]
+            return self.tell(200, {"data": [{"id": id_, "host_id": one["host"]} for id_, one in all_.sessions.items()]})
         if way == ["sessions"]:
             said = json.loads(body.split("\r\n\r\n", 1)[1].split("\r\n--", 1)[0])
             if said["host_id"] not in all_.hosts:
                 return refuses(409, "host is offline")
-            made = {"id": uuid.uuid4().hex, "host": said["host_id"], "status": "idle", "alive": [],
-                    "items": [{"type": "resource_event", "data": {}}], "args": None, "error": None,
-                    "archived": False, "asked": said}
+            made = {"id": uuid.uuid4().hex, "host": said["host_id"], "status": "idle", "alive": [], "turn": 0,
+                    "items": [], "halted": False, "said": [], "args": None, "error": None,
+                    "archived": False, "asked": said,
+                    "model": said.get("model_override")}
+            all_.does(made, "resource_event")
             all_.sessions[made["id"]] = made
+            if all_.loses:
+                return self.connection.close()
             return self.tell(201, {"session_id": made["id"]})
         session = all_.sessions.get(way[1])
         if not session:
             return refuses(404, "no such session")
         if self.command == "PATCH":
             session["archived"] = json.loads(body)["archived"]
+        elif way[2:] == ["items"]:
+            items = [one for one in session["items"] if one["type"] in asked.get("type", [one["type"]])]
+            items = items if asked["order"] == ["asc"] else items[::-1]
+            return self.tell(200, {"data": items[:int(asked["limit"][0])]})
+        elif way[2:] == ["events"] and json.loads(body)["type"] == "stop_session":
+            if not all_.ignores:
+                session.update(halted=True, alive=[], status="idle")
+            return self.tell(202, {})
         elif way[2:] == ["events"]:
             text = json.loads(body)["data"]["content"][0]["text"]
             if all_.holds:
@@ -103,6 +143,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.connection.close()
             all_.begin(session, text)
             return self.tell(202, {})
+        else:
+            # A long history would not fit into one answer.
+            assert asked == {"include_items": ["false"]}, asked
         return self.show(session)
 
     def tell(self, status, said):
@@ -116,6 +159,7 @@ class Handler(BaseHTTPRequestHandler):
         all_, url = self.server, urlsplit(self.path)
         body = self.rfile.read(int(self.headers.get("content-length", 0))).decode(errors="replace")
         all_.asked.append(url.path)
+        time.sleep(all_.takes)
         if all_.is_away:
             return self.connection.close()
         if url.path in all_.gives:
@@ -129,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.tell(401, {"user_id": None, "login_url": all_.login_url})
             if url.path == "/v1/me":
                 return self.tell(200, {"user_id": all_.user, "is_admin": all_.is_admin})
-            return self.about_a_run(url.path.split("/")[2:], body)
+            return self.about_a_run(url.path.split("/")[2:], body, parse_qs(url.query))
         signed_in = {"token": "a session of a day", "expires_in": 24 * HOUR, "refresh_token": all_.refresh}
         if url.path == "/auth/login":
             said = json.loads(body)
@@ -152,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.tell(400, {"error": "invalid_grant"})
             token = uuid.uuid4().hex
             all_.accesses.add(token)
-            return self.tell(200, {"access_token": token, "refresh_token": all_.refresh, "expires_in": HOUR})
+            return self.tell(200, {"access_token": token, "refresh_token": all_.refresh, "expires_in": all_.lasts})
         if url.path == "/oauth/revoke":
             if parse_qs(body) == {"refresh_token": [all_.refresh]}:
                 all_.refresh = "taken back"
@@ -179,18 +223,18 @@ class Computer:
         self.sign_in_to_codex()
         self.allow()
 
-    def install(self, version="0.27.0"):
+    def install(self, version="0.27.0", codex="0.180.0"):
         """As `uv` puts it there: a link in the path, an environment, and a Python named by a link."""
         self.omnigent, pythons = self.root / f"tools/omnigent-{version}", self.root / "python"
-        (self.omnigent / f"lib/python3.13/site-packages/omnigent-{version}.dist-info").mkdir(parents=True)
+        (self.omnigent / f"lib/python3.13/site-packages/omnigent-{version}.dist-info").mkdir(parents=True, exist_ok=True)
         (pythons / "3.13.12/bin").mkdir(parents=True, exist_ok=True)
         if not (pythons / "3.13").exists():
             (pythons / "3.13").symlink_to(pythons / "3.13.12")
         (self.omnigent / "pyvenv.cfg").write_text(f"home = {pythons}/3.13/bin\nversion_info = 3.13.12\n")
-        self.codex = self.root / "codex/0.180.0"
+        self.codex = self.root / f"codex/{codex}"
         self.program(self.omnigent / "bin/omnigent")
         self.program(self.codex / "bin/codex")
-        package = {"version": "0.180.0", "entrypoint": "bin/codex"}
+        package = {"version": codex, "entrypoint": "bin/codex"}
         (self.codex / "codex-package.json").write_text(json.dumps(package))
 
     def program(self, file):

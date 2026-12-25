@@ -4,10 +4,11 @@
 // The marked part is a copy. A repair in one has to reach the other, and scripts/check-repo.mjs
 // fails if they differ.
 import {
-  closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync,
+  closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  writeSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // The same as ../t3-code/notes.mjs, from here
@@ -111,8 +112,12 @@ export class Lasting {
     save(this.file, signIn);
   }
 
+  /** Also what a call left that died while it wrote. */
   forget() {
-    rmSync(this.accesses, { force: true });
+    const folder = dirname(this.accesses);
+    for (const one of readdirSync(folder)) {
+      if (one.startsWith(basename(this.accesses))) rmSync(join(folder, one), { force: true });
+    }
     rmSync(this.file);
   }
 
@@ -126,7 +131,19 @@ export class Lasting {
     }
   }
 
+  /** Calls for two runs can do this at the same moment, so each writes under a name of its own. */
   keep({ refresh }, { token, until }) {
-    save(this.accesses, { of: hash(refresh), token, until });
+    const fresh = `${this.accesses}.${randomUUID()}`;
+    try {
+      save(fresh, { of: hash(refresh), token, until });
+      renameSync(fresh, this.accesses);
+    } catch (error) {
+      for (const one of [fresh, `${fresh}.new`]) rmSync(one, { force: true });
+      throw error;
+    }
+  }
+
+  drop() {
+    rmSync(this.accesses, { force: true });
   }
 }
