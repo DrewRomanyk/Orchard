@@ -4,6 +4,7 @@ import { expect, test } from "./orchard.ts";
 /** The demo has a repository of "Acme", where only a bot merges. Each look lets the job of the bot go on. */
 test.use({ demo: true });
 
+/** Orchard opens what was added: beside the task, or on a phone as a page of its own. */
 async function add(page: Page, link: string) {
   const main = page.getByRole("main");
   const field = page.getByLabel("Paste a link or a path");
@@ -32,13 +33,13 @@ test("the owner adds what a bot has to merge, and reads why it failed and what c
   };
 
   await add(page, "https://github.com/acme/site/pull/41");
-  await main.getByRole("link", { name: "Show the timer on the first page" }).first().click();
+  await expect(main.getByRole("heading", { name: "Show the timer on the first page" })).toBeVisible();
   await lookUntil(/It looks like a fault of the machines/);
   await expect(main.getByText(/Orchard asks again/).first()).toBeVisible();
 
   await page.goto(task);
   await add(page, "https://github.com/acme/site/pull/42");
-  await main.getByRole("link", { name: "Let visitors choose a sound" }).first().click();
+  await expect(main.getByRole("heading", { name: "Let visitors choose a sound" })).toBeVisible();
   await lookUntil(/Another try would fail as well/);
   await expect(main.getByText(/Orchard asks again/)).toHaveCount(0);
 });
