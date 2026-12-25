@@ -2,7 +2,8 @@
 `journeys/real-omnigent.rs` starts it. It needs no network, no plan and nothing of the owner.
 
 real.py <omnigent> <folder>: prints one line of JSON once it is up, and ends with its input. In the
-folder it writes `tried`, which is what the agent's command said. Then the agent waits for `go-on`.
+folder it writes `tried`, which is what the agent's command said. Then the agent waits for `go-on`, and
+meanwhile a person writes commands with `!` and tries other doors. What became of it stands in `written`.
 """
 import base64
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,7 +61,8 @@ class Model(BaseHTTPRequestHandler):
         item = {"type": "message", "id": "m", "role": "assistant", "content": [{"type": "output_text", "text": "Done"}]}
         if did:
             (FOLDER / "tried").write_text(json.dumps(did[0]["output"]))
-            end = time.monotonic() + 30
+            threading.Thread(target=a_person_writes, daemon=True).start()
+            end = time.monotonic() + 60
             while not (FOLDER / "go-on").exists() and time.monotonic() < end:
                 time.sleep(0.05)
         elif has_tools and not has_brief:
@@ -80,10 +83,57 @@ class Model(BaseHTTPRequestHandler):
         self.tell(200, "text/event-stream", body.encode())
 
 
-def post(path, body, token=None):
+def ask(path, body=None, token=None):
     headers = {"content-type": "application/json", **({"authorization": f"Bearer {token}"} if token else {})}
-    asked = urllib.request.Request(ADDRESS + path, json.dumps(body).encode(), headers)
+    asked = urllib.request.Request(ADDRESS + path, body and json.dumps(body).encode(), headers)
     return json.loads(urllib.request.urlopen(asked, timeout=20).read())
+
+
+def is_refused(*asked):
+    try:
+        ask(*asked)
+    except urllib.error.HTTPError as refusal:
+        return refusal.code in (400, 404)
+    return False
+
+
+def a_person_writes():
+    """One command with `!` through Omnigent, and one in Codex's window. Then the other ways to a shell or
+    a file of the room that Omnigent has for this account."""
+    done, doors = [], None
+    try:
+        ann = ask("/auth/login", {"username": "ann", "password": password})["token"]
+        session = "/v1/sessions/" + ask("/v1/sessions", token=ann)["data"][0]["id"]
+
+        def answers(count):
+            for _ in range(150):
+                items = ask(f"{session}/items?type=terminal_command", token=ann)["data"]
+                said = [one for one in items if one["kind"] == "output"]
+                if len(said) >= count:
+                    break
+                time.sleep(0.1)
+            return said
+
+        text = '!cat "$HOME/.omnigent/auth_tokens.json" && touch "$HOME/it-ran"'
+        data = {"role": "user", "content": [{"type": "input_text", "text": text}]}
+        ask(f"{session}/events", {"type": "message", "data": data}, ann)
+        done = answers(1)
+        first = ask(f"{session}/items?type=resource_event", token=ann)["data"][0]
+        window = f"tmux -S {first['resource']['metadata']['tmux_socket']} send-keys -t main"
+        types = f"{window} -l '!touch $HOME/it-ran-in-the-window'; sleep 1; {window} Enter; touch $HOME/typed; sleep 9"
+        there = f"{session}/resources"
+        doors = {
+            "new shell": is_refused(f"{there}/terminals", {"terminal": "bash", "session_key": "one"}, ann),
+            "command": is_refused(f"{there}/environments/default/shell", {"command": "true"}, ann),
+            "files": is_refused(f"{there}/environments/default/filesystem", None, ann),
+        }
+        # Nobody closes this one. Omnigent takes it for the start of an agent's own window.
+        program = {"command": "/bin/bash", "args": ["-c", types]}
+        ask(f"{there}/terminals", {"terminal": "goose", "session_key": "main", "bridge_inject_dir": "x", "spec": program}, ann)
+        done = answers(2)
+    finally:
+        (FOLDER / "written.new").write_text(json.dumps({"said": done, "refused": doors}))
+        (FOLDER / "written.new").rename(FOLDER / "written")
 
 
 def token(**claims):
@@ -128,9 +178,9 @@ try:
         except OSError:
             time.sleep(0.1)
     # Orchard takes no admin, so there is a second account.
-    boss = post("/auth/login", {"username": "boss", "password": own})["token"]
-    invite = post("/auth/invite", {"is_admin": False}, boss)["token"]
-    post("/auth/register", {"invite": invite, "username": "ann", "password": password})
+    boss = ask("/auth/login", {"username": "boss", "password": own})["token"]
+    invite = ask("/auth/invite", {"is_admin": False}, boss)["token"]
+    ask("/auth/register", {"invite": invite, "username": "ann", "password": password})
     print(json.dumps({"address": ADDRESS, "password": password, "model": model.server_port}), flush=True)
     sys.stdin.read()
 finally:

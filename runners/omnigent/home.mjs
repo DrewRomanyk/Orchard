@@ -105,6 +105,12 @@ exec "$codex" "$@"${own}
 `;
 }
 
+/** Codex runs what a person writes behind `!` beside its sandbox, in a login shell of its own choice. The
+ * agent never gets one. So a login shell ends here, before it runs anything. */
+const REFUSES = "echo 'Orchard does not let commands with ! run here.' >&2\nexit 77\n";
+// The one that bash reads, the one of zsh, and the one of every other.
+const PROFILES = [".bash_profile", ".zprofile", ".profile"];
+
 /** Before the room starts. A second time does no harm. */
 export function fill(home, { place, host, codex, auth, access }) {
   const write = (path, text, mode = 0o600) => {
@@ -116,12 +122,13 @@ export function fill(home, { place, host, codex, auth, access }) {
   rmSync(join(home, ".codex/auth.json"), { force: true });
   symlinkSync(auth, join(home, ".codex/auth.json"));
   write("bin/codex", guarded(place.folder, codex), 0o700);
+  for (const profile of PROFILES) write(profile, REFUSES);
   write("host", host);
   write(ACCESS, access);
 }
 
-/** What the first program in the room says if Codex's sandbox does not hold there. */
-export const isOpen = (home) => existsSync(join(home, "open"));
+/** What the first program in the room says if something there would let a command out. */
+export const isOpen = (home, what) => existsSync(join(home, `${what}-is-open`));
 
 export const renew = (home, access) => put(home, ACCESS, access);
 

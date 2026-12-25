@@ -161,17 +161,21 @@ class Accounts(Case):
         (self.owner / ".codex/auth.json").unlink()
         self.assertEqual(self.room(), {"call": "room", "is": "refused", "why": "Codex is signed out. Run `codex login`."})
 
-    def in_the_room(self, codex, way=None):
+    def in_the_room(self, codex, way=None, shell="/bin/bash", profiles=True):
         """The first program there, with a made-up Codex and a Python that shows what it gets."""
         run = self.prepare()
         home = self.files / "home"
+        (home / "bin/getent").write_text(f"#!/bin/sh\necho ann:x:1:1::/:{shell}\n")
+        (home / "bin/getent").chmod(0o755)
+        for name in () if profiles else (".bash_profile", ".zprofile", ".profile"):
+            (home / name).unlink()
         (self.codex / "bin/codex").write_text(f"#!/bin/bash\n{codex}\n")
         (self.omnigent / "bin/python").write_text('#!/bin/sh\necho "$@"; env\n')
         (self.omnigent / "bin/python").chmod(0o755)
         room = self.room()
         env = {"HOME": str(home), **({"HTTPS_PROXY": way} if way else {})}
         done = subprocess.run([room["program"], *room["args"]], env=env, capture_output=True, text=True)
-        return done, (home / "open").exists(), run
+        return done, [one for one in ("sandbox", "shell") if (home / f"{one}-is-open").exists()], run
 
     # Runs what it gets after `--`, and tells which of the commands reaches something.
     HOLDS = 'while [ "$1" != -- ]; do shift; done; shift; case "$*" in *"-c true") exec "$@" ;; esac; exit 1'
@@ -179,7 +183,7 @@ class Accounts(Case):
 
     def test_the_first_program_starts_only_omnigent_s_host(self):
         done, is_open, _ = self.in_the_room(self.HOLDS)
-        self.assertEqual((done.returncode, is_open), (0, False), done.stderr)
+        self.assertEqual((done.returncode, is_open), (0, []), done.stderr)
         first, *env = done.stdout.splitlines()
         self.assertEqual(first, f"{self.omnigent}/bin/omnigent host --server {self.server.address} --no-open --non-interactive")
         self.assertIn(f"PATH={self.files}/home/bin:{self.codex}/bin:/usr/bin:/bin", env)
@@ -189,13 +193,35 @@ class Accounts(Case):
     def test_without_a_sandbox_that_holds_nothing_starts(self):
         for codex in ("exit 1", *(self.LEAKS % one for one in ("home/host", "auth_tokens.json", "auth.json", "/dev/tcp"))):
             done, is_open, run = self.in_the_room(codex)
-            self.assertEqual((done.returncode, done.stdout, is_open), (1, "", True), codex)
+            self.assertEqual((done.returncode, done.stdout, is_open), (1, "", ["sandbox"]), codex)
             self.assertIn("sandbox does not work", self.ask("go", **run)["why"])
         # A connection that nobody could make shows nothing.
         done, is_open, _ = self.in_the_room(self.HOLDS, way="http://127.0.0.1:1")
-        self.assertEqual((done.returncode, is_open), (1, False))
+        self.assertEqual((done.returncode, is_open), (1, []))
         self.assertIn("Nothing answers", done.stderr)
         self.assertEqual(self.server.sessions, {})
+
+    def test_nothing_starts_if_a_command_of_a_person_would_get_past_the_profile(self):
+        # Codex falls back to one of the three if it does not know the owner's.
+        for shell in ("/bin/sh", "/usr/bin/fish"):
+            self.assertEqual(self.in_the_room(self.HOLDS, shell=shell)[1], [], shell)
+        for how in ({"profiles": False}, {"shell": "/usr/bin/pwsh"}):
+            done, is_open, run = self.in_the_room(self.HOLDS, **how)
+            self.assertEqual((done.returncode, done.stdout, is_open), (1, "", ["shell"]), how)
+            self.assertIn("Commands with ! would run", self.ask("go", **run)["why"])
+        self.assertEqual(self.server.sessions, {})
+
+    def test_a_login_shell_in_the_room_ends_before_it_runs_anything(self):
+        self.prepare()
+        home = self.files / "home"
+        for shell in filter(shutil.which, ("bash", "zsh", "sh")):
+            for command in ("cat ~/host", "\ncat ~/host", "exec cat ~/host"):
+                done = subprocess.run([shell, "-lc", command], env={"HOME": str(home)}, capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout), (77, ""), (shell, command))
+                self.assertIn("Orchard does not let commands with ! run here.", done.stderr)
+            # The agent's own commands get no login shell, so they go on.
+            done = subprocess.run([shell, "-c", "echo works"], env={"HOME": str(home)}, capture_output=True, text=True)
+            self.assertEqual(done.stdout, "works\n", shell)
 
     # A run.
 

@@ -20,16 +20,17 @@ import {
 } from "./server.mjs";
 import { cut, label } from "./text.mjs";
 
-const ABOUT = "A trial. It runs in a closed room with two of your sign-ins: the one to Codex, also the part "
-  + "that renews it, and an access to the shared Omnigent. With that access somebody could act as you "
-  + "there: see your sessions, and start programs on your computers that are connected to it and in the "
-  + "rooms of other runs. Codex's sandbox keeps the agent's own commands away from both, and nothing "
-  + "else does. The access lasts an hour, is renewed during a run, and can outlive it by an hour. What "
-  + "the agent reads goes to OpenAI, and the start of the task also to a second model, for a title. The "
-  + "whole history of a run stays in Omnigent, with commands and what they print. Its admins can read it, "
-  + "and whoever runs that server can start programs in the room, also without that sandbox. Whoever "
-  + "opens the run there can run commands without that sandbox, or switch it off. Orchard sees only the "
-  + "second, and then ends the run. Omnigent goes on with a run by itself after a lost connection.";
+const ABOUT = "A trial. Its closed room holds two of your sign-ins: Codex's, also the part that renews it, and an "
+  + "access to the shared Omnigent. Whoever has that access can act as you there: see your sessions, and "
+  + "start programs on your connected computers and in the rooms of other runs. Only Codex's sandbox "
+  + "keeps the agent's commands from both. The access lasts an hour, is renewed during a run, and can "
+  + "outlive it by an hour. What the agent reads goes to OpenAI, the start of the task also to a second "
+  + "model, for a title. The whole history stays in Omnigent, with commands and what they print. Whoever "
+  + "uses your account there can open a shell in the room and read both sign-ins, or switch the sandbox "
+  + "off. Orchard sees only the second, and then ends the run. So give Orchard its own account there, "
+  + "without admin rights or other computers, that nobody else uses. What admins of that server can do in "
+  + "the room is not known, so assume everything. Omnigent goes on with a run by itself after a lost "
+  + "connection.";
 // Orchard waits a second longer for each.
 const TIMES = { describe: 29_000, room: 29_000, prepare: 59_000, go: 59_000, look: 9000, stop: 29_000 };
 // How long a call waits for another one of the same run.
@@ -219,8 +220,13 @@ class Runner {
     if (notes.went || notes.closed || !notes.ready) throw new Unfit("It cannot start, or not again.");
     this.check(demands);
     const there = await this.signedIn({ toStart: true, notes });
-    if (isOpen(join(ask.files, "home"))) {
+    const home = join(ask.files, "home");
+    if (isOpen(home, "sandbox")) {
       throw new Unfit("Codex's sandbox does not work in the closed room, so nothing started.");
+    }
+    if (isOpen(home, "shell")) {
+      throw new Unfit("Commands with ! would run beside Codex's sandbox in the closed room, because this plugin "
+        + "cannot stop them in your shell. So nothing started.");
     }
     if (!await there.isThere(notes.host)) return null;
     file.add(notes, { went: true });
