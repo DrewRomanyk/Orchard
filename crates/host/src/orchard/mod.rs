@@ -170,6 +170,8 @@ pub struct Parts {
     settling: Mutex<HashMap<String, (i64, tokio::time::Instant)>>,
     /// The tries that ended half, and of which nobody could find out more after waiting long enough.
     unsure: Mutex<HashMap<String, i64>>,
+    /// How often a kind did not find an opened one, and when it was asked last.
+    linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.
     followed: Mutex<HashMap<String, follow::Followed>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
@@ -373,6 +375,7 @@ impl Orchard {
             upstreams: Mutex::default(),
             settling: Mutex::default(),
             unsure: Mutex::default(),
+            linking: Mutex::default(),
             followed: Mutex::default(),
             looked: Mutex::default(),
             offered: Mutex::default(),

@@ -745,6 +745,7 @@ pub fn upstream() -> Upstream {
         host: s("github.com"),
         repository: s("tide/timer"),
         branch: s("main"),
+        opens: Some(s("gh")),
         read_at: Some(s(AT)),
         problem: Some(s("The branch could not be read.")),
         problem_since: Some(s(AT)),
@@ -1394,8 +1395,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetUpstream",
             json!({"requestId": "1",
-            "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next"},
-            "was": {"host": "github.com", "repository": "tide/timer", "branch": "main"}}),
+            "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next",
+                "opens": "gh"},
+            "was": {"host": "github.com", "repository": "tide/timer", "branch": "main",
+                "opens": "orchard/pull-request"}}),
         ),
         (
             "SetHowToTry",
@@ -1494,7 +1497,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SendPullRequest",
             json!({"requestId": "1", "sends": pull_request().sends, "instead": {"id": "s", "tries": 1},
-            "title": "t", "text": "x"}),
+            "title": "t", "text": "x", "draft": true}),
         ),
         (
             "FinishPullRequest",
@@ -1789,6 +1792,11 @@ pub fn pull_request() -> PullRequest {
             }],
             onto: None,
             joined: None,
+            becomes: Some(Becomes {
+                kind_id: s("orchard/pull-request"),
+                title: s("Pull request"),
+                opens: true,
+            }),
         },
         base_commit: s("c0"),
         base_read_at: s(AT),
@@ -1841,6 +1849,9 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         left: vec![left_branch()],
         changed: false,
         onto: false,
+        draft: open,
+        not_linked: false,
+        artifact_id: open.then(|| s("a1")),
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),
@@ -1966,6 +1977,7 @@ pub fn kind() -> Kind {
         }],
         actions: vec![kind_action()],
         moments: vec![s("result_accepted")],
+        creates: false,
         has_panel: true,
         changed: vec![s("main.mjs")],
         people: vec![ChosenPerson {

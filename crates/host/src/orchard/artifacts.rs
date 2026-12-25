@@ -486,6 +486,13 @@ impl Orchard {
 
     /// What is linked to a task, and what its phases wait for.
     pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+        if let Some(sent) = &mut task.pull_request
+            && sent.stands == Some(Stands::Open)
+            && sent.artifact_id.is_none()
+            && let Some(address) = &sent.address
+        {
+            sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
+        }
         let id = &task.summary.id;
         let linked = self.store.news_of_task(SPACE, id).await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;

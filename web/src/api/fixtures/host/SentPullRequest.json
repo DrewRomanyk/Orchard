@@ -4,6 +4,7 @@
     "branch": "orchard/t1-alarms",
     "changed": false,
     "commit": "c2",
+    "draft": false,
     "host": "github.com",
     "left": [
       {
@@ -13,6 +14,7 @@
       }
     ],
     "letBe": false,
+    "notLinked": false,
     "onto": false,
     "repository": "tide/timer",
     "resultId": "r1",
@@ -29,6 +31,7 @@
     "branch": "orchard/t1-alarms",
     "changed": false,
     "commit": "c2",
+    "draft": false,
     "host": "github.com",
     "left": [
       {
@@ -38,6 +41,7 @@
       }
     ],
     "letBe": true,
+    "notLinked": false,
     "onto": false,
     "problem": "Nobody knows.",
     "repository": "tide/timer",
@@ -52,10 +56,12 @@
   },
   {
     "address": "https://github.com/tide/timer/pull/7",
+    "artifactId": "a1",
     "base": "next",
     "branch": "orchard/t1-alarms",
     "changed": false,
     "commit": "c2",
+    "draft": true,
     "host": "github.com",
     "left": [
       {
@@ -65,6 +71,7 @@
       }
     ],
     "letBe": false,
+    "notLinked": false,
     "number": 7,
     "onto": false,
     "repository": "tide/timer",

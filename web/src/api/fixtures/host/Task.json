@@ -775,6 +775,7 @@
       "branch": "orchard/t1-alarms",
       "changed": false,
       "commit": "c2",
+      "draft": false,
       "host": "github.com",
       "left": [
         {
@@ -784,6 +785,7 @@
         }
       ],
       "letBe": true,
+      "notLinked": false,
       "onto": false,
       "problem": "Nobody knows.",
       "repository": "tide/timer",

@@ -1360,6 +1360,8 @@ export type Kind = {
   events: Array<KindEvent>,
   actions: Array<KindAction>,
   moments: Array<string>,
+  /** It can open a new one from an accepted commit. */
+  creates: boolean,
   hasPanel: boolean,
   /** What is different from what the owner agreed to before, by its place in the folder. */
   changed: Array<string>,
@@ -2805,6 +2807,8 @@ export type SendPullRequest = {
   instead?: SendingShown,
   title: string,
   text: string,
+  /** Only for one that this opens. */
+  draft?: boolean,
 };
 
 /** One that was sent, as it was on screen. */
@@ -2859,6 +2863,11 @@ export type Sends = {
    * parent, so the commit is a merge, and `changes` compares with this one instead.
    */
   joined?: string,
+  /**
+   * The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
+   * this opens nothing new.
+   */
+  becomes?: Becomes,
 };
 
 /** What the owner sent of the task. */
@@ -2893,6 +2902,12 @@ export type SentPullRequest = {
    * of the commit.
    */
   onto: boolean,
+  /** It was opened as a draft, or should be. */
+  draft: boolean,
+  /** It is open, and a kind that the owner allowed did not find it yet. Orchard tries again. */
+  notLinked: boolean,
+  /** What it became, also if the owner took that off the task since. */
+  artifactId?: string,
   /** Present if it was opened, or if it goes onto one that is open. */
   number?: number,
   /** Where to read it. */
@@ -3590,6 +3605,8 @@ export type Upstream = {
   /** Such as `tide/timer`. */
   repository: string,
   branch: string,
+  /** What the owner chose, see `UpstreamAt.opens`. */
+  opens?: string,
   /** When it was last read. Absent if it was not since Orchard started. */
   readAt?: string,
   /**
@@ -3606,6 +3623,11 @@ export type UpstreamAt = {
   host: string,
   repository: string,
   branch: string,
+  /**
+   * Who opens its pull requests: the ID of a kind that can, or `gh`. Absent lets Orchard take
+   * the only kind that can, and otherwise `gh`.
+   */
+  opens?: string,
 };
 
 export type UsageLimit = {
@@ -4018,7 +4040,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SeenCheck: { state: "CheckState" },
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
-  Sends: { notPassed: "NotPassed" },
+  Sends: { notPassed: "NotPassed", becomes: "Becomes" },
   SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", stands: "Stands" },
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetBudget: { budget: "BudgetChoice", was: "Budget" },

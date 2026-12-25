@@ -48,6 +48,11 @@
     "sends": {
       "author": "Kim <kim@example.com>",
       "base": "next",
+      "becomes": {
+        "kindId": "orchard/pull-request",
+        "opens": true,
+        "title": "Pull request"
+      },
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",
@@ -114,6 +119,11 @@
     "sends": {
       "author": "Kim <kim@example.com>",
       "base": "next",
+      "becomes": {
+        "kindId": "orchard/pull-request",
+        "opens": true,
+        "title": "Pull request"
+      },
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",

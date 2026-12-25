@@ -110,6 +110,13 @@ impl Known {
         self.action_in(Place::Everywhere, name)
     }
 
+    /// How it opens a new one at this place. This is no action, because those are for what is there.
+    pub fn creates_in(&self, place: &str) -> Option<Effective> {
+        let creates = self.kind.creates.as_slice();
+        let here = effective(creates, Place::At(place)).pop();
+        here.filter(|one| one.rests.is_none())
+    }
+
     pub fn of_kind(&self) -> OfKind {
         let events = self.kind.events.iter().map(|one| OfEvent {
             event: one.event.clone(),
@@ -166,6 +173,13 @@ impl AllKinds {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(known),
         }
+    }
+
+    /// Those that may run and may know this address.
+    pub fn that_know(&self, address: &str) -> Vec<&Arc<Known>> {
+        let mut all: Vec<_> = self.known.iter().collect();
+        all.retain(|one| one.may_run() && one.kind.may_know(address));
+        all
     }
 
     /// The kinds for which it is worth waiting. One whose files changed only stands still, and a
@@ -437,6 +451,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
         events: events.collect(),
         actions: actions(known, known.actions_in(Place::Everywhere)),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
+        creates: kind.creates.is_some(),
         has_panel: known.panel.is_some(),
         changed: known.changed(),
         people: mine()

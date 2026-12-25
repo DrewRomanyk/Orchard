@@ -380,7 +380,7 @@ fn rests(choice: &Choice, standing: Standing) -> Option<String> {
     } else if standing.paused {
         PAUSED
     } else if !standing.confirmed {
-        "An agent linked this. Confirm the link first."
+        "You did not confirm this link yet. Do that first."
     } else if standing.in_a_row >= IN_A_ROW {
         return Some(format!(
             "It happened {IN_A_ROW} times in a row. It goes on once you did something here."

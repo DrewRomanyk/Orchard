@@ -5,6 +5,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    artifact_links::{About, LinkIds, Linked, LinkedBy, NewLink, link},
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
@@ -41,6 +42,23 @@ pub struct NewSending {
     /// The commit of the base branch that came into the work after `parent`. The commit names it
     /// as its second parent.
     pub joined: Option<String>,
+    pub draft: bool,
+    /// The kind that opens it. Without one, `gh` does.
+    pub opens: Option<String>,
+    /// The kind that the owner saw it become an artifact of. Their yes confirms that link.
+    pub confirms: Option<String>,
+    /// What that kind can recognize a second try by.
+    pub operation: String,
+}
+
+/// An opened one that no kind follows yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unlinked {
+    pub id: String,
+    pub host: String,
+    pub repository: String,
+    pub number: i64,
+    pub confirms: Option<String>,
 }
 
 /// One of a task that was opened before the one that counts now.
@@ -122,6 +140,8 @@ pub struct SendingView {
     /// Branches of earlier ones that this one took the place of. They can still be there.
     pub left: Vec<LeftBranch>,
     pub before: Option<Before>,
+    /// What it became for the task. It stays here if the owner takes that off the task.
+    pub artifact: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,6 +209,10 @@ fn what(row: &SqliteRow) -> Result<NewSending> {
         commit: row.try_get("commit_id")?,
         onto: row.try_get("onto")?,
         joined: row.try_get("joined")?,
+        draft: row.try_get("draft")?,
+        opens: row.try_get("opens")?,
+        confirms: row.try_get("confirms")?,
+        operation: row.try_get("operation")?,
     })
 }
 
@@ -215,6 +239,8 @@ fn opened_before(row: &SqliteRow) -> Result<Before> {
     })
 }
 
+/// What it is for its task, in the words of a link.
+const ROLE: &str = "The pull request of this work";
 const STOPPED: &str = "Orchard was stopped while it sent this.";
 
 /// The one that counts for the task.
@@ -290,6 +316,7 @@ pub(crate) async fn sending(
         let_be: row.try_get("let_be")?,
         left: left.collect::<Result<_>>()?,
         before: before.transpose()?,
+        artifact: row.try_get("artifact")?,
     }))
 }
 
@@ -374,6 +401,11 @@ impl Store {
             (&new.title, &new.text),
         );
         let what = match (new.onto, &new.joined) {
+            _ if new.draft || new.confirms.is_some() => json(&(
+                &all,
+                (new.onto, &new.joined),
+                (new.draft, &new.opens, &new.confirms),
+            )),
             (None, None) => json(&all),
             (Some(onto), None) => json(&(&all, onto)),
             (onto, Some(joined)) => json(&(&all, onto, joined)),
@@ -414,6 +446,23 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        // It is linked, or was taken off the task, as the pull request that this goes onto.
+        let artifact: Option<String> = match new.onto {
+            None => None,
+            Some(number) => {
+                sqlx::query_scalar(
+                    "SELECT max(artifact) FROM sendings WHERE space=? AND task=? AND host=?
+                        AND repository=? AND number=?",
+                )
+                .bind(space)
+                .bind(task)
+                .bind(&new.host)
+                .bind(&new.repository)
+                .bind(number)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
         let before = earlier.and_then(|old| match old.state {
             SendingState::Opened { number, stood, .. } => Some(Before {
                 id: old.id,
@@ -425,8 +474,9 @@ impl Store {
         });
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,onto,joined,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+                files,author,title,text,credit,at,sent_by,commit_id,onto,joined,draft,opens,confirms,
+                operation,artifact,state)
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -449,6 +499,11 @@ impl Store {
         .bind(&new.commit)
         .bind(new.onto)
         .bind(&new.joined)
+        .bind(new.draft)
+        .bind(&new.opens)
+        .bind(&new.confirms)
+        .bind(&new.operation)
+        .bind(&artifact)
         .execute(&mut *tx)
         .await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
@@ -466,6 +521,7 @@ impl Store {
             let_be: false,
             left: left.unwrap_or_default(),
             before,
+            artifact,
         }))
     }
 
@@ -771,6 +827,115 @@ impl Store {
         .await
     }
 
+    /// Those of tasks that somebody still works with. One from before kinds could open any counts as
+    /// long as it is open.
+    pub async fn unlinked_sendings(&self, space: &str) -> Result<Vec<Unlinked>> {
+        let all = sqlx::query(
+            "SELECT s.* FROM sendings s WHERE s.space=? AND s.state='opened' AND s.artifact IS NULL
+                AND s.later IS NULL AND (s.confirms IS NOT NULL OR s.stood='open')
+                AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=s.space AND d.task=s.task
+                    AND d.taken_up IS NULL)
+            ORDER BY s.rowid",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let one = |row: &SqliteRow| {
+            Ok(Unlinked {
+                id: row.try_get("id")?,
+                host: row.try_get("host")?,
+                repository: row.try_get("repository")?,
+                number: row.try_get("number")?,
+                confirms: row.try_get("confirms")?,
+            })
+        };
+        all.iter().map(one).collect()
+    }
+
+    /// Links what a kind found for the opened one `id` to its task, once. If the owner's yes did not name
+    /// this kind, they have to confirm the link, so that no older rule acts.
+    /// `None` if there is nothing to link any more.
+    pub async fn link_sending(
+        &self,
+        space: &str,
+        id: &str,
+        (kind, theirs, title, address): (&str, &str, &str, Option<&str>),
+        now: i64,
+    ) -> Result<Option<LinkIds>> {
+        let mut tx = self.write().await?;
+        let one: Option<(String, String, Option<String>, String)> = sqlx::query_as(
+            "SELECT task, result, confirms, sent_by FROM sendings WHERE space=? AND id=?
+                AND state='opened' AND artifact IS NULL AND later IS NULL",
+        )
+        .bind(space)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((task, result, confirms, who)) = one else {
+            return Ok(None);
+        };
+        let touches = Touches::Accepted(&result);
+        if touches.refused(&mut tx, space).await?.is_some() {
+            return Ok(None);
+        }
+        let taken_off: Option<String> = sqlx::query_scalar(
+            "SELECT a.id FROM artifacts a WHERE a.space=? AND a.kind=? AND a.theirs=?
+                AND EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=a.space AND l.artifact=a.id
+                    AND l.task=?4)
+                AND NOT EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=a.space
+                    AND l.artifact=a.id AND l.task=?4 AND l.ended IS NULL)",
+        )
+        .bind(space)
+        .bind(kind)
+        .bind(theirs)
+        .bind(&task)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (artifact, linked) = match taken_off {
+            Some(artifact) => (artifact, None),
+            None => {
+                let new = NewLink {
+                    kind,
+                    theirs,
+                    title,
+                    link: address,
+                    task: &task,
+                    about: About {
+                        role: ROLE,
+                        wants: &[],
+                        phase: None,
+                    },
+                };
+                let named = confirms.as_deref() == Some(kind);
+                let (ids, confirmed) =
+                    match link(&mut tx, space, new, (LinkedBy::Owner, &who), now).await? {
+                        Linked::New(ids) => (ids, Some(named)),
+                        // What the owner confirmed already stays so.
+                        Linked::Already(ids) => (ids, named.then_some(true)),
+                        _ => return Ok(None),
+                    };
+                sqlx::query(
+                    "UPDATE artifact_links SET confirmed=?1 WHERE space=?2 AND id=?3
+                        AND confirmed<>?1",
+                )
+                .bind(confirmed)
+                .bind(space)
+                .bind(&ids.link)
+                .execute(&mut *tx)
+                .await?;
+                (ids.artifact.clone(), Some(ids))
+            }
+        };
+        sqlx::query("UPDATE sendings SET artifact=? WHERE space=? AND id=?")
+            .bind(&artifact)
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(linked)
+    }
+
     /// Nobody is at them any more. Only for a Host that starts and has the data for itself.
     pub async fn stopped_sending(&self) -> Result<()> {
         let mut tx = self.write().await?;
@@ -815,6 +980,10 @@ mod tests {
             commit: "commit".into(),
             onto: None,
             joined: None,
+            draft: false,
+            opens: None,
+            confirms: None,
+            operation: String::new(),
         };
         for (request, may) in [(Some(false), true), (None, false), (Some(true), false)] {
             let old = SendingView {
@@ -833,6 +1002,7 @@ mod tests {
                 let_be: false,
                 left: Vec::new(),
                 before: None,
+                artifact: None,
             };
             assert_eq!(may_follow(&old, &new), may, "{request:?}");
         }

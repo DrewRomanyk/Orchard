@@ -1077,12 +1077,14 @@ impl OwnerDesk for Orchard {
             host: at.host.trim().to_lowercase(),
             repository: at.repository.trim().into(),
             branch: at.branch.trim().into(),
+            opens: at.opens,
         };
         let (new, was) = (set.upstream.map(stored), set.was.map(stored));
         if let Some(new) = &new
             && !self.store.was_made(tap).await?
         {
             self.project_view(project).await?;
+            self.can_open(new).await?;
             // This can take long, so no other tap waits for it.
             let read = self.read_upstream(project, new).await;
             read.map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))?;

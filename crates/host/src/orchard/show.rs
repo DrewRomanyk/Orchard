@@ -616,12 +616,14 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
             }),
             _ => None,
         },
-        // Put together here, so that no answer from outside leads the owner anywhere else.
-        address: number
-            .or(what.onto)
-            .map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
+        address: (number.or(what.onto))
+            .map(|number| super::sending::address(&what.host, &what.repository, number)),
         number: number.or(what.onto),
         onto: what.onto.is_some(),
+        draft: what.draft,
+        // Only who knows the kinds can tell.
+        not_linked: false,
+        artifact_id: one.artifact.clone(),
         host: what.host.clone(),
         repository: what.repository.clone(),
         base: what.base.clone(),
@@ -1207,6 +1209,7 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
         host: of.host.clone(),
         repository: of.repository.clone(),
         branch: of.branch.clone(),
+        opens: of.opens.clone(),
         read_at: asked.read_at.map(moment),
         problem: (asked.problem.as_ref())
             .map(|(_, why)| why.clone())

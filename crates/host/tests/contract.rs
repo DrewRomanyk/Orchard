@@ -80,6 +80,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("OlderChecks", vec![json(&older_checks())]);
     add("RunningCheck", vec![json(&running_check())]);
     let unread = Upstream {
+        opens: None,
         read_at: None,
         problem: None,
         problem_since: None,

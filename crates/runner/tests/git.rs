@@ -13,8 +13,8 @@ use std::{
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, OneCommit, Onto,
-    Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox, Upstream, author,
-    park, remove,
+    Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox, Upstream,
+    author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -2608,7 +2608,11 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
             { "number": number, "state": "open", "head": head(sha), "base": { "ref": "main" } },
         ]);
         fs::write(there.path("all"), all.to_string()).unwrap();
-        fs::write(there.path("parts-7"), serde_json::json!([{ "sha": sha }]).to_string()).unwrap();
+        fs::write(
+            there.path("parts-7"),
+            serde_json::json!([{ "sha": sha }]).to_string(),
+        )
+        .unwrap();
     };
     let unsure = || Said::Unsure("No answer.".into());
     let refused = || Said::Refused("Not today.".into());
@@ -2632,7 +2636,10 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     });
     let half = half.unwrap_err();
     assert_eq!(half.got, maybe);
-    assert!(half.why.contains("#7 at tide/timer is from this branch, but without"));
+    assert!(
+        half.why
+            .contains("#7 at tide/timer is from this branch, but without")
+    );
 
     for said in [Said::Did, unsure(), refused()] {
         fs::write(there.path("all"), "[]").unwrap();

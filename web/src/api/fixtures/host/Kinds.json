@@ -52,6 +52,7 @@
         ],
         "command": "node ./main.mjs",
         "copiedFrom": "/Users/drew/code/switch-file",
+        "creates": false,
         "description": "One switch of a program that stands in a JSON file on this computer.",
         "entries": [
           {
@@ -155,6 +156,7 @@
           ],
           "command": "node ./main.mjs",
           "copiedFrom": "/Users/drew/code/switch-file",
+          "creates": false,
           "description": "One switch of a program that stands in a JSON file on this computer.",
           "entries": [
             {

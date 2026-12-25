@@ -1152,6 +1152,13 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
     let of_half = phase(&half, 1).await?;
+    // What was sent of it is open, and no kind found that yet.
+    let open = "INSERT INTO sendings (space,id,task,result,kind,host,repository,public,base,branch,
+        parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there)
+        VALUES ('home','of half',?,?,'github','github.com','tide/timer',0,'main','orchard/x','base',
+        'save','Kim','Alarms','','',1,'drew','sent','opened',7,'open','yes')";
+    let open = sqlx::query(open).bind(&half).bind(&accepted);
+    open.execute(&desk.raw).await?;
     let before = desk.work().await?;
     let moments = store.moments("home", i64::MAX).await?;
     assert!(moments.iter().any(|one| one.name == "result_accepted"));
@@ -1221,6 +1228,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         commit: "sent".into(),
         onto: None,
         joined: None,
+        draft: false,
+        opens: None,
+        confirms: None,
+        operation: String::new(),
     };
     let said = store.send(tap(), &undecided, &new, None).await?;
     check("send", said == Tapped::Refused(NO)).await?;
@@ -1290,6 +1301,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("link_artifact", said == Tapped::Refused(NO)).await?;
     let said = store.link_for_agent(&lead, new, 4).await?;
     check("link_for_agent", said == Linked::Refused(NO)).await?;
+    let found = ("letter", "seven", "Alarms", None);
+    let said = store.link_sending("home", "of half", found, 4).await?;
+    check("link_sending", said.is_none()).await?;
+    assert_eq!(store.unlinked_sendings("home").await?.len(), 0);
     let input = Values::new();
     let words = ActionWords {
         title: "Send it".into(),
