@@ -34,8 +34,6 @@ Keep three independent facts. The connector knows what it last fetched and when.
 
 ## Recovery exercise
 
-See [execution profiles](execution-profiles.md) for safe changes to an active run, including quota resets.
-
 A verifier watches PR B. A second phase watches the same PR for merge. While verification runs, three CI updates arrive and a new head replaces the old one. Send the verifier one digest identifying the invalidated proof and new head. Do not wake the merge waiter for CI noise. Block stale actions immediately.
 
 Freeze the verifier after it reads the batch but before it commits a recovery point. Stop renewing its lease and reject writes from its old generation. Reconcile any uncertain provider effects. Resume with a different compatible runner using the approved revision, plan, branch and commit, workspace changes, evidence, unresolved decisions, unacknowledged deliveries and remaining budget. A replacement needs the real working state or must report what is missing. Never assume another harness can resume the original chat. Redelivery is expected. Deduplicate external effects by stable action identity.
@@ -44,8 +42,7 @@ Freeze the verifier after it reads the batch but before it commits a recovery po
 
 | Proposed operation | Meaning |
 |---|---|
-| link_artifact | Attach a reference and optional revision to a task or phase. |
-| subscribe | Request future matching changes with filter, batching and expiry. The Host sets urgency, never the agent. |
+| [link_artifact, wait_for, propose_action](../contracts/worker-tools/README.md#things-outside) | Link something outside to a task, end the run until news of it comes, and leave an action there for the owner. Built with [decision 018](decisions/018-artifacts.md). |
 | attach_evidence | Bind a claim, case, revision, build, environment, observed outcome and artifact to the current attempt. |
 | [request_help](../contracts/request-help/README.md) | Explain an unresolved need. The Host routes it based on the caller and authority required. A request never grants approval. |
 | [submit_feedback](../contracts/submit-feedback/README.md) | Report a concrete improvement opportunity for later triage without blocking this phase. |

@@ -10,7 +10,7 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 
 ## Orchard's own checks, inside Orchard
 
-Give Orchard's own project these checks. Copy the whole table, and paste it in the project's settings under "Paste several checks". Read the fields that it fills in, then save.
+Give Orchard's own project these checks. Copy the whole table, and paste it in the project's settings under "Paste several checks". Read the fields, then save.
 
 | Name | Command |
 |---|---|
@@ -19,7 +19,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 36 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 36 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test act-on-an-artifact --test act-without-asking --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -91,13 +91,13 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - Nothing runs again only because `next` moved.
 - The author merges after the review.
 - If `next` is broken, that is repaired before anything else merges.
-- If several agents share a computer, only one heavy job runs at a time, and short ones may run beside it. The full check is a heavy job. `--changed` is a short one, unless its first line says otherwise. Then stop it and run it as a heavy one.
+- If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so.
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` sees only the system it runs on.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
-- No check here, not even the full one, runs the contract cases against T3 Code itself. Run them by hand before each new build for the owner, and after a change of `scripts/runner_cases.py` or `runners/t3-code`: `ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases`. That starts a second T3 Code beside the owner's and asks no model.
+- No check runs the contract cases against T3 Code itself. Run them by hand before each new build for the owner, and after a change of `scripts/runner_cases.py` or `runners/t3-code`: `ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases`. That starts a second T3 Code beside the owner's and asks no model.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
 
-**After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. This takes a few minutes. It prepares its own downloads with the commands below, runs each check in the same sandbox with new folders, and prints a result for each.
+**After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. It prepares its own downloads and prints a result for each check.
 
 ```sh
 mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
@@ -119,8 +119,6 @@ mise exec -- pnpm --dir web install --frozen-lockfile
 UV_CACHE_DIR="$prepared/uv" mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py
 ```
 
-`pnpm` holds what pnpm knows about the release ages, so a check can look at them too, and `pnpm-store` the packages.
+Orchard copies that folder for each check. Cargo reads its downloads from your own `~/.cargo`, without writing there.
 
-Orchard copies that folder for each check, so no check can change it for the next one. Cargo reads its downloads from your own `~/.cargo`, without writing there.
-
-A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills. It can read that store and not write to it. It cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.
+A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills, and cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.

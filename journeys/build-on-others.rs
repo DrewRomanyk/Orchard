@@ -2706,7 +2706,7 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     let hears = |what: &str| {
         let everything = |line: String| {
             let said = line.strip_prefix("data:").map(str::trim);
-            said == Some(r#"{"tasks":[],"projects":[],"threads":[]}"#)
+            said == Some(r#"{"tasks":[],"projects":[],"threads":[],"artifacts":[]}"#)
         };
         until(what, || told.try_iter().any(everything));
     };

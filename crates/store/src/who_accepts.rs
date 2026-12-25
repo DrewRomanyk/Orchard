@@ -278,6 +278,15 @@ pub(crate) async fn end_with_lead(
     .bind(tap.owner)
     .bind(tap.space)
     .bind(project)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE action_rules SET ended_by=?, ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
+        WHERE space=? AND project=? AND lead_account IS NOT NULL AND ended_at IS NULL",
+    )
+    .bind(tap.owner)
+    .bind(tap.space)
+    .bind(project)
     .execute(tx)
     .await?;
     Ok(())
@@ -300,6 +309,15 @@ pub(crate) async fn end_with_account(
     to_owner(tx, space, Which::OnAccount(account), why).await?;
     sqlx::query(
         "UPDATE who_accepts SET ended_by='Orchard', ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE space=? AND lead_account=? AND ended_at IS NULL",
+    )
+    .bind(space)
+    .bind(account)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE action_rules SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
         WHERE space=? AND lead_account=? AND ended_at IS NULL",
     )
     .bind(space)

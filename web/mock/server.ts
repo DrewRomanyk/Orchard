@@ -488,7 +488,7 @@ export class Mock {
         add({ section: "settled", kind: "done", detail: task.leftOut ? `It is accepted${withoutOf(task.phaseDetails)}.` : "Every phase is accepted.", at: task.updatedAt });
       }
     }
-    for (const one of this.artifacts.inbox()) {
+    for (const one of this.artifacts.inbox((task) => this.world.tasks.find((one) => one.id === task)?.title)) {
       const task = this.task(one.taskId);
       items.push({ id: `${one.kind} ${one.actionId ?? `${one.artifactId} ${one.taskId}`}`, project: this.project(task.projectId).name, ...one });
     }

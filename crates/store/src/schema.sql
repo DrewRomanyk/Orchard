@@ -454,11 +454,77 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
 
 CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
 
+CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
+    WHERE proposed_by IS NOT NULL;
+
+-- A draft is for the version that it was written for, and for a task that still has the artifact.
+CREATE TRIGGER IF NOT EXISTS drafts_of_other_version AFTER UPDATE OF version, gone ON artifacts
+WHEN new.version <> old.version OR new.gone > old.gone BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = iif(new.gone = 1,
+        'It is not there any more.', 'It has changed since.')
+    WHERE space = new.space AND artifact = new.id AND state = 'asks'
+        AND (new.gone = 1 OR version <> new.version);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_without_link AFTER UPDATE OF ended ON artifact_links
+WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'It is no longer linked to this task.'
+    WHERE space = new.space AND artifact = new.artifact AND task = new.task AND state = 'asks';
+END;
+
 -- Those that are not over. An unsure one is over once it was tried again.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
 WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
     SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id));
+
+-- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
+-- input may be, and `says` the same in words. An exception is for one task or one artifact, and the
+-- narrowest that is in force counts. `digest` stands for the files that the owner said it about.
+-- `lead_account` is that of the Lead who may, so the right ends with that Lead, as in `who_accepts`. A
+-- rule never changes and its number is never used again. All times are Unix milliseconds.
+CREATE TABLE IF NOT EXISTS action_rules (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    kind TEXT NOT NULL,
+    action TEXT NOT NULL,
+    task TEXT,
+    artifact TEXT,
+    who TEXT NOT NULL CHECK (who IN ('owner', 'lead', 'worker', 'by_itself')),
+    choice TEXT NOT NULL CHECK (json_valid(choice)),
+    says TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    lead_account TEXT,
+    set_by TEXT NOT NULL,
+    set_at INTEGER NOT NULL,
+    ended_by TEXT,
+    ended_at INTEGER,
+    PRIMARY KEY (space, project, number),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    CHECK (task IS NULL OR artifact IS NULL),
+    CHECK ((who = 'lead') = (lead_account IS NOT NULL)),
+    CHECK ((ended_by IS NULL) = (ended_at IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_action_rule ON action_rules
+    (space, project, kind, action, coalesce(task, ''), coalesce(artifact, '')) WHERE ended_at IS NULL;
+
+-- What the last action that happened by itself rested on, so that another version alone never repeats
+-- it. `last` is that action. It is `settled` once a reading after it said what it changed itself.
+CREATE TABLE IF NOT EXISTS rule_grounds (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    action TEXT NOT NULL,
+    grounds TEXT NOT NULL CHECK (json_valid(grounds)),
+    last TEXT NOT NULL,
+    settled INTEGER NOT NULL CHECK (settled IN (0, 1)),
+    PRIMARY KEY (space, artifact, action),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, last) REFERENCES artifact_actions (space, id)
+) STRICT;
 
 -- News on its way to a task. It belongs to no phase before an agent takes it. `delivery` is there
 -- while one has it, or if one dealt with it. `wakes` ends a wait. `times` is how many agents had it.
@@ -1096,6 +1162,14 @@ CREATE TRIGGER IF NOT EXISTS who_accepts_update AFTER UPDATE ON who_accepts BEGI
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
 END;
 
+CREATE TRIGGER IF NOT EXISTS action_rules_insert AFTER INSERT ON action_rules BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS action_rules_update AFTER UPDATE ON action_rules BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
@@ -1714,6 +1788,11 @@ CREATE TABLE IF NOT EXISTS drops (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS drafts_of_dropped_task AFTER INSERT ON drops BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'Its task was dropped.'
+    WHERE space = new.space AND task = new.task AND state = 'asks';
+END;
 
 -- The owner approved that phases of a task start by themselves. The newest one of a task counts. It
 -- is for one approval, the newest revision and one version of the plan, and a drop ends it too, so

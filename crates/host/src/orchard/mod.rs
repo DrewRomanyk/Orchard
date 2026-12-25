@@ -7,6 +7,7 @@
 mod accepts;
 mod accounts;
 mod acting;
+mod agents_outside;
 mod artifacts;
 mod asks;
 mod attached;
@@ -51,6 +52,7 @@ mod through;
 mod tool_logs;
 mod trials;
 mod upstream;
+mod who_may;
 mod worker;
 
 use std::{

@@ -10,9 +10,9 @@
     { "says": "Full file path, then # and the flag name. Write %23 for a # in the name.", "example": "/home/kim/flags.json#menu", "starts": ["/"] }
   ],
   "fields": [
-    { "name": "state", "title": "Switch", "type": "choice", "values": ["on", "off"], "tones": { "on": "good" } },
+    { "name": "state", "title": "Switch", "type": "choice", "values": ["on", "off"], "valueTitles": { "on": "On", "off": "Off" }, "tones": { "on": "good" } },
     { "name": "default_variant", "title": "Default variant", "type": "text" },
-    { "name": "targeting", "title": "Who gets what", "type": "choice", "values": ["static", "fractional", "more_complex"] },
+    { "name": "targeting", "title": "Who gets what", "type": "choice", "values": ["static", "fractional", "more_complex"], "valueTitles": { "static": "The same for everyone", "fractional": "By share", "more_complex": "By other rules" } },
     { "name": "variant", "title": "First variant in the rule", "type": "text" },
     { "name": "percent", "title": "Share that gets this variant (%)", "type": "number" }
   ],
@@ -29,7 +29,7 @@
       "name": "switch",
       "title": "Switch the flag",
       "says": "When off, everyone gets the app’s own default.",
-      "input": [{ "name": "state", "title": "State", "type": "choice", "values": ["on", "off"] }],
+      "input": [{ "name": "state", "title": "State", "type": "choice", "values": ["on", "off"], "valueTitles": { "on": "On", "off": "Off" } }],
       "changes": "The flag is {state}.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
@@ -41,8 +41,8 @@
       "title": "Change who gets a variant",
       "says": "The other variants divide the rest in the same proportions. Some people may get a different variant.",
       "input": [
-        { "name": "variant", "title": "Variant", "type": "text" },
-        { "name": "percent", "title": "Percent", "type": "number", "atLeast": 0, "atMost": 100 }
+        { "name": "variant", "title": "Variant", "type": "text", "startsWith": "variant" },
+        { "name": "percent", "title": "Percent", "type": "number", "startsWith": "percent", "atLeast": 0, "atMost": 100 }
       ],
       "changes": "When the flag is on, the rule assigns {variant} to about {percent}% of people.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
@@ -55,8 +55,8 @@
       "title": "Reach more people in steps",
       "says": "Choose the first variant in the rule. Each step increases its share while the flag is on.",
       "input": [
-        { "name": "variant", "title": "Variant", "type": "text" },
-        { "name": "percent", "title": "Percent", "type": "number", "atLeast": 0, "atMost": 100 }
+        { "name": "variant", "title": "Variant", "type": "text", "startsWith": "variant" },
+        { "name": "percent", "title": "Percent", "type": "number", "startsWith": "percent", "atLeast": 0, "atMost": 100 }
       ],
       "changes": "When the flag is on, the rule assigns {variant} to about {percent}% of people.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
@@ -69,7 +69,7 @@
       "name": "set_default",
       "title": "Set the default",
       "says": "The default applies only when the rule makes no choice.",
-      "input": [{ "name": "variant", "title": "Variant", "type": "text" }],
+      "input": [{ "name": "variant", "title": "Variant", "type": "text", "startsWith": "variant" }],
       "changes": "The default variant is {variant}.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
@@ -80,7 +80,7 @@
       "name": "finish_rollout",
       "title": "Give everyone the same variant",
       "says": "The flag must be on and the rule must already give one variant to everyone.",
-      "input": [{ "name": "variant", "title": "Variant everyone gets", "type": "text" }],
+      "input": [{ "name": "variant", "title": "Variant everyone gets", "type": "text", "startsWith": "variant" }],
       "changes": "Orchard removes the rule and gives everyone {variant} by default.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",

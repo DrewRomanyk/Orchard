@@ -154,6 +154,7 @@ export type ActionRule = {
   action: string,
   title: string,
   who: WhoMay,
+  /** Those of `KindAction.always` are among them. `SetRule` can send them back or leave them out. */
   conditions: Array<Condition>,
   input: Array<InputLimit>,
   /** The whole rule in words of Orchard's. Each action that it allows keeps them. */
@@ -1372,6 +1373,8 @@ export type KindAction = {
   protects: string,
   /** Conditions for a rule. They count only once the owner saved them. */
   suggests: Array<Condition>,
+  /** Orchard adds these to each rule. Show them as fixed. The owner's own tap does not need them. */
+  always: Array<Condition>,
   /** Other people see what it does. */
   seenByOthers: boolean,
   canBeUndone: boolean,
@@ -3888,7 +3891,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
   Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson" },
-  KindAction: { input: "KindInput", suggests: "Condition" },
+  KindAction: { input: "KindInput", suggests: "Condition", always: "Condition" },
   KindEvent: { suggests: "How" },
   KindField: { type: "FieldType" },
   KindInput: { type: "FieldType" },

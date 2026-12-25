@@ -240,6 +240,7 @@ impl OwnerDesk for Desk {
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read downloads(project: &str) -> Downloads = samples::downloads();
         read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        read rules(project: &str) -> Rules = samples::rules();
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -281,6 +282,8 @@ impl OwnerDesk for Desk {
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap set_rule(SetRule) -> Rules = samples::rules();
+        tap end_rules(EndRules) -> Rules = samples::rules();
         tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
@@ -495,6 +498,7 @@ impl WorkerDesk for Desk {
             commands: None,
             project_files: None,
             skills: vec![],
+            artifacts: vec![],
         })
     }
 
@@ -507,6 +511,7 @@ impl WorkerDesk for Desk {
                 })
                 .collect(),
             questions: vec![],
+            artifacts: vec![],
             results: vec![],
             news: vec![],
             news_left_out: 0,
@@ -679,6 +684,45 @@ impl WorkerDesk for Desk {
         .await
     }
 
+    async fn read_artifact(&self, _: &Worker, read: ReadArtifact) -> Reply<ArtifactToRead> {
+        self.note(format!("read_artifact {} {:?}", read.artifact, read.look));
+        Ok(outside())
+    }
+
+    async fn link_outside(&self, _: &Worker, link: LinkOutside) -> Reply<ArtifactToRead> {
+        self.note(format!("link_outside {} {}", link.names, link.role));
+        Ok(outside())
+    }
+
+    async fn propose_action(
+        &self,
+        by: &Worker,
+        call: &str,
+        _: ProposeAction,
+    ) -> Reply<ActionProposed> {
+        let one = samples::artifact_action(ActionState::Asks);
+        let made = ActionProposed {
+            id: one.id,
+            action: one.action,
+            changes: one.changes,
+            state: one.state,
+            at: one.at,
+            program_said: None,
+        };
+        self.change(by, call, Tool::ProposeAction, |_| Ok(made))
+            .await
+    }
+
+    async fn wait_for(&self, by: &Worker, call: &str, wait: WaitFor) -> Reply<Waits> {
+        let work = |kept: &mut Kept| {
+            let Saved {
+                commit, left_out, ..
+            } = self.save(kept, &wait.note, &wait.handled);
+            Ok(Waits { commit, left_out })
+        };
+        self.change(by, call, Tool::WaitFor, work).await
+    }
+
     async fn finish(&self, by: &Worker, call: &str, finish: Finish) -> Reply<Saved> {
         self.change(by, call, Tool::Finish, |kept| {
             Ok(self.save(kept, &finish.note, &finish.handled))
@@ -694,6 +738,32 @@ fn role_of(token_hash: &str) -> Option<Role> {
 }
 
 /// A running Host. It stops when this is dropped, with every connection it had.
+fn outside() -> ArtifactToRead {
+    let one = samples::artifact_summary(ArtifactState::Known);
+    ArtifactToRead {
+        artifact: one.id,
+        kind: one.kind,
+        reading: one.reading,
+        state: one.state,
+        read_at: one.read_at,
+        why: None,
+        facts: vec![],
+        linked: vec![],
+        events: vec![],
+        actions: vec![],
+        earlier: vec![],
+        said_by_others: SaidByOthers {
+            title: one.title,
+            link: one.link,
+            version: "9c1d".into(),
+            fields: vec![],
+            entries: vec![],
+            entries_left_out: 0,
+            older_were_not_read: false,
+        },
+    }
+}
+
 pub struct Running {
     pub port: u16,
     pub desk: Arc<Desk>,

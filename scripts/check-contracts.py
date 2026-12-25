@@ -338,11 +338,13 @@ class ContractTests(unittest.TestCase):
                     self.assertEqual(tool.is_valid(call), valid)
 
     def assert_refused(self, contract, examples):
-        """Every listed change to a valid example makes it invalid. The loader reads the same list."""
+        """Every listed change to a valid example makes it invalid. The loader reads the same list, and
+        only it can refuse one with `content`, such as a name that has to be somewhere else too."""
         for case in load(contract, "refused.json"):
             schema, example = examples[case.get("file")]
             with self.subTest(contract=contract, why=case["why"]):
-                self.assertFalse(schema.is_valid({**example, **case["change"]}))
+                valid = schema.is_valid({**example, **case["change"]})
+                self.assertEqual(valid, case.get("content", False))
 
     def test_packs(self):
         pack = validator("pack", "pack.schema.json")

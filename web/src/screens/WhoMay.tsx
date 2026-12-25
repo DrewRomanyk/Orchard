@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Inert } from "../text/Text.tsx";
-import { conditionSaid, counting, holds, ruleSaid, scopeWord, valueSaid, waitsUntil, whoWord, type Choosing, type Scope } from "../ui/kinds.ts";
+import { conditionSaid, counting, holds, ruleSaid, scopeWord, starts, valueSaid, waitsUntil, whoWord, type Choosing, type Scope } from "../ui/kinds.ts";
 import { Act, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
@@ -86,13 +86,13 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const set = (next: Partial<Choosing>) => keep({ ...chosen, ...next });
   const pick = (who: WhoMay) => set({
     who, conditions: who === "owner" ? [] : chosen.conditions.length ? chosen.conditions : action.suggests,
-    input: who === "by_itself" ? startInput(kind, action, artifact, chosen.input) : chosen.input.filter((one) => one.is === undefined && one.from === undefined), everyHours: who === "by_itself" ? chosen.everyHours ?? HOURS : undefined,
+    input: who === "by_itself" ? startInput(action, artifact, chosen.input) : chosen.input.filter((one) => one.is === undefined && one.from === undefined), everyHours: who === "by_itself" ? chosen.everyHours ?? HOURS : undefined,
   });
   const own = rules.find((rule) => rule.kindId === kind.id && rule.action === action.name && (chosen.scope === "one" ? rule.artifactId === artifact.id : chosen.scope === "task" ? rule.taskId === taskId : rule.taskId === undefined && rule.artifactId === undefined));
   const change = useChange();
   const shown = useShown({ number: own?.number ?? 0, files: kind.shown, scope: chosen.scope }, { number: (_, is) => (kept === undefined || is ? "this rule" : undefined), files: "the files of its kind", scope: () => undefined });
   const place = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
-  const off = whyNot(action, chosen) ?? (same(chosen, usual) ? "Nothing is different." : undefined);
+  const off = whyNot(action, chosen);
   const send = (body: Omit<SetRule, "requestId" | "kindId" | "action" | "shown" | "number" | "artifactId" | "taskId">, was: { number: number; files: string }, say: string) =>
     void change.send<Rules, SetRule>(`${paths.project(projectId)}/rules`, { ...place, ...body, shown: was.files, number: was.number }, { say, shows: paths.read.rules(projectId), sent: key, done: () => { keep(undefined); close(); } });
   return (
@@ -113,9 +113,9 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
       </fieldset>
       <p className="rounded-md bg-muted px-3 py-2.5" role="status" aria-label="The whole rule"><Inert text={ruleSaid(kind, action, chosen)} /></p>
       <div className="flex flex-wrap items-start gap-2.5">
-        <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
+        {!same(chosen, usual) && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
           who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }),
-        }, was, chosen.who === "owner" ? `“${action.title}” waits for you each time` : "The rule counts from now on")}>{chosen.who === "owner" ? "Only I decide" : "Let this happen"}</Act>
+        }, was, chosen.who === "owner" ? `“${action.title}” waits for you each time` : "The rule counts from now on")}>{chosen.who === "owner" ? "Only I decide" : "Let this happen"}</Act>}
         {own && chosen.scope !== "project" && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
       </div>
     </>
@@ -123,16 +123,12 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
 }
 
 /** By itself, each input is fixed or a step. What the kind suggests is a start, and the owner sees it. */
-function startInput(kind: Kind, action: KindAction, { fields }: Artifact, before: InputLimit[]): InputLimit[] {
+function startInput(action: KindAction, { fields }: Artifact, before: InputLimit[]): InputLimit[] {
   return action.input.flatMap((one): InputLimit[] => {
     const kept = before.find(({ name, is, from }) => name === one.name && (is !== undefined || from !== undefined));
     if (kept) return [kept];
-    if (one.type === "number" && kind.fields.some(({ name, type }) => name === one.name && type === "number")) return [{ name: one.name, from: one.name, step: 10, ...(one.atMost !== undefined && { atMost: one.atMost }) }];
-    // Often a text names what stands in the artifact, such as the branch that it goes into.
-    const now = one.type === "text" ? fields.find(({ name, type }) => name === one.name && type === "text")?.value : undefined;
-    if (now !== undefined) return [{ name: one.name, is: now }];
-    if (one.type === "choice" && !one.optional) return [{ name: one.name, is: one.values[0]! }];
-    return one.type === "yes_no" ? [{ name: one.name, is: false }] : [];
+    if (one.type === "number" && one.startsWith !== undefined) return [{ name: one.name, from: one.startsWith, step: 10, ...(one.atMost !== undefined && { atMost: one.atMost }) }];
+    return starts({ input: [one] }, fields).map(({ name, value }) => ({ name, is: value }));
   });
 }
 
@@ -159,7 +155,7 @@ function Conditions({ kind, artifact, action, chosen, set }: { kind: Kind; artif
         return (
           <div key={JSON.stringify(one)} className="flex items-center justify-between gap-3">
             <Tick checked={chosen.some((other) => same(one, other))} onTick={(yes) => set(yes ? [...chosen, one] : chosen.filter((other) => !same(one, other)))}><Inert text={conditionSaid(kind.fields, one)} /></Tick>
-            <span className="shrink-0 text-right text-sm text-muted-foreground"><Sign holds={does} /> Now: <Inert text={valueSaid(of(one.field)?.type, value).toLowerCase()} /></span>
+            <span className="shrink-0 text-right text-sm text-muted-foreground"><Sign holds={does} /> Now: <Inert text={valueSaid(of(one.field), value)} /></span>
           </div>
         );
       })}
@@ -186,7 +182,7 @@ function NewCondition({ fields, done }: { fields: KindField[]; done: (one: Condi
       <select aria-label="Field" className="w-auto flex-1" value={of.name} onChange={(e) => set({ field: e.target.value, how: "is", value: "" })}>{fields.map((one) => <option key={one.name} value={one.name}>{one.title}</option>)}</select>
       {number && <select aria-label="Compared how" className="w-auto" value={how} onChange={(e) => set({ how: e.target.value as Half["how"] })}><option value="is">is</option><option value="atLeast">is at least</option><option value="atMost">is at most</option></select>}
       {number ? <Input aria-label="Value" type="number" className="w-24" value={value} onChange={(e) => set({ value: e.target.value })} />
-        : <select aria-label="Value" className="w-auto" value={value} onChange={(e) => set({ value: e.target.value })}><option value="">is…</option>{(of.type === "yes_no" ? ["yes", "no"] : of.values).map((one) => <option key={one} value={one}>{valueSaid("choice", one)}</option>)}</select>}
+        : <select aria-label="Value" className="w-auto" value={value} onChange={(e) => set({ value: e.target.value })}><option value="">is…</option>{(of.type === "yes_no" ? ["yes", "no"] : of.values).map((one) => <option key={one} value={one}>{of.type === "yes_no" ? valueSaid(undefined, one === "yes") : valueSaid(of, one)}</option>)}</select>}
       <Button variant="outline" disabled={!ready} onClick={() => end({ field: of.name, [number ? how : "is"]: meant })}>Add</Button>
       <Button variant="ghost" onClick={() => end(undefined)}>Cancel</Button>
     </div>
@@ -204,7 +200,7 @@ function Limits({ kind, action, chosen, set }: { kind: Kind; action: KindAction;
       <legend className="mb-1 font-semibold">{itself ? "What it does then" : "Within which limits"}</legend>
       {parts.map((one) => {
         const now = chosen.input.find(({ name }) => name === one.name);
-        const from = one.type === "number" ? kind.fields.find(({ name, type }) => name === one.name && type === "number") ?? kind.fields.find(({ type }) => type === "number") : undefined;
+        const from = one.type === "number" ? kind.fields.find(({ name }) => name === one.startsWith) ?? kind.fields.find(({ type }) => type === "number") : undefined;
         if (!itself) return <Most key={one.name} title={one.title} value={now?.atMost} set={(most) => put(one.name, most === undefined ? undefined : { atMost: most })} />;
         const steps = now?.from !== undefined;
         const values: InputValue[] = now?.is === undefined ? [] : [{ name: one.name, value: now.is }];

@@ -184,6 +184,8 @@ function show(artifact) {
   draw(artifact);
   orchard.size(document.querySelector("main").scrollHeight);
 }
+// A part that the owner opens makes it higher too.
+new ResizeObserver(([{ target }]) => orchard.size(target.scrollHeight)).observe(document.querySelector("main"));
 
 /** How the share went up and down, from what Orchard noted. */
 function history({ news, fields }) {

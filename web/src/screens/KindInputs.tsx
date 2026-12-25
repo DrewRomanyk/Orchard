@@ -39,7 +39,7 @@ export function OneInput({ of, value, set, entries = [] }: { of: KindInput; valu
     return (
       <div className="grid justify-items-start gap-1.5">
         <span id={id} className="font-semibold"><Inert text={label} /></span>
-        <Segmented aria-labelledby={id} options={Object.fromEntries(values.map((one) => [one, valueSaid("choice", one)]))} value={String(value ?? "")} onValueChange={set} />
+        <Segmented aria-labelledby={id} options={Object.fromEntries(values.map((one) => [one, valueSaid(of, one)]))} value={String(value ?? "")} onValueChange={set} />
       </div>
     );
   }
@@ -48,7 +48,7 @@ export function OneInput({ of, value, set, entries = [] }: { of: KindInput; valu
       <Field label={label}>{(ids) => (
         <select {...ids} value={String(value ?? "")} onChange={(e) => set(e.target.value || undefined)}>
           <option value="">Choose…</option>
-          {values.map((one) => <option key={one} value={one}>{valueSaid("choice", one)}</option>)}
+          {values.map((one) => <option key={one} value={one}>{valueSaid(of, one)}</option>)}
         </select>
       )}</Field>
     );

@@ -30,10 +30,6 @@ export interface Question {
 
 export const keyOf = (artifact: Artifact, { action, from, againOf }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? ""}`;
 
-/** An input that nobody gave yet. A choice begins with its first one, and a yes or no with no. */
-export const first = (action: KindAction): InputValue[] =>
-  action.input.flatMap(({ name, type, values, optional }): InputValue[] => (type === "choice" && !optional ? [{ name, value: values[0]! }] : type === "yes_no" && !optional ? [{ name, value: false }] : []));
-
 export function AskToAct({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void }) {
   return (
     <Dialog open={question !== undefined} onOpenChange={(open) => {
@@ -62,6 +58,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
     { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
   );
   const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
+  const afterwards = changesSaid(action.changes, named(sent, artifact), action.input);
   const early = useEarly(answered !== undefined);
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
@@ -77,7 +74,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
       <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
       <Facts rows={[
         ["At", <><Inert text={artifact.title} />{artifact.version && <> <code>{versionSaid(artifact.version)}</code></>}</>],
-        ["Afterwards", <Inert key="a" text={changesSaid(action.changes, named(sent, artifact), action.input)} />],
+        ...(afterwards !== undefined ? [["Afterwards", <Inert key="a" text={afterwards} />] as [string, ReactNode]] : []),
         ...(artifact.actsAs ? [["Appears as", <Inert key="b" text={artifact.actsAs} />] as [string, ReactNode]] : []),
         ["Know that", <ul key="c" className="grid list-none gap-1">
           <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>
@@ -137,7 +134,7 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
     const field = of?.input.find((one) => one.name === name);
     const entry = typeof value === "string" ? artifact.entries.find((one) => one.id === value) : undefined;
     // Nobody can read an ID, so what it stands for is here.
-    return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? name}: ${valueSaid(field?.type, value)}`;
+    return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? name}: ${valueSaid(field, value)}`;
   }).join(" · ");
 
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */

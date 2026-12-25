@@ -74,7 +74,8 @@ fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
 }
 
 impl Orchard {
-    /// Runs one question of a kind, with a token of its own if it wants one.
+    /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
+    /// the same, because the kind knows best what works without it, such as another server.
     pub(super) async fn ask_kind<T: Send + 'static>(
         &self,
         kind: &Arc<OfPacks>,
@@ -82,10 +83,13 @@ impl Orchard {
     ) -> Result<T, String> {
         let token = match &kind.token {
             None => None,
-            Some(command) => {
-                let token = self.tokens.fresh(command).await;
-                Some(token.map_err(|why| format!("It got no token. {why}"))?)
-            }
+            Some(command) => match self.tokens.fresh(command).await {
+                Ok(token) => Some(token),
+                Err(why) => {
+                    eprintln!("The kind {} got no token. {why}", kind.name);
+                    None
+                }
+            },
         };
         let env = environment(&self.options.path, token.as_ref().map(|one| one.text()));
         let (kind, stop) = (kind.clone(), self.artifacts.stop.clone());
@@ -204,7 +208,7 @@ impl Orchard {
 
     /// Looks at everything that is due, and ends the waits that are over.
     pub(super) async fn look_outside(&self) -> Reply<()> {
-        let linked = self.store.to_look(SPACE).await?;
+        let linked = self.store.to_look(SPACE, now()).await?;
         let waits = self.store.news_waits(SPACE, None).await?;
         if linked.is_empty() && waits.iter().all(|wait| wait.ended.is_some()) {
             return Ok(());
@@ -214,6 +218,7 @@ impl Orchard {
         let usable = all.worth_waiting_for();
         if !self.store.end_waits(SPACE, &usable, now).await?.is_empty() {
             self.changed();
+            self.maybe_free.notify_one();
         }
         let mut due: BTreeMap<String, Vec<ToLook>> = BTreeMap::new();
         for one in linked {
@@ -245,6 +250,8 @@ impl Orchard {
                     if let Err(refusal) = orchard.look_at(&known, some.to_vec()).await {
                         eprintln!("A look at {name} was not kept: {}", refusal.message);
                     }
+                    let ids: Vec<_> = some.iter().map(|one| one.id.clone()).collect();
+                    orchard.act_by_rules(&ids).await;
                 }
                 lock(&orchard.artifacts.busy).remove(&name);
             });
@@ -328,6 +335,7 @@ impl Orchard {
         };
         self.changed();
         self.read_first(&all, &artifact).await?;
+        self.rules_soon(Some(&artifact));
         self.show_artifact(&all, &artifact).await
     }
 
@@ -369,6 +377,7 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         did((self.store.change_link(tap, link, new.number, about)).await?)?;
         self.changed();
+        self.rules_soon(Some(&artifact));
         self.show_artifact(&all, &artifact).await
     }
 
@@ -418,7 +427,7 @@ impl Orchard {
                 .map(|one| news(known, version, one))
                 .collect(),
             actions: self.actions_here(id).await?,
-            rules: vec![],
+            rules: self.rules_at(known, id).await?,
             data: whole.artifact.data.clone(),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
@@ -645,7 +654,7 @@ fn link(view: &LinkView) -> ArtifactLink {
 }
 
 /// `version` is the present one of the artifact.
-fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> ArtifactEntry {
+pub(super) fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> ArtifactEntry {
     let sorts = known.into_iter().flat_map(|known| &known.kind.entries);
     let mut sorts = sorts.filter(|(name, _)| *name == view.sort);
     ArtifactEntry {

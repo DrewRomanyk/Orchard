@@ -1,6 +1,6 @@
 # 010 · Private extensions
 
-**Proposed on 2026-12-23.** Built are steps 1 and 2 [below](#steps): a bundle can be attached, and its packs count. A review by a different model found that this is enough for text, and that [three things](#before-the-first-connector-runs) have to be settled before a program of a bundle runs. The rest also waits for the list of gaps from a private setup. The formats are in [the contract](../../contracts/bundle/README.md), and [a table](../../contracts/bundle/needs.md) helps to compare them with one's own needs.
+**Proposed on 2026-12-23.** Built are steps 1 and 2 [below](#steps): a bundle can be attached, and its packs count. A review by a different model found that this is enough for text, and that [three things](#before-the-first-connector-runs) have to be settled before a program of a bundle runs. The rest also waits for the list of gaps from a private setup. **[Decision 018](018-artifacts.md) replaces what stands here about kinds and connectors.** Both are one folder now with a description and a program, and it is built for a folder of its own, not yet as a part of a bundle. What follows about them shows which ways were weighed. The formats are in [the contract](../../contracts/bundle/README.md), and [a table](../../contracts/bundle/needs.md) helps to compare them with one's own needs.
 
 ## Why
 

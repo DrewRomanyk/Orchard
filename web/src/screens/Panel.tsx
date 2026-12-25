@@ -24,6 +24,8 @@ const PATIENCE = 6000;
 const SETTLES = 300;
 const LOWEST = 120;
 const HIGHEST = 640;
+/** As high as the owner can make a panel: all of it, but never more than fits on the screen with what stands around it. */
+const largest = (wanted = Infinity) => Math.round(Math.min(wanted, innerHeight * 0.82));
 /** More messages than this in a second are no conversation. */
 const LOUD = 60;
 
@@ -45,6 +47,7 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
   const which = `${kind.id} ${panel?.version}`;
   const [closed, close] = useState<Why | undefined>(() => (wasLeft(which) ? "left" : undefined));
   const [large, setLarge] = useState(false);
+  const [more, setMore] = useState(true);
   const [tries, again] = useState(0);
   if (!panel) return null;
   return (
@@ -52,7 +55,7 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-border bg-muted py-0.5 pr-1 pl-3 text-xs text-muted-foreground">
         <p className="min-w-0 flex-1 py-1">Panel by <b className="font-semibold text-foreground"><Inert text={kind.id} /></b>. It cannot decide anything.</p>
         {!closed && <span className="flex">
-          <Button variant="ghost" size="sm" aria-pressed={large} onClick={() => setLarge(!large)}>{large ? "Smaller" : "Larger"}</Button>
+          <Button variant="ghost" size="sm" className={cn(!large && !more && "invisible")} onClick={() => setLarge(!large)}>{large ? "Smaller" : "Larger"}</Button>
           <Button variant="ghost" size="sm" aria-label="Close the panel" onClick={() => close("closed")}>Close</Button>
         </span>}
       </div>
@@ -61,7 +64,7 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
           <p role="status">{CLOSED[closed]} Everything else on this page works without it.</p>
           <Button variant="outline" onClick={() => { forget(which); again(tries + 1); close(undefined); }}>{closed === "closed" ? "Open the panel" : "Open it all the same"}</Button>
         </div>
-      ) : <Frame key={`${artifact.id} ${which} ${tries}`} which={which} name={`Panel by ${kind.id}`} artifact={artifact} asks={asks} large={large} close={close} />}
+      ) : <Frame key={`${artifact.id} ${which} ${tries}`} which={which} name={`Panel by ${kind.id}`} artifact={artifact} asks={asks} large={large} close={close} setMore={setMore} />}
     </section>
   );
 }
@@ -74,12 +77,15 @@ const isField = (one: Element | null): one is HTMLElement =>
 interface Wish { what: string; look: () => void; no: () => void }
 const BUSY = "Orchard is asking something already.";
 
-function Frame({ which, name, artifact, asks, large, close }: { which: string; name: string; artifact: Artifact; asks: Asks; large: boolean; close: (why: Why) => void }) {
+function Frame({ which, name, artifact, asks, large, close, setMore }: { which: string; name: string; artifact: Artifact; asks: Asks; large: boolean; close: (why: Why) => void; setMore: (more: boolean) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   // Another address for the same file is no reason to begin again.
   const [address] = useState(artifact.panel!.address);
   const [ready, setReady] = useState(false);
   const [height, setHeight] = useState(416);
+  /** What it said last. It only counts for how large "Larger" is, from the owner's next tap on. */
+  const [wanted, setWanted] = useState<number>();
+  useEffect(() => { setMore(largest(wanted) > height); }, [setMore, wanted, height]);
   const now = useRef({ artifact, asks, ready: false });
   useLayoutEffect(() => { Object.assign(now.current, { artifact, asks }); });
 
@@ -138,6 +144,7 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
           return send(result(of));
         case "size":
           if (!settled) setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height))));
+          setWanted(Math.ceil(asked.height));
           return undefined;
         case "ping": return send(answer(asked.id));
         case "look":
@@ -184,10 +191,12 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
 
   // The policy of the page allows no style in the markup.
   const around = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { around.current!.style.height = `${height}px`; }, [height]);
+  const full = useRef(wanted);
+  useLayoutEffect(() => { full.current = wanted; });
+  useLayoutEffect(() => { around.current!.style.height = large ? `${Math.max(height, largest(full.current))}px` : `${height}px`; }, [height, large]);
   const shield = useShield(frame, () => close("took"));
   return (
-    <div ref={around} className={cn("relative", large && "h-[82dvh]!")}>
+    <div ref={around} className={"relative"}>
       <iframe
         ref={frame} src={address} title={name} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" onLoad={onLoad}
         data-shown={ready || undefined}

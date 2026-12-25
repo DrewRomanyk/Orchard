@@ -1,4 +1,4 @@
-/* The look of the new page, from the mock in docs/proposals/ui. Every color a component may use is here.
+/* The look of the new page. Every color a component may use is here.
    Green is Orchard and what one can do. Amber only means "needs you". Blue is being worked on.
    The present screens keep their own look in styles.css until they are replaced. They are in the layer
    "page", so the classes of a component always win over them. */

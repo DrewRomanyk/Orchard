@@ -361,7 +361,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
     }
 }
 
-fn action(action: &packs::KindAction) -> KindAction {
+pub(super) fn action(action: &packs::KindAction) -> KindAction {
     let input = action.inputs.iter().map(|input| KindInput {
         name: input.name.clone(),
         title: input.title.clone(),
@@ -381,14 +381,15 @@ fn action(action: &packs::KindAction) -> KindAction {
         changes: action.changes.clone(),
         protects: action.protects.clone(),
         suggests: action.suggests.iter().map(condition).collect(),
+        always: action.always.iter().map(condition).collect(),
         seen_by_others: action.seen_by_others,
         can_be_undone: action.can_be_undone,
         risk: action.risk.clone(),
     }
 }
 
-fn condition(condition: &OfCore) -> Condition {
-    let number = |n: f64| Some(scalar(&Value::Number(n)));
+pub(super) fn condition(condition: &OfCore) -> Condition {
+    let number = |n: f64| Some(number(n));
     let (is, at_least, at_most) = match &condition.test {
         Test::Is(value) => (Some(scalar(value)), None, None),
         Test::AtLeast(n) => (None, number(*n), None),
@@ -399,6 +400,24 @@ fn condition(condition: &OfCore) -> Condition {
         is,
         at_least,
         at_most,
+    }
+}
+
+pub(super) fn number(n: f64) -> Scalar {
+    scalar(&Value::Number(n))
+}
+
+/// What the owner or an agent sent for `name`.
+pub(super) fn value(name: &str, given: &Scalar) -> Reply<Value> {
+    let refuse = |why| Err(Refusal::new(Problem::Invalid, format!("{name} {why}")));
+    match given {
+        Scalar::YesNo(yes) => Ok(Value::YesNo(*yes)),
+        Scalar::Number(n) => match n.as_f64() {
+            Some(n) => Ok(Value::Number(n)),
+            None => refuse("is no number that Orchard can hold."),
+        },
+        Scalar::Text(text) if packs::is_plain(text) => Ok(Value::Text(text.clone())),
+        Scalar::Text(_) => refuse("has characters that nobody can see."),
     }
 }
 

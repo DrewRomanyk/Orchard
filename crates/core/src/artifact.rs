@@ -442,9 +442,7 @@ impl Choice {
         let too_soon = soonest
             .zip(standing.last_ago)
             .is_some_and(|(s, ago)| ago < s);
-        // Only steps go on from what they made themselves, and only after their hours.
-        let goes_on = self.steps() && soonest.is_some();
-        let already = standing.acted_on_version || standing.same_grounds && !goes_on;
+        let already = standing.acted_on_version || standing.same_grounds && !self.goes_on();
         let no = [
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
@@ -474,9 +472,10 @@ impl Choice {
         }
     }
 
-    fn steps(&self) -> bool {
+    /// Only steps go on from what they made themselves, and only after their hours.
+    pub fn goes_on(&self) -> bool {
         let mut limits = self.input.values();
-        limits.any(|limit| matches!(limit, Limit::Step { .. }))
+        self.every_hours.is_some() && limits.any(|limit| matches!(limit, Limit::Step { .. }))
     }
 
     /// What the choice rests on in this reading.
@@ -486,12 +485,7 @@ impl Choice {
             _ => None,
         });
         let named = self.conditions.iter().map(|condition| &condition.field);
-        let known = named.chain(steps).filter_map(|name| {
-            let field = fields.iter().find(|field| field.name == *name)?;
-            let version = field.per_version.then(|| now.version.clone());
-            Some((name.clone(), (now.fields.get(name)?.clone(), version)))
-        });
-        Grounds(known.collect())
+        Grounds::of(named.chain(steps), fields, now)
     }
 
     fn own_input(&self, now: &Values) -> Result<Values, No> {
@@ -523,6 +517,20 @@ impl Choice {
 pub struct Grounds(pub BTreeMap<String, (Value, Option<String>)>);
 
 impl Grounds {
+    /// What these fields are now.
+    pub fn of<'a>(
+        names: impl Iterator<Item = &'a String>,
+        fields: &[Field],
+        now: &Reading,
+    ) -> Self {
+        let known = names.filter_map(|name| {
+            let field = fields.iter().find(|field| field.name == *name)?;
+            let version = field.per_version.then(|| now.version.clone());
+            Some((name.clone(), (now.fields.get(name)?.clone(), version)))
+        });
+        Self(known.collect())
+    }
+
     /// Whether one of them is another one now. A field that nobody knows now says nothing.
     pub fn differ_from(&self, before: &Self) -> bool {
         let mut all = self.0.iter();
@@ -776,7 +784,7 @@ pub fn condition_says(condition: &Condition, fields: &[Titled]) -> String {
         Test::Is(value) => {
             let value = field.map_or_else(
                 || shown(value, &ValueTitles::new()),
-                |one| shown(value, &one.value_titles),
+                |one| within(value, &one.value_titles),
             );
             format!("{title} is {value}")
         }
@@ -795,6 +803,23 @@ pub fn shown(value: &Value, titles: &ValueTitles) -> String {
     }
 }
 
+/// The same in the middle of a sentence. The kind may have written "As one commit" for a list.
+fn within(value: &Value, titles: &ValueTitles) -> String {
+    let said = shown(value, titles);
+    let is_title = matches!(value, Value::Text(text) if titles.contains_key(text));
+    let mut letters = said.chars();
+    match letters.next() {
+        Some(first)
+            if is_title
+                && first.is_uppercase()
+                && !letters.next().is_some_and(char::is_uppercase) =>
+        {
+            first.to_lowercase().chain(said.chars().skip(1)).collect()
+        }
+        _ => said,
+    }
+}
+
 /// `{name}` in a sentence of the kind stands for that input. An optional one that is not there is a
 /// dash.
 pub fn filled(sentence: &str, inputs: &[Input], given: &Values) -> String {
@@ -809,8 +834,9 @@ pub fn filled(sentence: &str, inputs: &[Input], given: &Values) -> String {
         });
         match named {
             Some((input, after)) => {
+                let words = if text.is_empty() { shown } else { within };
                 let value = given.get(&input.name);
-                text += &value.map_or_else(|| "–".into(), |v| shown(v, &input.value_titles));
+                text += &value.map_or_else(|| "–".into(), |v| words(v, &input.value_titles));
                 rest = after;
             }
             None => {

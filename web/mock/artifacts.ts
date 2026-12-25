@@ -15,10 +15,10 @@ const HERE = "https://github.example/orchard/orchard/pull/482";
 /** What stands in the `kind.json` of a kind, as far as the mock reads it. */
 interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "description" | "reaches" | "finds"> {
   name: string; command: string[]; token?: string[]; moments?: string[];
-  fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; tones?: Record<string, T.Tone> })[];
+  fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
-  actions: (Omit<T.KindAction, "input" | "suggests"> & { input: (Omit<T.KindInput, "values" | "optional"> & { values?: string[]; optional?: boolean })[]; suggests?: T.Condition[] })[];
+  actions: (Omit<T.KindAction, "input" | "suggests" | "always"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean })[]; suggests?: T.Condition[] })[];
 }
 const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.json`)) as Manifest;
 
@@ -28,9 +28,9 @@ function own(name: string): T.Kind {
   return {
     id, version, title, description, reaches, own: true, folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: true, changed: [], people: [], everyone: false,
     agreedAt: at(6000), yesAt: at(6000), moments, finds: finds.map(({ says, example }) => ({ says, example })), entries, ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
-    fields: fields.map(({ name: field, title: called, type, values = [] }) => ({ name: field, title: called, type, values, closed: type !== "text" && type !== "link" })),
+    fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
-    actions: actions.map(({ input, suggests = [], ...rest }) => ({ ...rest, suggests, input: input.map(({ values = [], optional = false, ...one }) => ({ ...one, values, optional })) })),
+    actions: actions.map(({ input, suggests = [], always = [], ...rest }) => ({ ...rest, suggests, always, input: input.map(({ values = [], valueTitles = {}, optional = false, ...one }) => ({ ...one, values, valueTitles, optional })) })),
   };
 }
 
@@ -39,8 +39,8 @@ function kinds(): T.Kind[] {
     id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
     shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
-    fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"] }], entries: [], events: [],
-    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], optional: false }] }],
+    fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "To do", doing: "In work", done: "Done" } }], entries: [], events: [],
+    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "To do", doing: "In work", done: "Done" }, optional: false, startsWith: "column" }] }],
   }];
 }
 
@@ -48,10 +48,11 @@ const TONES = Object.fromEntries(["pull-request", "flag-file"].map((name) => [ma
 
 /** The fields of a reading, in the order and with the words of its kind. */
 const reading = (kindId: string, values: Record<string, string | number | boolean | undefined>): T.ArtifactField[] =>
-  kinds().find(({ id }) => id === kindId)!.fields.map(({ name, title, type }) => {
+  kinds().find(({ id }) => id === kindId)!.fields.map(({ name, title, type, valueTitles }) => {
     const value = values[name];
+    const valueTitle = valueTitles[String(value)];
     const tone = TONES[kindId]?.[name]?.[String(value)];
-    return { name, title, type, ...(value !== undefined && { value }), ...(tone && { tone }) };
+    return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
   });
 
 type Kept = Omit<T.Artifact, "rules" | "panel" | "asks" | "unseen"> & { seen: number };
@@ -164,10 +165,10 @@ export class Artifacts {
   }
 
   /** What of it needs the owner. */
-  inbox(): Omit<T.InboxItem, "id" | "project">[] {
+  inbox(titleOf: (task: string) => string | undefined): Omit<T.InboxItem, "id" | "project">[] {
     return [...this.all.values()].flatMap((one) => [
       ...one.actions.filter(({ state, taskId }) => (state === "asks" || state === "unsure") && taskId !== undefined).map((action) => ({
-        section: "needs_you" as const, kind: "action" as const, title: `${action.title}: ${one.title}`, detail: action.why ?? action.changes, taskId: action.taskId!, artifactId: one.id, actionId: action.id, at: action.at,
+        section: "needs_you" as const, kind: "action" as const, title: one.title === titleOf(action.taskId!) ? action.title : `${action.title}: ${one.title}`, detail: action.why ?? action.changes, taskId: action.taskId!, artifactId: one.id, actionId: action.id, at: action.at,
       })),
       ...one.links.flatMap(({ taskId, id }) => this.of(taskId).filter(({ linkId, held }) => linkId === id && held.length > 0).map(({ held }) => ({
         section: "needs_you" as const, kind: "news" as const, title: one.title, detail: `${held.length === 1 ? held[0]!.says : `${held.length} news`} at “${one.title}”`, taskId, artifactId: one.id, at: held[0]!.at,
@@ -307,7 +308,7 @@ export class Artifacts {
     const { state, says } = this.ends ?? { state: "did" as const, says: "" };
     this.ends = undefined;
     const done: T.ArtifactAction = {
-      id: `act-${randomUUID()}`, artifactId: one.id, artifact: one.title, action: name, title: action.title, input, changes: changesSaid(action.changes, input, action.input), protects: action.protects, version: one.version ?? "", state, by, at: at(0), decidedAt: at(0), endedAt: at(0),
+      id: `act-${randomUUID()}`, artifactId: one.id, artifact: one.title, action: name, title: action.title, input, changes: changesSaid(action.changes, input, action.input) ?? action.title, protects: action.protects, version: one.version ?? "", state, by, at: at(0), decidedAt: at(0), endedAt: at(0),
       ...(by === "owner" && { decidedBy: this.owner }), seenByOthers: action.seenByOthers, canBeUndone: action.canBeUndone, ...(one.actsAs && { actsAs: one.actsAs }), ...(action.risk && { risk: action.risk }), says, ...(one.links[0] && { taskId: one.links[0].taskId }), ...more,
     };
     if (state === "did") {

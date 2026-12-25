@@ -1,0 +1,421 @@
+//! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
+//! owner's yes to its files, a link to a task, its news, and an action with one tap.
+
+mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod switch;
+
+use std::fs;
+
+use program::*;
+use serde_json::{Value, json};
+use switch::*;
+
+/// From the folder of a stranger to an action that happened.
+#[test]
+fn a_kind_runs_only_with_a_yes_and_an_action_happens_once() {
+    let outside = Outside::new();
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    let path = outside.file("new-menu");
+    let find = format!("/api/artifacts/find?text={}", path.display());
+
+    // It is there, and nothing of it runs.
+    assert_eq!(shown(&host)["agreedAt"], Value::Null);
+    let found = host.get(&find);
+    assert_eq!(found["found"], json!([]));
+    assert!(text(&found["problems"][0]).contains("You did not agree to the kind"));
+    let (status, why) = host.refused("/api/artifacts", &to_link(&outside, "new-menu", &task));
+    assert!(
+        status == 422 && why.contains("You did not agree"),
+        "{status} {why}"
+    );
+    let old = host.refused(&format!("{KIND}/agree"), &json!({"shown": "another"}));
+    assert_eq!(old.0, 409);
+    assert_eq!(outside.asked(), [""; 0]);
+
+    agree(&host);
+    let found = host.get(&find);
+    assert_eq!(found["found"][0]["title"], "new-menu", "{found}");
+    let theirs = &found["found"][0]["theirs"];
+    assert_eq!(*theirs, json!(path));
+    let artifact = link(&host, &outside, "new-menu", &task);
+    assert_eq!(artifact["state"], "known", "{artifact}");
+    assert_eq!(artifact["title"], "new-menu");
+    assert_eq!(*field(&artifact, "percent"), 10);
+    assert!(events(&artifact).is_empty(), "the first reading is no news");
+    // Its program finds what it needs, and nothing else of Orchard's.
+    let env = fs::read_to_string(outside.place.path("asked.txt")).unwrap();
+    for name in env
+        .lines()
+        .flat_map(|line| line.split(' ').nth(1).unwrap().split(','))
+    {
+        // The system sets the last one by itself.
+        let known = ["HOME", "LANG", "PATH", "TMPDIR", "__CF_USER_TEXT_ENCODING"];
+        assert!(known.contains(&name), "it got {name}");
+    }
+
+    // Somebody changes it there. The page shows it, and the task gets the news.
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    let old_version = to(&host, &artifact, 50);
+    let artifact = look(&host, &artifact);
+    assert_eq!(events(&artifact), ["turned_off", "changed"], "{artifact}");
+    let view = host.task(&task);
+    let waiting = &view["artifacts"][0]["waiting"];
+    assert_eq!(waiting.as_array().unwrap().len(), 2, "{view}");
+    assert_eq!(view["artifacts"][0]["artifact"]["title"], "new-menu");
+
+    // A yes to what was on screen before is none to what is there now.
+    let (status, _) = host.refused(&at(&artifact, "/act"), &old_version);
+    assert_eq!(status, 409);
+    let too_much = to(&host, &artifact, 101);
+    assert_eq!(host.refused(&at(&artifact, "/act"), &too_much).0, 400);
+    assert!(!outside.asked().contains(&"act".into()));
+
+    let mut yes = to(&host, &artifact, 50);
+    yes["requestId"] = new_id().into();
+    let done = host.tap(&at(&artifact, "/act"), &yes);
+    assert_eq!(done["state"], "did", "{done}");
+    assert_eq!(done["changes"], "50 % of the people get it.");
+    assert_eq!(done["decidedBy"], "Drew");
+    assert_eq!(outside.says("new-menu")["percent"], 50);
+    // The same tap again is the same action, and nothing runs for it.
+    let again = host.tap(&at(&artifact, "/act"), &yes);
+    assert_eq!(again["id"], done["id"]);
+    let acts = outside.asked().iter().filter(|one| *one == "act").count();
+    assert_eq!(acts, 1);
+    // What is different now was read before the answer.
+    let artifact = host.get(&at(&artifact, ""));
+    assert_eq!(*field(&artifact, "percent"), 50);
+    assert_eq!(artifact["actions"][0]["id"], done["id"]);
+    host.stop();
+}
+
+/// The owner agreed to files, and not to a folder.
+#[test]
+fn changed_files_stop_a_kind_until_the_owner_agrees_again() {
+    let outside = Outside::new();
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let yes = to(&host, &artifact, 20);
+
+    outside.rewrite("main.mjs", |text| text + "\n// Another line.\n");
+    let ran = outside.asked().len();
+    let (status, why) = host.refused(&at(&artifact, "/act"), &yes);
+    assert!(status == 422 && why.contains("have changed"), "{why}");
+    let (_, why) = host.refused(&at(&artifact, "/look"), &json!({}));
+    assert!(why.contains("have changed"), "{why}");
+    assert_eq!(outside.asked().len(), ran, "it ran");
+    let kind = shown(&host);
+    assert_eq!(kind["changed"], json!(["main.mjs"]), "{kind}");
+    assert_eq!(kind["agreedAt"], Value::Null);
+    assert_eq!(
+        host.get("/api/inbox")["kinds"],
+        json!(["example/switch-file"])
+    );
+    // The last reading stays, and the page still knows its words.
+    assert_eq!(host.get(&at(&artifact, ""))["title"], "new-menu");
+
+    agree(&host);
+    assert_eq!(host.get("/api/inbox")["kinds"], json!([]));
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    let artifact = look(&host, &artifact);
+    // Other files can count differently, so this is a new start and no news.
+    assert!(events(&artifact).is_empty(), "{artifact}");
+    assert!(artifact["beganAgainAt"].is_string());
+
+    let yes_at = shown(&host)["yesAt"].clone();
+    host.tap(&format!("{KIND}/take-back"), &json!({ "at": yes_at }));
+    let ran = outside.asked().len();
+    assert_eq!(host.refused(&at(&artifact, "/look"), &json!({})).0, 422);
+    assert_eq!(outside.asked().len(), ran);
+    host.stop();
+}
+
+/// An agent links something to its task and ends its run to wait. The news starts the next run.
+#[test]
+fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
+    let outside = Outside::new();
+    // The first agent ends its turn once this test did its calls for it.
+    let over = outside.place.path("over");
+    let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", over.display());
+    fs::write(outside.place.path("until-over.sh"), waits).unwrap();
+    let script = format!(
+        "write a.txt One\nrun sh {}\nfinish\n== run 2\ncall take_messages {{}}\nwrite b.txt Two\n\
+         call finish_phase {{\"summary\": \"It was turned off.\", \"gaps\": [], \"handled\": \"$ids\"}}\n\
+         finish\n",
+        outside.place.path("until-over.sh").display()
+    );
+    outside.place.script("implement", &script);
+    let host = Orchard::start(&outside.place);
+    host.allow_spending();
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    let ask = |tool: &str, given: Value| call(&outside.place, run, tool, &given);
+    ask("get_brief", json!({})).unwrap();
+
+    // It says what it means, and no kind knows it.
+    let nothing = json!({"names": "/nowhere.switch.json", "role": "The switch"});
+    let why = ask("link_artifact", nothing).unwrap_err();
+    assert!(why.starts_with("Nothing was linked."), "{why}");
+    let new = json!({"names": outside.file("new-menu"), "role": "The switch"});
+    let there = ask("link_artifact", new).unwrap();
+    assert_eq!(there["state"], "known", "{there}");
+    // What people wrote is not among the facts.
+    let percent = json!({"name": "percent", "title": "People who get it", "value": 10});
+    assert!(
+        there["facts"].as_array().unwrap().contains(&percent),
+        "{there}"
+    );
+    assert_eq!(there["saidByOthers"]["title"], "new-menu");
+    let shown = host.task(&task);
+    let link = &shown["artifacts"][0]["artifact"]["links"][0];
+    assert_eq!(
+        (&link["by"], &link["confirmed"]),
+        (&json!("agent"), &json!(false))
+    );
+
+    let wait = |reading: &Value, event: &str| {
+        json!({
+            "note": "The switch is built. The next run looks why it was turned off.",
+            "on": [{"artifact": there["artifact"], "reading": reading, "events": [event]}],
+        })
+    };
+    let why = ask("wait_for", wait(&there["reading"], "nothing_such")).unwrap_err();
+    assert!(why.contains("nothing_such"), "{why}");
+    let why = ask("wait_for", wait(&json!(99), "turned_off")).unwrap_err();
+    assert!(why.contains("no such `reading`"), "{why}");
+    ask("wait_for", wait(&there["reading"], "turned_off")).unwrap();
+    fs::write(over, "").unwrap();
+    let waits = host.until_status(&task, "Implement", "waits");
+    let waits = phase(&waits, "Implement");
+    assert_eq!(waits["status"], "waits", "{waits}");
+    assert_eq!(waits["waitsFor"]["on"][0]["title"], "new-menu");
+
+    // Another change is no news that it waits for.
+    let artifact = json!({"id": there["artifact"]});
+    outside.change("new-menu", |switch| switch["percent"] = 20.into());
+    look(&host, &artifact);
+    let waits = host.task(&task);
+    assert_eq!(phase(&waits, "Implement")["waitsFor"].get("endsAt"), None);
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    look(&host, &artifact);
+    let waits = host.task(&task);
+    assert!(phase(&waits, "Implement")["waitsFor"]["endsAt"].is_string());
+    let done = until("went on", || {
+        let now = host.task(&task);
+        (phase(&now, "Implement")["result"].is_object()).then_some(now)
+    });
+    let done = phase(&done, "Implement");
+    assert_eq!(done["result"]["summary"], "It was turned off.", "{done}");
+    let news = &host.task(&task)["artifacts"][0]["waiting"];
+    assert_eq!(*news, json!([]), "it dealt with all of it");
+    host.stop();
+}
+
+/// Without the right to act, an agent leaves a draft. The owner can change it, and an old one is over.
+#[test]
+fn an_agent_proposes_and_the_owner_decides() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    let ask = |tool: &str, given: Value| call(&outside.place, run, tool, &given);
+    let read = || {
+        ask(
+            "read_artifact",
+            json!({"artifact": artifact["id"], "look": true}),
+        )
+        .unwrap()
+    };
+    let propose = |reading: &Value, percent: &str| {
+        let input = json!([{"name": "percent", "value": percent}]);
+        let wanted = json!({
+            "artifact": artifact["id"], "action": "set_percent", "input": input,
+            "reading": reading, "why": "The test passed.",
+        });
+        ask("propose_action", wanted)
+    };
+    let drafts = || {
+        let items = host.get("/api/inbox")["items"].clone();
+        let items = items.as_array().unwrap().iter();
+        items.filter(|item| item["kind"] == "action").count()
+    };
+    let there = read();
+    let why = propose(&there["reading"], "many").unwrap_err();
+    assert!(why.contains("has to be a number"), "{why}");
+    assert!(propose(&there["reading"], "101").is_err());
+    assert!(
+        propose(&json!(99), "20")
+            .unwrap_err()
+            .contains("has changed")
+    );
+    assert_eq!(drafts(), 0);
+
+    let one = propose(&there["reading"], "20").unwrap();
+    assert_eq!(one["state"], "asks", "{one}");
+    assert_eq!(
+        propose(&there["reading"], "20").unwrap(),
+        one,
+        "twice is once"
+    );
+    assert_eq!(drafts(), 1);
+    let shown = host.get(&at(&artifact, ""));
+    let draft = &shown["actions"][0];
+    assert_eq!(
+        (&draft["by"], &draft["why"]),
+        (&json!("agent"), &json!("The test passed."))
+    );
+    assert_eq!(draft["taskId"], json!(task));
+    assert!(!outside.asked().contains(&"act".into()));
+
+    // The owner sends another number, so it is theirs.
+    let mut yes = to(&host, &shown, 15);
+    yes["proposal"] = draft["id"].clone();
+    let done = host.tap(&at(&artifact, "/act"), &yes);
+    assert_eq!(
+        (&done["id"], &done["state"]),
+        (&one["id"], &json!("did")),
+        "{done}"
+    );
+    assert_eq!(done["by"], "owner");
+    assert_eq!(outside.says("new-menu")["percent"], 15);
+    assert_eq!(drafts(), 0);
+
+    // One that the owner declines, and one that is late.
+    let there = read();
+    assert_eq!(there["earlier"][0]["state"], "did", "{there}");
+    let no = propose(&there["reading"], "30").unwrap();
+    let path = |draft: &Value, what: &str| format!("/api/actions/{}/{what}", text(&draft["id"]));
+    assert_eq!(
+        host.tap(&path(&no, "decline"), &json!({}))["state"],
+        "declined"
+    );
+    let late = propose(&there["reading"], "40").unwrap();
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    let shown = look(&host, &artifact);
+    assert_eq!(shown["actions"][0]["state"], "outdated", "{shown}");
+    assert_eq!(drafts(), 0);
+    let mut yes = to(&host, &shown, 40);
+    yes["proposal"] = late["id"].clone();
+    assert_eq!(host.refused(&at(&artifact, "/act"), &yes).0, 409);
+    assert_eq!(outside.says("new-menu")["percent"], 15);
+    host.stop();
+}
+
+/// Nobody has to have the page open, and one that breaks the program takes no other with it.
+#[test]
+fn orchard_looks_by_itself_and_one_that_fails_fails_alone() {
+    let outside = Outside::new();
+    outside.rewrite("kind.json", |text| {
+        // Without its token it reads what it can.
+        text.replace(
+            "\"icon\"",
+            "\"every\": 15, \"token\": [\"false\"], \"icon\"",
+        )
+    });
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "function look(id) {",
+            "function look(id) {\n  if (id.includes(\"breaks\") && read(id).own.percent === 13) process.exit(3);",
+        )
+    });
+    outside.switch("breaks", 1, "Kim");
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let good = link(&host, &outside, "new-menu", &task);
+    let bad = link(&host, &outside, "breaks", &task);
+    assert_eq!(bad["state"], "known");
+    outside.change("breaks", |switch| switch["percent"] = 13.into());
+    outside.change("new-menu", |switch| switch["percent"] = 60.into());
+
+    let good = until("read by itself", || {
+        let now = host.get(&at(&good, ""));
+        (*field(&now, "percent") == 60).then_some(now)
+    });
+    assert_eq!(good["state"], "known", "{good}");
+    let bad = until("failed", || {
+        let now = host.get(&at(&bad, ""));
+        (now["state"] == "unknown").then_some(now)
+    });
+    assert!(text(&bad["why"]).contains("failed"), "{bad}");
+    // Its last reading stays.
+    assert_eq!(*field(&bad, "percent"), 1);
+    host.stop();
+}
+
+/// The Host dies while the program changes something.
+#[test]
+fn after_a_crash_nobody_says_that_it_happened_without_knowing_it() {
+    for can_say in [true, false] {
+        let outside = Outside::new();
+        // It does its work, and then it hangs, once.
+        let once = json!(outside.place.path("hung")).to_string();
+        outside.rewrite("main.mjs", |text| {
+            text.replace(
+                "    say(act(asked));",
+                &format!(
+                    "    {{\n      const done = act(asked);\n      let first = true;\n      \
+                     try {{ writeFileSync({once}, \"\", {{ flag: \"wx\" }}); }} catch {{ first = false; }}\n      \
+                     if (first) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);\n      say(done);\n    }}"
+                ),
+            )
+        });
+        if !can_say {
+            outside.rewrite("kind.json", |text| text.replace("\"didIt\": true,", ""));
+        }
+        let host = Orchard::start(&outside.place);
+        let task = a_task(&host, &outside);
+        agree(&host);
+        let artifact = link(&host, &outside, "new-menu", &task);
+        let yes = to(&host, &artifact, 30);
+        std::thread::scope(|scope| {
+            let tap = scope.spawn(|| host.try_tap(&at(&artifact, "/act"), &yes));
+            until("hung", || outside.place.path("hung").exists().then_some(()));
+            let running = host.get(&at(&artifact, ""));
+            assert_eq!(running["actions"][0]["state"], "running");
+            host.signal("-KILL");
+            assert!(tap.join().unwrap().is_none());
+        });
+        host.died();
+
+        let host = Orchard::start(&outside.place);
+        let state = if can_say { "did" } else { "unsure" };
+        let artifact = until(state, || {
+            let now = host.get(&at(&artifact, ""));
+            (now["actions"][0]["state"] == state).then_some(now)
+        });
+        let did = outside.asked().iter().filter(|one| *one == "act").count();
+        assert_eq!(did, 1, "it was done again");
+        if !can_say {
+            let asks = |host: &Orchard| {
+                let items = host.get("/api/inbox")["items"].clone();
+                let items = items.as_array().unwrap().iter();
+                items.filter(|item| item["kind"] == "action").count()
+            };
+            assert_eq!(asks(&host), 1);
+            let artifact = look(&host, &artifact);
+            let more = to(&host, &artifact, 40);
+            let (_, why) = host.refused(&at(&artifact, "/act"), &more);
+            assert!(why.contains("Nobody knows whether"), "{why}");
+            let settle = format!(
+                "/api/actions/{}/settle",
+                text(&artifact["actions"][0]["id"])
+            );
+            let settled = host.tap(&settle, &json!({"happened": true}));
+            assert_eq!(settled["state"], "did");
+            assert_eq!(asks(&host), 0);
+            assert_eq!(host.tap(&at(&artifact, "/act"), &more)["state"], "did");
+        }
+        host.stop();
+    }
+}

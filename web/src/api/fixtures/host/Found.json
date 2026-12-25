@@ -1,0 +1,16 @@
+[
+  {
+    "found": [
+      {
+        "artifactId": "artifact-1",
+        "kindId": "example/switch-file",
+        "link": "https://shop.test/new-menu",
+        "theirs": "/home/kim/shop/new-menu.switch.json",
+        "title": "New menu"
+      }
+    ],
+    "problems": [
+      "Switch in a file could not find it. There is no such file."
+    ]
+  }
+]

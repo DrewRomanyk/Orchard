@@ -1,0 +1,15 @@
+[
+  {
+    "name": "test",
+    "title": "Test",
+    "tone": "good",
+    "type": "choice",
+    "value": "passed",
+    "valueTitle": "went well"
+  },
+  {
+    "name": "test",
+    "title": "Test",
+    "type": "choice"
+  }
+]

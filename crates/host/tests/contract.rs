@@ -398,6 +398,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Refusal",
         all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
     );
+    for (name, values) in things_outside() {
+        add(name, values);
+    }
     add(
         "Changed",
         vec![json(&Changed {
@@ -406,6 +409,118 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         })],
     );
     samples
+}
+
+/// Kinds of artifacts and everything around them.
+fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
+    let new_kind = Kind {
+        icon: None,
+        token: None,
+        agreed_at: None,
+        yes_at: None,
+        why: None,
+        ..kind()
+    };
+    let new_one = ArtifactSummary {
+        icon: None,
+        link: None,
+        version: None,
+        acts_as: None,
+        read_at: None,
+        why: None,
+        why_since: None,
+        ..artifact_summary(ArtifactState::New)
+    };
+    let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
+    let bare = Artifact {
+        summary: new_one.clone(),
+        panel: None,
+        began_again_at: None,
+        ..artifact()
+    };
+    let field = ArtifactField {
+        value: None,
+        value_title: None,
+        tone: None,
+        ..artifact_field()
+    };
+    let entry = ArtifactEntry {
+        by: None,
+        by_id: None,
+        at: None,
+        link: None,
+        older_version: None,
+        place: None,
+        reply_to: None,
+        ..artifact_entry()
+    };
+    let news = ArtifactNews {
+        version: None,
+        was: None,
+        is: None,
+        entry: None,
+        ..artifact_news()
+    };
+    let link = ArtifactLink {
+        phase_id: None,
+        ..artifact_link()
+    };
+    let wait = PhaseWait {
+        ends_at: None,
+        ended: None,
+        needs_tap: None,
+        ..phase_wait()
+    };
+    let action = ArtifactAction {
+        acts_as: None,
+        risk: None,
+        task_id: None,
+        why: None,
+        decided_by: None,
+        rule: None,
+        decided_at: None,
+        ended_at: None,
+        says: None,
+        made: None,
+        again_of: None,
+        ..artifact_action(ActionState::Asks)
+    };
+    let actions = all(ActionState::ALL, |state| json(&artifact_action(state)));
+    let found_new = FoundArtifact {
+        link: None,
+        artifact_id: None,
+        ..found_artifact()
+    };
+    let rule = ActionRule {
+        task_id: None,
+        artifact_id: None,
+        every_hours: None,
+        rests: None,
+        ..action_rule()
+    };
+    vec![
+        ("Kinds", vec![json(&kinds())]),
+        ("Kind", vec![json(&kind()), json(&new_kind)]),
+        ("Found", vec![json(&found())]),
+        (
+            "FoundArtifact",
+            vec![json(&found_artifact()), json(&found_new)],
+        ),
+        (
+            "ArtifactSummary",
+            [summaries, vec![json(&new_one)]].concat(),
+        ),
+        ("Artifact", vec![json(&artifact()), json(&bare)]),
+        ("ArtifactField", vec![json(&artifact_field()), json(&field)]),
+        ("ArtifactEntry", vec![json(&artifact_entry()), json(&entry)]),
+        ("ArtifactNews", vec![json(&artifact_news()), json(&news)]),
+        ("ArtifactLink", vec![json(&artifact_link()), json(&link)]),
+        ("TaskArtifact", vec![json(&task_artifact())]),
+        ("PhaseWait", vec![json(&phase_wait()), json(&wait)]),
+        ("ArtifactAction", [actions, vec![json(&action)]].concat()),
+        ("Rules", vec![json(&rules())]),
+        ("ActionRule", vec![json(&action_rule()), json(&rule)]),
+    ]
 }
 
 fn json<T: Serialize>(value: &T) -> Value {
@@ -462,6 +577,21 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "AcceptBy",
     "Answered",
+    "ChosenPerson",
+    "Condition",
+    "ConditionHere",
+    "InputLimit",
+    "InputValue",
+    "KindAction",
+    "KindEntry",
+    "KindEvent",
+    "KindField",
+    "KindFinds",
+    "KindInput",
+    "PanelAt",
+    "RuleHere",
+    "WaitsOn",
+    "Wanted",
     "Became",
     "CameFrom",
     "CheckThen",
@@ -644,6 +774,20 @@ fn the_host_reads_what_the_client_sends() {
             "SendPullRequest" => reads::<SendPullRequest>(name, &body, required),
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
+            "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
+            "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
+            "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
+            "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),
+            "ChangeLink" => reads::<ChangeLink>(name, &body, required),
+            "ActOnArtifact" => reads::<ActOnArtifact>(name, &body, required),
+            "DeclineAction" => reads::<DeclineAction>(name, &body, required),
+            "SettleAction" => reads::<SettleAction>(name, &body, required),
+            "Unlink" => reads::<Unlink>(name, &body, required),
+            "LookAgain" => reads::<LookAgain>(name, &body, required),
+            "SeeNews" => reads::<SeeNews>(name, &body, required),
+            "HandleNews" => reads::<HandleNews>(name, &body, required),
+            "SetRule" => reads::<SetRule>(name, &body, required),
+            "EndRules" => reads::<EndRules>(name, &body, required),
             other => panic!("{other} is not read"),
         }
     }
