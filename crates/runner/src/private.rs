@@ -10,7 +10,7 @@ use crate::{
     git::{Name, unique},
 };
 
-/// Where a tool that writes a log of its own puts it, in the run's private folder.
+/// In the run's private folder.
 pub const TOOL_LOG: &str = "tool.log";
 
 /// The Host's private files for one run. Only the owner's account can open it, and every tool's
@@ -44,12 +44,12 @@ impl RunFolder {
         self.dir.join("guard")
     }
 
-    /// Writes the run's token where `orchard mcp` reads it. Give that program the path only.
+    /// Give `orchard mcp` the path only.
     pub fn write_token(&self, token: &str) -> Result<PathBuf> {
         self.write("secret/token", token.as_bytes())
     }
 
-    /// The same for a run in a closed room, which sees the whole folder. So nothing else is in there.
+    /// For a run in a closed room, which sees the whole folder. So nothing else is in there.
     pub fn write_token_for_room(&self, token: &str) -> Result<PathBuf> {
         self.folder("for-room")?;
         self.write("for-room/token", token.as_bytes())
@@ -59,7 +59,7 @@ impl RunFolder {
         Ok(self.dir.join("for-room/token").try_exists()?)
     }
 
-    /// Everything about the run, token included. Call it once the worker is confirmed stopped.
+    /// Token included. Call it once the worker is confirmed stopped.
     pub fn remove(self) -> Result<()> {
         Ok(fs::remove_dir_all(self.dir)?)
     }

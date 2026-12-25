@@ -92,7 +92,7 @@ impl Codex {
         Self { program, by_use }
     }
 
-    /// The sandbox for every command and file edit. It starts from nothing readable.
+    /// It starts from nothing readable.
     fn permissions(assignment: &Assignment, program: &Path) -> String {
         let mut rules = vec![
             (":root".to_owned(), "deny"),
@@ -146,9 +146,8 @@ impl Codex {
 /// How long Codex waits for a token. The Host gives up earlier.
 const TOKEN_LIMIT: Duration = Duration::from_secs(110);
 
-/// The settings that send every request to the account's address. Codex runs the command for a
-/// token itself, without a shell and outside of the sandbox of its commands: at first, after some
-/// minutes, and when the old one is refused.
+/// Codex runs the command for a token itself, without a shell and outside of the sandbox of its
+/// commands: at first, after some minutes, and when the old one is refused.
 fn through(by_use: &ByUse, assignment: &Assignment) -> Result<[String; 2]> {
     let Some(token) = &assignment.token else {
         return refused("Such an account needs a command for its token");

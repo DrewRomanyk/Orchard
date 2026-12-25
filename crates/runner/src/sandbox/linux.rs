@@ -1,5 +1,5 @@
-//! Bubblewrap, a separate program that builds a place from nothing: only what is named here exists
-//! in it. It needs no rights, but the system must let it make namespaces.
+//! Bubblewrap builds a place from nothing: only what is named here exists in it. It needs no
+//! rights, but the system must let it make namespaces.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -34,8 +34,8 @@ const SHELL: &str = "/bin/sh";
 
 /// Bubblewrap reads the filter from an open file. The shell opens it and becomes bubblewrap.
 const OPEN_FILTER: &str = r#"filter=$1; shift; exec "$@" 9<"$filter""#;
-/// The same for the leash. When its whole group is asked to stop, bubblewrap must stay until the
-/// inner half has ended by itself. That one listens again.
+/// When its whole group is asked to stop, bubblewrap must stay until the inner half has ended by
+/// itself. That one listens again.
 const OPEN_FILTER_AND_STAY: &str =
     r#"trap '' TERM INT HUP; filter=$1; shift; exec "$@" 9<"$filter""#;
 
@@ -99,19 +99,18 @@ const OTHERS_SHOW: &str = "This container does not let a check have a process li
 /// How long one try may take, also on a busy computer.
 const TRY: Duration = Duration::from_secs(10);
 
-/// How the room was built that worked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct How {
     way: Way,
     written: Written,
 }
 
-/// Builds an empty room with each bubblewrap and starts a program in it, because no setting and no
-/// file says whether that works.
+/// Starts a program in an empty room, because no setting and no file says whether that works.
 ///
-/// It ends by itself or after [`TRY`], also if Orchard dies meanwhile. So it is not told to die with Orchard: the
-/// inner half of bubblewrap waits for a sign from the outer one, and would wait for ever if that
-/// one died right before it. In a group of its own, because Ctrl-C would do the same.
+/// It ends by itself or after [`TRY`], also if Orchard dies meanwhile. So it is not told to die
+/// with Orchard: the inner half of bubblewrap waits for a sign from the outer one, and would wait
+/// for ever if that one died right before it. In a group of its own, because Ctrl-C would do the
+/// same.
 pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     let written = Written::to(private)?;
     let path = env::var_os("PATH").unwrap_or_default();
@@ -149,12 +148,11 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     refused(why(first, &said, &setting))
 }
 
-/// One of the kernel's settings.
 fn setting(name: &str) -> Option<String> {
     fs::read_to_string(Path::new("/proc/sys").join(name)).ok()
 }
 
-/// The bubblewrap of the system, and every other one on the owner's path that is not in danger.
+/// The system's own, and every other one on the owner's path that is not in danger.
 fn candidates(path: &OsStr, private: &Path) -> Vec<PathBuf> {
     let folders = env::split_paths(path).filter(|folder| folder.is_absolute());
     let mut all: Vec<PathBuf> = Vec::new();
@@ -208,8 +206,7 @@ const NO_PROFILE: &str = "An administrator has to install it if it is missing, a
     /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo \
     apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict";
 
-/// One reason and the next step, for something that was tried and failed. `setting` reads one of
-/// the kernel's.
+/// For something that was tried and failed. `setting` reads one of the kernel's.
 fn why(bwrap: &Path, said: &str, setting: &dyn Fn(&str) -> Option<String>) -> String {
     let is = |name: &str, value: &str| setting(name).is_some_and(|text| text.trim() == value);
     for (name, value, better) in [
@@ -240,8 +237,8 @@ fn why(bwrap: &Path, said: &str, setting: &dyn Fn(&str) -> Option<String>) -> St
     )
 }
 
-/// The program that builds the sandbox, and its arguments. With a leash, the program is the first
-/// process of the room, and the kernel ends all others with it.
+/// With a leash, the program is the first process of the room, and the kernel ends all others with
+/// it.
 pub(super) fn command(
     room: &CheckRoom,
     program: &Path,
@@ -307,7 +304,6 @@ fn programs(hosts: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// What is the same for every check.
 fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
     let mut all = programs(hosts);
     let mut add = |words: &[&str]| all.extend(words.iter().map(PathBuf::from));
@@ -343,8 +339,7 @@ const AGENT_OWN: &str = "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp";
 /// What an agent does for its commands, to see whether that works.
 const SECOND_ROOM: &str = "--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true";
 
-/// The shell's arguments for a room around an agent, up to the program in it. The outer half stays
-/// when everything is asked to stop, so that the agent has its time to end.
+/// The outer half stays when everything is asked to stop, so that the agent has its time to end.
 fn agent(
     shown: &[(&'static str, &Path)],
     door: &Path,
@@ -428,7 +423,7 @@ pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> 
     try_inside(sandbox, helper, around, Some(DOOR), processes, SECOND_ROOM)
 }
 
-/// The same for the network of [`tool_command`].
+/// For the network of [`tool_command`].
 pub(super) fn try_tool(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
     let around = |_: &Path| tool_command(sandbox, Path::new("/")).1;
     try_inside(sandbox, helper, around, None, None, SECOND_NETWORK)
@@ -522,8 +517,8 @@ fn ending(way: Way) -> impl Iterator<Item = &'static str> {
     closed(way).iter().copied().chain(["/"])
 }
 
-/// Which files and folders the room was made of. The inner half looks again once they are in place,
-/// because something could have put a link there in between.
+/// The inner half looks again once they are in place, because something could have put a link there
+/// in between.
 pub(super) fn facts(room: &CheckRoom) -> Result<Vec<String>> {
     let shown = room.shown().into_iter();
     let ids: Result<Vec<_>> = shown.map(|(_, path)| Ok((path, at(path)?))).collect();
@@ -532,8 +527,8 @@ pub(super) fn facts(room: &CheckRoom) -> Result<Vec<String>> {
         .or_else(|_| refused("Every path must be plain text"))
 }
 
-/// What is really at this path, with no link on the way. Holds it while it asks for its place, so
-/// that both answers are about the same thing.
+/// With no link on the way. Holds it while it asks for its place, so that both answers are about
+/// the same thing.
 fn at(path: &Path) -> Result<Id> {
     let held = fs::OpenOptions::new()
         .read(true)
@@ -548,15 +543,13 @@ fn at(path: &Path) -> Result<Id> {
 
 /// The disk and the number on it.
 pub(crate) type Id = (u64, u64);
-/// Each path with what was there.
 pub(crate) type Ids = Vec<(PathBuf, Id)>;
 
 pub(crate) fn id(facts: &fs::Metadata) -> Id {
     (facts.dev(), facts.ino())
 }
 
-/// What a room is made of besides the system's own files. They lie beside Orchard's, where no check
-/// can change them.
+/// Besides the system's own files. They lie beside Orchard's, where no check can change them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Written {
     filter: PathBuf,
@@ -591,8 +584,8 @@ impl Written {
 }
 
 impl CheckRoom {
-    /// The files and folders of this room, from the outside in, so that none covers one inside it.
-    /// The check's own come after what it may read.
+    /// From the outside in, so that none covers one inside it. The check's own come after what it
+    /// may read.
     fn shown(&self) -> Vec<(&'static str, &Path)> {
         let own: BTreeSet<&Path> = [&self.copy, &self.scratch, &self.output]
             .map(PathBuf::as_path)
@@ -666,7 +659,6 @@ mod tests {
         for folder in ["orchard/private", "orchard/work", "project/deep", "open"] {
             fs::create_dir_all(place.join(folder)).unwrap();
         }
-        // Whatever it leads to.
         std::os::unix::fs::symlink("nowhere", place.join("project/.git")).unwrap();
         // Temporary folders are often open to everyone themselves.
         let open = dangers(&place.join("orchard"), Path::new("/x/y"))[2];

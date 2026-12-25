@@ -7,9 +7,9 @@ use super::{
 use crate::error::{Result, failed, refused};
 
 impl Project {
-    /// Makes a plain clone at an exact commit for one worker or one check, which may do anything
-    /// with it. It shares no files with Orchard's copy and has no remote. An existing folder is
-    /// left as it is, so repeating this after a crash is harmless.
+    /// The worker or the check may do anything with it. It shares no files with Orchard's copy and
+    /// has no remote. An existing folder is left as it is, so repeating this after a crash is
+    /// harmless.
     pub fn copy(&self, commit: &Commit, folder: &Path) -> Result<()> {
         self.lay_out(commit, folder, None)
     }
@@ -43,10 +43,10 @@ impl Project {
         Ok(())
     }
 
-    /// Gives the next worker a fresh copy of the last save. Refuses while the folder holds edits
-    /// that are in neither the last save nor the set-aside of this run. A folder with something
-    /// no save can hold is moved to `keep` instead of removed. Returns whether something is kept
-    /// there, also when this is repeated. Give every run its own `keep`.
+    /// Refuses while the folder holds edits that are in neither the last save nor the set-aside of
+    /// this run. A folder with something no save can hold is moved to `keep` instead of removed.
+    /// Returns whether something is kept there, also when this is repeated. Give every run its own
+    /// `keep`.
     pub fn clean(
         &self,
         folder: &Path,
@@ -72,8 +72,7 @@ impl Project {
         Ok(fs::symlink_metadata(keep).is_ok())
     }
 
-    /// Removes a worker's folder that is no longer needed. Refuses if anything but ignored files
-    /// would be lost.
+    /// Refuses if anything but ignored files would be lost.
     pub fn discard(&self, folder: &Path, last: &Commit) -> Result<()> {
         if fs::symlink_metadata(folder).is_err() {
             return Ok(());
@@ -118,7 +117,6 @@ impl Project {
     }
 }
 
-/// A new folder with nothing in it but an empty repository.
 pub(crate) fn empty_repository(folder: &Path) -> Result<()> {
     fs::create_dir(folder)?;
     Git::at(&folder.join(".git"))
@@ -160,9 +158,8 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Removes whatever is at a path that something else may have written to, of any type. No link is
-/// followed, also not one that appears meanwhile. It is moved away first, so that a crash never
-/// leaves half of it in its place.
+/// Of any type, and something else may have written to it. No link is followed, also not one that
+/// appears meanwhile. It is moved away first, so that a crash never leaves half of it in its place.
 pub fn remove(folder: &Path) -> Result<()> {
     let (parent, name) = split(folder)?;
     // One that was moved away before and is still there keeps its name.
@@ -200,7 +197,7 @@ fn clear(path: &Path) -> io::Result<()> {
     delete()
 }
 
-/// Clears what a crash left behind. A folder whose maker still runs may be in use.
+/// A folder whose maker still runs may be in use.
 pub(super) fn sweep_scratch(bare: &Path) {
     for kind in SCRATCH {
         sweep_named(bare, &format!("orchard-{kind}-"), &[""]);

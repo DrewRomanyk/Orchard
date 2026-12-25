@@ -1,5 +1,5 @@
-//! A server that is reached only through a proxy, as in some companies. The proxy looks up the name
-//! and decides where it leads. Orchard cannot check that and claims nothing about it.
+//! The proxy looks up the name and decides where it leads. Orchard cannot check that and claims
+//! nothing about it.
 
 use std::{
     io::{self, Write},
@@ -129,7 +129,6 @@ pub(super) fn ask(
     }
 }
 
-/// The one in the first line of an answer.
 fn number(head: &str) -> Option<u16> {
     let mut words = head.split("\r\n").next()?.split(' ');
     let is_right = matches!(words.next(), Some("HTTP/1.0" | "HTTP/1.1"));

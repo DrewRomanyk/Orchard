@@ -1,6 +1,5 @@
-//! The small process between the Host and an agent. It leads a session and a process group of its
-//! own. The Host waits for that, records it, and only then says go. The `orchard` program runs [`main`] as a
-//! subcommand.
+//! It leads a session and a process group of its own. The Host waits for that, records it, and only
+//! then says go.
 
 use std::{
     fs::File,
@@ -28,7 +27,6 @@ pub(crate) const HOLDS: &str = "holds";
 /// [`limited`].
 pub(crate) const COUNTS_APART: &str = "counts-apart";
 
-/// What the words before the path of the record say.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Around {
     pub holds: bool,
@@ -97,8 +95,7 @@ fn guard(record: &Path, around: Around) -> io::Result<ExitCode> {
     }
 }
 
-/// Stops an agent that an earlier Host started. `record` is what [`crate::Waiting::start`] was
-/// given, and `known` what an earlier try returned.
+/// `record` is what [`crate::Waiting::start`] was given, and `known` what an earlier try returned.
 pub fn stop_guarded(
     recorded: &Recorded,
     record: &Path,
@@ -114,7 +111,7 @@ pub fn stop_guarded(
     }
 }
 
-/// The agent's exit code, if it has ended but its guard is still busy with what it left.
+/// Set if it has ended but its guard is still busy with what it left.
 pub(crate) fn agent_ended(record: &Path) -> Option<u8> {
     #[cfg(target_os = "linux")]
     return crate::below::Record::read(record).ok()??.agent;

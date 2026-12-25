@@ -1,5 +1,4 @@
-//! What would leave this computer with a pull request, and what speaks against it. Nothing is sent
-//! here. See decision 014.
+//! Nothing is sent here. See decision 014.
 
 use std::{
     fs,
@@ -26,19 +25,17 @@ pub(super) const ASKING: Duration = Duration::from_secs(30);
 /// Files that GitHub runs, from the branch that was sent.
 const WORKFLOWS: &str = ".github/workflows";
 
-/// A repository elsewhere, as its host describes it to the owner.
+/// As its host describes it to the owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
-    /// Everybody can read it.
     pub public: bool,
-    /// Everybody in the company that owns it can, and nobody else.
+    /// Everybody in the company that owns it can read it, and nobody else.
     pub internal: bool,
     /// Whether it takes changed workflow files from this sign-in. `None` if it does not say, as for
     /// some kinds of sign-in.
     pub takes_workflows: Option<bool>,
 }
 
-/// The changed files of the kind that GitHub runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Programs {
     /// GitHub can run them, also from a branch that nobody merged.
@@ -97,8 +94,8 @@ impl SignIn {
         })
     }
 
-    /// Asks the host of `place` once, with the owner's sign-in. `input` is for what is too long or
-    /// too private for a list of processes.
+    /// Once, with the owner's sign-in. `input` is for what is too long or too private for a list of
+    /// processes.
     pub(super) fn api(&self, place: &Upstream, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
         let answer = self.ask(place, args, input)?;
         match answer.status.success() {
@@ -107,7 +104,7 @@ impl SignIn {
         }
     }
 
-    /// The same, for a caller that looks at a refusal itself.
+    /// For a caller that looks at a refusal itself.
     pub(super) fn ask(&self, place: &Upstream, args: &[&str], input: &[u8]) -> Result<Output> {
         let mut command = Command::new(&self.program);
         command
@@ -250,7 +247,6 @@ impl Project {
         Ok(conflicts)
     }
 
-    /// The tree of both together, and the files that do not fit.
     fn together(
         &self,
         limit: Duration,
@@ -264,7 +260,7 @@ impl Project {
         })
     }
 
-    /// Gives a folder for what git writes to answer a question, because nobody needs that afterwards.
+    /// For what git writes to answer a question, because nobody needs that afterwards.
     pub(super) fn to_ask<T>(&self, ask: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
         let objects = self.scratch("merge");
         let made = fs::create_dir_all(objects.join("info"))

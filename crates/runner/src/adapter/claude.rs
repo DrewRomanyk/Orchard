@@ -88,7 +88,6 @@ impl Claude {
         Self { program, by_use }
     }
 
-    /// What its commands cannot read, and what they can after all.
     #[cfg(not(target_os = "linux"))]
     fn reading(&self) -> Result<(Vec<String>, Vec<String>)> {
         Ok((
