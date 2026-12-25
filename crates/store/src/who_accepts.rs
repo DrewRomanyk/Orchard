@@ -8,6 +8,7 @@ use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    lead_accepts::{Which, to_owner},
     values::{from_json, json},
 };
 
@@ -53,8 +54,17 @@ pub struct WhoAcceptsView {
     pub lead: Option<String>,
     pub by: String,
     pub at: String,
-    /// When the owner took it back. It counts only if this is `None`.
+    /// When the owner took it back, or gave the project another Lead. It counts only if this is
+    /// `None`.
     pub ended_at: Option<String>,
+}
+
+/// The newest setting of a workflow as it was on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeenSetting {
+    pub number: i64,
+    /// Ending it keeps the number, so the number alone does not tell.
+    pub ended: bool,
 }
 
 /// The setting that a phase of a task falls under.
@@ -115,15 +125,15 @@ impl WhoAcceptsView {
 }
 
 impl Store {
-    /// The owner sets who accepts each phase of a workflow. `was` is the number of the newest
-    /// one on the screen, also if that was taken back, so a screen from before that brings nothing
-    /// back. It ends with this, also for tasks with an older text of the workflow.
+    /// The owner sets who accepts each phase of a workflow. `was` is the newest one on the screen,
+    /// also if that had ended. A screen from before it ended brings nothing back. It ends with this,
+    /// also for tasks with an older text of the workflow.
     pub async fn set_who_accepts(
         &self,
         tap: Tap<'_>,
         project: &str,
         new: SetWhoAccepts<'_>,
-        was: Option<i64>,
+        was: Option<SeenSetting>,
     ) -> Result<Tapped<SetNow>> {
         let phases: Vec<_> = new.phases.iter().map(|one| stored(&one.accepts)).collect();
         let phases = json(&phases);
@@ -132,7 +142,7 @@ impl Store {
             "who accepts",
             project,
             (new.workflow, &phases, new.lead),
-            was,
+            was.map(|was| (was.number, was.ended)),
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -162,14 +172,16 @@ impl Store {
         if let Err(misfit) = may_be_set(&rules) {
             return Ok(Tapped::Done(SetNow::Misfit(misfit)));
         }
-        let newest: Option<i64> = sqlx::query_scalar(
-            "SELECT max(number) FROM who_accepts WHERE space=? AND project=? AND workflow=?",
+        let newest: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT number, ended_at IS NOT NULL FROM who_accepts
+            WHERE space=? AND project=? AND workflow=? ORDER BY number DESC LIMIT 1",
         )
         .bind(tap.space)
         .bind(project)
         .bind(new.workflow)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
+        let newest = newest.map(|(number, ended)| SeenSetting { number, ended });
         let mut choices = new.phases.iter();
         let for_lead = choices.any(|one| one.accepts.who == Who::LeadWhenSure);
         if newest != was || for_lead && lead.as_deref() != new.lead {
@@ -178,7 +190,7 @@ impl Store {
         if for_lead && lead.is_none() {
             return Ok(Refusal::NoLead.into());
         }
-        if let Some(number) = newest {
+        if let Some(SeenSetting { number, .. }) = newest {
             end(&mut tx, tap, project, number).await?;
         }
         let number = last + 1;
@@ -250,6 +262,46 @@ impl Store {
     pub async fn accepts(&self, space: &str, phase: &str) -> Result<Option<InForce>> {
         in_force(&mut *self.0.begin().await?, space, phase).await
     }
+}
+
+/// The project gets another Lead or none, so what this one could accept ends with it. If the same
+/// account is chosen again later, the owner has to give the right again.
+pub(crate) async fn end_with_lead(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    project: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE who_accepts SET ended_by=?, ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE space=? AND project=? AND lead_account IS NOT NULL AND ended_at IS NULL",
+    )
+    .bind(tap.owner)
+    .bind(tap.space)
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// The account is gone or has other settings, which can be another provider or bill. So what a Lead
+/// on it could accept ends in every project, also if the same settings come back. The Host found
+/// this, so no tap ended it.
+pub(crate) async fn end_with_account(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<()> {
+    let why = "The settings of the Lead's account changed, or you took the account away.";
+    to_owner(tx, space, Which::OnAccount(account), why).await?;
+    sqlx::query(
+        "UPDATE who_accepts SET ended_by='Orchard', ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE space=? AND lead_account=? AND ended_at IS NULL",
+    )
+    .bind(space)
+    .bind(account)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// False if it did not count any more.

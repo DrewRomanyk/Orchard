@@ -651,6 +651,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
         },
         lead_account_id: counts.then(|| s("codex")),
         ended_at: (!counts).then(|| s(AT)),
+        fingerprint: (since != SinceSet::Gone).then(|| s("f1")),
     }
 }
 
@@ -1204,7 +1205,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetAccepts",
             json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
             "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
-            "leadAccountId": "codex", "was": 2}),
+            "leadAccountId": "codex", "was": {"number": 2, "ended": true}}),
         ),
         ("TakeBackAccepts", json!({"requestId": "1", "numbers": [2]})),
         ("TakeResult", json!({"requestId": "1", "resultId": "r-1"})),
@@ -1231,6 +1232,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "asks": asks()}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
+        ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
         (
             "NewInitiative",

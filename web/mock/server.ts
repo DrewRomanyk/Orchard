@@ -5,6 +5,7 @@ import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
+import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
@@ -611,6 +612,7 @@ export class Mock {
       if (part === "downloads") return this.downloads;
       if (part === "pull-request") return this.#incoming(id, query.get("link") ?? "");
       if (part === "proposals") return this.proposals(id);
+      if (part === "accepts") return this.#accepts(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
@@ -684,6 +686,10 @@ export class Mock {
     if (kind === "projects" && part === "proposals") {
       if (!repeat) more === "accept" ? this.#acceptList(id, body) : this.#declineList(id, body);
       return this.proposals(id);
+    }
+    if (kind === "projects" && part === "accepts") {
+      if (!repeat) more === "take-back" ? this.#takeBackAccepts(id, body) : this.#setAccepts(id, body);
+      return this.#accepts(id);
     }
     if (kind === "projects" && part === "lead" && more === "messages") {
       if (!repeat) this.#writeToLead(id, body);
@@ -1795,10 +1801,41 @@ export class Mock {
     this.changed([], [id]);
   }
 
+  /** What the owner set, by project. */
+  readonly accepts = new Map<string, T.AcceptSetting[]>();
+
+  #accepts(id: string): T.WhoAccepts {
+    const why = onlyByTap(this.project(id), this.world.accounts);
+    const flows = this.world.packs.flatMap((pack) => pack.workflows);
+    const settings = (this.accepts.get(id) ?? []).map((one) => {
+      const flow = one.since === "gone" ? undefined : flows.find((flow) => flow.id === one.workflow);
+      return { ...one, ...(flow && { fingerprint: flow.fingerprint }) };
+    });
+    return { settings, ...(why && { onlyByTap: why }) };
+  }
+
+  #setAccepts(id: string, body: T.SetAccepts): void {
+    const flow = found(this.world.packs.flatMap((pack) => pack.workflows).find((one) => one.id === body.workflow));
+    const next = setAccepts(this.accepts.get(id) ?? [], flow, this.project(id), body, iso());
+    if (typeof next === "string") throw outdated(next);
+    this.accepts.set(id, next);
+    this.changed([], [id]);
+  }
+
+  #takeBackAccepts(id: string, { numbers }: T.TakeBackAccepts): void {
+    const those = numbers.map((number) => this.accepts.get(id)?.find((one) => one.number === number && one.endedAt === undefined));
+    if (those.includes(undefined)) throw outdated("This has changed since the page showed it.");
+    for (const one of those) one!.endedAt = iso();
+    this.changed([], [id]);
+  }
+
   #setLead(project: T.Project, body: T.SetLead): void {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself || JSON.stringify(lead?.asks) !== JSON.stringify(body.was?.asks)) throw outdated("The Lead was changed after this was shown.");
     if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
+    if (lead?.accountId !== body.accountId) {
+      for (const one of this.accepts.get(project.id) ?? []) if (one.leadAccountId !== undefined) one.endedAt ??= iso();
+    }
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
