@@ -111,7 +111,11 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
  * GET    /api/readers                      Reader[]    Connected tools, which only read. Oldest first
  * POST   /api/readers            AllowReader → Reader[]   Makes a credential that can only read
- * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused
+ * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused, and its drafts are gone
+ * POST   /api/readers/:id/drafts LetDraft → Reader[]   It may leave drafts of new tasks, or not any more
+ * GET    /api/drafts                       Draft[]     What connected tools wrote down for the owner. Oldest first
+ * POST   /api/drafts/:id/opened OpenedDraft → Draft[]   It is on screen, so its 30 days begin again
+ * POST   /api/drafts/:id/throw-away ThrowAwayDraft → Draft[]
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.

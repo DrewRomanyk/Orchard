@@ -49,7 +49,7 @@ Usage:
 
   orchard mcp --reader <file>
       Let a tool read over MCP what needs the owner and how each project stands. Orchard's page
-      gives the whole line for a tool. It changes nothing.
+      gives the whole line for a tool. If the owner allows it there, it also leaves drafts.
 
   orchard token --run <file>
       Print a fresh token for one run, if its account is paid by use. Agent tools start this.

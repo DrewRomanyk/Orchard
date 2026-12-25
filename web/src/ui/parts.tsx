@@ -146,12 +146,12 @@ export function Place({ id }: { id: string }) {
 }
 
 /** A creation nobody confirmed. The form stays as it was sent until the Host says what happened. */
-export function Unsure({ path, what, where }: { path: string; what: string; where: string }) {
+export function Unsure({ at, what, where }: { at: string; what: string; where: string }) {
   const host = useHost();
   return (
     <div className="note">
       <p>It is not known whether this {what} was created. Send it again to find out. It will not be created twice.</p>
-      <button type="button" className="link" onClick={() => host.forget(path)}>Change it and add another one</button>
+      <button type="button" className="link" onClick={() => host.forget(at)}>Change it and add another one</button>
       <p className="quiet">Look in {where} first. If it is already there, you would have two.</p>
     </div>
   );
@@ -208,11 +208,12 @@ export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task
 }
 
 /** Stands where a page would be that is not there. */
-export function Missing({ title, why }: { title: string; why?: string }) {
+export function Missing({ title, why, children }: { title: string; why?: string | undefined; children?: ReactNode }) {
   return (
     <div className="page">
       <Title name="Not found">{title}</Title>
       {why && <p><Inert text={why} /></p>}
+      {children}
       <p><a href={NEEDS_YOU}>Go to what needs you</a></p>
     </div>
   );

@@ -14,6 +14,7 @@ mod bundles;
 mod checks;
 mod demo;
 mod downloads;
+mod drafts;
 mod fault;
 mod first;
 mod fits;
@@ -331,6 +332,7 @@ impl Orchard {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }
         self.tell_readers().await?;
+        self.store.end_old_drafts().await?;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
@@ -445,6 +447,7 @@ impl Orchard {
         let mut looking: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
+            self.throw_away_old_drafts().await;
             self.ask_tools(Ask::Due);
             if round.is_multiple_of(12) {
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {

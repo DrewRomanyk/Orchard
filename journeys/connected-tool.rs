@@ -1,5 +1,6 @@
 //! A tool of the owner's reads over `orchard mcp` what needs them, with the line that the page
-//! shows, and can do nothing else. The real program, its real bridge and stand-ins for agents.
+//! shows. If they allow it, it also leaves drafts of new tasks for them. It can do nothing else. The
+//! real program, its real bridge and stand-ins for agents.
 #![cfg(unix)]
 
 mod program;
@@ -19,6 +20,7 @@ use program::*;
 use serde_json::{Value, json};
 
 const BUILD: &str = "Implement";
+const TOOLS: [&str; 3] = ["what_needs_me", "read_plan", "draft_task"];
 
 /// The tool's end of the bridge.
 struct Client {
@@ -58,7 +60,7 @@ impl Client {
         let greeted = client.ask("initialize", &hello);
         let says = text(&greeted["result"]["instructions"]);
         assert!(
-            says.contains("You cannot approve, start or change"),
+            says.contains("You cannot approve, answer or start anything"),
             "{says}"
         );
         writeln!(
@@ -79,11 +81,10 @@ impl Client {
     fn names(&mut self) -> Vec<String> {
         let list = self.ask("tools/list", &json!({}));
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert!(
-            tools
-                .iter()
-                .all(|tool| tool["annotations"]["readOnlyHint"] == true)
-        );
+        for tool in tools {
+            let reads = tool["name"] != "draft_task";
+            assert_eq!(tool["annotations"]["readOnlyHint"], reads, "{tool}");
+        }
         tools
             .iter()
             .map(|tool| text(&tool["name"]).to_owned())
@@ -121,21 +122,58 @@ fn file_of(reader: &Value) -> PathBuf {
 /// One request with this credential, as a program that does not use the bridge would make it. The
 /// status of the answer.
 fn status(run: &RunFile, name: &str, method: &str, path: &str) -> u16 {
+    send(run, name, method, path, &new_id(), &json!({})).0
+}
+
+fn send(
+    run: &RunFile,
+    name: &str,
+    method: &str,
+    path: &str,
+    call: &str,
+    body: &Value,
+) -> (u16, String) {
+    let body = body.to_string();
     let mut stream = TcpStream::connect(run.host).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let request = format!(
         "{method} {path} HTTP/1.1\r\nHost: {name}\r\nAuthorization: Bearer {}\r\n\
-         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
-         Content-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}",
+         X-Orchard-Call: {call}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
+         Content-Type: application/json\r\nConnection: close\r\n\
+         Content-Length: {}\r\n\r\n{body}",
         run.token,
-        new_id(),
+        body.len(),
     );
     stream.write_all(request.as_bytes()).unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
-    answer.split(' ').nth(1).unwrap().parse().unwrap()
+    let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, answer.split_once("\r\n\r\n").unwrap().1.into())
+}
+
+/// A new task as a tool writes it down.
+fn draft(project: &str, title: &str) -> Value {
+    json!({ "project": project, "title": title, "outcome": format!("{title} at dawn.") })
+}
+
+/// The second tap of the owner on a tool that reads already.
+fn let_draft(orchard: &Orchard, reader: &Value, allow: bool) {
+    let now = orchard.get("/api/readers");
+    let mut now = now.as_array().unwrap().iter();
+    let now = now.find(|one| one["id"] == reader["id"]).unwrap();
+    let path = format!("/api/readers/{}/drafts", text(&reader["id"]));
+    let set = json!({ "allow": allow, "choice": now["choice"] });
+    orchard.tap(&path, &set);
+}
+
+fn numbers(orchard: &Orchard) -> Vec<i64> {
+    let drafts = orchard.get("/api/drafts");
+    let drafts = drafts.as_array().unwrap().iter();
+    drafts
+        .map(|draft| draft["number"].as_i64().unwrap())
+        .collect()
 }
 
 /// Every row of every table.
@@ -274,7 +312,7 @@ fn a_connected_tool_reads_and_changes_nothing() {
     assert!(!page.contains(&run.token), "the page never has it");
 
     let mut client = Client::start(&reader);
-    assert_eq!(client.names(), ["what_needs_me", "read_plan"]);
+    assert_eq!(client.names(), TOOLS);
     let needs = client.needs();
     let need = |task: &str| {
         let all = needs["needsYou"].as_array().unwrap().iter();
@@ -412,7 +450,7 @@ fn a_connected_tool_reads_and_changes_nothing() {
         tried += 1;
     }
     assert!(tried > 80, "{tried}");
-    // The two tools are there for nobody else, and not without a credential.
+    // The three tools are there for nobody else, and not without a credential.
     let nobody = RunFile {
         token: "x".into(),
         ..run.clone()
@@ -477,8 +515,12 @@ fn a_connected_tool_finds_orchard_again() {
     off(&mut client);
     // One that starts while Orchard is off still offers its tools, or its model could say nothing.
     let mut second = Client::start(&reader);
-    assert_eq!(second.names(), ["what_needs_me", "read_plan"]);
+    assert_eq!(second.names(), TOOLS);
     off(&mut second);
+    let why = second
+        .call("draft_task", &draft("e1", "Sirens"))
+        .unwrap_err();
+    assert!(why.contains("No draft was left"), "{why}");
 
     let left = file.with_file_name("left-behind");
     fs::write(&left, "{}").unwrap();
@@ -561,6 +603,8 @@ fn a_connected_tool_finds_orchard_again() {
     let file = file_of(&new);
 
     // Data from before there were connected tools.
+    place.rows("DROP VIEW open_drafts");
+    place.rows("DROP TABLE drafts");
     place.rows("DROP TABLE readers");
     place.rows("PRAGMA user_version = 23");
     let orchard = Orchard::start(&place);
@@ -706,4 +750,349 @@ fn a_connected_tool_hears_who_wrote_what_and_how_much_is_left_out() {
     assert_eq!(needs["projects"].as_array().unwrap().len(), 50);
     assert_eq!(needs["projectsLeftOut"], 1);
     assert_eq!(needs["projects"][0]["id"], bells);
+}
+
+/// The owner connected the tool to read. That it also leaves drafts is a tap of its own, and even then
+/// nothing but a text for the owner comes of it.
+#[test]
+fn a_connected_tool_leaves_a_draft_only_if_it_may() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_task(&project, "Quiet hours");
+    let reader = connect(&orchard, "Claude Code");
+    let other = connect(&orchard, "Codex");
+    let run = RunFile::read(&file_of(&reader)).unwrap();
+    let mut client = Client::start(&reader);
+    let sirens = json!({
+        "project": project, "title": " Sirens\nat  noon ",
+        "outcome": "A \u{202e}siren.\n\n## Release\n\nMonday.\n\n## Scope\n\nIn <5 ms, no permissions.",
+        "design": "## Outcome\n\nIt rings.\n\n## Money\n\nBuy a siren.\u{200b}\n",
+    });
+    assert_eq!(reader["mayDraft"], false);
+    let before = everything(&place);
+    let why = client.call("draft_task", &sirens).unwrap_err();
+    assert!(why.contains("it may not leave drafts"), "{why}");
+    assert_eq!(everything(&place), before);
+
+    let path = format!("/api/readers/{}/drafts", text(&reader["id"]));
+    let seen = json!({ "allow": true, "choice": reader["choice"] });
+    let now = orchard.tap(&path, &seen);
+    assert_eq!(
+        (&now[0]["mayDraft"], &now[1]["mayDraft"]),
+        (&json!(true), &json!(false))
+    );
+    let_draft(&orchard, &reader, false);
+    let (status, _) = orchard.refused(&path, &seen);
+    assert_eq!(status, 409, "a page from before that sends it late");
+    let_draft(&orchard, &reader, true);
+
+    let before = everything(&place);
+    let left = client.call("draft_task", &sirens).unwrap();
+    let name = own_name(run.host.port());
+    let page = format!("http://{name}/#/projects/{project}/new?draft=1");
+    assert_eq!(left, json!({ "draft": 1, "page": page }));
+    let after = everything(&place);
+    let new: Vec<_> = after.iter().filter(|row| !before.contains(row)).collect();
+    let own = |row: &&String| row.starts_with("drafts: ") || row.starts_with("sqlite_sequence: ");
+    assert!(new.len() == 2 && new.iter().all(own), "{new:#?}");
+    assert_eq!(after.len(), before.len() + 2, "nothing else is gone");
+
+    let drafts = orchard.get("/api/drafts");
+    let one = &drafts[0];
+    assert_eq!(one["title"], "Sirens at noon");
+    assert!(text(&one["outcome"]).starts_with("A \\u{202e}siren.\n"));
+    assert!(text(&one["design"]).ends_with("siren.\\u{200b}"), "{one}");
+    assert_eq!(
+        one["mentions"],
+        json!({ "under": ["Money", "Release"], "somewhere": ["Permissions"], "unclear": true })
+    );
+    assert_eq!(
+        (&one["tool"], &one["projectId"]),
+        (&json!("Claude Code"), &json!(project))
+    );
+    assert_eq!(orchard.get("/api/inbox")["drafts"], json!([1]));
+    // Tools could speak to each other through a draft, so none hears more than that one waits.
+    for reader in [&reader, &other] {
+        let mut client = Client::start(reader);
+        let needs = client.needs();
+        assert_eq!(needs["drafts"], 1);
+        let given = json!({ "project": project });
+        let plan = client.call("read_plan", &given).unwrap();
+        let told = format!("{needs}{plan}");
+        assert!(!told.to_lowercase().contains("siren"), "{told}");
+    }
+
+    let leave = |run: &RunFile, call: &str, given: &Value| {
+        let host = run.host.to_string();
+        send(run, &host, "POST", "/reader/tools/draft_task", call, given)
+    };
+    let call = new_id();
+    let events = orchard.events();
+    let (status, first) = leave(&run, &call, &draft(&project, "Bells"));
+    assert_eq!(status, 200, "{first}");
+    let told = |wait| events.recv_timeout(Duration::from_millis(wait)).is_ok();
+    assert!(told(5_000), "the page hears of a new one");
+    while told(300) {}
+    assert_eq!(leave(&run, &call, &draft(&project, "Bells")), (200, first));
+    assert_eq!(numbers(&orchard), [1, 2], "its answer got lost, once");
+    assert!(!told(300), "a repeat is no news");
+    // The owner could not save what is longer than this once all of it can be seen.
+    let hidden = "\u{200b}".repeat(20_000);
+    let mut design = draft(&project, "Bells");
+    design["design"] = hidden.into();
+    for (longer, what) in [
+        (
+            draft(&project, &"🔔".repeat(200)),
+            "The title has 400 characters",
+        ),
+        (
+            draft(&project, &"\u{200b}".repeat(30)),
+            "The title has 240 characters",
+        ),
+        (design, "The design has 160000 characters"),
+    ] {
+        let (status, why) = leave(&run, &new_id(), &longer);
+        assert!(
+            status == 400 && why.contains(what),
+            "{what}: {status} {why}"
+        );
+        assert!(why.contains("No draft was left."), "{why}");
+    }
+    let long = "a".repeat(201);
+    for wrong in [
+        json!({ "title": "Bells" }),
+        json!({ "project": project, "title": " ", "outcome": "It rings." }),
+        json!({ "project": project, "title": long, "outcome": "It rings." }),
+        json!({ "project": project, "title": "Bells", "outcome": "a", "workflow": BUILD_A_CHANGE }),
+    ] {
+        assert_eq!(leave(&run, &new_id(), &wrong).0, 400, "{wrong}");
+    }
+    let (status, why) = leave(&run, &new_id(), &draft("p99", "Bells"));
+    assert!(status == 404 && why.contains("no such project"), "{why}");
+    let whose = RunFile::read(&file_of(&other)).unwrap();
+    assert_eq!(leave(&whose, &new_id(), &draft(&project, "Bells")).0, 422);
+
+    for n in 3..=5 {
+        let left = client.call("draft_task", &draft(&project, "Bells"));
+        assert_eq!(left.unwrap()["draft"], n);
+    }
+    let more = draft(&project, "Bells");
+    let why = client.call("draft_task", &more).unwrap_err();
+    assert!(why.contains("5 drafts of this tool wait"), "{why}");
+    let_draft(&orchard, &other, true);
+    assert_eq!(leave(&whose, &new_id(), &more).0, 200, "each has its own");
+    let away = |n: i64| format!("/api/drafts/{n}/throw-away");
+    let left = orchard.tap(&away(3), &json!({}));
+    assert_eq!(left.as_array().unwrap().len(), 5);
+    assert_eq!(orchard.refused(&away(3), &json!({})).0, 409);
+    assert_eq!(orchard.refused(&away(99), &json!({})).0, 404);
+    client.call("draft_task", &more).unwrap();
+    assert_eq!(orchard.tap(&away(2), &json!({}))[1]["number"], 4);
+    let (status, why) = leave(&run, &call, &draft(&project, "Bells"));
+    assert!(
+        status == 409 && why.contains("has ended since"),
+        "{status} {why}"
+    );
+    client.call("draft_task", &more).unwrap();
+
+    // Without the permission it leaves nothing new, and what the owner has stays.
+    let_draft(&orchard, &reader, false);
+    client.call("draft_task", &more).unwrap_err();
+    assert_eq!(numbers(&orchard), [1, 4, 5, 6, 7, 8]);
+    let shown = orchard.get("/api/readers");
+    assert_eq!(
+        (&shown[0]["drafts"], &shown[1]["drafts"]),
+        (&json!(5), &json!(1))
+    );
+    let path = format!("/api/readers/{}/take-back", text(&reader["id"]));
+    orchard.tap(&path, &json!({}));
+    assert_eq!(numbers(&orchard), [6]);
+    let words = "SELECT '' || count(*) FROM drafts WHERE title || outcome || design <> ''";
+    assert_eq!(place.rows(words), ["1"], "their text is gone too");
+}
+
+/// A Lead that starts for a question also reads what waits for it. A draft must not be there, and a
+/// worker hears where its task comes from.
+#[test]
+fn only_the_owner_makes_a_task_of_a_draft() {
+    let place = Place::new();
+    let ask_for = |what: &str| {
+        let help = json!({
+            "kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": what,
+            "blocking": true, "safeDefault": "Wait.",
+        });
+        format!("call request_help {help}\n")
+    };
+    let file = format!("{}finish\n", ask_for("Which file?"));
+    place.script("quiet-hours.implement", &file);
+    let reads = "call get_brief {}\ncall take_messages {}\ncall read_plan {}\nsay Read it all.\n";
+    let answer = json!({
+        "requestId": "$id", "version": 1, "note": "The one.", "basis": "Approved design, Scope",
+    });
+    let settles = format!("call answer_question {answer}\ncall finish {{\"note\": \"Settled\"}}");
+    let lead = format!("{reads}{settles}\nfinish\n\n== run 2\n{reads}hang\n");
+    place.script("lead", &lead);
+    let bell = ask_for("Which bell?");
+    let sirens = format!("call get_brief {{}}\nsay Read it.\n{bell}hang\n");
+    place.script("sirens.implement", &sirens);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let asks = orchard.add_task(&project, "Quiet hours");
+    let reader = connect(&orchard, "Claude Code");
+    let_draft(&orchard, &reader, true);
+    let mut client = Client::start(&reader);
+    client
+        .call("draft_task", &draft(&project, "Sirens"))
+        .unwrap();
+    assert!(orchard.stop().success());
+
+    let orchard = Orchard::start(&place);
+    assert_eq!(numbers(&orchard), [1]);
+    assert_eq!(place.rows("SELECT '' || count(*) FROM runs"), ["0"]);
+    orchard.start_phase(&asks, BUILD);
+    let log = format!("/api/projects/{project}/lead/log");
+    let a_lead_reads = |question: &str| {
+        let began = Instant::now();
+        loop {
+            let read = orchard.try_get(&log).map(|(_, read)| read.to_string());
+            let read = read.unwrap_or_default();
+            let all = read.rsplit_once(question);
+            if all.is_some_and(|(_, after)| after.contains("Read it all.")) {
+                return read;
+            }
+            assert!(began.elapsed().as_secs() < 30, "{question} {read}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let read = a_lead_reads("Which file?");
+    assert!(
+        !read.contains("Sirens") && !read.contains("draft"),
+        "{read}"
+    );
+
+    let task = json!({
+        "title": "Sirens", "outcome": "They ring.", "workflow": BUILD_A_CHANGE,
+        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN, "draft": 1,
+    });
+    let tasks = format!("/api/projects/{project}/tasks");
+    let made = orchard.tap(&tasks, &task);
+    assert_eq!(made["draftedBy"], "Claude Code");
+    assert_eq!(orchard.task(&asks).get("draftedBy"), None);
+    assert_eq!(numbers(&orchard), Vec::<i64>::new());
+    let count = "SELECT '' || count(*) FROM tasks";
+    let before = place.rows(count);
+    assert_eq!(orchard.refused(&tasks, &task).0, 409, "one draft, one task");
+    assert_eq!(place.rows(count), before);
+    let given = json!({ "project": project });
+    let plan = client.call("read_plan", &given).unwrap();
+    let mut all = plan["tasks"].as_array().unwrap().iter();
+    let new = all.find(|task| task["id"] == made["id"]).unwrap();
+    assert_eq!(new["title"], json!({ "by": "tool", "text": "Sirens" }));
+
+    let id = text(&made["id"]);
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&made));
+    orchard.start_phase(id, BUILD);
+    let began = Instant::now();
+    loop {
+        let log = orchard.log_text(phase(&orchard.task(id), BUILD));
+        if log.contains("Read it.") {
+            assert!(
+                log.contains("“Claude Code”, a tool that the owner connected"),
+                "{log}"
+            );
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 30, "no worker: {log}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    // Whoever answers its worker hears it too, and with no other task.
+    let read = a_lead_reads("Which bell?");
+    let heard = read.matches("“Claude Code”, a tool that the owner connected");
+    assert_eq!(heard.count(), 1, "{read}");
+    // The task keeps it, also when the tool is gone.
+    let path = format!("/api/readers/{}/take-back", text(&reader["id"]));
+    orchard.tap(&path, &json!({}));
+    assert_eq!(orchard.task(id)["draftedBy"], "Claude Code");
+}
+
+/// Nobody has to tidy up. What the owner did look at stays with them.
+#[test]
+fn a_draft_that_nobody_opens_is_thrown_away_after_thirty_days() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let reader = connect(&orchard, "Claude Code");
+    let_draft(&orchard, &reader, true);
+    let mut client = Client::start(&reader);
+    for title in ["Old", "Opened", "Newer"] {
+        client.call("draft_task", &draft(&project, title)).unwrap();
+    }
+    let days = "SELECT '' || (julianday(goes_at) - julianday(at)) FROM open_drafts WHERE number=3";
+    assert_eq!(place.rows(days), ["30.0"]);
+    let open = |n: i64| format!("/api/drafts/{n}/opened");
+    orchard.tap(&open(2), &json!({}));
+    place.rows(
+        "UPDATE drafts SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days') WHERE number<3",
+    );
+    assert_eq!(numbers(&orchard), [2, 3]);
+    assert_eq!(orchard.get("/api/inbox")["drafts"], json!([2, 3]));
+    assert_eq!(client.needs()["drafts"], 2);
+    assert_eq!(orchard.refused(&open(1), &json!({})).0, 409);
+    let task = json!({
+        "title": "Old", "outcome": "It rings.", "workflow": BUILD_A_CHANGE,
+        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN, "draft": 1,
+    });
+    let tasks = format!("/api/projects/{project}/tasks");
+    assert_eq!(orchard.refused(&tasks, &task).0, 409);
+    assert_eq!(place.rows("SELECT '' || count(*) FROM tasks"), ["0"]);
+
+    // A paused project asks for nothing, and its drafts are still there to be read.
+    let pause = format!("/api/projects/{project}/pause");
+    orchard.tap(&pause, &json!({ "newest": 0 }));
+    let inbox = orchard.get("/api/inbox");
+    assert_eq!(inbox["drafts"], json!([]));
+    assert_eq!(inbox["paused"][0]["others"], 2, "{inbox:#}");
+    assert_eq!(numbers(&orchard), [2, 3]);
+
+    let old = "SELECT title || '.' || ifnull(ended, '') FROM drafts ORDER BY number";
+    assert_eq!(place.rows(old)[1..], ["Opened.", "Newer."]);
+    assert!(orchard.stop().success());
+    let orchard = Orchard::start(&place);
+    assert_eq!(place.rows(old), [".too_old", "Opened.", "Newer."]);
+    // It ends the next one while it runs, and no clock brings that one back.
+    let events = orchard.events();
+    place.rows("UPDATE drafts SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days'), opened_at=NULL WHERE number=3");
+    let began = Instant::now();
+    while place.rows(old)[2] != ".too_old" {
+        assert!(began.elapsed().as_secs() < 30, "its text is still there");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let heard = events.recv_timeout(Duration::from_secs(5));
+    assert!(heard.is_ok(), "the page still shows it");
+    place.rows("UPDATE drafts SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE number=3");
+    assert_eq!(numbers(&orchard), [2]);
+    assert!(orchard.stop().success());
+
+    // Data from before there were drafts, with a tool that may only read.
+    for version in [24, 27, 28] {
+        for step in [
+            "DROP VIEW open_drafts",
+            "DROP TABLE drafts",
+            "ALTER TABLE readers DROP COLUMN may_draft",
+            "ALTER TABLE readers DROP COLUMN choice",
+            &format!("PRAGMA user_version = {version}"),
+        ] {
+            place.rows(step);
+        }
+        let orchard = Orchard::start(&place);
+        assert_eq!(orchard.get("/api/readers")[0]["mayDraft"], false);
+        assert_eq!(numbers(&orchard), Vec::<i64>::new());
+        let_draft(&orchard, &reader, true);
+        let title = format!("Since {version}");
+        client.call("draft_task", &draft(&project, &title)).unwrap();
+        assert_eq!(numbers(&orchard), [1]);
+        assert!(orchard.stop().success());
+    }
 }

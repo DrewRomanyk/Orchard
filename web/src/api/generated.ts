@@ -537,6 +537,27 @@ export type Downloads = {
   more: number,
 };
 
+/**
+ * A new task that a connected tool wrote down. It is only a text until the owner creates a task
+ * with it. The tool also reads what workers wrote, so any of this can be their idea.
+ */
+export type Draft = {
+  number: number,
+  readerId: string,
+  /** The owner's name for the tool. */
+  tool: string,
+  /** What the tool named. The project can be paused by now, or not be there any more. */
+  projectId: string,
+  title: string,
+  outcome: string,
+  at: string,
+  /** It is thrown away then, if the owner does not open it before. */
+  goesAt: string,
+  mentions: Mentions,
+  /** Absent if the tool wrote none. */
+  design?: string,
+};
+
 /** Nothing of the task can start until it is taken up again. Its work is kept. */
 export type DropTask = {
   requestId: string,
@@ -732,6 +753,11 @@ export type Inbox = {
    * `GET /api/projects/:id/proposals` has it.
    */
   proposals: Array<string>,
+  /**
+   * The numbers of the drafts of connected tools that wait for the owner. `GET /api/drafts`
+   * has them.
+   */
+  drafts: Array<number>,
   /**
    * The paused projects in which something waits that would ask otherwise. None of it is in
    * the numbers and lists above.
@@ -948,6 +974,14 @@ export type LeftOut = {
   sent: boolean,
 };
 
+/** Whether a connected tool may leave drafts from now on. Those that it left stay. */
+export type LetDraft = {
+  requestId: string,
+  allow: boolean,
+  /** `Reader.choice` as it was on screen. */
+  choice: number,
+};
+
 export type LineStart = {
   key: string,
   accountId: string,
@@ -964,6 +998,22 @@ export type LogLine = {
   at: string,
   kind: LogKind,
   text: string,
+};
+
+/**
+ * What an outcome and a design say about Money, Permissions, Personal data and Release. It is
+ * shown and decides nothing.
+ */
+export type Mentions = {
+  /** Something stands under these headings. */
+  under: Array<string>,
+  /** These words stand somewhere, in a text whose headings nobody can tell for certain. */
+  somewhere: Array<string>,
+  /**
+   * Nobody can tell the headings for certain, so one can say something that is in neither
+   * list. Also without this, two empty lists do not mean that it says nothing.
+   */
+  unclear: boolean,
 };
 
 export type Message = {
@@ -1048,6 +1098,8 @@ export type NewTask = {
   /** `Workflow.fingerprint` as it was on screen. */
   fingerprint: string,
   design: string,
+  /** The draft that the owner began with. It ends with this. */
+  draft?: number,
 };
 
 export type NewWait = {
@@ -1119,6 +1171,11 @@ export type OnlyByTap = "plan" | "plugin" | "spent" | "no_budget" | "account_ask
 export type OpenInitiative = {
   requestId: string,
   version: number,
+};
+
+/** The owner has the draft before them, so its 30 days begin again. */
+export type OpenedDraft = {
+  requestId: string,
 };
 
 export type Original = {
@@ -1649,7 +1706,8 @@ export type PullRequest = {
 
 /**
  * A connected tool: any tool that the owner lets read what needs them and how every project
- * stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+ * stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
+ * read the file that `command` names can do the same.
  */
 export type Reader = {
   id: string,
@@ -1662,6 +1720,12 @@ export type Reader = {
    * start or somebody changed it. It reads nothing until the owner connects it again.
    */
   cutOff: boolean,
+  /** The owner lets it leave drafts of new tasks. */
+  mayDraft: boolean,
+  /** Goes up with each tap about that. Send it back with the next one. */
+  choice: number,
+  /** How many of its drafts wait for the owner. Taking the tool back throws them away. */
+  drafts: number,
   /** Absent if it did not read since Orchard started. Nobody writes that down. */
   lastUsedAt?: string,
 };
@@ -2413,6 +2477,8 @@ export type Task = {
   leftOut?: LeftOut,
   /** What the owner can go on without now. */
   rest?: Rest,
+  /** The connected tool that wrote its first text, by the owner's name for it. */
+  draftedBy?: string,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
   id: string,
@@ -2497,6 +2563,10 @@ export type TheirFile = {
   holds: FileHolds,
   /** A coding tool would follow what it says, such as `AGENTS.md`. */
   steers: boolean,
+};
+
+export type ThrowAwayDraft = {
+  requestId: string,
 };
 
 /** What came of asking a tool now. */

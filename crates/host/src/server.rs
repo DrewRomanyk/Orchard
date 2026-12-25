@@ -35,7 +35,7 @@ use tokio::{
 use crate::{
     Door, Feed, Files, HostKey, Limits, RoomTools,
     crowd::{Caller, Crowd},
-    desk::{OwnerDesk, ReaderDesk, WorkerDesk},
+    desk::{DraftDesk, OwnerDesk, ReaderDesk, WorkerDesk},
     guard, owner, reader,
     turns::Turns,
     types::{Problem, Refusal},
@@ -119,7 +119,7 @@ impl<D> Clone for App<D> {
 }
 
 /// The one list of routes. The router is built from it and tests read it.
-fn table<D: OwnerDesk + WorkerDesk + ReaderDesk>() -> Vec<Route<D>> {
+fn table<D: OwnerDesk + WorkerDesk + ReaderDesk + DraftDesk>() -> Vec<Route<D>> {
     let mut routes = owner::routes();
     routes.extend(worker::routes());
     routes.extend(reader::routes());
@@ -127,19 +127,20 @@ fn table<D: OwnerDesk + WorkerDesk + ReaderDesk>() -> Vec<Route<D>> {
 }
 
 /// Every route with the way it is guarded.
-pub fn routes<D: OwnerDesk + WorkerDesk + ReaderDesk>() -> Vec<(Method, &'static str, Access)> {
+pub fn routes<D: OwnerDesk + WorkerDesk + ReaderDesk + DraftDesk>()
+-> Vec<(Method, &'static str, Access)> {
     let table = table::<D>().into_iter();
     table.map(|r| (r.method, r.path, r.access)).collect()
 }
 
-fn router<D: OwnerDesk + WorkerDesk + ReaderDesk>(app: App<D>) -> Router {
+fn router<D: OwnerDesk + WorkerDesk + ReaderDesk + DraftDesk>(app: App<D>) -> Router {
     guarded(&app, table())
         .fallback(other::<D>)
         .layer(from_fn_with_state(app.clone(), guard::everything))
         .with_state(app)
 }
 
-fn guarded<D: OwnerDesk + WorkerDesk + ReaderDesk>(
+fn guarded<D: OwnerDesk + WorkerDesk + ReaderDesk + DraftDesk>(
     app: &App<D>,
     routes: Vec<Route<D>>,
 ) -> Router<App<D>> {
@@ -203,7 +204,7 @@ pub struct Host<D> {
     app: App<D>,
 }
 
-impl<D: OwnerDesk + WorkerDesk + ReaderDesk> Host<D> {
+impl<D: OwnerDesk + WorkerDesk + ReaderDesk + DraftDesk> Host<D> {
     /// Listens on this computer only.
     pub async fn bind(settings: Settings, desk: Arc<D>) -> io::Result<Self> {
         let doors = Doors::open(settings.port).await?;

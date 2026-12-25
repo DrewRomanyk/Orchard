@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"paused":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -660,6 +660,13 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/readers/:id/take-back",
         "Drew take_back_reader x 1",
     ),
+    ("POST /api/readers/:id/drafts", "Drew let_draft x 1"),
+    ("GET /api/drafts", ""),
+    ("POST /api/drafts/:id/opened", "Drew opened_draft x 1"),
+    (
+        "POST /api/drafts/:id/throw-away",
+        "Drew throw_away_draft x 1",
+    ),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -823,7 +830,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
             json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "proposals": [], "paused": []})
+                "proposals": [], "drafts": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
         "Project" => json!(samples::project(None)),
@@ -850,6 +857,7 @@ fn sample_of(answer: &str) -> Value {
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
         "Reader" => json!(samples::reader()),
+        "Draft" => json!(samples::draft()),
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
         "Incoming" => json!(samples::incoming()),
@@ -934,6 +942,9 @@ fn every_tap_says_what_it_is_compared_with() {
             // One more tool may read, or this one may not any more. Nothing else can change under it.
             "POST /api/readers",
             "POST /api/readers/:id/take-back",
+            // It is about one draft, which nobody can change.
+            "POST /api/drafts/:id/opened",
+            "POST /api/drafts/:id/throw-away",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();
