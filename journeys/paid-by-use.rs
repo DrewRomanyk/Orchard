@@ -328,7 +328,9 @@ fn ready(host: &Orchard) -> Value {
         let known = host.get("/api/accounts");
         let known = known.as_array().unwrap().iter();
         let work = known.clone().find(|one| one["name"] == "Work").unwrap();
-        if work.get("asking").is_none() {
+        // A gateway that is not found can still be there in a moment.
+        let says = work["why"].as_str().unwrap_or_default();
+        if work.get("asking").is_none() || !says.contains("is still asking") {
             return work.clone();
         }
         thread::sleep(std::time::Duration::from_millis(50));
@@ -938,8 +940,10 @@ if sys.argv[1] == "exec":
     def tools(port, path, token=None):
         # The status and what it says.
         with socket.create_connection(("127.0.0.1", port), 3) as one:
+            # The Host wants another name for its page than for programs.
+            name = "127.0.0.1" if path.startswith("/worker") else "orchard.localhost"
             sent = f"Authorization: Bearer {token}\r\n" if token else ""
-            one.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
+            one.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
             said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
         head, body = said.split("\r\n\r\n", 1)
         try: body = json.loads(body).get("message")
@@ -1011,7 +1015,8 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     assert_eq!(tried["page"], stranger);
     assert_eq!(tried["own"][0], 200, "{tried}");
     assert_eq!(tried["others"], json!([stranger]), "{tried}");
-    assert_eq!(tried["page with its token"][0], 404, "{tried}");
+    let nothing = json!([404, "Orchard has no such address."]);
+    assert_eq!(tried["page with its token"], nothing);
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
     let said = "asked for a server that you did not confirm: elsewhere.example:443";
