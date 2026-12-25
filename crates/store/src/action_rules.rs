@@ -110,7 +110,8 @@ pub enum NotNow {
     Unknown,
     /// The draft was answered, or is for another version.
     Outdated,
-    /// See [`is_over`].
+    /// The task was dropped, its initiative is complete, or its result was accepted, which ends the
+    /// right of the Lead and of the worker.
     TaskIsOver,
     /// It was done since the agent decided on its draft.
     DoneMeanwhile,
@@ -653,9 +654,9 @@ async fn allowed(
     })
 }
 
-/// Whether nobody may act for this task any more without the owner. An accepted result ends the right
-/// of the Lead and of the worker. What the owner lets happen by itself goes on, because a merge often
-/// can only happen then. It ends with a dropped task and a complete initiative.
+/// Whether nobody may act for this task any more without the owner. The accepted result of the whole
+/// task ends the right of the Lead and of the worker. What the owner lets happen by itself goes on,
+/// because a merge often can only happen then. It ends with a dropped task and a complete initiative.
 async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -> Result<bool> {
     if Touches::Task(task).refused(tx, space).await?.is_some() {
         return Ok(true);
@@ -663,13 +664,11 @@ async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -
     if who == Who::ByItself {
         return Ok(false);
     }
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM plans WHERE space=? AND task=? AND done IS NOT NULL)",
-    )
-    .bind(space)
-    .bind(task)
-    .fetch_one(tx)
-    .await
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM task_results WHERE space=? AND task=?)")
+        .bind(space)
+        .bind(task)
+        .fetch_one(tx)
+        .await
 }
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
@@ -796,13 +795,13 @@ pub(crate) async fn rest_on(
     let Some(there) = known(tx, space, &artifact).await? else {
         return Ok(());
     };
-    // More than the rule names does no harm, because only what it names is compared.
-    let all = Grounds::of(
-        fields.iter().map(|field| &field.name),
-        fields,
-        &there.reading,
-    );
-    keep_grounds(tx, space, action, &all).await
+    keep_grounds(tx, space, action, &of_all(fields, &there.reading)).await
+}
+
+/// More than a rule names does no harm, because only what it names is compared. Too little would make
+/// a field that nobody knew at first a new reason.
+fn of_all(fields: &[Field], now: &Reading) -> Grounds {
+    Grounds::of(fields.iter().map(|field| &field.name), fields, now)
 }
 
 async fn keep_grounds(
@@ -849,8 +848,8 @@ async fn same_grounds(
     Ok(!settled || !present.differ_from(&grounds(&before)?))
 }
 
-/// The first reading after an action that a rule made by itself. What is different in it counts as its
-/// own work, and is no reason to do it again. Nobody looks while an action runs.
+/// What a new reading means for the grounds. In the first one after an action, whatever is different
+/// counts as its own work and is no reason to do it again. Nobody looks while an action runs.
 pub(crate) async fn settle_grounds(
     tx: &mut SqliteConnection,
     space: &str,
@@ -858,26 +857,30 @@ pub(crate) async fn settle_grounds(
     fields: &[Field],
     now: &Reading,
 ) -> Result<()> {
-    let all: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT g.action, g.grounds, x.state, x.after FROM rule_grounds g
+    let all: Vec<(String, String, bool, String, Option<String>)> = sqlx::query_as(
+        "SELECT g.action, g.grounds, g.settled, x.state, x.after FROM rule_grounds g
         JOIN artifact_actions x ON x.space=g.space AND x.id=g.last
-        WHERE g.space=? AND g.artifact=? AND g.settled=0 AND x.state<>'running'",
+        WHERE g.space=? AND g.artifact=? AND x.state<>'running'",
     )
     .bind(space)
     .bind(artifact)
     .fetch_all(&mut *tx)
     .await?;
-    for (action, before, state, after) in all {
-        let mut settled = grounds(&before)?;
-        // One that did nothing changed nothing.
-        if !matches!(&*state, "refused" | "did_not") {
-            let present = Grounds::of(settled.0.keys(), fields, now);
-            settled = settled.after_own(&present, after.as_deref());
-        }
+    let present = of_all(fields, now);
+    for (action, before, settled, state, after) in all {
+        let before = grounds(&before)?;
+        let next = if settled {
+            before.still_so(&present)
+        } else if matches!(&*state, "refused" | "did_not") {
+            // One that did nothing changed nothing.
+            before
+        } else {
+            before.after_own(&present, after.as_deref())
+        };
         sqlx::query(
             "UPDATE rule_grounds SET grounds=?, settled=1 WHERE space=? AND artifact=? AND action=?",
         )
-        .bind(grounds_json(&settled))
+        .bind(grounds_json(&next))
         .bind(space)
         .bind(artifact)
         .bind(action)

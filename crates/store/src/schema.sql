@@ -540,8 +540,9 @@ CREATE TABLE IF NOT EXISTS action_rules (
 CREATE UNIQUE INDEX IF NOT EXISTS one_action_rule ON action_rules
     (space, project, kind, action, coalesce(task, ''), coalesce(artifact, '')) WHERE ended_at IS NULL;
 
--- What the last action rested on that happened by itself, or that the owner did where a rule could do it
--- by itself, so that another version alone never repeats it. `last` is that action. It is `settled` once a reading after it said what it changed itself.
+-- What the last action rested on that happened by itself, or that the owner did where a rule could do
+-- it by itself, so that another version alone never repeats it. `last` is that action. It is `settled`
+-- once a reading after it said what it changed itself.
 CREATE TABLE IF NOT EXISTS rule_grounds (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,

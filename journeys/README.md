@@ -46,6 +46,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |
 | Let an agent go on when something outside changes, and hear it once | [`follow-an-artifact`](follow-an-artifact.rs) |
 | Let what is outside hear that a result is accepted, and propose the next step | [`hear-of-a-task`](hear-of-a-task.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
+| Have something done outside once for what I saw, and never by itself where I have to look again | [`act-only-once`](act-only-once.rs), and with programs in [`act-without-asking`](act-without-asking.rs) |
 | Correct a project's checks while tasks are under way | [`change-checks`](change-checks.rs) |
 | Hear once what a merge frees, also after a crash or an upgrade | [`wait-for-others`](wait-for-others.rs) |
 | Accept the Lead's list of new tasks with one tap, or nothing of it | [`accept-a-list`](accept-a-list.rs) |

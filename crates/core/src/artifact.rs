@@ -543,6 +543,13 @@ impl Grounds {
         all.any(|(name, value)| before.0.get(name) != Some(value))
     }
 
+    /// Without those that are another value now. They stay a new reason, also if the value comes back.
+    pub fn still_so(&self, now: &Self) -> Self {
+        let mut all = self.0.clone();
+        all.retain(|name, value| now.0.get(name).is_none_or(|now| now == value));
+        Self(all)
+    }
+
     /// What counts from now on, with the first reading after the action ran. What the action itself
     /// changed is no reason to run it again.
     pub fn after_own(&self, now: &Self, made: Option<&str>) -> Self {
