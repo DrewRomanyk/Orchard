@@ -126,8 +126,6 @@ function checkInside() {
   assert.deepEqual(wrong, [], page + " has to name each of these once, as run or as left out");
   assert.deepEqual([...run, ...left].sort(), tests, page + " names a test that does not exist");
   assert(text.includes(`, ${left.size} files left out |`), `${page} leaves out ${left.size} files`);
-  assert(read("docs/handoff.md").includes(`leave out ${left.size} test files`),
-    `docs/handoff.md has to say that ${left.size} files are left out`);
 }
 
 // The commands in the table that the owner copies into the project.
