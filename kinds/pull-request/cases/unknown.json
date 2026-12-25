@@ -1,0 +1,72 @@
+{
+  "why": "What cannot be read is unknown and never gone, and after a limit nothing more is asked",
+  "steps": [
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": { "viewer": { "login": "sam" }, "node": null },
+            "errors": [{ "type": "NOT_FOUND", "path": ["node"], "message": "Could not resolve to a node with the global id of 'PR_kwDOAAAB2s4AAAAM'" }]
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "unknown": "Could not resolve to a node with the global id of 'PR_kwDOAAAB2s4AAAAM' It is gone, or this account may not see it."
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [{ "method": "POST", "url": "https://api.github.com/graphql", "status": 401, "body": { "message": "Bad credentials" } }],
+      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "GitHub answered 401. Bad credentials" }],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [{ "method": "POST", "url": "https://api.github.com/graphql", "status": 502, "body": "<html>Unicorn</html>" }],
+      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "GitHub answered 502." }],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_1" }, { "id": "github.com/PR_2" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "headers": { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1798185600" },
+          "body": { "errors": [{ "type": "RATE_LIMITED", "message": "API rate limit exceeded for user ID 103." }] }
+        }
+      ],
+      "answers": [
+        { "id": "github.com/PR_1", "unknown": "A limit of GitHub is reached. It ends at 2026-12-25T08:00:00.000Z." },
+        { "id": "github.com/PR_2", "unknown": "A limit of GitHub is reached. It ends at 2026-12-25T08:00:00.000Z." }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_1" }, { "id": "github.com/PR_2" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 403,
+          "headers": { "retry-after": "60" },
+          "body": { "message": "You have exceeded a secondary rate limit." }
+        }
+      ],
+      "answers": [
+        { "id": "github.com/PR_1", "unknown": "A limit of GitHub is reached. It ends in 60 seconds." },
+        { "id": "github.com/PR_2", "unknown": "A limit of GitHub is reached. It ends in 60 seconds." }
+      ],
+      "events": []
+    }
+  ]
+}

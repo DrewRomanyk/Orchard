@@ -1,0 +1,481 @@
+{
+  "why": "An approval counts for its own commit and from people who may write, and a dismissed one not at all",
+  "steps": [
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "APPROVED",
+                      "body": "Good.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T08:00:00Z",
+                      "submittedAt": "2026-12-02T08:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "PENDING",
+                      "body": "Not sent yet",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "submittedAt": null,
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "login": "sam", "databaseId": 103 }
+                    },
+                    {
+                      "fullDatabaseId": "403",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-403",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "submittedAt": "2026-12-02T09:00:00Z",
+                      "authorCanPushToRepository": false,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "login": "stranger", "databaseId": 777 }
+                    },
+                    {
+                      "fullDatabaseId": "404",
+                      "state": "COMMENTED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-404",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "submittedAt": "2026-12-02T09:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": null,
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "APPROVED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "none",
+              "merge": "ready",
+              "review": "approved",
+              "approvals": 0,
+              "older_approvals": 1,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Approved\nGood.",
+                "at": "2026-12-02T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+              },
+              {
+                "id": "review-403",
+                "type": "review",
+                "by": { "name": "stranger", "id": "github.com/777" },
+                "text": "Approved",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-403",
+                "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+              }
+            ],
+            "data": {
+              "checks": [],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "approved",
+                  "may_approve": true,
+                  "current": false,
+                  "at": "2026-12-02T08:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                },
+                {
+                  "id": "review-403",
+                  "by": "stranger",
+                  "state": "approved",
+                  "may_approve": false,
+                  "current": true,
+                  "at": "2026-12-02T09:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-403"
+                },
+                {
+                  "id": "review-404",
+                  "by": "lou",
+                  "state": "commented",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T09:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-404"
+                }
+              ],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "REVIEW_REQUIRED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 1, "nodes": [{ "asCodeOwner": false, "requestedReviewer": { "combinedSlug": "cafe/kitchen" } }] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "DISMISSED",
+                      "body": "Good.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T08:00:00Z",
+                      "submittedAt": "2026-12-02T08:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "PENDING",
+                      "body": "Not sent yet",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "submittedAt": null,
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "login": "sam", "databaseId": 103 }
+                    },
+                    {
+                      "fullDatabaseId": "403",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-403",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "submittedAt": "2026-12-02T09:00:00Z",
+                      "authorCanPushToRepository": false,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "login": "stranger", "databaseId": 777 }
+                    },
+                    {
+                      "fullDatabaseId": "404",
+                      "state": "COMMENTED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-404",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "submittedAt": "2026-12-02T09:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "405",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-405",
+                      "createdAt": "2026-12-02T10:00:00Z",
+                      "submittedAt": "2026-12-02T10:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "login": "sam", "databaseId": 103 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": null,
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    { "state": "DISMISSED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } },
+                    { "state": "APPROVED", "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }
+                  ]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "none",
+              "merge": "ready",
+              "review": "needed",
+              "approvals": 1,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 1,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "This review was dismissed\nGood.",
+                "at": "2026-12-02T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+              },
+              {
+                "id": "review-403",
+                "type": "review",
+                "by": { "name": "stranger", "id": "github.com/777" },
+                "text": "Approved",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-403",
+                "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+              },
+              {
+                "id": "review-405",
+                "type": "review",
+                "by": { "name": "sam", "id": "github.com/103" },
+                "text": "Approved",
+                "at": "2026-12-02T10:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-405",
+                "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+              }
+            ],
+            "data": {
+              "checks": [],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "dismissed",
+                  "may_approve": true,
+                  "current": false,
+                  "at": "2026-12-02T08:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                },
+                {
+                  "id": "review-403",
+                  "by": "stranger",
+                  "state": "approved",
+                  "may_approve": false,
+                  "current": true,
+                  "at": "2026-12-02T09:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-403"
+                },
+                {
+                  "id": "review-404",
+                  "by": "lou",
+                  "state": "commented",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T09:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-404"
+                },
+                {
+                  "id": "review-405",
+                  "by": "sam",
+                  "state": "approved",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T10:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-405"
+                }
+              ],
+              "awaited": [{ "name": "cafe/kitchen", "code_owner": false }],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["review_written", "review_written", "approved"]
+    }
+  ]
+}

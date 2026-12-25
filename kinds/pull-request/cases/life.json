@@ -1,0 +1,2825 @@
+{
+  "why": "Everything that happens to a pull request is news, once",
+  "steps": [
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first.",
+                "state": "OPEN",
+                "isDraft": true,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "DRAFT",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "IN_PROGRESS",
+                        "conclusion": null,
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": null,
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": true,
+              "checks": "waiting",
+              "merge": "draft",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": null,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "running",
+                  "required": false,
+                  "says": "pending",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": null
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": true,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first.",
+                "state": "OPEN",
+                "isDraft": true,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "DRAFT",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "IN_PROGRESS",
+                        "conclusion": null,
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": null,
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": true,
+              "checks": "waiting",
+              "merge": "draft",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": null,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "running",
+                  "required": false,
+                  "says": "pending",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": null
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": true,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first.",
+                "state": "OPEN",
+                "isDraft": true,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "DRAFT",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": true,
+              "checks": "failed",
+              "merge": "draft",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": null,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "required": false,
+                  "says": "failure",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": true,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["checks_failed", "comment_written"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first.",
+                "state": "OPEN",
+                "isDraft": true,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "DRAFT",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": true,
+              "checks": "failed",
+              "merge": "draft",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": null,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "required": false,
+                  "says": "failure",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": true,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["new_commits", "checks_failed"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "BLOCKED",
+                "reviewDecision": "REVIEW_REQUIRED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 1, "nodes": [{ "asCodeOwner": true, "requestedReviewer": { "login": "lou" } }] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "passed",
+              "merge": "blocked",
+              "review": "needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 1,
+              "open_conversations": 0,
+              "conflicts": null,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [{ "name": "lou", "code_owner": true }],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["checks_passed", "ready_for_review", "description_edited"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "BLOCKED",
+                "reviewDecision": "CHANGES_REQUESTED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "CHANGES_REQUESTED",
+                      "body": "Please sort it.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T11:00:00Z",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "id": "PRRT_1",
+                      "isResolved": false,
+                      "isOutdated": false,
+                      "path": "src/menu.js",
+                      "line": 12,
+                      "originalLine": 12,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "comments": {
+                        "pageInfo": { "hasPreviousPage": false },
+                        "nodes": [
+                          {
+                            "fullDatabaseId": "501",
+                            "state": "SUBMITTED",
+                            "isMinimized": false,
+                            "body": "Is this the right order?",
+                            "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                            "createdAt": "2026-12-02T11:00:00Z",
+                            "publishedAt": "2026-12-02T11:00:00Z",
+                            "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                            "replyTo": null,
+                            "author": { "login": "lou", "databaseId": 102 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "CHANGES_REQUESTED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "passed",
+              "merge": "blocked",
+              "review": "changes_requested",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 1,
+              "reviews_awaited": 0,
+              "open_conversations": 1,
+              "conflicts": null,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "menu, winter",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              },
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Changes requested\nPlease sort it.",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "line-501",
+                "type": "line_comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "src/menu.js:12\nIs this the right order?",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T11:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                }
+              ],
+              "awaited": [],
+              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501"] }],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["changes_wanted", "review_written", "line_comment_written", "labels_changed"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "winter",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "CONFLICTING",
+                "mergeStateStatus": "DIRTY",
+                "reviewDecision": "CHANGES_REQUESTED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "CHANGES_REQUESTED",
+                      "body": "Please sort it.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T11:00:00Z",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "id": "PRRT_1",
+                      "isResolved": false,
+                      "isOutdated": false,
+                      "path": "src/menu.js",
+                      "line": 12,
+                      "originalLine": 12,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "comments": {
+                        "pageInfo": { "hasPreviousPage": false },
+                        "nodes": [
+                          {
+                            "fullDatabaseId": "501",
+                            "state": "SUBMITTED",
+                            "isMinimized": false,
+                            "body": "Is this the right order?",
+                            "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                            "createdAt": "2026-12-02T11:00:00Z",
+                            "publishedAt": "2026-12-02T11:00:00Z",
+                            "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                            "replyTo": null,
+                            "author": { "login": "lou", "databaseId": 102 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "CHANGES_REQUESTED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": { "number": 12, "baseRef": { "compare": { "behindBy": 3 } }, "repository": { "below": { "nodes": [] }, "above": { "nodes": [] } } }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "passed",
+              "merge": "conflicts",
+              "review": "changes_requested",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 1,
+              "reviews_awaited": 0,
+              "open_conversations": 1,
+              "conflicts": true,
+              "behind": 3,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "winter",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "menu, winter",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              },
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Changes requested\nPlease sort it.",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "line-501",
+                "type": "line_comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "src/menu.js:12\nIs this the right order?",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T11:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                }
+              ],
+              "awaited": [],
+              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501"] }],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "winter",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["conflicts_found", "fell_behind", "base_changed"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "winter",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": { "enabledAt": "2026-12-02T13:00:00Z" },
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "CHANGES_REQUESTED",
+                      "body": "Please sort it.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T11:00:00Z",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "createdAt": "2026-12-02T13:00:00Z",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "id": "PRRT_1",
+                      "isResolved": true,
+                      "isOutdated": false,
+                      "path": "src/menu.js",
+                      "line": 12,
+                      "originalLine": 12,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "comments": {
+                        "pageInfo": { "hasPreviousPage": false },
+                        "nodes": [
+                          {
+                            "fullDatabaseId": "501",
+                            "state": "SUBMITTED",
+                            "isMinimized": false,
+                            "body": "Is this the right order?",
+                            "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                            "createdAt": "2026-12-02T11:00:00Z",
+                            "publishedAt": "2026-12-02T11:00:00Z",
+                            "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                            "replyTo": null,
+                            "author": { "login": "lou", "databaseId": 102 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "below": { "nodes": [] }, "above": { "nodes": [] } } }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "passed",
+              "merge": "ready",
+              "review": "approved",
+              "approvals": 1,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": true,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "winter",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "menu, winter",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              },
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Changes requested\nPlease sort it.",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "line-501",
+                "type": "line_comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "src/menu.js:12\nIs this the right order?",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "review-402",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Approved",
+                "at": "2026-12-02T13:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T11:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                },
+                {
+                  "id": "review-402",
+                  "by": "lou",
+                  "state": "approved",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T13:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402"
+                }
+              ],
+              "awaited": [],
+              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "winter",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["review_written", "approved", "reviews_enough", "all_resolved", "ready_to_merge", "auto_merge_on"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "winter",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": true,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": { "position": 2, "state": "AWAITING_CHECKS" },
+                "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "CHANGES_REQUESTED",
+                      "body": "Please sort it.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T11:00:00Z",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "createdAt": "2026-12-02T13:00:00Z",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "id": "PRRT_1",
+                      "isResolved": true,
+                      "isOutdated": false,
+                      "path": "src/menu.js",
+                      "line": 12,
+                      "originalLine": 12,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "comments": {
+                        "pageInfo": { "hasPreviousPage": false },
+                        "nodes": [
+                          {
+                            "fullDatabaseId": "501",
+                            "state": "SUBMITTED",
+                            "isMinimized": false,
+                            "body": "Is this the right order?",
+                            "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                            "createdAt": "2026-12-02T11:00:00Z",
+                            "publishedAt": "2026-12-02T11:00:00Z",
+                            "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                            "replyTo": null,
+                            "author": { "login": "lou", "databaseId": 102 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "below": { "nodes": [] }, "above": { "nodes": [] } } }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "passed",
+              "merge": "ready",
+              "review": "approved",
+              "approvals": 1,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": true,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "winter",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "menu, winter",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              },
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Changes requested\nPlease sort it.",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "line-501",
+                "type": "line_comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "src/menu.js:12\nIs this the right order?",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "review-402",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Approved",
+                "at": "2026-12-02T13:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T11:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                },
+                {
+                  "id": "review-402",
+                  "by": "lou",
+                  "state": "approved",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T13:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402"
+                }
+              ],
+              "awaited": [],
+              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "winter",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": { "position": 2, "state": "awaiting_checks" }
+            }
+          }
+        }
+      ],
+      "events": ["queued"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "CLOSED",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "winter",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "CHANGES_REQUESTED",
+                      "body": "Please sort it.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T11:00:00Z",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "createdAt": "2026-12-02T13:00:00Z",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "id": "PRRT_1",
+                      "isResolved": true,
+                      "isOutdated": false,
+                      "path": "src/menu.js",
+                      "line": 12,
+                      "originalLine": 12,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "comments": {
+                        "pageInfo": { "hasPreviousPage": false },
+                        "nodes": [
+                          {
+                            "fullDatabaseId": "501",
+                            "state": "SUBMITTED",
+                            "isMinimized": false,
+                            "body": "Is this the right order?",
+                            "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                            "createdAt": "2026-12-02T11:00:00Z",
+                            "publishedAt": "2026-12-02T11:00:00Z",
+                            "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                            "replyTo": null,
+                            "author": { "login": "lou", "databaseId": 102 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "closed",
+              "draft": false,
+              "checks": "passed",
+              "merge": null,
+              "review": "approved",
+              "approvals": 1,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": null,
+              "stacked": null,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "winter",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "menu, winter",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              },
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Changes requested\nPlease sort it.",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "line-501",
+                "type": "line_comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "src/menu.js:12\nIs this the right order?",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "review-402",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Approved",
+                "at": "2026-12-02T13:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T11:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                },
+                {
+                  "id": "review-402",
+                  "by": "lou",
+                  "state": "approved",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T13:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402"
+                }
+              ],
+              "awaited": [],
+              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "winter",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["left_queue", "closed"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "winter",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "CHANGES_REQUESTED",
+                      "body": "Please sort it.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T11:00:00Z",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "createdAt": "2026-12-02T13:00:00Z",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "id": "PRRT_1",
+                      "isResolved": true,
+                      "isOutdated": false,
+                      "path": "src/menu.js",
+                      "line": 12,
+                      "originalLine": 12,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "comments": {
+                        "pageInfo": { "hasPreviousPage": false },
+                        "nodes": [
+                          {
+                            "fullDatabaseId": "501",
+                            "state": "SUBMITTED",
+                            "isMinimized": false,
+                            "body": "Is this the right order?",
+                            "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                            "createdAt": "2026-12-02T11:00:00Z",
+                            "publishedAt": "2026-12-02T11:00:00Z",
+                            "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                            "replyTo": null,
+                            "author": { "login": "lou", "databaseId": 102 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "below": { "nodes": [] }, "above": { "nodes": [] } } }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "passed",
+              "merge": "ready",
+              "review": "approved",
+              "approvals": 1,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "winter",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "menu, winter",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              },
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Changes requested\nPlease sort it.",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "line-501",
+                "type": "line_comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "src/menu.js:12\nIs this the right order?",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "review-402",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Approved",
+                "at": "2026-12-02T13:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T11:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                },
+                {
+                  "id": "review-402",
+                  "by": "lou",
+                  "state": "approved",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T13:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402"
+                }
+              ],
+              "awaited": [],
+              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "winter",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["reopened"]
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first, then the desserts.",
+                "state": "MERGED",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "headRefName": "new-menu",
+                "baseRefName": "winter",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "UNKNOWN",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": false,
+                "author": { "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "CHANGES_REQUESTED",
+                      "body": "Please sort it.",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "createdAt": "2026-12-02T11:00:00Z",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "body": "",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "createdAt": "2026-12-02T13:00:00Z",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "id": "PRRT_1",
+                      "isResolved": true,
+                      "isOutdated": false,
+                      "path": "src/menu.js",
+                      "line": 12,
+                      "originalLine": 12,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "comments": {
+                        "pageInfo": { "hasPreviousPage": false },
+                        "nodes": [
+                          {
+                            "fullDatabaseId": "501",
+                            "state": "SUBMITTED",
+                            "isMinimized": false,
+                            "body": "Is this the right order?",
+                            "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                            "createdAt": "2026-12-02T11:00:00Z",
+                            "publishedAt": "2026-12-02T11:00:00Z",
+                            "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                            "replyTo": null,
+                            "author": { "login": "lou", "databaseId": 102 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actsAs": "sam",
+            "fields": {
+              "state": "merged",
+              "draft": false,
+              "checks": "passed",
+              "merge": null,
+              "review": "approved",
+              "approvals": 1,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": null,
+              "behind": null,
+              "stacked": null,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "winter",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "menu, winter",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first, then the desserts.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              },
+              {
+                "id": "review-401",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Changes requested\nPlease sort it.",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "line-501",
+                "type": "line_comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "src/menu.js:12\nIs this the right order?",
+                "at": "2026-12-02T11:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              },
+              {
+                "id": "review-402",
+                "type": "review",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Approved",
+                "at": "2026-12-02T13:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                "about": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "build",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": false,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-401",
+                  "by": "lou",
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T11:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                },
+                {
+                  "id": "review-402",
+                  "by": "lou",
+                  "state": "approved",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-02T13:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-402"
+                }
+              ],
+              "awaited": [],
+              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "winter",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null
+            }
+          }
+        }
+      ],
+      "events": ["merged"]
+    }
+  ]
+}
