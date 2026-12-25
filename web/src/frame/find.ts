@@ -29,7 +29,7 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Sign out", "settings", "settings log out leave"],
   ["Accounts", "accounts", "settings budget limit agent"],
   ["Packs and bundles", "packs", "settings skills workflows"],
-  ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation take back"],
+  ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation disconnect"],
   ["All projects", "projects", "settings list repositories"],
 ];
 
