@@ -4,7 +4,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 ## Decision
 
-**Publishing is a tap of the owner, one for each pull request.** Accepting never does it. No worker, no Lead and no kind of artifact has a word for it. On 2026-12-25 we decided that [the owner can give this right away](#a-right-that-the-owner-can-give). That is not built, and the tap stays the start.
+**Publishing is a tap of the owner, one for each pull request.** Accepting never does it. No worker, no Lead and no kind of artifact has a word for it. On 2026-12-25 we decided that [the owner can give this right away](#a-right-that-the-owner-can-give). The giving is not built, and the tap stays the start.
 
 **A project first gets a place:** GitHub, `owner/name`, branch. From then on Orchard also reads that branch, and nothing else changes.
 
@@ -19,7 +19,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 **Title and text are the owner's.** A title with words that close an issue, call people, name an author or skip checks is refused, and the page names the word. The text starts with the outcome, the summary, its gaps, the phases left out, the checks as they stood and which agents did it. GitHub can copy it into the commit of a squash, so Orchard breaks such words apart in what it proposes, and says so.
 
-**Orchard sends it with the owner's own `gh`,** from its own copy, so no hook of the project runs, and keeps no token. If `gh`, the sign-in, the right to push or the place is missing, the page says which one.
+**Orchard sends the commit with the owner's own `gh`,** from its own copy, so no hook of the project runs, and keeps no token. [A kind of artifact](#each-opened-pull-request-is-an-artifact) can open the pull request, also as a draft. If `gh`, the sign-in, the right to push or the place is missing, the page says which one.
 
 **Merging stays on GitHub.** Once a minute and before a start, Orchard fetches the place's base branch into its own copy and asks about its open pull requests by their numbers. If it cannot read, it goes by the last state, tries less often, and says so in one quiet line. It never touches the owner's folder.
 
@@ -65,13 +65,23 @@ Accepted by the project lead on 2026-12-24, as [issue 252](https://github.com/Dr
 - **After it, another one waits** until a worker handed in a result, because it would hide what the first one left to solve.
 - **Only the phase where the work begins can get it.** Later phases build on its accepted result, and a reviewer cannot solve a conflict. [Issue 100](https://github.com/DrewRomanyk/Orchard/issues/100) has what stays open.
 
+## Each opened pull request is an artifact
+
+Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.md#create) has the format, and [a journey](../../journeys/open-as-an-artifact.rs) the cases.
+
+**The kind opens it, and Orchard keeps the push.** A kind never gets the code. After it says "opened", Orchard looks for itself whether that pull request has our branch and our commit. If no kind can open one, Orchard does it with `gh`.
+
+**The tap names who opens it.** The owner chooses that in the project's settings. Without a choice it is the only allowed kind that can. **`gh` stays a choice beside the kind,** because a program that Orchard starts cannot reach a sign-in in the keyring, as is usual for a company's GitHub. If the kind refuses, the page names that way, and Orchard never takes it by itself: the owner had read something else.
+
+**It becomes an artifact of its task whoever opened it.** It is stored first and linked then, and only the linking is ever repeated. The link is confirmed if the owner's yes named the kind, because they then read that their choices for it count at once. So the name is stored and not only that there was one. Those that were open before this was built, or before the owner allowed a kind, are linked too, and the owner has to confirm them: otherwise an older rule would merge them at once. If the owner unlinks one, it stays unlinked.
+
+**A later commit opens nothing.** It goes the way of before, is no draft, and keeps the artifact.
+
 ## A right that the owner can give
 
-Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additions.md#create) has the format.
+Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additions.md#create-for-others-than-the-owner) has the format.
 
 **Why it changes.** This page knew no standing permission. Since then the owner can let a merge happen by itself, and an agent that works at night still stopped before its first pull request. Opening one is smaller than merging it: it changes no branch that others use. So it gets the same choice as every other action: only me, the Lead, the worker, by itself.
-
-**The kind opens it, and Orchard keeps the push.** A kind never gets the code. After it says "opened", Orchard looks for itself whether that pull request has our branch and our commit. If no kind can open one, Orchard does it as before.
 
 **What "the owner sees it" means then.** The owner saw a sentence, and nothing that it does not name may leave the computer without a tap. It names the repository, the base, who can read it, the author, whether it is a draft, whose words are in it, and which choices count for it once it is open:
 
@@ -91,8 +101,6 @@ Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additi
 
 **What stays as it was:** one open pull request for each task, nothing twice, a lost answer is looked up, never a branch of somebody else, no forced push. "Finish" after a stop needs a tap only if the first try did. **A later commit for an open pull request still needs a tap.** People may have reviewed the one before.
 
-**Each opened pull request is an artifact of its task,** also if Orchard opened it with `gh`. It is stored first and linked then, and only the linking is ever repeated. The link is confirmed if a kind was allowed at that yes, because the sentence then said which choices count for it. Those that were open before this is built, or before the owner allowed a kind, are linked too, and the owner has to confirm them: otherwise an older rule would merge them at once. If the owner unlinks one, it stays unlinked.
-
 **While a merge that was asked for has not ended, Orchard sends no later commit there,** and says so. The bot could merge the new one, which nobody asked for.
 
 **Not taken:**
@@ -105,13 +113,13 @@ Room is left for a ticket or a message, which need no commit, and for other plac
 
 ## A part of Orchard, or a kind of artifact?
 
-**A part of Orchard, behind a border of four calls:** look at the place, send the commit, open the pull request, say how it stands. A [kind](018-artifacts.md) acts on something that is there already and gets no code. Publishing sends the accepted commit out of Orchard's own copy, and only then there is a pull request to follow. Another place for work is later a second one behind the same border. GitHub Enterprise already works, because `gh` knows its host.
+**A part of Orchard, behind a border of four calls:** look at the place, send the commit, open the pull request, say how it stands. A [kind](018-artifacts.md) can do the third, and gets no code. Publishing sends the accepted commit out of Orchard's own copy, and only then there is a pull request to follow. Another place for work is later a second one behind the same border. GitHub Enterprise already works, because `gh` knows its host.
 
 **A case that has to fail.** The owner's own `next` has three commits that they never pushed, and the task started from them. Orchard refuses: "Your next has 3 commits that are not on GitHub. They would be sent too. Push them first."
 
 ## Left out
 
-Drafts, until [Create](#a-right-that-the-owner-can-give) is built. Reviewers and labels. Several pull requests for one task, and stacks. Forks. Moving the owner's own branches. Signed commits: if a repository demands them, GitHub refuses the merge.
+Reviewers and labels. Several pull requests for one task, and stacks. Forks. Moving the owner's own branches. Signed commits: if a repository demands them, GitHub refuses the merge.
 
 What happens at the pull request afterwards, such as checks, comments and the merge, belongs to [its kind](../../kinds/pull-request/kind.json).
 

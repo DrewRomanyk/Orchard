@@ -7,7 +7,7 @@ For the three who build what [decision 018](../decisions/018-artifacts.md) and [
 | **0** | The shared types, with no difference for anybody | Small | none |
 | **A** | Overrides | Large | 42 |
 | **B** | Requests, trying again, ready-made choices | Large | 43 |
-| **Ca** | The owner's own Create: push, open, link, and what happens after a stop | Medium | 44 |
+| **Ca** | The owner's own Create: push, open, link, and what happens after a stop. **Built,** see [014](../decisions/014-publishing.md#each-opened-pull-request-is-an-artifact). | Medium | 44 |
 | **Cb** | An agent's wish, its tool, and the right that the owner gives | Medium | 45 |
 
 **0 goes first and is merged alone.** Then A, B and Ca are built side by side, each from there. Whoever built Ca goes on with Cb. **They are merged in the order A, B, Ca, Cb,** because an older Orchard that is at 43 already would never do the step for 42. If one is merged earlier, [the next free number](../../crates/store/src/lib.rs) is its, and the others move up. Whoever is merged later rebases, and tests the upgrade from the step before and from 41.
@@ -102,7 +102,6 @@ In a file that two touch, whoever is not the owner adds and moves nothing. The n
 Ca has the cases C1 to C4, C8 and C11 to C13, and Cb the others.
 
 - Cb: `NewSending` makes the commit from `title` and `credit`. A title of its own for the pull request must not get into the commit, so it is another column.
-- An upstream names the kind that opens there. If the owner allowed exactly one kind that can, it is that one.
 
 ## Data
 
@@ -134,9 +133,9 @@ CREATE TABLE action_requests (
 -- unique: (space, artifact, name) while asked, running or no_answer and not tried again
 
 -- 44 (Ca)
--- sendings: opens TEXT (the kind, or empty for gh), operation TEXT, draft INTEGER, artifact TEXT,
---   confirms INTEGER (a kind was allowed at that yes), linked_at INTEGER (empty: not linked yet)
--- upstreams: opens TEXT
+-- sendings: opens TEXT (the kind, or empty for gh), operation TEXT, draft INTEGER,
+--   confirms TEXT (the kind that the yes named), artifact TEXT (empty: not linked yet)
+-- upstreams: opens TEXT (a kind, `gh`, or empty for the only kind that can)
 
 -- 45 (Cb)
 CREATE TABLE create_wishes (
@@ -150,7 +149,7 @@ CREATE TABLE create_wishes (
 
 - A request row is written in the same step that sets the action to `running`, as `sending`, with `seen`. So a crash loses neither.
 - The reading, the state of the request, its news and the next try are one step.
-- The number of a pull request is stored before anything links it. `linked_at` is written with the link and stays when the owner unlinks. So "not linked yet" is an empty `linked_at`, and "unlinked by the owner" is the end in `artifact_links`.
+- The number of a pull request is stored before anything links it. `artifact` is written with the link and stays when the owner unlinks. So "not linked yet" is an empty `artifact`, and "unlinked by the owner" is the end in `artifact_links`.
 - `action_did` counts the reading up for the ask, as today. A request that ends counts it up once more, or an agent could wait for a reading that it saw before the end.
 
 ## What has to be tested

@@ -548,7 +548,8 @@ test("one is opened as a draft by its kind, and stands on the card and under no 
   expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, sends: { becomes: { kindId: "orchard/pull-request", opens: true } } });
 
   mock.sent(task);
-  await expect(part).toContainText("Opened as a draft: #7 at tide/timer");
+  await expect(part).toContainText("Opened: #7 at tide/timer");
+  await expect(part).toContainText(/You sent it.+, as a draft/);
   await expect(part).toContainText("Orchard does not follow it under this task yet. It looks for it again by itself.");
   await audit(page);
   mock.linked(task);

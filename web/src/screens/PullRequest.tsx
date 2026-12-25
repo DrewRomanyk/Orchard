@@ -289,7 +289,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {sent.state === "sending" && <p role="status">Orchard is sending it to <Name of={sent.repository} />. This page says how it went.</p>}
       {sent.state === "half" && <p><b>It did not get to the end.</b>{sent.onto && <> It is a later commit for {link}.</>}{sent.letBe && " You left it as it is."}</p>}
       {sent.state === "opened" && (
-        <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : sent.draft ? "Opened as a draft:" : "Opened:"}</b> {link}</p>
+        <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {link}</p>
       )}
       {problem}
       {merged ? <p><b>{own ? "Your work" : "What you sent"} is in {into}.</b></p>
@@ -308,7 +308,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
         [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
         ["Branch", <><Name of={sent.branch} /> for <Name of={sent.base} /></>],
         ["Commit", <code>{short(sent.commit)}</code>],
-        ["You sent it", <When at={sent.sentAt} />],
+        ["You sent it", <><When at={sent.sentAt} />{sent.draft && ", as a draft"}</>],
       ]} />
       <Branches all={sent.left} now={false} />
       {next && project && (

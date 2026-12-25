@@ -10,6 +10,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Lose nothing when Orchard is killed | [`killed-host`](killed-host.rs), one kill at each point where the database, git and a process can disagree |
 | Hear what really happened | [`what-is-told`](what-is-told.rs), above all when something went wrong |
 | Build on a change once it is merged | [`build-on-others`](build-on-others.rs), with merges, squashes and pull requests that Orchard opened |
+| Send my work, and follow it from then on | [`open-as-an-artifact`](open-as-an-artifact.rs), opened by a kind or by `gh`, with a stop at each point |
 | Trust a check, whatever the one before it did | [`held-checks`](held-checks.rs) |
 | Correct a project after adding it, and try a command before it becomes a check | [`project-settings`](project-settings.rs) |
 | Open the page of a result before I accept it | [`try-a-result`](try-a-result.rs). The case with Orchard's own page downloads its packages, so it is started by hand. |
