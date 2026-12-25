@@ -16,7 +16,7 @@ use crate::{
     pauses::For,
     projects::dispatch,
     read::{LeadStatus, RunView, models},
-    talk::{Row as Line, Talk, TalkShown, TalkView, ThreadForLead, UpTo, view},
+    talk::{Row as Line, Talk, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, view},
     values::{from_json, json, new_id, one_line},
     workers::{Handed, Order, Worker, review},
 };
@@ -87,13 +87,15 @@ pub struct ThreadView {
     pub run: RunView,
     /// What that run reads.
     pub reads: Option<FolderRead>,
-    /// The tasks that the owner made of it, oldest first.
+    /// The tasks that came from it, oldest first: the owner wrote them beside it, or accepted them in
+    /// the list of a Lead that had it to read.
     pub became: Vec<Became>,
-    /// Each Lead that the owner handed it to, with the last time.
+    /// Each Lead that the owner handed it to, with the time that reached furthest.
     pub handed_to: Vec<HandedTo>,
 }
 
-/// The Lead of this project got the thread up to its message `newest`.
+/// The owner handed the thread to the Lead of this project, up to its message `newest`. Whether that
+/// Lead read it is not known.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct HandedTo {
     pub project: String,
@@ -402,20 +404,31 @@ pub(crate) async fn hand_over(
     Ok(kept.rows_affected() > 0)
 }
 
-/// What a Lead gets of the threads that came with these messages. Each one comes once, as far as the
-/// owner handed it over last. If they are too long together, the oldest messages are missing, and a
-/// thread without room for any is left out. Whatever this run gets, it may name in a list.
+/// What a Lead gets of the threads that came with these messages. Each one comes once, up to the
+/// latest message that the owner handed over with any of them. Those that came with a message that
+/// waits are first, and of these the one handed over last. If all are too long together, the oldest
+/// messages are missing, and one without room for any comes without messages. This run may name each
+/// thread in a list of which it got a message.
 pub(crate) async fn read_for_lead(
     tx: &mut SqliteConnection,
     lead: &Worker,
     talk: &[TalkView],
 ) -> Result<Vec<ThreadForLead>> {
+    let waits =
+        |line: &&TalkView| matches!(line.state, Some(TalkState::Waits | TalkState::WithLead));
+    let (waiting, others): (Vec<_>, Vec<_>) = talk.iter().rev().partition(waits);
+    let handed: Vec<_> = (waiting.into_iter().chain(others))
+        .filter_map(|line| line.thread.as_ref())
+        .collect();
     let mut room = FOR_LEAD;
     let mut threads: Vec<ThreadForLead> = vec![];
-    for with in talk.iter().rev().filter_map(|line| line.thread.as_ref()) {
+    for with in &handed {
         if threads.iter().any(|one| one.thread == with.thread) {
             continue;
         }
+        // An old page can hand it over again with less than before.
+        let same = handed.iter().filter(|one| one.thread == with.thread);
+        let newest = same.map(|one| one.newest).max();
         let rows: Vec<Line> = sqlx::query_as(&format!(
             "{} WHERE m.space=?1 AND {} AND m.seq<=?3 ORDER BY m.seq DESC",
             Talk::Thread.lines(),
@@ -423,7 +436,7 @@ pub(crate) async fn read_for_lead(
         ))
         .bind(&lead.space)
         .bind(&with.thread)
-        .bind(with.newest)
+        .bind(newest)
         .fetch_all(&mut *tx)
         .await?;
         let all = rows.len();
@@ -435,19 +448,18 @@ pub(crate) async fn read_for_lead(
             room = left;
             lines.push(line);
         }
-        if lines.is_empty() {
-            continue;
-        }
         lines.reverse();
-        sqlx::query(
-            "INSERT OR IGNORE INTO thread_given(space,phase,generation,thread) VALUES (?,?,?,?)",
-        )
-        .bind(&lead.space)
-        .bind(&lead.phase)
-        .bind(lead.generation)
-        .bind(&with.thread)
-        .execute(&mut *tx)
-        .await?;
+        if !lines.is_empty() {
+            sqlx::query(
+                "INSERT OR IGNORE INTO thread_given(space,phase,generation,thread) VALUES (?,?,?,?)",
+            )
+            .bind(&lead.space)
+            .bind(&lead.phase)
+            .bind(lead.generation)
+            .bind(&with.thread)
+            .execute(&mut *tx)
+            .await?;
+        }
         threads.push(ThreadForLead {
             thread: with.thread.clone(),
             left_out: (all - lines.len()) as i64,
@@ -457,7 +469,7 @@ pub(crate) async fn read_for_lead(
     Ok(threads)
 }
 
-/// Whether this run of a Lead got the thread to read.
+/// Whether this run of a Lead got a message of the thread to read.
 pub(crate) async fn was_given(
     tx: &mut SqliteConnection,
     lead: &Worker,
@@ -560,7 +572,7 @@ const THREADS: &str = concat!(
             WHERE x.space=t.space AND x.phase=t.phase AND NOT EXISTS
                 (SELECT 1 FROM thread_handovers y JOIN lead_messages l ON l.seq=y.message
                 WHERE y.space=x.space AND y.phase=x.phase AND l.project=m.project
-                AND l.seq>m.seq)) AS handed_to,
+                AND (y.newest,l.seq)>(x.newest,m.seq))) AS handed_to,
         f.folder, f.git, a.branch, a.version, ",
     models!(),
     "

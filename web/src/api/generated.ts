@@ -693,7 +693,10 @@ export type GoOn = {
   starts: Array<SeenStart>,
 };
 
-/** The Lead got the thread up to its message `newest`, and nothing that came after it. */
+/**
+ * The owner handed the thread to the Lead of this project, up to its message `newest` and with
+ * nothing that came after it. Whether the Lead read it is not known.
+ */
 export type HandedTo = {
   projectId: string,
   newest: number,
@@ -2719,9 +2722,12 @@ export type Thread = {
   unread: boolean,
   /** The newest one. */
   run: Run,
-  /** The tasks that the owner made of it, oldest first. */
+  /**
+   * The tasks that came from it, oldest first. The owner wrote them beside it, or accepted them
+   * in the list of a Lead that had it to read.
+   */
   became: Array<Became>,
-  /** The projects whose Leads the owner handed it to, each with the last time. */
+  /** The projects whose Leads the owner handed it to, each with the time that reached furthest. */
   handedTo: Array<HandedTo>,
   /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
@@ -2907,7 +2913,10 @@ export type Whose = "place" | "own_copy" | "others_copy";
 
 export type With = "lead" | "owner";
 
-/** The Lead gets the thread up to its message `newest`, to read and not as an instruction. */
+/**
+ * The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
+ * instruction.
+ */
 export type WithThread = {
   threadId: string,
   /** `Thread.begins`. */

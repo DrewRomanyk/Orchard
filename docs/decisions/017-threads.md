@@ -36,9 +36,9 @@ Only the owner's tap, on every account. "Send and start" says who pays. A messag
 
 **A new project** is added first, by a tap of its own. If the second step fails, the project stays and the page says so.
 
-**How much a Lead gets:** each run gets the threads of the messages that it reads, and those are the last 20 and every one that waits. So a thread also reaches the run that hears the owner's answer to a question of the Lead, and stops doing so once the talk went on. All threads together have at most 60,000 characters. The one handed over last goes first, and what does not fit is missing from the start of a thread. The Lead is told how many messages that is. If the owner hands the same thread over again, the Lead gets it once, up to the later message.
+**How much a Lead gets:** each run gets the threads of the messages that it reads, and those are the last 20 and every one that waits. So a thread also reaches the run that hears the owner's answer to a question of the Lead, and stops doing so once the talk went on. All threads together have at most 60,000 characters. A thread whose message still waits goes first, and of these the one handed over last. What does not fit is missing from the start of a thread, and the Lead is told how many messages that is. If nothing of a thread fits, the Lead is told that too and cannot name it in a list, and the owner can hand it over again. If the owner hands the same thread over several times, the Lead gets it once, up to the latest of these messages.
 
-**Afterwards** the task says "From the thread …" and the thread says "Became …". The Host sets this link, and only to a thread that this run was given. The thread stays and can go on. Later messages reach nobody unless the owner hands it over again. "Put away" hides a thread, and it can come back.
+**Afterwards** the task says "From the thread …" and the thread says "Became …". The Host sets this link, and only to a thread of which this run got a message. The thread stays and can go on. Later messages reach nobody unless the owner hands it over again. "Put away" hides a thread, and it can come back.
 
 **An example.** The owner asks why exports are slow, reads two answers, and hands the thread to the Lead of the shop. The Lead proposes one task, the owner accepts it, and the task links back.
 

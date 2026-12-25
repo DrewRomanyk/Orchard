@@ -23,7 +23,7 @@ The Host refuses the whole list and says which line and why, if
 - it has no task, or a task has no title,
 - a key is there twice, or `onNew` names no other line,
 - a workflow, a phase, an account, an initiative or a task does not exist, the initiative is not open or belongs to another project, or the other task was dropped,
-- a line names a thread that this run of the Lead did not get,
+- a line names a thread of which this run of the Lead got no message,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
 - `design.accept` is `true` and designing still waits for something. Then the design stays a draft, or it waits only for a design that the same tap approves.
 

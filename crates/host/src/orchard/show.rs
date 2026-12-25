@@ -24,7 +24,10 @@ use super::{
     Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
     upstream::Asked,
 };
-use crate::types::*;
+use crate::{
+    desk::{HandedThread, TalkLine},
+    types::*,
+};
 
 /// What a view needs beside the store's answer.
 pub struct Around {
@@ -325,6 +328,23 @@ pub fn news(news: store::NewsView) -> NewsLine {
         at: moment(news.at),
         text: news.says,
         tasks: news.tasks,
+    }
+}
+
+/// The same for an agent, without the first line of a thread: it would look like the owner's words.
+pub fn talk_line(message: store::TalkView) -> TalkLine {
+    let told = talk(message);
+    TalkLine {
+        n: told.n,
+        from: told.from,
+        by: told.by,
+        at: told.at,
+        text: told.text,
+        state: told.state,
+        thread: told.thread.map(|with| HandedThread {
+            thread_id: with.thread_id,
+            newest: with.newest,
+        }),
     }
 }
 

@@ -53,7 +53,7 @@ pub struct WithThread {
     pub thread: String,
     /// The first line of its first message.
     pub begins: String,
-    /// The Lead gets it up to this message.
+    /// The owner handed it over up to this message.
     pub newest: i64,
 }
 
@@ -217,7 +217,7 @@ pub struct TalkForLead {
     pub left_out: i64,
     /// How many newer ones of the owner wait until it answered these.
     pub more: i64,
-    /// The threads that came with these messages, the one handed over last first.
+    /// The threads that came with these messages. Those of messages that wait are first.
     pub threads: Vec<ThreadForLead>,
 }
 
@@ -225,7 +225,7 @@ pub struct TalkForLead {
 #[derive(Debug, PartialEq, Eq)]
 pub struct ThreadForLead {
     pub thread: String,
-    /// Oldest first, up to the message that the owner handed over.
+    /// Oldest first, up to the message that the owner handed over. Empty if there was no room.
     pub lines: Vec<TalkView>,
     /// How many older ones it does not get.
     pub left_out: i64,

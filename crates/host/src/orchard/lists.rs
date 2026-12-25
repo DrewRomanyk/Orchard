@@ -338,8 +338,8 @@ fn misfit(why: &Misfit, names: &Names) -> String {
             format!("“{its}” cannot go into “{name}”, because that initiative is complete.")
         }
         Unfit::NotGiven(thread) => format!(
-            "“{its}” names the thread {thread}, which you did not get. Use a `threadId` from \
-             `threads` in take_messages, or leave `thread` out."
+            "“{its}” names the thread {thread}, and you got none of its messages. Use the \
+             `threadId` of one that has `messages` in take_messages, or leave `thread` out."
         ),
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
