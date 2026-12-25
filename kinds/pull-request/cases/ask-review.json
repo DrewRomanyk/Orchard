@@ -1,0 +1,194 @@
+{
+  "why": "One person or one team is asked for a review",
+  "steps": [
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "lou" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls/12/requested_reviewers",
+          "sends": { "reviewers": ["lou"] },
+          "status": 201,
+          "body": { "requested_reviewers": [{ "login": "lou" }], "requested_teams": [] }
+        }
+      ],
+      "answers": [{ "did": { "says": "A review is wanted now from: lou" } }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "cafe/kitchen" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls/12/requested_reviewers",
+          "sends": { "team_reviewers": ["kitchen"] },
+          "status": 201,
+          "body": { "requested_reviewers": [{ "login": "lou" }], "requested_teams": [{ "name": "Kitchen" }] }
+        }
+      ],
+      "answers": [{ "did": { "says": "A review is wanted now from: lou, Kitchen" } }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "lou" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "refused": "It has other commits now." }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "kim" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls/12/requested_reviewers",
+          "sends": { "reviewers": ["kim"] },
+          "status": 422,
+          "body": { "message": "Review cannot be requested from pull request author." }
+        }
+      ],
+      "answers": [{ "refused": "GitHub answered 422. Review cannot be requested from pull request author." }]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "Lou" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true },
+                "reviewRequests": { "nodes": [{ "requestedReviewer": { "login": "lou" } }] },
+                "comments": { "nodes": [] },
+                "reviewThreads": { "nodes": [] }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "did": { "says": "A review of Lou is wanted." } }]
+    }
+  ]
+}

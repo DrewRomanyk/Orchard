@@ -1,0 +1,183 @@
+{
+  "why": "Only an open pull request with the same commits is closed",
+  "steps": [
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "close",
+        "input": {},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+              }
+            }
+          }
+        },
+        {
+          "method": "PATCH",
+          "url": "https://api.github.com/repos/cafe/shop/pulls/12",
+          "sends": { "state": "closed" },
+          "status": 200,
+          "body": { "state": "closed" }
+        }
+      ],
+      "answers": [{ "did": { "says": "It is closed, without a merge.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "close",
+        "input": {},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "refused": "It has other commits now." }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "close",
+        "input": {},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "MERGED",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "refused": "It is not open." }]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "close",
+        "input": {},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "CLOSED",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true },
+                "reviewRequests": { "nodes": [] },
+                "comments": { "nodes": [] },
+                "reviewThreads": { "nodes": [] }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "did": { "says": "It is closed.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "close",
+        "input": {},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true },
+                "reviewRequests": { "nodes": [] },
+                "comments": { "nodes": [] },
+                "reviewThreads": { "nodes": [] }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "unsure": "GitHub shows no trace of it. That is no proof." }]
+    }
+  ]
+}
