@@ -149,7 +149,13 @@ To write safely, a room would need the owner's whole `.codex` folder. That holds
 
 The price: a run that outlasts the sign-in fails, and a plugin has to see to it before the start that enough time is left. How long OpenAI lets an old sign-in work after a newer one was given is not known here. An agent in the room can still read the file, also the part that renews, and the shared server can through it.
 
-**What stays open:** whoever runs a confirmed server can steer the program in the room. The owner has to read that before they confirm.
+**One way out, in the Host.** The room gives its ports to the Host, and a proxy in the Host's process answers there. It ends with the Host, and no second process has to be guarded. The price is that the Host reads up to 8 KB of a question that an agent wrote. A socket in the room was tried first. A second sandbox with its own network still reached it, while it does not reach a port. The kind of address belongs to what the owner confirms, because a shared server can stand in a private network, and a name can be made to lead there. An address alone does not tell its kind, so the Host also asks the system which networks this computer is in. The proxy does not check the name inside TLS: that needs a parser for foreign data, and encrypted greetings get around it.
+
+**What stays open:** whoever runs a confirmed server can steer the program in the room. The owner reads that before they confirm, below the names of the servers. A contract cannot say which path holds a sign-in, because a plugin could leave that out. So the Host names those of Codex, Claude and Gemini where it finds them, and says of all other places that a sign-in in them can be read too. A sign-in that Orchard finds there later is a change, and the owner is asked again.
+
+**Nothing but printable ASCII in a room.** The owner agrees to what they read, so two rooms must not look the same. Some characters look like others, and some like nothing. A list of them always misses some, and spelled out as `\u{…}` one would look like an argument that really holds these signs. So Orchard refuses every argument and path with another character. The price: a folder with an umlaut in its name cannot be in a room, and the page says why.
+
+**Orchard compares the paths, not what is in them.** So a program or a file in a confirmed place can become another one, and the yes still stands. To compare the content, Orchard would have to read whole folders before each start, and an agent's own history changes with each run. A socket in such a folder can be connected to, although the folder is only there to read. The plugin fills the home folder in the room, and nobody checks that. The owner reads all three before they confirm.
 
 ## 4. What each runner has today
 

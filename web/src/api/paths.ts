@@ -15,6 +15,12 @@ export const initiative = (id: T.Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: T.Id) => `/api/accounts/${segment(id)}`;
 export const plugin = (id: T.Id) => `/api/plugins/${segment(id)}`;
 
+export const readers = "/api/readers";
+export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
+
+export const drafts = "/api/drafts";
+export const draft = (number: number) => `${drafts}/${number}`;
+
 export const read = {
   inbox: "/api/inbox" as Read<T.Inbox>,
   projects: "/api/projects" as Read<T.Project[]>,
@@ -24,6 +30,10 @@ export const read = {
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   plugins: "/api/plugins" as Read<T.Plugins>,
+  /** The connected tools, oldest first. */
+  readers: readers as Read<T.Reader[]>,
+  /** What they wrote down for the owner, oldest first. */
+  drafts: drafts as Read<T.Draft[]>,
   packs: "/api/packs" as Read<T.Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,
@@ -32,6 +42,8 @@ export const read = {
   task: (id: T.Id) => task(id) as Read<T.Task>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
   pullRequest: (id: T.Id) => `${task(id)}/pull-request` as Read<T.PullRequest>,
+  /** What a pull request of others would change. The Host reads it at GitHub now, and every answer is a new look. */
+  incoming: (id: T.Id, link: string) => `${project(id)}/pull-request?link=${encodeURIComponent(link)}` as Read<T.Incoming>,
   initiatives: "/api/initiatives" as Read<T.InitiativeSummary[]>,
   initiative: (id: T.Id) => initiative(id) as Read<T.Initiative>,
   /** Commands the owner tried before saving them, newest first. */
@@ -48,6 +60,8 @@ export const read = {
   changes: (id: T.Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<T.Changes>,
   /** What Continue would bring in. `of` is `Phase.newerBase` and `save` the number of the newest one, or 0. */
   newerBase: (id: T.Id, of: string, save: number) => `${phase(id)}/newer-base?of=${encodeURIComponent(of)}&save=${save}` as Read<T.WouldBring>,
+  /** Who accepts the results of each workflow. The Host reads the packs for it each time. */
+  accepts: (id: T.Id) => `${project(id)}/accepts` as Read<T.WhoAccepts>,
   leadLog: (id: T.Id) => `${project(id)}/lead/log` as Read<T.LogLine[]>,
   /** Newest first. */
   feedback: (id: T.Id) => `${project(id)}/feedback` as Read<T.Feedback[]>,

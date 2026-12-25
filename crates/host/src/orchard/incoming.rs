@@ -1,11 +1,16 @@
 //! An open pull request at the project's place, for the owner to look at before
-//! anything is made of it. It writes nothing down and starts nothing. See decision 016.
+//! anything is made of it. It writes nothing down and starts nothing. See decision 016 and
+//! [`super::reviews`].
 
+use orchard_core::loose_words::seen;
 use orchard_runner::incoming::{self, FileKind, How, Source};
 use orchard_store::ProjectView;
 
-use super::{Orchard, Reply, runner, runs::now, sending, show::moment};
-use crate::types::{FileHolds, FileWas, Incoming, Problem, Refusal, TheirFile, VersionOf, Whose};
+use super::{Orchard, Reply, reviews::link, runner, runs::now, sending, show::moment};
+use crate::{
+    secret,
+    types::{FileHolds, FileWas, Incoming, Problem, Refusal, TheirFile, VersionOf, Whose},
+};
 
 /// A page shows no more. Those that steer a tool come first, so none of them hides behind these.
 const SHOWN: usize = 500;
@@ -26,9 +31,11 @@ impl Orchard {
         let reading = self.reading(&format!("{} incoming", project.id));
         let _reading = reading.lock().await;
         let read_at = now();
-        let read = runner(move || copy.read_pull_request(&place, &sign_in, number)).await?;
+        let read = runner(move || copy.read_pull_request(&place, &sign_in, number));
+        let (read, held) = read.await?;
         let (host, repository) = (&upstream.host, &upstream.repository);
-        Ok(shown(read, host, repository, number, read_at))
+        let shown = shown(read, host, repository, number, read_at);
+        self.offer_review(project, shown, read_at, held).await
     }
 }
 
@@ -50,6 +57,7 @@ fn shown(
         Source::OthersCopy(name) => (Whose::OthersCopy, name),
     };
     Incoming {
+        look: secret::random::<16>(),
         host: host.into(),
         id: VersionOf {
             scope: repository.into(),
@@ -58,10 +66,10 @@ fn shown(
         version: read.commit.to_string(),
         base: read.base.to_string(),
         read_at: moment(read_at),
-        // Made here, so it leads nowhere else than the place in the settings.
-        link: format!("https://{host}/{repository}/pull/{number}"),
-        title: read.title,
-        text: read.text.text,
+        link: link(host, repository, &number.to_string()),
+        // Whatever nobody can see is not in the design either, which is made of these.
+        title: seen(&read.title),
+        text: seen(&read.text.text),
         text_cut: read.text.cut,
         author: read.author,
         onto: read.onto,
@@ -70,6 +78,11 @@ fn shown(
         files: files.into_iter().map(file).collect(),
         more,
         steering,
+        // Only known with the project. See [`Orchard::offer_review`].
+        design: String::new(),
+        checks: vec![],
+        kept_out: vec![],
+        earlier: None,
     }
 }
 

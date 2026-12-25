@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, WaitsThere } from "../api/types.ts";
+import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, SuggestedAccept, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -23,6 +23,17 @@ export function withoutOf(phases: { name: string; status: PhaseStatus }[]): stri
   const left = phases.filter(({ status }) => status === "left_out");
   return left.length ? `, without ${list(left.map(({ name }) => name))}` : "";
 }
+
+/** What has to hold before the Lead can accept a result. */
+export const needWord: Record<AcceptNeed, string> = { checks_passed: "every check passed", independent_review: "an independent review says that it is clear" };
+
+/** Whom a workflow suggests to accept a result. */
+export const suggestionWords = ({ by, needs }: SuggestedAccept): string =>
+  `${by === "lead" ? "the Lead accepts" : "the Lead accepts, and you when it is unsure"}${needs.length ? `, only if ${list(needs.map((need) => needWord[need]))}` : ", without a condition"}.`;
+
+/** What the owner let the Lead do with the result of a phase, where somebody starts it. */
+export const leadAccepts = (needs: AcceptNeed[]): string =>
+  `You let the Lead accept the result${needs.length ? ` if ${list(needs.map((need) => needWord[need]))}` : ", also if nothing was tried"}. If Orchard or the Lead has a doubt, it comes to you.`;
 
 /** What a task is at, or what it needs. */
 export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {
@@ -184,6 +195,9 @@ export const short = (commit: string) => plain(commit).slice(0, 7);
 export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
+
+/** One command for a shell on a Mac or Linux, word for word. */
+export const inShell = (words: string[]) => words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(" ");
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 

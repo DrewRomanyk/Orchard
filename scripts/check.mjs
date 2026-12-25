@@ -84,6 +84,8 @@ if (need.runners) {
 } else leftOut.push("The T3 Code plugin's own tests");
 if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"]);
 else leftOut.push("Skill pack");
+if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
+else leftOut.push("The tests of scripts/callers.mjs");
 
 if (need.rust.length > 0) {
   // The slowest first, so that none of them is still running when the others are done.

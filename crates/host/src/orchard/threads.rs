@@ -190,6 +190,7 @@ impl Orchard {
         Ok(Some(Digest {
             messages: vec![],
             questions: vec![],
+            results: vec![],
             news: vec![],
             news_left_out: 0,
             conversation: lines.into_iter().map(show::talk).collect(),

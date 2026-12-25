@@ -18,10 +18,12 @@ pub const NOTE: &str = "note";
 pub const DESIGN: &str = "design";
 /// A worker asks its project's Lead.
 pub const QUESTION: &str = "question";
+/// A result that the owner lets the project's Lead decide.
+pub const RESULT: &str = "result";
 
 /// The Host writes these to one phase, after checking who is speaking. They may hold prose, so
 /// a connector can never claim them and nobody can subscribe to them.
-const ADDRESSED: [&str; 5] = [DECISION, INTERPRETATION, NOTE, DESIGN, QUESTION];
+const ADDRESSED: [&str; 6] = [DECISION, INTERPRETATION, NOTE, DESIGN, QUESTION, RESULT];
 
 /// After this many automatic batches without a new commit, the owner is asked again. It stops
 /// two bots replying to each other.

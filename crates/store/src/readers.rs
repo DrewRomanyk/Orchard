@@ -1,11 +1,13 @@
 //! Connected tools: any tool that the owner lets read what needs them and how every project
-//! stands. A reader is no run: nothing here has a phase, a project or a right to change anything.
+//! stands. A reader is no run: nothing here has a phase, a project or a right to change anything. If
+//! the owner allows it, one also leaves [`drafts`](crate::drafts) for them.
 
 use sqlx::{Result, Row};
 
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    drafts::end_all_of,
     values::{json, new_id},
 };
 
@@ -17,6 +19,12 @@ pub struct ReaderView {
     pub id: String,
     pub name: String,
     pub allowed_at: String,
+    /// The owner lets it leave drafts.
+    pub may_draft: bool,
+    /// Goes up with each tap about that.
+    pub choice: i64,
+    /// How many of its drafts wait for the owner.
+    pub drafts: i64,
 }
 
 impl Store {
@@ -61,7 +69,8 @@ impl Store {
         Ok(renewed.await?.rows_affected() > 0)
     }
 
-    /// From now on its token opens nothing. That stays so: whoever may read again gets a new one.
+    /// From now on its token opens nothing, and its drafts are gone. That stays so: whoever may read
+    /// again gets a new one.
     pub async fn take_back_reader(&self, tap: Tap<'_>, id: &str) -> Result<Tapped<()>> {
         let what = json(&("reader taken back", id));
         let mut tx = self.write().await?;
@@ -89,6 +98,7 @@ impl Store {
                 false => Refusal::Missing.into(),
             });
         }
+        end_all_of(&mut tx, tap.space, id).await?;
         tap.record(&mut tx, &what, id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -97,8 +107,9 @@ impl Store {
     /// Those that may read now, the oldest first.
     pub async fn readers(&self, space: &str) -> Result<Vec<ReaderView>> {
         let rows = sqlx::query(
-            "SELECT id,name,allowed_at FROM readers
-            WHERE space=? AND ended_at IS NULL ORDER BY rowid",
+            "SELECT id,name,allowed_at,may_draft,choice,
+                (SELECT count(*) FROM open_drafts d WHERE d.space=r.space AND d.reader=r.id) AS drafts
+            FROM readers r WHERE space=? AND ended_at IS NULL ORDER BY rowid",
         )
         .bind(space)
         .fetch_all(&self.0)
@@ -108,6 +119,9 @@ impl Store {
                 id: row.try_get("id")?,
                 name: row.try_get("name")?,
                 allowed_at: row.try_get("allowed_at")?,
+                may_draft: row.try_get("may_draft")?,
+                choice: row.try_get("choice")?,
+                drafts: row.try_get("drafts")?,
             })
         });
         views.collect()

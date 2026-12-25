@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"threads":[],"paused":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -674,6 +674,13 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/threads/:id/messages", "Drew write_in_thread x 1"),
     ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
     ("POST /api/threads/:id/seen", "Drew see_thread x 1"),
+    ("POST /api/readers/:id/drafts", "Drew let_draft x 1"),
+    ("GET /api/drafts", ""),
+    ("POST /api/drafts/:id/opened", "Drew opened_draft x 1"),
+    (
+        "POST /api/drafts/:id/throw-away",
+        "Drew throw_away_draft x 1",
+    ),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -726,6 +733,13 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/projects/:id/how-to-try",
         "Drew set_how_to_try x 1",
     ),
+    ("GET /api/projects/:id/accepts", "who_accepts x"),
+    ("POST /api/projects/:id/accepts", "Drew set_accepts x 1"),
+    (
+        "POST /api/projects/:id/accepts/take-back",
+        "Drew take_back_accepts x 1",
+    ),
+    ("POST /api/phases/:id/result/take", "Drew take_result x 1"),
     ("GET /api/previews", ""),
     ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
     ("POST /api/previews/stop", "Drew stop_preview 1 1"),
@@ -733,6 +747,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/projects/:id/trials/stop", "Drew stop_trial x 1"),
     ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
+    ("POST /api/projects/:id/reviews", "Drew start_review x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
     ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
     (
@@ -829,7 +844,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
             json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "proposals": [], "threads": [], "paused": []})
+                "proposals": [], "threads": [], "drafts": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
         "Project" => json!(samples::project(None)),
@@ -858,9 +873,11 @@ fn sample_of(answer: &str) -> Value {
         "Reader" => json!(samples::reader()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
+        "Draft" => json!(samples::draft()),
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
         "Incoming" => json!(samples::incoming()),
+        "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
@@ -943,6 +960,9 @@ fn every_tap_says_what_it_is_compared_with() {
             "POST /api/readers/:id/take-back",
             // It starts and decides nothing, and an old page cannot take back what a newer one said.
             "POST /api/threads/:id/seen",
+            // It is about one draft, which nobody can change.
+            "POST /api/drafts/:id/opened",
+            "POST /api/drafts/:id/throw-away",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();

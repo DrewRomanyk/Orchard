@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Check, Phase, PhaseResult, Project, ResultDecision, Reviewed, SeenCheck, Task } from "../api/types.ts";
+import type { Account, Check, Phase, PhaseResult, Project, ResultDecision, Reviewed, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -74,8 +74,9 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const open = !result.decision;
   const [testing, setTesting] = useState(false);
   const waits = open && current && !overtaken && task.stage !== "dropped";
+  const withLead = waits && result.offer?.with === "lead";
   return (
-    <article className={cardVariants({ tone: open && current && !overtaken && !isHeld(task, view.project) ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
+    <article className={cardVariants({ tone: open && current && !overtaken && !withLead && !isHeld(task, view.project) ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
       <div className="grid gap-0.5">
         <h4 id={`r-${phase.id}`} tabIndex={-1} className="text-lg font-semibold">Result of <Inert text={phase.name} /></h4>
         <p className="flex flex-wrap gap-x-3.5 text-sm text-muted-foreground">
@@ -120,6 +121,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         : task.stage === "dropped" ? <p className="note">You had not decided about this before the task was dropped.</p>
         : phase.status === "left_out" ? <p className="note"><b>Outdated.</b> You went on without this phase, so nobody decides about this any more.</p>
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
+        : withLead ? <WithLead result={result} phase={phase} task={task} />
         : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
       {/* It changes its height by itself. Below them it moves no button that decides. */}
@@ -147,12 +149,39 @@ function Review({ review, phase, accounts }: { review: Reviewed; phase: Phase; a
   );
 }
 
-function Decided({ result, phase, view: { task, open } }: { result: PhaseResult; phase: Phase; view: TaskView }) {
+/** The owner lets the Lead accept such a result. It needs nothing from them now, and they can still have it. */
+function WithLead({ result, phase, task }: { result: PhaseResult; phase: Phase; task: Task }) {
+  const change = useChange(`phase ${phase.id}`);
+  const shown = useShown({ result: result.id }, { result: "the result" });
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-t border-border pt-3">
+      <p><b>The Lead is looking at this.</b> You let it accept such a result. It accepts this one, or leaves it to you and says why.</p>
+      <Act change={change} shown={shown} onAct={(was) => void change.send<Task, TakeResult>(paths.phase(phase.id) + "/result/take", { resultId: was.result }, {
+        say: "This result is yours to decide", shows: paths.read.task(task.id), focus: `r-${phase.id}`,
+      })}>Decide it myself</Act>
+    </div>
+  );
+}
+
+/** Why a result that the Lead could have accepted waits for the owner. The Lead's words are only its own. */
+function WhyYours({ offer }: { offer: PhaseResult["offer"] }) {
+  if (!offer?.because) return null;
+  return (
+    <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
+      <p><b>Why you have this, and not the Lead:</b> <Inert text={offer.because} /></p>
+      {offer.note && <Said by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
+    </div>
+  );
+}
+
+function Decided({ result, phase, view: { task, open, accounts } }: { result: PhaseResult; phase: Phase; view: TaskView }) {
   const d = result.decision!;
   const next = nextOf(task);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
-      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
+      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.leadSaid === undefined ? <Inert text={d.by} /> : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
+      {d.leadSaid !== undefined && <Said by="Why the Lead accepted it"><Doc text={d.leadSaid} top={5} /></Said>}
+      {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
       {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
       {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : "With the note"}><Doc text={d.note} top={5} /></Said>)}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
@@ -160,6 +189,14 @@ function Decided({ result, phase, view: { task, open } }: { result: PhaseResult;
       {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
     </div>
   );
+}
+
+/** Only if they are not the ones that stand above. */
+function ChecksThen({ then, now }: { then: SeenCheck[]; now: Check[] }) {
+  const stands = (was: SeenCheck) => now.some((c) => c.name === was.name && c.state === was.state && c.attempt === was.attempt);
+  if (then.length === now.length && then.every(stands)) return null;
+  const said = then.map((c) => `${c.name} (${ended(c).toLowerCase()})`);
+  return <p className="text-sm text-muted-foreground">{then.length ? <>The checks at that moment: <Inert text={list(said)} />.</> : "This task had no checks at that moment."}</p>;
 }
 
 type States = SeenCheck[];
@@ -190,6 +227,7 @@ function Decide(props: { result: PhaseResult; phase: Phase; view: TaskView; chec
   return (
     <section aria-labelledby={id} className={`${PART} border-t border-border pt-3`}>
       <h5 id={id} className="font-semibold">Accept it or send it back</h5>
+      <WhyYours offer={props.result.offer} />
       <Decision {...props} />
     </section>
   );
@@ -276,7 +314,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       {telling && (
         <>
           <OldWords words={tested} set={setTested} />
-          <Field label="What did you test yourself?" hint="You can leave it empty. It stays with the result, and Orchard puts it into the text that it proposes for a pull request.">
+          <Field label="What did you test yourself?" hint={`You can leave it empty. It stays with the result${task.onlyReads ? "" : ", and Orchard puts it into the text that it proposes for a pull request"}.`}>
             {(ids) => <Textarea {...ids} autoFocus={tells} rows={3} value={tested.text} onChange={(e) => { setTells(true); setTested({ text: e.target.value }); }} />}
           </Field>
         </>

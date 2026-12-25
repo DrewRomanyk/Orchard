@@ -8,6 +8,7 @@ use crate::{
     beforehand::{ByItself, add, is_as_shown, told},
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
+    drafts::{End, end},
     events::HostEvent,
     left_out::{ends, is_left_out},
     values::{json, new_id},
@@ -70,18 +71,28 @@ pub struct Published {
 }
 
 impl Store {
-    /// Create a task with its phases and the first revision of its design. Nothing starts.
-    pub async fn create_task(&self, tap: Tap<'_>, new: NewTask<'_>) -> Result<Tapped<String>> {
+    /// Create a task with its phases and the first revision of its design. Nothing starts. If the
+    /// owner began with the `draft` of a connected tool, that ends with it, whatever they changed.
+    pub async fn create_task(
+        &self,
+        tap: Tap<'_>,
+        new: NewTask<'_>,
+        draft: Option<i64>,
+    ) -> Result<Tapped<String>> {
         let space = tap.space;
         // The pack may have changed since, so only what the client sent has to match.
-        let what = json(&(
+        let sent = (
             "task",
             new.project,
             new.title,
             new.outcome,
             new.workflow,
             new.design,
-        ));
+        );
+        let what = match draft {
+            None => json(&sent),
+            Some(draft) => json(&(sent, draft)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -96,6 +107,11 @@ impl Store {
             return Ok(Refusal::Missing.into());
         }
         let (id, _) = insert(&mut tx, space, tap.owner, new).await?;
+        if let Some(draft) = draft
+            && !end(&mut tx, space, draft, End::Used(&id)).await?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         tap.record(&mut tx, &what, &id, Some(new.project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))

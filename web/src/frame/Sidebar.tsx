@@ -34,6 +34,9 @@ export function useFolds(): Folds {
   })];
 }
 
+/** What `useWork` reads. */
+export const WORK = [read.projects, read.allTasks, read.inbox, read.initiatives];
+
 /** What the frame and the lists of work rest on. Each part is there as soon as it is known, and `all` once everything is. */
 export function useWork() {
   const [projects, tasks, inbox, initiatives] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox), useRead(read.initiatives)];
@@ -47,7 +50,7 @@ export function useWork() {
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
       /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks and a plugin that waits belong to no task. */
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.plugins,
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.plugins,
       initiatives,
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */
@@ -134,6 +137,7 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
       const of = current?.projectId ?? project;
       return [...list.querySelectorAll<HTMLElement>("a[data-project]")].find((el) => el.getAttribute("data-project") === of);
     },
+    WORK,
   );
 
   const page = (...names: string[]) => (names.includes(here.page) ? "page" : undefined);

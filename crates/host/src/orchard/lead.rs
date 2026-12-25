@@ -2,7 +2,7 @@
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
 use orchard_core::{AccountKind, Budget, RoutePolicy, RunFor};
-use orchard_store::{AccountView, LeadStarted, LeadView, Worker};
+use orchard_store::{AccountView, LeadStarted, LeadView, ToOffer, Worker};
 
 use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
 
@@ -88,6 +88,70 @@ impl Orchard {
             self.launch(handed.worker, account.id, who);
         }
         Ok(())
+    }
+
+    /// Gives each new result of a project to its Lead, where the owner lets it accept and nothing
+    /// speaks against it. The owner has every other one. Returns at once.
+    pub(super) fn offer_results(&self, project: &str) {
+        let Some(mut turn) = self.offering.begins(project) else {
+            return;
+        };
+        let project = project.to_owned();
+        self.spawn(|orchard| async move {
+            loop {
+                orchard.look_at_results(&project).await;
+                if !turn.goes_on(orchard.is_closing()) {
+                    return;
+                }
+            }
+        });
+    }
+
+    async fn look_at_results(&self, project: &str) {
+        if self.is_closing() {
+            return;
+        }
+        let new = match self.store.results_to_offer(SPACE, project).await {
+            Ok(new) => new,
+            Err(error) => {
+                eprintln!("The results of {project} stay with the owner: {error}");
+                return;
+            }
+        };
+        let mut given = false;
+        for one in new {
+            // The others do not wait for one that fails.
+            match self.offer(&one).await {
+                Ok(with_lead) => given |= with_lead,
+                Err(refusal) => {
+                    let why = refusal.message;
+                    eprintln!("A result of {project} stays with the owner: {why}");
+                }
+            }
+            self.changed();
+        }
+        if given {
+            let project = project.to_owned();
+            self.spawn(|orchard| async move { orchard.wake_lead(&project).await });
+        }
+    }
+
+    async fn offer(&self, new: &ToOffer) -> Reply<bool> {
+        // Without a start the store gives it to the owner.
+        let base = new.base.as_deref().unwrap_or(&new.commit);
+        let touched = self.touched(&new.project, base, &new.commit, &new.checks);
+        let touched = match touched.await {
+            Ok(touched) => Some(touched),
+            // The next start looks again.
+            Err(refusal) if self.is_closing() => return Err(refusal),
+            Err(refusal) => {
+                eprintln!("Orchard cannot read a change: {}", refusal.message);
+                None
+            }
+        };
+        let policy = self.lead_policy(&new.project).await?;
+        let offered = (self.store).offer_result(SPACE, new, touched.as_ref(), policy);
+        Ok(offered.await?)
     }
 
     /// Whether the Lead's tool can work, and whether it has what the owner chose, before it starts by

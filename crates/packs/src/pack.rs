@@ -122,8 +122,8 @@ pub struct Phase {
         skip_serializing_if = "Option::is_none"
     )]
     pub review: Option<bool>,
-    /// Who should accept its result. Nothing acts on it yet, and it never counts by itself: the
-    /// owner has to confirm it for a project.
+    /// Who should accept its result. It never counts by itself: the owner has to choose it for
+    /// a project.
     #[serde(
         default,
         deserialize_with = "an_object",

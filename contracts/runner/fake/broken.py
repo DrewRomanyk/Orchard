@@ -66,9 +66,19 @@ class Prepares_what_is_closed(Runner):
 
 
 class Holds_while_it_waits(Runner):
+    """Until a stop gave up and not for a time, so it is caught on a slow computer as well."""
     def look(self, ask):
-        time.sleep(ask["wait"] / 1000)
+        end, gave_up = time.monotonic() + 60, Path(ask["files"]) / "gave-up"
+        while ask["wait"] and not gave_up.exists() and time.monotonic() < end:
+            self.product.waits.touch()
+            time.sleep(0.01)
         return super().look(ask)
+
+    def reply(self, ask):
+        told = super().reply(ask)
+        if ask["call"] == "stop":
+            (Path(ask["files"]) / "gave-up").touch()
+        return told
 
 
 class Lets_calls_overlap(Runner):

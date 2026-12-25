@@ -1,0 +1,457 @@
+//! How a Lead reads a result before it may accept it. Agent tools cut a long answer without a word
+//! to Orchard, so it comes in parts that none of them cuts, and a yes needs every one of them.
+
+use std::{collections::BTreeSet, mem::take};
+
+use orchard_core::{delivery::RESULT, touched::Touched};
+use orchard_runner::{Changes, Commit, steers};
+use orchard_store::{Batch, Ran, Worker};
+
+use super::{Orchard, Reply, SPACE, nothing_here, runner};
+use crate::desk::{About, ResultPiece, ResultToRead};
+
+/// How many bytes of what changed a Lead reads for one result. The owner has a longer one.
+const PATCHES: usize = 60_000;
+/// How many bytes the finished answer with one part has at most. Codex cuts one at about 10,000
+/// tokens, and Claude Code moves one of more than 50,000 characters to a file.
+const PART: usize = 20_000;
+/// What the pieces of a part have of that. The rest is for what stands around them.
+const ROOM: usize = PART - 1_000;
+/// What stands around the text of one piece, beside its name.
+const AROUND: usize = 200;
+/// How many bytes the name of a file has at most in JSON. It stands in every part of that file.
+const NAME: usize = 4_000;
+/// With less room than this, a text starts in the next part.
+const ENOUGH: usize = 1_000;
+
+/// What one run of a Lead has read of a result. Only in memory: after a restart it reads again.
+pub struct Reading {
+    parts: Vec<Vec<ResultPiece>>,
+    given: BTreeSet<usize>,
+}
+
+impl Reading {
+    pub fn of(pieces: Vec<ResultPiece>) -> Self {
+        Self {
+            parts: cut(pieces),
+            given: BTreeSet::new(),
+        }
+    }
+
+    pub fn parts(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// Counted from 1. It counts as read from now on.
+    pub fn give(&mut self, part: usize) -> Option<Vec<ResultPiece>> {
+        let pieces = self.parts.get(part.checked_sub(1)?)?.clone();
+        self.given.insert(part);
+        Some(pieces)
+    }
+
+    pub fn missing(&self) -> Vec<usize> {
+        let all = 1..=self.parts.len();
+        all.filter(|part| !self.given.contains(part)).collect()
+    }
+}
+
+/// How many bytes this character has at most in JSON.
+fn cost(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' => 2,
+        c if c < ' ' => 6,
+        c => c.len_utf8(),
+    }
+}
+
+fn costs(text: &str) -> usize {
+    text.chars().map(cost).sum()
+}
+
+/// How much of this text has room, with its cost. At the end of a line if one is near.
+fn fitting(text: &str, room: usize) -> (usize, usize) {
+    let (mut end, mut spent) = (0, 0);
+    let mut line = (0, 0);
+    for c in text.chars() {
+        // At least one, so it always goes on.
+        if spent + cost(c) > room && end > 0 {
+            return if line.0 > end / 2 { line } else { (end, spent) };
+        }
+        (end, spent) = (end + c.len_utf8(), spent + cost(c));
+        if c == '\n' {
+            line = (end, spent);
+        }
+    }
+    (end, spent)
+}
+
+fn cut(pieces: Vec<ResultPiece>) -> Vec<Vec<ResultPiece>> {
+    let (mut parts, mut now, mut room) = (Vec::new(), Vec::new(), ROOM);
+    for piece in pieces {
+        let name = piece.name.as_deref().unwrap_or_default();
+        let around = AROUND + costs(name);
+        let (mut text, mut continued) = (&*piece.text, false);
+        loop {
+            let (end, spent) = fitting(text, room.saturating_sub(around));
+            let is_tight = around + spent > room || (end < text.len() && end < ENOUGH);
+            if is_tight && !now.is_empty() {
+                parts.push(take(&mut now));
+                room = ROOM;
+                continue;
+            }
+            let (here, rest) = text.split_at(end);
+            now.push(ResultPiece {
+                text: here.into(),
+                continued,
+                ..piece.clone()
+            });
+            room = room.saturating_sub(around + spent);
+            if rest.is_empty() {
+                break;
+            }
+            (text, continued) = (rest, true);
+            parts.push(take(&mut now));
+            room = ROOM;
+        }
+    }
+    parts.push(now);
+    parts
+}
+
+/// Each file with what changed in it, and the names of those of which a Lead cannot read all: too
+/// long, also in its name, no text, or a text in which different bytes would look the same.
+fn readable(changes: Changes) -> (Vec<(String, String)>, Vec<String>) {
+    let mut room = PATCHES;
+    let (mut files, mut unread) = (vec![], vec![]);
+    for file in changes.files {
+        let whole =
+            |patch: &String| patch.len() <= room && !patch.contains(char::REPLACEMENT_CHARACTER);
+        let patch = file.patch.filter(whole);
+        match patch.filter(|_| costs(&file.path) <= NAME) {
+            Some(patch) => {
+                room -= patch.len();
+                files.push((file.path, patch));
+            }
+            None => unread.push(file.path),
+        }
+    }
+    unread.extend(changes.more.into_iter().map(|file| file.path));
+    (files, unread)
+}
+
+fn piece(about: About, text: impl Into<String>) -> ResultPiece {
+    ResultPiece {
+        about,
+        name: None,
+        continued: false,
+        text: text.into(),
+    }
+}
+
+fn named(about: About, name: String, text: String) -> ResultPiece {
+    ResultPiece {
+        name: Some(name),
+        ..piece(about, text)
+    }
+}
+
+/// One line for each, or these words if there is none.
+fn lines(all: impl Iterator<Item = String>, none: &str) -> String {
+    let all: Vec<_> = all.collect();
+    match all.is_empty() {
+        true => none.into(),
+        false => all.join("\n"),
+    }
+}
+
+impl Orchard {
+    /// What a result changed, as far as Orchard judges it by the names of the files. `base` is where
+    /// the work began.
+    pub(super) async fn touched(
+        &self,
+        project: &str,
+        base: &str,
+        commit: &str,
+        checks: &[Ran],
+    ) -> Reply<Touched> {
+        let (files, unread) = self.to_read(project, base, commit).await?;
+        let all = files.into_iter().map(|(path, _)| path);
+        let changed = all.chain(unread.iter().cloned()).map(|path| {
+            let steers = steers(&path);
+            (path, steers)
+        });
+        let commands = checks.iter().map(|(check, _)| check.command.clone());
+        let touched = Touched::of(&changed.collect::<Vec<_>>(), &commands.collect::<Vec<_>>());
+        Ok(Touched { unread, ..touched })
+    }
+
+    async fn to_read(
+        &self,
+        project: &str,
+        base: &str,
+        commit: &str,
+    ) -> Reply<(Vec<(String, String)>, Vec<String>)> {
+        let copy = self.copy_of(project).await?;
+        let (base, commit) = (base.to_owned(), commit.to_owned());
+        let changes =
+            runner(move || copy.changes(&Commit::parse(&base)?, &Commit::parse(&commit)?));
+        Ok(readable(changes.await?))
+    }
+
+    /// The results among a Lead's messages that it can still answer, ready to be read. One that
+    /// Orchard cannot show goes to the owner and holds up nothing else.
+    pub(super) async fn results_to_read(
+        &self,
+        worker: &Worker,
+        batch: &Batch,
+    ) -> Reply<Vec<ResultToRead>> {
+        let mut results = Vec::new();
+        let lines = batch.digest.iter();
+        for line in lines.filter(|line| line.kind == RESULT && line.connection.is_none()) {
+            let phase = line.key.as_deref().unwrap_or_default();
+            match self.result_to_read(worker, &line.artifact, phase).await {
+                Ok(result) => results.extend(result),
+                Err(refusal) if self.is_closing() => return Err(refusal),
+                Err(refusal) => {
+                    eprintln!("The Lead cannot read a result: {}", refusal.message);
+                    self.store.give_unreadable(SPACE, &line.artifact).await?;
+                    self.changed();
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    /// What stands against a yes of this run, as long as the result is with the Lead: it was not
+    /// given everything.
+    pub(super) async fn has_not_read(
+        &self,
+        worker: &Worker,
+        result: &str,
+    ) -> Reply<Option<String>> {
+        let missing = self.live.unread(worker, result);
+        if missing.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(None);
+        }
+        let offer = self.store.result_offer(SPACE, result).await?;
+        if !offer.is_some_and(|offer| offer.with_lead) {
+            // The store says what became of it.
+            return Ok(None);
+        }
+        let first = match missing {
+            None => "Call take_messages, and then read each part with read_result.".into(),
+            Some(parts) => {
+                let parts: Vec<_> = parts.iter().map(|part| part.to_string()).collect();
+                format!("These parts are missing: {}.", parts.join(", "))
+            }
+        };
+        Ok(Some(format!(
+            "You have not read all of this result, so nothing was accepted. {first} Answer after \
+             the last one."
+        )))
+    }
+
+    async fn result_to_read(
+        &self,
+        worker: &Worker,
+        result: &str,
+        phase: &str,
+    ) -> Reply<Option<ResultToRead>> {
+        let offer = self.store.result_offer(SPACE, result).await?;
+        let Some(offer) = offer.filter(|offer| offer.with_lead) else {
+            return Ok(None);
+        };
+        let view = self.task_view(&self.task_of(phase).await?).await?;
+        let position = view.phases.iter().position(|one| one.id == phase);
+        let position = position.ok_or_else(|| nothing_here("phase"))?;
+        let (line, about) = (&view.summary.phases[position], &view.phases[position]);
+        // Something else can have happened to it since that one look.
+        let Some(found) = line.result.as_ref().filter(|one| one.id == result) else {
+            return Ok(None);
+        };
+        let to_read = |parts| {
+            Some(ResultToRead {
+                result_id: result.into(),
+                task: view.summary.title.clone(),
+                phase: line.name.clone(),
+                parts,
+            })
+        };
+        // It goes on with the words that it began to read.
+        if let Some(parts) = self.live.parts(worker, result) {
+            return Ok(to_read(parts));
+        }
+        let design = self.approved_design(&view.summary.id).await?;
+        let design = design.ok_or_else(|| nothing_here("design"))?;
+        // Without a start it is never with a Lead.
+        let base = about.base.as_deref().unwrap_or(&found.commit);
+        let (files, unread) = (self.to_read(&view.summary.project, base, &found.commit)).await?;
+        if !unread.is_empty() {
+            return Err(nothing_here("change"));
+        }
+        let mut pieces = vec![
+            named(
+                About::Phase,
+                line.name.clone(),
+                format!("{}\nDone when: {}", about.purpose, about.proof),
+            ),
+            named(
+                About::Design,
+                format!("Approval {}: {}", design.publication, design.title),
+                design.text,
+            ),
+            piece(About::Commit, &*found.commit),
+        ];
+        if files.is_empty() {
+            pieces.push(piece(About::Change, "This phase changed no file."));
+        }
+        let files = files.into_iter();
+        pieces.extend(files.map(|(path, patch)| named(About::Change, path, patch)));
+        let checks = about.checks.iter();
+        let checks = checks.map(|check| format!("{}: {}", check.name, check.state.name()));
+        let reviews = view.summary.phases.iter().filter_map(|one| {
+            let theirs = one.result.as_ref()?;
+            let same = theirs.commit == found.commit && theirs.publication == found.publication;
+            let word = theirs.review.filter(|_| same)?;
+            Some(format!("{}: {}", one.name, word.name()))
+        });
+        // An earlier save says nothing about this one.
+        let evidence = about.evidence.iter().filter(|one| one.current);
+        let evidence =
+            evidence.map(|one| format!("{} ({}): {}", one.claim, one.method, one.observed));
+        // What the worker says comes last, so that the Lead has seen the change by then.
+        pieces.extend([
+            piece(
+                About::ChangedTests,
+                lines(offer.touched.others.into_iter(), "None by their names."),
+            ),
+            piece(About::Checks, lines(checks, "The project has none.")),
+            piece(About::Reviews, lines(reviews, "None of this commit.")),
+            piece(About::WorkerSays, &*found.summary),
+            piece(
+                About::WorkerEvidence,
+                lines(evidence, "None for this commit."),
+            ),
+        ]);
+        let reading = Reading::of(pieces);
+        let parts = reading.parts();
+        self.live.reads(worker, result, reading);
+        Ok(to_read(parts))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orchard_runner::{ChangedName, FileChange};
+
+    use super::*;
+    use crate::{desk::ResultPart, worker::tell};
+
+    /// Every text comes whole, and no answer is longer than any tool lets through.
+    #[test]
+    fn a_result_is_cut_where_no_tool_cuts_it() {
+        let long = |line: &str| line.repeat(45_000 / line.len());
+        let texts = [
+            long("a line of a patch\n"),
+            long("\"\\\t\"\n"),
+            long("\u{1}"),
+            long("no end of a line, "),
+            long("öß😀"),
+            "x\n".repeat(9_000),
+            "y\n".repeat(8_000),
+            String::new(),
+            "short".into(),
+        ];
+        let name = |n: usize| format!("{}{n}.rs", "a folder/".repeat(n * 60));
+        let pieces = texts.iter().enumerate();
+        let pieces = pieces.map(|(n, text)| named(About::Change, name(n), text.clone()));
+        let mut reading = Reading::of(pieces.collect());
+        let of = reading.parts();
+        assert_eq!(reading.missing().len(), of);
+        let mut read: Vec<(String, String)> = vec![];
+        for part in 1..=of {
+            let pieces = reading.give(part).unwrap();
+            assert!(!pieces.is_empty());
+            for piece in &pieces {
+                let name = piece.name.clone().unwrap();
+                match read.last_mut().filter(|_| piece.continued) {
+                    Some(last) => {
+                        assert_eq!(last.0, name);
+                        last.1 += &piece.text;
+                    }
+                    None => read.push((name, piece.text.clone())),
+                }
+            }
+            let result_id = "r".repeat(128);
+            let told = tell(Ok(ResultPart {
+                result_id,
+                part,
+                of,
+                pieces,
+            }));
+            let length = told.unwrap().len();
+            assert!(length < PART - 300, "{part}: {length}");
+        }
+        let texts = texts.into_iter().enumerate();
+        let whole: Vec<_> = texts.map(|(n, text)| (name(n), text)).collect();
+        assert!(read == whole, "something is missing or twice");
+        assert!(reading.missing().is_empty());
+    }
+
+    #[test]
+    fn a_part_counts_once_it_was_given() {
+        let mut reading = Reading::of(vec![piece(About::Design, "x".repeat(30_000))]);
+        assert_eq!(reading.missing(), [1, 2]);
+        assert!(reading.give(0).is_none() && reading.give(3).is_none());
+        for _ in 0..2 {
+            reading.give(2).unwrap();
+            assert_eq!(reading.missing(), [1]);
+        }
+    }
+
+    #[test]
+    fn what_a_lead_cannot_read_whole_is_named() {
+        let file = |path: &str, patch: Option<&str>| FileChange {
+            path: path.into(),
+            added: 1,
+            removed: 0,
+            patch: patch.map(Into::into),
+            becomes: None,
+        };
+        let more = ChangedName {
+            path: "file-501".into(),
+            added: 1,
+            removed: 0,
+            becomes: None,
+        };
+        let long = "x".repeat(PATCHES - 2);
+        let (files, unread) = readable(Changes {
+            files: vec![
+                file("fits", Some(&long)),
+                file("no room", Some("+ab")),
+                file("two", Some("+a")),
+                file("binary", None),
+                file("latin-1", Some("\u{fffd}")),
+            ],
+            more: vec![more],
+        });
+        let names = |files: Vec<(String, String)>| -> Vec<_> {
+            files.into_iter().map(|(path, _)| path).collect()
+        };
+        assert_eq!(names(files), ["fits", "two"]);
+        assert_eq!(unread, ["no room", "binary", "latin-1", "file-501"]);
+
+        // A name stands in every part of its file, and each of these signs takes six bytes.
+        let (most, more) = ("\u{1}".repeat(NAME / 6), "\u{1}".repeat(NAME / 6 + 1));
+        let text = "\u{1}".repeat(PATCHES / 2);
+        let (files, unread) = readable(Changes {
+            files: vec![file(&most, Some(&text)), file(&more, Some(&text))],
+            more: vec![],
+        });
+        assert_eq!(unread, [more]);
+        let pieces = files
+            .into_iter()
+            .map(|(path, text)| named(About::Change, path, text));
+        assert!(Reading::of(pieces.collect()).parts() < 20);
+    }
+}

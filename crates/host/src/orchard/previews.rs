@@ -120,6 +120,11 @@ impl Orchard {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         let (view, position) = self.phase_in_task(phase).await?;
+        if view.review.is_some() {
+            let why = "This is a review of what somebody else wrote. Orchard does not start their \
+                       program.";
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
         let in_task = &view.summary.phases[position];
         let result = in_task.result.as_ref();
         let shown = result.is_some_and(|result| result.id == start.result_id);

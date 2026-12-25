@@ -158,7 +158,7 @@ impl Desk {
             snapshot: "{}",
             phases: &PHASES.map(phase),
         };
-        Ok(done(self.store.create_task(tap(), task).await?))
+        Ok(done(self.store.create_task(tap(), task, None).await?))
     }
 
     pub async fn approve(&self, task: &str) -> Result<()> {

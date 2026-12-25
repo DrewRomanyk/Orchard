@@ -1,4 +1,4 @@
-import type { Account, HelpRequest, Message, Phase, Project, Task, UsageLimit } from "../api/types.ts";
+import type { Account, HelpRequest, Message, Phase, Project, Task, UsageLimit, Whose } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
@@ -72,6 +72,10 @@ export const instructions = (waiting: Message[]) =>
 /** Why nothing can start on an account now. At a usage limit the owner may still try, because it can end early. */
 export const notReady = ({ available, why, limit }: Account) =>
   (available || limit ? undefined : why ? plain(why) : "This account is not available.");
+
+/** Why an account never reads what somebody else wrote. The Host refuses it for the same reason. */
+export const tooOpen = ({ plugin }: Account, whose: Whose | undefined): string | undefined =>
+  (whose === "others_copy" && plugin !== undefined ? "An agent through a plugin works outside of Orchard’s sandbox. So it never reads what comes from somebody else’s copy." : undefined);
 
 /** What an account costs and may do, as shown before a start. */
 export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts" | "runsAs" | "plugin"> & {

@@ -28,11 +28,13 @@ use tokio::{
     time::{Instant, sleep, sleep_until},
 };
 
-use super::{Orchard, Reply, SPACE, blocking, fault, lock, places, runner, sentence};
+use super::{
+    Orchard, Reply, SPACE, blocking, fault, lock, places, reading::Reading, runner, sentence,
+};
 use crate::{
     RunFile, Tool,
     by_use::Token,
-    desk::Role,
+    desk::{ResultPiece, Role},
     hash, secret,
     types::{Changed, Problem, Refusal},
 };
@@ -57,9 +59,9 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
     Orchard's tools. Call get_brief first, and read all of it. If its exact text is gone later, \
     for example after a summary of your conversation, call get_brief again before you go on. \
     After the brief, call take_messages, which holds the workers' questions, the project's news and what the \
-    owner wrote to you. Settle each question with answer_question or pass_up, and answer the owner \
-    with reply_to_owner. This folder holds only your own notes. End with finish, and then end your \
-    turn.";
+    owner wrote to you. Settle each question with answer_question or pass_up, read each of the results, \
+    if there are any, with read_result and settle it with answer_result, and answer the owner with reply_to_owner. This folder \
+    holds only your own notes. End with finish, and then end your turn.";
 
 pub const THREAD: &str = "You talk with the owner of this computer in a thread of Orchard. It \
     belongs to no project. The MCP server `orchard` offers Orchard's tools. Call get_brief first, \
@@ -132,6 +134,8 @@ struct Watched {
     last_sign: Option<i64>,
     /// When the pages last heard of it.
     told: Option<Instant>,
+    /// Only for a Lead: the results that it can read, by their IDs.
+    reading: HashMap<String, Reading>,
 }
 
 /// What its agent asks Orchard to do.
@@ -169,6 +173,7 @@ impl Live {
             called: false,
             last_sign: None,
             told: None,
+            reading: HashMap::new(),
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -230,6 +235,38 @@ impl Live {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.called = true;
         }
+    }
+
+    /// How many parts this result has, if the run can read it already.
+    pub fn parts(&self, worker: &Worker, result: &str) -> Option<usize> {
+        let live = lock(&self.0);
+        let reading = live.get(&key(worker))?.reading.get(result)?;
+        Some(reading.parts())
+    }
+
+    pub fn reads(&self, worker: &Worker, result: &str, reading: Reading) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.reading.insert(result.into(), reading);
+        }
+    }
+
+    /// This part, counted from 1, and how many there are. The run has read it then.
+    pub fn read(
+        &self,
+        worker: &Worker,
+        result: &str,
+        part: usize,
+    ) -> Option<(Option<Vec<ResultPiece>>, usize)> {
+        let mut live = lock(&self.0);
+        let reading = live.get_mut(&key(worker))?.reading.get_mut(result)?;
+        Some((reading.give(part), reading.parts()))
+    }
+
+    /// The parts of this result that the run did not read yet. `None` if it cannot read it.
+    pub fn unread(&self, worker: &Worker, result: &str) -> Option<Vec<usize>> {
+        let live = lock(&self.0);
+        let reading = live.get(&key(worker))?.reading.get(result)?;
+        Some(reading.missing())
     }
 
     pub fn has_called(&self, worker: &Worker) -> bool {
@@ -361,7 +398,13 @@ impl Orchard {
                 (self.meaning(worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
-                let detail = format!("It could not start. {}", refusal.message);
+                let mut detail = format!("It could not start. {}", refusal.message);
+                // Its other phases still start by themselves.
+                let standing = self.standing(worker).await;
+                if standing.is_ok_and(|now| now.automatic && now.is_for.task().is_some()) {
+                    detail += " You approved one start by itself, and this was it. The next one needs \
+                               your tap.";
+                }
                 (End::new(Ending::Failed, detail), None)
             }
         }
@@ -394,8 +437,16 @@ impl Orchard {
         fault::point("copied");
         if let RunFor::Task { project, .. } = &standing.is_for {
             let project = self.project_view(project).await?;
-            self.try_programs(worker, account, &project, adapter.clone(), &assignment)
-                .await?;
+            let strange = standing.before.is_some();
+            self.try_programs(
+                worker,
+                account,
+                &project,
+                adapter.clone(),
+                &assignment,
+                strange,
+            )
+            .await?;
         }
         if stopped(told) {
             return Ok(None);
@@ -491,7 +542,7 @@ impl Orchard {
         standing: &Standing,
     ) -> Reply<Assignment> {
         let copy = self.copy_for(standing).await?;
-        let commit = Commit::parse(&standing.files)?;
+        let start = standing.clone();
         let (role, task, project) = match &standing.is_for {
             RunFor::Task { .. } => (Role::Worker, WORKER, None),
             RunFor::Lead { project } => {
@@ -515,12 +566,20 @@ impl Orchard {
         let orchard_store::Asks { model, effort } = standing.asks.clone();
         let orchard = self.clone();
         runner(move || {
-            copy.copy(&commit, &folder)?;
+            let files = laid_out(&copy, &start)?;
+            let strange = start.before.is_some();
+            match strange {
+                true => copy.copy_to_review(&files, &folder)?,
+                false => copy.copy(&files, &folder)?,
+            }
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
-            let tools = orchard
-                .programs
-                .of(&orchard.options.path, &orchard.places, &folder);
+            let tools = orchard.programs.of_worker(
+                &orchard.options.path,
+                &orchard.places,
+                &folder,
+                strange,
+            );
             let mut read = tools.readable;
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;
@@ -862,7 +921,6 @@ impl Orchard {
     async fn keep_edits(&self, worker: &Worker) -> Reply<()> {
         let standing = self.standing(worker).await?;
         let copy = self.copy_for(&standing).await?;
-        let last = Commit::parse(&standing.files)?;
         let (folder, keep) = (self.places.work(worker), self.places.kept(worker));
         let (phase, run) = (
             places::name(&worker.phase)?,
@@ -872,6 +930,7 @@ impl Orchard {
             if fs::symlink_metadata(&folder).is_err() {
                 return Ok(Edits::default());
             }
+            let last = laid_out(&copy, &standing)?;
             match copy.set_aside(&folder, &last, &phase, run) {
                 Ok(aside) => {
                     let kept = aside.kept.map(|kept| {
@@ -970,11 +1029,11 @@ impl Orchard {
         if folder.exists() {
             let standing = self.standing(worker).await?;
             let copy = self.copy_for(&standing).await?;
-            let last = Commit::parse(&standing.files)?;
             let keep = self.places.kept(worker);
             let phase = places::name(&worker.phase)?;
             let run = worker.generation.unsigned_abs();
             runner(move || {
+                let last = laid_out(&copy, &standing)?;
                 copy.clean(&folder, &last, &phase, run, &keep)?;
                 copy.discard(&folder, &last)
             })
@@ -1021,6 +1080,15 @@ impl Orchard {
             None => "own words".into(),
         });
         Ok((task.title.clone(), phase.name.clone(), answer))
+    }
+}
+
+/// What the folder of a worker has before it changes anything.
+fn laid_out(copy: &Project, standing: &Standing) -> orchard_runner::Result<Commit> {
+    let files = Commit::parse(&standing.files)?;
+    match &standing.before {
+        Some(before) => copy.as_before(&files, &Commit::parse(before)?),
+        None => Ok(files),
     }
 }
 

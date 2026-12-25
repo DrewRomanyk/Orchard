@@ -51,6 +51,10 @@ name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
 
 [[test]]
+name = "closed-room"
+path = "../../journeys/closed-room.rs"
+
+[[test]]
 name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 
