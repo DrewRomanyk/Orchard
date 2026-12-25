@@ -131,11 +131,20 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let kinds = host.get("/api/kinds");
     let mut kinds = kinds["attached"].as_array().unwrap().iter();
     let shown = &kinds.find(|one| one["id"] == KIND).unwrap()["shown"];
-    let merge = json!({"action": "merge", "version": artifact["version"],
-        "reading": artifact["reading"], "shown": shown,
-        "input": [{"name": "method", "value": "squash"}, {"name": "base", "value": "main"}]});
+    let merge = |artifact: &Value| {
+        json!({"action": "merge", "version": artifact["version"], "reading": artifact["reading"], "shown": shown,
+            "input": [{"name": "method", "value": "squash"}, {"name": "base", "value": "main"}]})
+    };
+    // GitHub merges no draft, and Orchard knows that it is one. So nobody asks GitHub.
+    let path = at(&artifact, "/act");
+    let (status, why) = host.refused(&path, &merge(&artifact));
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("only if “Still a draft” is “no”"), "{why}");
+    let artifact = while_github(answers("checks", 0), &|| look(&host, &artifact));
+    assert_eq!(*field(&artifact, "draft"), false, "{artifact}");
+    let merge = merge(&artifact);
     let both = [answers("merge", 0), answers("life", 11)].concat();
-    let done = while_github(both, &|| host.tap(&at(&artifact, "/act"), &merge));
+    let done = while_github(both, &|| host.tap(&path, &merge));
     assert_eq!(done["state"], "did", "{done}");
     assert_eq!(
         done["says"],

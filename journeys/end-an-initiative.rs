@@ -990,6 +990,7 @@ const STILL: &[(&str, &str)] = &[
     ("save_account", "about an account"),
     ("know_account", "about an account"),
     ("know_plugin", "about an account"),
+    ("acted_before", "only reads"),
     ("agreed_before", "only reads"),
     ("confirmed_before", "only reads"),
     ("agree_to_plugin", "about an account"),

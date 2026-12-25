@@ -1893,7 +1893,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let all = taps.tap(
         "POST /api/kinds/:kind/override/remove",
         &format!("{path}/remove"),
-        &json!({"after": 1}),
+        &json!({"after": 1, "files": files}),
     );
     assert_eq!(all["attached"][0].get("override"), None);
     let new = switch::to_link(&outside, "other", &task);
