@@ -725,7 +725,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
         ALTER TABLE accounts DROP COLUMN by_use; ALTER TABLE accounts DROP COLUMN choice;
-        ALTER TABLE results DROP COLUMN findings;";
+        ALTER TABLE results DROP COLUMN findings; ALTER TABLE log_lines DROP COLUMN from_room;";
     let lead = desk
         .one
         .set_lead(tap(), &desk.project, Some("codex"), false, None, None);
@@ -751,6 +751,14 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
         let asks = store.standing(&worker).await?.unwrap().asks;
         assert_eq!(asks, orchard_store::Asks::NOTHING);
+        // What stood in a log is no line of a closed room afterwards, and a new one can be.
+        let last = store.log(&worker, &[(LogKind::Orchard, "Old"), (LogKind::Room, "Up")]);
+        let lines = store.log_after("home", &phase, last.await? - 2, 9).await?;
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(kinds, [LogKind::Orchard, LogKind::Room]);
+        let lines = store.log_after("home", &phase, 0, 99).await?;
+        let of_room = lines.iter().filter(|line| line.kind == LogKind::Room);
+        assert_eq!(of_room.count(), 1, "the earlier ones lost the column");
         assert_eq!(store.chosen_before("home", &task).await?, []);
         let columns: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM sqlite_master m, pragma_table_info(m.name) c

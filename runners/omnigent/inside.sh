@@ -23,7 +23,27 @@ if ! /bin/bash -c "$connect" 2> /dev/null; then
   exit 1
 fi
 if ! holds > /dev/null 2>&1; then
-  : > "$HOME/open"
+  : > "$HOME/sandbox-is-open"
+  exit 1
+fi
+# Codex runs what a person writes behind `!` in a login shell, and the plugin's profile ends that. Codex
+# takes the owner's shell if it is one of these three, and else one that it finds. So each has to end.
+refuse() {
+  its=$(getent passwd "$(id -u)" | cut -d: -f7)
+  case ${its##*/} in
+    bash | zsh | sh) ;;
+    pwsh* | powershell*) return 1 ;;
+    *) its= ;;
+  esac
+  for shell in $its bash zsh sh; do
+    command -v "$shell" || continue
+    ended=0
+    "$shell" -lc true < /dev/null || ended=$?
+    [ "$ended" = 77 ] || return 1
+  done
+}
+if ! refuse > /dev/null 2>&1; then
+  : > "$HOME/shell-is-open"
   exit 1
 fi
 # A host of its own for each run, so that the plugin finds just this room at the server.

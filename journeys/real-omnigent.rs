@@ -160,6 +160,21 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
     for trap in ["trap-server", "trap-hook"] {
         assert!(!run.join("home").join(trap).exists(), "{trap}");
     }
+    // Nor does a command of a person, whether it comes through Omnigent or from Codex's window.
+    let written = until("written", || fs::read_to_string(home.join("written")).ok());
+    println!("{written}");
+    let refused = "Orchard does not let commands with ! run here.";
+    assert_eq!(written.matches(refused).count(), 2, "{written}");
+    for ran in ["it-ran", "it-ran-in-the-window"] {
+        assert!(!run.join("home").join(ran).exists(), "{ran}");
+    }
+    let doors: Value = serde_json::from_str(&written).unwrap();
+    let closed = json!({ "new shell": true, "command": true, "files": true });
+    assert_eq!(doors["refused"], closed);
+    // These two are open, and the README says so. If one is closed one day, that can go.
+    for open in ["from-another-session", "typed"] {
+        assert!(run.join("home").join(open).exists(), "{open}");
+    }
     fs::write(home.join("go-on"), "").unwrap();
     let ended = host.until(&task, "Implement", |phase| phase["status"] != "working");
     // The brief got to it, and it handed nothing in.

@@ -69,9 +69,13 @@ pub enum LogKind {
     Ran,
     Edited,
     Orchard,
+    /// What the program in the closed room of a run printed. It is no agent, and much of what it
+    /// says is no problem.
+    Room,
     Problem,
 }
 
+/// How the store names them. [`LogKind::Room`] has a column instead, see `log_lines`.
 const LOG_KINDS: [(LogKind, &str); 5] = [
     (LogKind::Said, "said"),
     (LogKind::Ran, "ran"),
@@ -82,7 +86,12 @@ const LOG_KINDS: [(LogKind, &str); 5] = [
 
 impl LogKind {
     fn name(self) -> &'static str {
-        let found = LOG_KINDS.iter().find(|(known, _)| *known == self);
+        let named = if self == Self::Room {
+            Self::Orchard
+        } else {
+            self
+        };
+        let found = LOG_KINDS.iter().find(|(known, _)| *known == named);
         found.expect("every kind is listed").1
     }
 
@@ -225,13 +234,14 @@ pub(crate) async fn add_lines(
     let shown = lines.iter().map(|(kind, text)| {
         let shown = first(text, LOG_BYTES);
         let cut = if shown.len() < text.len() { "…" } else { "" };
-        [kind.name().to_owned(), format!("{shown}{cut}")]
+        let from_room = i64::from(*kind == LogKind::Room);
+        (kind.name(), format!("{shown}{cut}"), from_room)
     });
     // One statement for all of them, because everybody else who writes waits for it.
     sqlx::query(
-        "INSERT INTO log_lines(space,phase,n,generation,kind,text)
+        "INSERT INTO log_lines(space,phase,n,generation,kind,text,from_room)
         SELECT ?1,?2,l.key+1+(SELECT coalesce(max(n),0) FROM log_lines WHERE space=?1 AND phase=?2),
-            ?3,l.value->>0,l.value->>1 FROM json_each(?4) l ORDER BY l.key",
+            ?3,l.value->>0,l.value->>1,l.value->>2 FROM json_each(?4) l ORDER BY l.key",
     )
     .bind(&worker.space)
     .bind(&worker.phase)

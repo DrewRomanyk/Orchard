@@ -193,7 +193,9 @@ words! {
     enum FileWas { Added, Changed, Removed, }
     /// A `submodule` is only the name of a commit elsewhere. Orchard brings nothing of that.
     enum FileHolds { Ordinary, Program, Link, Submodule, }
-    enum LogKind { Said, Ran, Edited, Orchard, Problem, }
+    /// `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
+    /// helps to find a fault, so it is no problem by itself.
+    enum LogKind { Said, Ran, Edited, Orchard, Room, Problem, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
     enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }

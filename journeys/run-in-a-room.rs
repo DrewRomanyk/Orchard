@@ -262,6 +262,8 @@ if how == "breaks later":
         time.sleep(0.02)
     sys.exit("I broke.")
 one.wait()
+if how == "ends unseen":
+    sys.exit()
 (home / "ended").touch()
 if how == "ends with it":
     sys.exit()
@@ -383,6 +385,18 @@ impl Workshop {
             .log_text(phase(&self.host.task(task), "Implement"))
     }
 
+    fn lines(&self, task: &str) -> Vec<Value> {
+        let log = self.host.log(phase(&self.host.task(task), "Implement"));
+        log.as_array().unwrap().clone()
+    }
+
+    /// Of every line in the log that says exactly this.
+    fn kinds(&self, task: &str, words: &str) -> Vec<Value> {
+        let lines = self.lines(task).into_iter();
+        let lines = lines.filter(|line| line["text"] == words);
+        lines.map(|line| line["kind"].clone()).collect()
+    }
+
     fn until_said(&self, task: &str, words: &str) {
         until(
             || self.log(task).contains(words),
@@ -500,14 +514,14 @@ fn a_phase_is_built_in_a_closed_room_and_accepted() {
     shop.until_said(&task, "I am done.");
     shop.until_clean();
     let log = shop.log(&task);
-    for line in [
-        "The program in the closed room says: I am up.",
-        "I read the brief.",
-        "I am done.",
-    ] {
+    for line in ["I am up.", "I read the brief.", "I am done."] {
         assert_eq!(log.matches(line).count(), 1, "{line}: {log}");
     }
     assert!(!log.contains("\"token\""), "{log}");
+    // The program says that on its error output, as many do, and nothing was wrong.
+    assert_eq!(shop.kinds(&task, "I am up."), ["room"]);
+    let log = shop.lines(&task);
+    assert!(log.iter().all(|line| line["kind"] != "problem"), "{log:#?}");
     // Its checks find no programs, because the made-up home folder has none.
     shop.host.accept(&task, "Implement", true);
     assert_eq!(shop.count("starts"), 1);
@@ -610,6 +624,7 @@ fn a_room_that_breaks_ends_the_run_and_the_work_is_kept() {
     let view = shop.host.task(&task);
     let aside = &phase(&view, "Implement")["run"]["setAside"]["files"];
     assert_eq!(*aside, 1, "{view:#}");
+    assert_eq!(shop.kinds(&task, "I broke."), ["room"]);
 
     // While the plugin still waits for it, that is said too.
     behaves(&shop.place, &json!({ "waits": 3 }));
@@ -624,6 +639,21 @@ fn a_room_that_breaks_ends_the_run_and_the_work_is_kept() {
     shop.host.stop();
 }
 
+/// Its plugin never saw how the agent ended. What the agent handed in was there before.
+#[test]
+fn a_room_that_ends_by_itself_takes_no_result_back() {
+    let shop = Workshop::new("ends unseen", WORKS);
+    let task = shop.begin();
+    let view = shop.host.until_status(&task, "Implement", "result");
+    assert_eq!(phase(&view, "Implement")["run"]["ending"], "finished");
+    shop.until_clean();
+    let view = shop.host.task(&task);
+    let run = &phase(&view, "Implement")["run"];
+    assert_eq!(run["ending"], "finished", "{run:#}");
+    assert!(run["detail"].is_null(), "{run:#}");
+    shop.host.stop();
+}
+
 #[test]
 fn a_room_that_is_never_ready_ends_as_a_failure_of_the_room() {
     let shop = Workshop::new("never ready", HANGS);
@@ -633,8 +663,7 @@ fn a_room_that_is_never_ready_ends_as_a_failure_of_the_room() {
     let words = "did not start the agent in its closed room. It says: Its program is not ready.";
     assert!(ended.contains(words), "{ended}");
     shop.until_clean();
-    let log = shop.log(&task);
-    assert!(log.contains("in the closed room says: I am up."), "{log}");
+    assert_eq!(shop.kinds(&task, "I am up."), ["room"]);
     assert_eq!(shop.count("starts"), 0);
     shop.host.stop();
 }
@@ -919,10 +948,10 @@ fn a_server_that_is_gone_is_named_in_the_log_and_ends_nothing() {
     shop.until_clean();
     let log = shop.log(&task);
     assert!(log.contains(&format!("{server} did not answer.")), "{log}");
-    assert!(
-        log.contains("in the closed room says: It got HTTP/1.1 5"),
-        "{log}"
-    );
+    let got = log
+        .lines()
+        .find(|line| line.starts_with("It got HTTP/1.1 5"));
+    assert_eq!(shop.kinds(&task, got.expect(&log)), ["room"]);
     shop.host.stop();
 }
 
