@@ -57,6 +57,48 @@ test("the owner changes what an agent prepared, and sends exactly that", async (
   await expect(happened).toContainText("41c0aa2 → 9f31c2e");
 });
 
+test("what the owner wrote for an action that was refused is there for the next try", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" }).getByRole("button", { name: "Change or send…" }).click();
+  const ask = question(page);
+  await ask.getByLabel("Text", { exact: true }).fill("It took ten minutes to write this.");
+  orchard.mock.artifacts.ends = { state: "refused", says: "It changed since." };
+  await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
+  await expect(ask).toBeHidden();
+  const again = page.getByRole("button", { name: "Try it again…" });
+  await again.click();
+  await expect(ask.getByLabel("Text", { exact: true })).toHaveValue("It took ten minutes to write this.");
+  await expect(ask).toContainText("It is about this");
+  await audit(page);
+  await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
+  await expect(ask).toBeHidden();
+  await expect(again).toBeHidden();
+  const sent = orchard.sent().filter(({ path }) => path.endsWith("/act"));
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.body).toMatchObject({ action: "answer", input: expect.arrayContaining([{ name: "comment", value: "line-501" }, { name: "text", value: "It took ten minutes to write this." }]) });
+  // Nothing happened the first time, so there is no old draft to answer and nothing that could happen twice.
+  expect(sent[1]!.body).not.toHaveProperty("proposal");
+  expect(sent[1]!.body).not.toHaveProperty("againOf");
+});
+
+test("the owner can write the ID of a comment, also one that begins like another", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Answer a comment on a line…" }).click();
+  const ask = question(page);
+  const id = ask.getByLabel("ID of the comment, such as line-501");
+  await id.pressSequentially("line-501");
+  await expect(ask.locator("p", { hasText: "Does this still fit" })).toBeVisible();
+  await id.pressSequentially("9");
+  await expect(id).toHaveValue("line-5019");
+  await id.press("Backspace");
+  // Opened again it is the comment, and there is a way to another one.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Answer a comment on a line…" }).click();
+  await expect(ask).toContainText("It is about this");
+  await ask.getByRole("button", { name: "Name another one" }).click();
+  await expect(id).toHaveValue("");
+});
+
 test("a draft that nobody wants is dismissed, and nothing is sent", async ({ page, orchard }) => {
   await orchard.open(PULL);
   const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
@@ -118,6 +160,21 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await page.getByRole("button", { name: "Add it to this task" }).click();
   await expect(page.getByRole("heading", { name: "menu" })).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts", body: { kindId: "orchard/flag-file", theirs: "/home/kim/flags.json#menu", taskId: "t-pays", wants: [] } });
+});
+
+test("a kind that cannot say anything stays behind the one that knows it", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const find = artifacts.find.bind(artifacts);
+  artifacts.find = (text) => ({ ...find(text), problems: ["You did not agree to the kind Ticket."] });
+  await orchard.open("tasks/t-pays");
+  await page.getByText("Add an artifact").click();
+  await page.getByLabel("Paste a link or a path").fill("/home/kim/flags.json#menu");
+  await page.getByRole("button", { name: "Look what it is" }).click();
+  await expect(page.getByRole("button", { name: "Add it to this task" })).toBeVisible();
+  const why = page.getByText("You did not agree to the kind Ticket.");
+  await expect(why).toBeHidden();
+  await page.getByText("Not every kind could say whether it knows this").click();
+  await expect(why).toBeVisible();
 });
 
 test("a kind runs only after a yes to its files, and again after they changed", async ({ page, orchard }) => {
@@ -229,6 +286,22 @@ test("the owner can make a panel larger while there is more of it, and nothing e
   await expect.poll(high).toBe(420);
   await page.getByRole("button", { name: "Smaller" }).click();
   await expect.poll(high).toBe(200);
+});
+
+test("a panel that opens out of sight still gets the height that it needs", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 200 });
+  const frame = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  const high = async () => Math.round((await frame.boundingBox())!.height);
+  // One that measures itself while it is drawn, as the library of MCP Apps does, may say nothing before somebody sees it.
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} new IntersectionObserver(([one]) => { if (one.isIntersecting) say("ui/notifications/size-changed", { height: 230 }); }).observe(document.body);`, "<p style='height:640px'>Long</p>"));
+  await orchard.open(FLAG);
+  await expect(frame).toBeAttached();
+  await page.waitForTimeout(1000);
+  await expect(frame).not.toBeInViewport();
+  await expect(frame).not.toHaveAttribute("data-shown");
+  await frame.scrollIntoViewIfNeeded();
+  await expect(frame).toHaveAttribute("data-shown");
+  expect(await high()).toBe(230);
 });
 
 test("a merge begins with the branch it goes into, in words, and sends the values", async ({ page, orchard }) => {

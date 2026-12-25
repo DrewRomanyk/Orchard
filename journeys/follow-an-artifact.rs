@@ -910,6 +910,31 @@ async fn one_that_is_gone_says_so_once_and_can_come_back() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn one_that_was_never_there_has_its_first_reading_once_it_comes() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.ready("home", "write").await?;
+    let task = task_of(&desk, "home", "write").await?;
+    let ids = link(&desk, "home", letter("one", &task)).await?;
+    let look = desk.begin_look("home", &ids.artifact, 2).await?.unwrap();
+    let kind = letters("files");
+    let kept = desk.keep_look("home", &ids.artifact, look, &kind, Seen::Gone("Lost."), 2);
+    assert_eq!(
+        kept.await?,
+        Kept::Kept {
+            reading: 1,
+            news: 1
+        }
+    );
+    let said = signed().remark("r1", "sam", "Softer");
+    assert_eq!(desk.see(&ids, 3, &said).await?, 0, "it is only the state");
+    let there = desk.artifact("home", &ids.artifact).await?.unwrap();
+    assert_eq!(there.artifact.began_again, None, "its kind is the same one");
+    assert_eq!(desk.see(&ids, 4, &first()).await?, 0);
+    assert_eq!(desk.see(&ids, 5, &signed()).await?, 1, "now it compares");
+    Ok(())
+}
+
 /// What the version before kept about pull requests was reached by nobody, so it goes.
 #[tokio::test]
 async fn data_from_before_gets_artifacts_and_keeps_its_work() -> Result<()> {

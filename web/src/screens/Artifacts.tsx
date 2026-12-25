@@ -117,7 +117,7 @@ function Known({ asked, task, kinds, pasted, keep, open }: { asked: string; task
           const one = all.find((each) => nameOf(each) === pasted.chosen) ?? (all.length === 1 ? all[0] : undefined);
           return (
             <>
-              {problems.map((why) => <p key={why} className="note"><Inert text={why} /></p>)}
+              {all.length === 0 && problems.map((why) => <p key={why} className="note"><Inert text={why} /></p>)}
               {all.length === 0 && problems.length === 0 && <p>No kind knows this. <a className="text-primary" href={href(["kinds"])}>See what each kind takes</a></p>}
               {all.length > 1 && (
                 <fieldset className="grid gap-1.5">
@@ -131,6 +131,7 @@ function Known({ asked, task, kinds, pasted, keep, open }: { asked: string; task
                 </fieldset>
               )}
               {one && <Link one={one} kind={kinds.find(({ id }) => id === one.kindId)} task={task} pasted={pasted} keep={keep} open={open} />}
+              {all.length > 0 && problems.length > 0 && <More title="Not every kind could say whether it knows this">{() => problems.map((why) => <p key={why}><Inert text={why} /></p>)}</More>}
             </>
           );
         }}

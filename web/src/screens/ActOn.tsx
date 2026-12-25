@@ -25,10 +25,12 @@ export interface Question {
   from: "you" | "panel" | ArtifactAction;
   /** An unsure one that is tried again. */
   againOf?: string;
+  /** One that did not happen, and begins anew with what the owner wrote for it. */
+  after?: string;
   answered?: (how: Answered) => void;
 }
 
-export const keyOf = (artifact: Artifact, { action, from, againOf }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? ""}`;
+export const keyOf = (artifact: Artifact, { action, from, againOf, after }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? after ?? ""}`;
 
 export function AskToAct({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void }) {
   return (
@@ -66,7 +68,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
       <DialogHeader>
         <DialogTitle><Inert text={action.title} /></DialogTitle>
         <DialogDescription render={<p />}>
-          {from === "panel" ? "The panel suggested this. Only you can send it." : draft ? <>{whoProposed(draft)} prepared this for you.</> : <Inert text={action.says} />}
+          {from === "panel" ? "The panel suggested this. Only you can send it." : draft ? <>{whoProposed(draft)} prepared this for you.</> : action.says === action.title ? "Nothing happens before you send it." : <Inert text={action.says} />}
         </DialogDescription>
       </DialogHeader>
       {draft?.why && <p className="border-l-3 border-input pl-3"><Quote text={draft.why} /></p>}
