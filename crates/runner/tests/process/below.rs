@@ -361,7 +361,11 @@ fn what_moved_to_another_group_with_its_guard_still_counts() {
     let stage = Stage::new();
     let unit = format!("orchard-test-{}.scope", std::process::id());
     let mut other = as_a_desktop()
-        .args(["--unit", &unit, "sleep", "74"])
+        // systemd moves others only into such a one.
+        .args(["--property", "Delegate=yes", "--unit", &unit, "sleep", "74"])
+        // Or a test that fails would wait for it.
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let group = |id: u32| fs::read_to_string(format!("/proc/{id}/cgroup")).unwrap();
