@@ -28,16 +28,13 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
-    io::Errno,
-    net::{
-        SendFlags, send,
-        sockopt::{set_socket_keepalive, set_tcp_keepidle, set_tcp_keepintvl},
-    },
+    net::sockopt::{set_socket_keepalive, set_tcp_keepidle, set_tcp_keepintvl},
     process::{Resource, getrlimit},
 };
 
 use crate::{
     adapter::{LineKind, LogLine, WhyNot},
+    both_ways::{Until, both_ways, cut},
     error::{Result, refused},
 };
 
@@ -62,6 +59,8 @@ const LONGEST_HEAD: usize = 8 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
 /// For that and for all addresses together.
 const NO_ANSWER: Duration = Duration::from_secs(20);
+/// For a server to take something of an upload once the program that sent it is gone.
+const TAKES_SOMETHING: Duration = Duration::from_secs(60);
 /// From one room at the same time, however many files the Host may open. See [`share`].
 const MOST: usize = 100;
 /// The connections to the Host's tools, which the Host counts itself.
@@ -170,7 +169,8 @@ struct State {
     door: Option<Arc<UnixListener>>,
     ports: Vec<Arc<TcpListener>>,
     next: u64,
-    /// Also the ones that do not stand yet, so that the end of the room ends them too.
+    /// Each with its server until that has the whole upload. Also the ones that do not stand yet, so
+    /// that the end of the room ends them too.
     open: BTreeMap<u64, Vec<Arc<TcpStream>>>,
     looks_up: usize,
     /// What the system found for each of them.
@@ -446,9 +446,11 @@ impl Shared {
         for port in state.ports.drain(..) {
             let _ = rustix::net::shutdown(&*port, rustix::net::Shutdown::Both);
         }
-        for one in state.open.values().flatten() {
+        for one in state.open.values() {
+            let mut each = one.iter();
+            let _ = each.next().map(|from| from.shutdown(Shutdown::Both));
             // One that does not stand yet is given up.
-            let _ = one.shutdown(Shutdown::Both);
+            each.for_each(|server| cut(server));
         }
         drop(state);
         self.changed.notify_all();
@@ -632,13 +634,18 @@ impl Placed {
             (&**from).write_all(b"HTTP/1.1 200 Connected\r\n\r\n")?;
         }
         from.set_read_timeout(None)?;
-        let (one, other) = (Arc::clone(from), Arc::clone(&to));
-        let there = thread::Builder::new()
-            .spawn(move || pass_by(&one, &other, |bytes| send_on(&one, &other, bytes)));
-        // Without that thread nothing could be sent.
-        let there = there.inspect_err(|_| drop(to.shutdown(Shutdown::Both)))?;
-        let got = pass(&to, from);
-        let sent = there.join().unwrap_or_default();
+        let until = Until {
+            says: PollFlags::empty(),
+            has_left: |_: &TcpStream| false,
+            takes_something: TAKES_SOMETHING,
+            last_words: None,
+        };
+        let (shared, number) = (Arc::clone(&self.shared), self.number);
+        let (sent, got) = both_ways(from, &to, until, move || {
+            if let Some(own) = shared.state().open.get_mut(&number) {
+                own.truncate(1);
+            }
+        })?;
         let route = self.shared.servers.get(&server);
         let shown = route.map_or(server.clone(), |route| route.shown(&server));
         self.shared.passed(&shown, began, sent, got);
@@ -959,41 +966,6 @@ fn named(server: &str) -> Option<String> {
     })
 }
 
-/// Passes everything on, one way, and says how much. A reader that is slow holds up only this.
-pub(crate) fn pass(from: &TcpStream, mut to: &TcpStream) -> u64 {
-    pass_by(from, to, |bytes| to.write_all(bytes))
-}
-
-/// The same, and `send` says how something gets to the other side.
-pub(crate) fn pass_by(
-    mut from: &TcpStream,
-    to: &TcpStream,
-    mut send: impl FnMut(&[u8]) -> io::Result<()>,
-) -> u64 {
-    let mut buffer = [0; 16 * 1024];
-    let mut all = 0;
-    loop {
-        let read = match from.read(&mut buffer) {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            read => read,
-        };
-        let passed = match read {
-            // The other direction can go on.
-            Ok(0) => {
-                let _ = to.shutdown(Shutdown::Write);
-                return all;
-            }
-            Ok(count) => send(&buffer[..count]).map(|()| count),
-            Err(error) => Err(error),
-        };
-        let Ok(count) = passed else {
-            let _ = (from.shutdown(Shutdown::Both), to.shutdown(Shutdown::Both));
-            return all;
-        };
-        all += count as u64;
-    }
-}
-
 /// Has the system ask whether the other end is still there. If a program leaves while its last bytes
 /// wait for a server that takes nothing, its system holds back the word that it left, and after about
 /// six minutes forgets the connection without a word. Then only the answer to such a question tells.
@@ -1001,151 +973,6 @@ fn keep_asking(from: &TcpStream) -> io::Result<()> {
     set_tcp_keepidle(from, Duration::from_secs(10))?;
     set_tcp_keepintvl(from, Duration::from_secs(5))?;
     Ok(set_socket_keepalive(from, true)?)
-}
-
-/// A server may pause however long it likes, unless the connection that this came `from` has failed.
-/// One that only sends nothing more has not. It may still wait for the answer.
-fn send_on(from: &TcpStream, to: &TcpStream, mut rest: &[u8]) -> io::Result<()> {
-    let mut asked = 2;
-    while !rest.is_empty() {
-        match send(to, rest, SendFlags::DONTWAIT) {
-            Ok(count) => {
-                rest = &rest[count..];
-                continue;
-            }
-            Err(Errno::INTR) => continue,
-            Err(Errno::AGAIN) => {}
-            Err(why) => return Err(why.into()),
-        }
-        // Of a failure the system tells without being asked.
-        let mut both = [
-            PollFd::new(to, PollFlags::OUT),
-            PollFd::new(from, PollFlags::empty()),
-        ];
-        match poll(&mut both[..asked], None) {
-            Err(Errno::INTR) => continue,
-            done => done?,
-        };
-        let says = both[1].revents();
-        if says.contains(PollFlags::ERR) {
-            return Err(io::ErrorKind::ConnectionReset.into());
-        }
-        // Both directions are done there. It would say so again at once every time.
-        if !says.is_empty() {
-            asked = 1;
-        }
-    }
-    Ok(())
-}
-
-/// Only Linux has rooms, and a Mac takes much more than this for a server that reads nothing.
-#[cfg(all(test, target_os = "linux"))]
-mod uploads {
-    use rustix::net::sockopt::{
-        set_socket_linger, set_socket_recv_buffer_size, set_socket_send_buffer_size,
-    };
-
-    use super::*;
-
-    /// Two ends of one connection. If it is narrow, a pause of the second one is soon felt.
-    fn pair(is_narrow: bool) -> (TcpStream, TcpStream) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        if is_narrow {
-            set_socket_recv_buffer_size(&listener, 16 * 1024).unwrap();
-        }
-        let one = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        if is_narrow {
-            set_socket_send_buffer_size(&one, 16 * 1024).unwrap();
-        }
-        (one, listener.accept().unwrap().0)
-    }
-
-    /// Too much for the server to take at once, and little enough that all of it leaves the client.
-    const UPLOAD: usize = 110 * 1024;
-
-    struct Upload {
-        client: TcpStream,
-        /// Where Orchard gets it.
-        from: Arc<TcpStream>,
-        passes: thread::JoinHandle<u64>,
-        /// It reads nothing yet.
-        server: TcpStream,
-    }
-
-    fn upload() -> Upload {
-        let ((mut client, from), (to, server)) = (pair(false), pair(true));
-        keep_asking(&from).unwrap();
-        let from = Arc::new(from);
-        let one = Arc::clone(&from);
-        let passes = thread::spawn(move || pass_by(&one, &to, |bytes| send_on(&one, &to, bytes)));
-        client.write_all(&[7; UPLOAD]).unwrap();
-        thread::sleep(Duration::from_millis(300));
-        assert!(!passes.is_finished());
-        Upload {
-            client,
-            from,
-            passes,
-            server,
-        }
-    }
-
-    fn ends_within(limit: Duration, passes: &thread::JoinHandle<u64>) -> Duration {
-        let began = Instant::now();
-        while !passes.is_finished() {
-            assert!(began.elapsed() < limit, "nobody noticed");
-            thread::sleep(Duration::from_millis(20));
-        }
-        began.elapsed()
-    }
-
-    #[test]
-    fn a_connection_that_fails_ends_although_the_server_takes_nothing() {
-        let it = upload();
-        // It breaks off when it is dropped, instead of ending in order.
-        set_socket_linger(&it.client, Some(Duration::ZERO)).unwrap();
-        drop(it.client);
-        ends_within(Duration::from_secs(5), &it.passes);
-        assert!(it.passes.join().unwrap() < UPLOAD as u64);
-    }
-
-    /// Neither if it sends nothing more, nor if the server has said its last word too.
-    #[test]
-    fn whoever_waits_for_a_server_that_pauses_is_not_cut_off() {
-        for has_answered in [false, true] {
-            let mut it = upload();
-            it.client.shutdown(Shutdown::Write).unwrap();
-            if has_answered {
-                it.from.shutdown(Shutdown::Write).unwrap();
-            }
-            thread::sleep(Duration::from_secs(1));
-            assert!(!it.passes.is_finished(), "{has_answered}");
-            let mut all = Vec::new();
-            it.server.read_to_end(&mut all).unwrap();
-            assert_eq!(all.len(), UPLOAD, "{has_answered}");
-            assert_eq!(it.passes.join().unwrap(), UPLOAD as u64);
-        }
-    }
-
-    /// One left after all its bytes were on their way. The other one had more than fits, so its system
-    /// holds back the word that it left.
-    #[ignore = "takes six minutes"]
-    #[test]
-    fn whoever_leaves_while_the_server_takes_nothing_is_noticed_in_the_end() {
-        let (few, many) = (upload(), upload());
-        let mut waits = 0;
-        while waits < 20 {
-            match send(&many.client, &[7; 64 * 1024], SendFlags::DONTWAIT) {
-                Ok(_) => waits = 0,
-                Err(_) => waits += 1,
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        drop((few.client, many.client));
-        let took = ends_within(Duration::from_secs(120), &few.passes);
-        println!("few bytes: noticed after {took:?}");
-        let more = ends_within(Duration::from_secs(500), &many.passes);
-        println!("many bytes: noticed after {:?}", took + more);
-    }
 }
 
 #[cfg(test)]
