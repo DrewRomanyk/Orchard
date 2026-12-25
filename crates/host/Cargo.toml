@@ -83,6 +83,10 @@ name = "killed-host"
 path = "../../journeys/killed-host.rs"
 
 [[test]]
+name = "go-back"
+path = "../../journeys/go-back.rs"
+
+[[test]]
 name = "as-a-service"
 path = "../../journeys/as-a-service.rs"
 

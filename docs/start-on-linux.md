@@ -119,7 +119,7 @@ You need a new one after each start of Orchard, because that signs everyone out.
 | Is it running, and what did it say? | `systemctl --user status orchard`, `journalctl --user -u orchard` |
 | Stop, start | `systemctl --user stop orchard`, `systemctl --user start orchard`. Agents are stopped, and their unsaved edits are kept apart. A check that ran starts again. |
 | Another port | `systemctl --user edit orchard`, with the three lines below |
-| A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself. There is no way back, so copy `~/.local/share/orchard` before, while it is stopped. |
+| A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself, and [you can go back](#go-back-to-the-older-orchard). |
 
 ```ini
 [Service]
@@ -138,3 +138,23 @@ If your copy of `orchard.service` says `KillMode=mixed`, that happens after ever
 **Programs it doesn't find.** A service doesn't read your shell's settings, so its `PATH` is short: `~/.local/bin`, the system's folders and what mise adds. Accounts shows every folder that Orchard looked in. If yours is another one, add it with `systemctl --user edit orchard`, for example `Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin` below `[Service]`, and restart it.
 
 **Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. We tried them: they give the service its own view of the files, and then no check can build its sandbox. Orchard says so when it starts.
+
+### Go back to the older Orchard
+
+An older Orchard refuses data that a newer one has changed. So before the change Orchard copies what it needs, and says once where, for example `~/.local/share/orchard/private/before/data-35`. The number is the one of the data. It keeps the last three, on the same disk, so this is no backup. If the copy does not work, Orchard changes nothing and says why.
+
+**What you did with the newer Orchard is not there afterwards.** It stays in the folder `newer`, and what already reached your repository or GitHub stays there.
+
+1. Stop Orchard.
+2. Put the copy in its place, all of it together. On a Mac the first line is `cd ~/Library/Application\ Support/Orchard/private`.
+
+   ```sh
+   cd ~/.local/share/orchard/private && mkdir newer &&
+   for one in orchard.db* accounts.json projects notes threads.git; do
+     if [ -e "$one" ]; then mv "$one" newer/; fi
+   done &&
+   mv before/data-35/* .
+   ```
+
+3. Go back to the older program, and [build it](../README.md#build). `git reflog` in `~/orchard` shows which commit you had before.
+4. Start it. Delete `newer` once you are sure that you need nothing in there.

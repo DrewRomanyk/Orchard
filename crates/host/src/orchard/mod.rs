@@ -8,6 +8,7 @@ mod accepts;
 mod accounts;
 mod asks;
 mod attached;
+mod before_upgrade;
 mod beforehand;
 mod brief;
 mod bundles;
@@ -257,7 +258,12 @@ impl Orchard {
     /// data folder, so there is no other Host.
     pub async fn open(options: Options) -> Reply<Self> {
         let places = Places::open(&options.data)?;
+        let copy = before_upgrade::copy(&places).await?;
+        fault::point("data copied");
         let store = Store::open(&places.database()).await?;
+        if let Some(copy) = copy {
+            copy.tell_and_drop_older().await?;
+        }
         store.forget_reads().await?;
         store.stopped_sending().await?;
         let stand_in = options.stand_in.as_deref();
