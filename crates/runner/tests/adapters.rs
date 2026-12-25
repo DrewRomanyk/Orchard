@@ -4,11 +4,12 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 
 use orchard_runner::{
-    Adapter, Answered, Antigravity, Assignment, Claude, Codex, Ending, Error, Exit, Failure, Kind,
-    Launch, LeftOf, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
+    Adapter, Answered, Antigravity, Assignment, ByUse, Claude, Codex, Ending, Error, Exit, Failure,
+    Kind, Launch, LeftOf, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1642,7 +1643,9 @@ fn a_tool_says_what_is_left() {
     let says = format!("echo '{answer}'");
     let weekly = "Weekly 11 Some(1800000000)".to_owned();
     assert_eq!(antigravity(&says), Ok(vec![weekly]));
-    assert_eq!(fs::read_to_string(&asked).unwrap(), "usage --json\n");
+    // It starts no server that would go on afterwards.
+    let args = "--no-server --settings {\"sharedServer\":\"off\"} usage --json\n";
+    assert_eq!(fs::read_to_string(&asked).unwrap(), args);
     let signed_out = "echo somebody@example.com is signed out >&2; exit 1";
     for bad in [signed_out, &format!("{says}; exit 1")] {
         assert_eq!(antigravity(bad), unread("Antigravity"), "{bad}");
@@ -1675,7 +1678,10 @@ fn a_tool_says_what_is_left() {
     let hours = "Five hours 70 Some(1800000000)".to_owned();
     assert_eq!(codex(&talks(&answer.to_string())), Ok(vec![hours]));
     let args = fs::read_to_string(&asked).unwrap();
-    assert_eq!(args, "app-server --listen stdio://\n");
+    let begins = "app-server --listen stdio:// --config check_for_update_on_startup=false \
+        --config analytics.enabled=false --disable ";
+    assert!(args.starts_with(begins), "{args}");
+    assert!(args.contains(" --disable daemon_auto_start "), "{args}");
     // It wants a sign-in, does not know the question, or says it in another form.
     for last in [
         r#"{"id":2,"method":"account/login"}"#,
@@ -1686,6 +1692,30 @@ fn a_tool_says_what_is_left() {
         assert_eq!(codex(&talks(last)), unread("Codex"), "{last}");
     }
     assert_eq!(codex("exit 1"), unread("Codex"));
+    // The first answer counts once.
+    let first = "echo '{\"id\":1,\"result\":{}}'";
+    let twice = format!("{first}; {first}; echo '{answer}'; cat");
+    assert_eq!(codex(&twice), unread("Codex"));
+    // It says the first answer again and again, and reads nothing.
+    let again = format!("while {first}; do :; done");
+    let began = Instant::now();
+    assert_eq!(codex(&again), unread("Codex"));
+    assert!(began.elapsed() < Duration::from_secs(10));
+
+    // It would tell what is left of the owner's own plan.
+    fs::remove_file(&asked).unwrap();
+    let paid = Codex {
+        program: program("exit 1"),
+        by_use: Some(ByUse {
+            address: "https://gateway.example".into(),
+            headers: vec![],
+            model: "some-model".into(),
+            id: "some".into(),
+        }),
+    };
+    let why = "Orchard does not know the limits of an account that is paid by use";
+    assert_eq!(shown(&paid), Err((why.into(), false)));
+    assert!(!asked.exists(), "nobody may ask it");
 
     let gone = Codex {
         program: dir.path().join("nowhere"),
