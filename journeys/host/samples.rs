@@ -530,6 +530,11 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
         by: s(if state.is_some() { "Drew" } else { "codex" }),
         at: s(AT),
         text: s("What is left?"),
+        thread: state.is_some().then(|| WithThread {
+            thread_id: s("h1"),
+            begins: s("Why is the export slow?"),
+            newest: 4,
+        }),
         state,
     }
 }
@@ -558,6 +563,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         left_out: None,
         rest: None,
         drafted_by: None,
+        came_from: None,
         review: None,
     }
 }
@@ -1042,6 +1048,21 @@ pub fn thread(status: LeadStatus) -> Thread {
         needs_review: stopped,
         unread: !stopped,
         run: run(),
+        became: match stopped {
+            true => vec![],
+            false => vec![Became {
+                task_id: s("t-1"),
+                title: s("Cache the export"),
+            }],
+        },
+        handed_to: match stopped {
+            true => vec![],
+            false => vec![HandedTo {
+                project_id: s("project-1"),
+                newest: 2,
+                at: s(AT),
+            }],
+        },
         // One that stopped reads none.
         reads: (!stopped).then(|| FolderRead {
             folder: s("/Users/drew/bells"),
@@ -1313,7 +1334,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
-            "design": "# d", "draft": 7}),
+            "design": "# d", "draft": 7, "thread": "h-1"}),
         ),
         (
             "StartReview",
@@ -1480,6 +1501,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
+            "thread": {"threadId": "h1", "newest": 2},
             "generation": 2, "working": false, "newest": 4, "reviewed": true, "pause": 1}),
         ),
         (
@@ -1532,6 +1554,10 @@ pub fn proposal_line(full: bool) -> ProposalLine {
             phases: vec![s("Implement")],
         }),
         task_id: full.then(|| s("t-1")),
+        came_from: full.then(|| CameFrom {
+            thread_id: s("h1"),
+            begins: s("Why is the export slow?"),
+        }),
     }
 }
 
@@ -1758,6 +1784,10 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        came_from: Some(CameFrom {
+            thread_id: s("h-1"),
+            begins: s("Why is the export slow?"),
+        }),
         review: Some(review()),
         ..task
     }

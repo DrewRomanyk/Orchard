@@ -60,4 +60,4 @@ pub use toolbox::{
 };
 #[cfg(target_os = "linux")]
 pub use way_in::WayIn;
-pub use way_out::{MOST_TO_TOOLS, Reach, Route, Tools};
+pub use way_out::{LeadsTo, MOST_TO_TOOLS, Reach, Route, Tools};

@@ -20,7 +20,7 @@ use std::{
 use host::{LEAD, Running, WORKER};
 use orchard_host::{AboutSessions, Limits, desk::Role};
 use orchard_runner::{
-    AgentRoom, Event, GuardCommand, Name, Needs, Reach, Run, RunFolder, Tools, contract::RoomPlan,
+    AgentRoom, Event, GuardCommand, Name, Needs, Route, Run, RunFolder, Tools, contract::RoomPlan,
 };
 use own_program::own;
 use serde_json::{Value, json};
@@ -105,7 +105,8 @@ impl Stage {
             scratch: &at("scratch"),
             home: &at("private/home"),
             readable: &[],
-            reach: &BTreeMap::<String, Reach>::new(),
+            routes: &BTreeMap::<String, Route>::new(),
+            proxy: None,
             tools: Tools {
                 port: self.host.port,
                 take: self.host.room_tools.of_one_session(WORKER, tell),

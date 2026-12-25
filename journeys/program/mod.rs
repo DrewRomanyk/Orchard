@@ -550,6 +550,11 @@ impl Orchard {
         for runner in &runners {
             own.extend(["--runner".as_ref(), runner.as_os_str()]);
         }
+        // The proxy for their closed rooms, by its address.
+        let proxy = fs::read_to_string(place.path("room-proxy")).ok();
+        if let Some(proxy) = &proxy {
+            own.extend(["--room-proxy".as_ref(), OsStr::new(proxy)]);
+        }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
         let rest = match variables.iter().any(|(name, _)| *name == "HOME") {
@@ -1119,6 +1124,16 @@ pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<S
         Some(told) => Ok(told.into()),
         None => Err(text(&answer["message"]).into()),
     }
+}
+
+/// Nobody can end a run that never got its brief, and everyone can once it did. Its agent has to hang,
+/// because the stand-in gets the brief by itself.
+pub fn ends_only_with_its_brief(place: &Place, run: &Value, tool: &str, given: &Value) {
+    let refused = call(place, run, tool, given).unwrap_err();
+    let why = "You never got your brief, so nothing was saved. Call get_brief";
+    assert!(refused.starts_with(why), "{refused}");
+    call(place, run, "get_brief", &json!({})).unwrap();
+    call(place, run, tool, given).unwrap();
 }
 
 /// More than a log can hold. Then it goes on, hands in a save and ends badly.

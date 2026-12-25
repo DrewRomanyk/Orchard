@@ -140,6 +140,19 @@ fn only_a_debug_build_opens_rooms() {
     assert!(!opens(false, true) && !opens(false, false));
 }
 
+/// Whether nobody finds this server now, as when the name service is down. `ORCHARD_LOST` names a file
+/// with such servers, one in a line.
+#[cfg(debug_assertions)]
+pub fn is_lost(server: &str) -> bool {
+    let lost = std::env::var_os("ORCHARD_LOST").and_then(|file| std::fs::read_to_string(file).ok());
+    lost.is_some_and(|lost| lost.lines().any(|one| one == server))
+}
+
+#[cfg(not(debug_assertions))]
+pub fn is_lost(_: &str) -> bool {
+    false
+}
+
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]
 pub fn answers_age() -> bool {

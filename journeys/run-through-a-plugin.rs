@@ -382,6 +382,22 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     shop.host.stop();
 }
 
+#[test]
+fn a_run_through_a_plugin_does_not_end_without_its_brief() {
+    let shop = Workshop::new("yes", "hang\n");
+    let task = shop.begin();
+    let view = shop.host.until_status(&task, "Implement", "working");
+    let done = json!({ "summary": "Done", "gaps": [] });
+    ends_only_with_its_brief(
+        &shop.place,
+        phase(&view, "Implement"),
+        "finish_phase",
+        &done,
+    );
+    shop.host.until_status(&task, "Implement", "result");
+    shop.host.stop();
+}
+
 /// An update is a new build beside the old one, or a folder with another name.
 #[test]
 fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {

@@ -1698,6 +1698,64 @@ fn the_program_says_how_to_use_it_and_which_one_it_is() {
     assert!(out.is_empty() && errors.contains("--hlep"));
 }
 
+/// A service writes this into a log, at each restart.
+#[test]
+fn a_password_in_the_wrong_place_is_not_repeated() {
+    let proxy = "http://q7user:q7word@proxy.example:3128";
+    let joined = format!("--room-proxy={proxy}");
+    let glued = format!("--room-proxy{proxy}");
+    let account = format!("--proxy={proxy}");
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path().to_str().unwrap();
+    for (args, says) in [
+        (
+            &["serve", "--data", data, &joined][..],
+            "Orchard does not know --room-proxy. A value follows its flag after a space",
+        ),
+        (
+            &["serve", "--data", data, &glued],
+            "does not know --room-proxyhttp.",
+        ),
+        (
+            &["serve", "--data", data, proxy],
+            "There is a word too much.",
+        ),
+        (
+            &["serve", "--data", data, "--room-proxy", proxy],
+            "Orchard cannot sign in at a proxy yet.",
+        ),
+        (&["link", &joined], "Orchard does not know --room-proxy."),
+        (&["account", "add", &account], "in a terminal"),
+    ] {
+        let ended = std::process::Command::new(own(env!("CARGO_BIN_EXE_orchard")))
+            .args(args)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(!ended.status.success());
+        let all = [ended.stdout, ended.stderr].concat();
+        let all = String::from_utf8(all).unwrap();
+        assert!(all.contains(says), "{args:?}: {all}");
+        assert!(!all.contains("q7"), "{all}");
+    }
+}
+
+/// Otherwise the owner would count on something that does nothing.
+#[tokio::test]
+async fn a_proxy_for_closed_rooms_says_where_there_are_none() {
+    let dir = lasting_folder("");
+    let data = dir.path().join("orchard");
+    let proxy = ["--print-link", "--room-proxy", "http://proxy.example:3128"];
+    let mut serve = Serve::start(&data, &proxy);
+    serve.link().await;
+    serve.child.kill().await.unwrap();
+    let mut errors = String::new();
+    let mut stderr = serve.child.stderr.take().unwrap();
+    stderr.read_to_string(&mut errors).await.unwrap();
+    let says = errors.contains("--room-proxy does nothing here.");
+    assert_eq!(says, !cfg!(target_os = "linux"), "{errors}");
+}
+
 #[tokio::test]
 async fn the_program_refuses_a_data_folder_that_is_not_private() {
     let dir = tempfile::tempdir().unwrap();

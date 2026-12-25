@@ -21,6 +21,7 @@ use crate::{
     leads::may_act,
     projects::{kind_name, kind_named},
     tasks::{NewPhase, NewTask, insert, publish},
+    threads::{became, begins, was_given},
     values::{from_json, json, point_name, point_named, step_name, step_named},
     waits::{By, NewWait, Plan, Planned, set},
     workers::Asks,
@@ -43,6 +44,9 @@ pub struct Line {
     pub workflow: String,
     pub initiative: Option<String>,
     pub flag: Option<String>,
+    /// The thread that it comes from. A list from before there were threads names none.
+    #[serde(default)]
+    pub thread: Option<String>,
     pub waits: Vec<LineWait>,
     pub design: String,
     /// The tap approves the design too. Otherwise it stays a draft.
@@ -152,6 +156,8 @@ pub enum Unfit {
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),
+    /// The run that made the list got no message of this thread.
+    NotGiven(String),
     /// It waits for this task, which the owner dropped.
     Dropped(String),
     EmptyTitle,
@@ -233,6 +239,8 @@ pub struct ProposalView {
     pub base: String,
     /// The flag, as it is now, of each task that exists and whose flag a line waits for. By ID.
     pub flags: BTreeMap<String, Option<String>>,
+    /// How each thread begins that a line names, by its ID.
+    pub threads: BTreeMap<String, String>,
     /// For each wait of a line, in its order, whether it holds nothing back any more. While the list is
     /// open, that is also a design that the same tap approves. By the key of the line.
     pub reached: BTreeMap<String, Vec<bool>>,
@@ -301,7 +309,7 @@ impl Store {
         if list.tasks.is_empty() {
             return Ok(Proposed::Empty);
         }
-        if let Err(misfit) = fits(&mut tx, space, &project, list, workflows).await? {
+        if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
         }
         let named: BTreeSet<_> = list.tasks.iter().map(|line| &line.workflow).collect();
@@ -383,7 +391,7 @@ impl Store {
             let line = line.to_owned();
             Ok(Err(NotAccepted::Misfit(Misfit { line, why })))
         };
-        if let Err(why) = fits(&mut tx, space, &shown.project, list, &shown.workflows).await? {
+        if let Err(why) = fits(&mut tx, &shown.run, &shown.project, list, &shown.workflows).await? {
             return Ok(Err(NotAccepted::Misfit(why)));
         }
         let can_start =
@@ -657,6 +665,12 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         }
     };
     let reached = reached_of(tx, space, &list, decision.as_ref()).await?;
+    let mut threads = BTreeMap::new();
+    for thread in list.tasks.iter().filter_map(|line| line.thread.as_ref()) {
+        if let Some(begins) = begins(tx, space, thread).await? {
+            threads.insert(thread.clone(), begins);
+        }
+    }
     let space = space.to_owned();
     Ok(Some(ProposalView {
         number,
@@ -673,6 +687,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         checks: from_json(&checks)?,
         base,
         flags,
+        threads,
         reached,
         decision,
     }))
@@ -727,6 +742,9 @@ async fn create(
         phases: &phases.collect::<Vec<_>>(),
     };
     let made = insert(tx, space, &shown.account, new).await?;
+    if let Some(thread) = &line.thread {
+        became(tx, space, thread, &made.0).await?;
+    }
     if let Some(initiative) = &line.initiative {
         sqlx::query("INSERT INTO members(space,task,project,initiative) VALUES (?,?,?,?)")
             .bind(space)
@@ -782,11 +800,12 @@ async fn plan(
 /// in the owner's tap.
 async fn fits(
     tx: &mut SqliteConnection,
-    space: &str,
+    lead: &Worker,
     project: &str,
     list: &List,
     workflows: &BTreeMap<String, Workflow>,
 ) -> Result<std::result::Result<(), Misfit>> {
+    let space = &*lead.space;
     let board = Board::read(tx, space).await?;
     let words = board.words();
     let look = board.look(&words);
@@ -831,6 +850,11 @@ async fn fits(
         }
         if (line.flag.as_ref()).is_some_and(|flag| flag.trim().is_empty()) {
             return Ok(line.unfit(Unfit::EmptyFlag));
+        }
+        if let Some(thread) = &line.thread
+            && !was_given(tx, lead, thread).await?
+        {
+            return Ok(line.unfit(Unfit::NotGiven(thread.clone())));
         }
         let dropped = line.waits.iter().find_map(|wait| match &wait.on {
             On::Task(id) => board.find(id).filter(|other| other.dropped.is_some()),
