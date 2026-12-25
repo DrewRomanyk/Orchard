@@ -65,7 +65,7 @@ struct Stage {
     instead: Option<(&'static str, PathBuf)>,
     /// What the plan names and the owner confirmed.
     servers: BTreeMap<String, Reach>,
-    /// The way to all of them, if it is not the direct one.
+    /// The way to those on the internet, if it is not the direct one.
     by: Option<Route>,
     tools: Tools,
 }
@@ -135,7 +135,10 @@ impl Stage {
         };
         let room = AgentRoom::try_out(&private, &helper())?;
         fs::write(self.path("begins"), "").unwrap();
-        let route = |reach: &Reach| self.by.clone().unwrap_or(Route::Direct(*reach));
+        let route = |reach: &Reach| match &self.by {
+            Some(by) if *reach == Reach::Outside => by.clone(),
+            _ => Route::Direct(*reach),
+        };
         let servers = self.servers.iter();
         let routes = servers.map(|(name, reach)| (name.clone(), route(reach)));
         let routes = routes.collect();

@@ -7,9 +7,6 @@
 //! Only a debug build starts such a run, and only with `ORCHARD_OPENS_ROOMS`.
 #![cfg(target_os = "linux")]
 
-#[path = "../crates/runner/tests/common/lookups.rs"]
-#[expect(dead_code, reason = "only the runner's tests run themselves again")]
-mod lookups;
 mod program;
 
 use std::{
@@ -947,31 +944,36 @@ fn proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
     (port, asked)
 }
 
-/// Orchard never looks for the name of the server, also not for the page or before the start.
+/// One server is on the internet, and nobody here knows its name. The other one is near.
 #[test]
-fn an_agent_in_a_room_reaches_its_server_through_the_proxy_that_the_owner_confirmed() {
+fn an_agent_in_a_room_reaches_the_internet_through_the_proxy_that_the_owner_confirmed() {
     let (port, asked) = proxy();
     let server = "gateway.invalid:443";
-    let product = json!({ "servers": [server], "proxy": format!("http://localhost:{port}") });
-    let mut shop = Workshop::with(&product, &format!("calls {server}"), WORKS);
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let near = near.local_addr().unwrap().to_string();
+    let proxy = format!("http://localhost:{port}");
+    let product = json!({ "servers": [server, near], "proxy": proxy });
+    let shop = Workshop::with(&product, &format!("calls {server}"), WORKS);
     let room = shop.host.get("/api/plugins")["attached"][0]["accounts"][0]["room"].clone();
     let place =
         format!("Through your proxy localhost:{port}. Only the proxy knows where this server is.");
-    assert_eq!(room["servers"], json!([{ "name": server, "place": place }]));
+    let direct = "This server is on this computer. Orchard connects to it directly, and not through \
+                  your proxy.";
+    let servers = json!([
+        { "name": near, "place": direct },
+        { "name": server, "place": place },
+    ]);
+    assert_eq!(room["servers"], servers);
     let warning = format!(
-        "All of this goes through your proxy localhost:{port}, which is on this computer. The proxy \
-         decides where each name leads, also to a server inside your company, and Orchard cannot \
-         check or prevent that. If this proxy opens encrypted connections, its operator can read"
+        "Through your proxy localhost:{port}, which is on this computer, go the connections to \
+         {server}. The proxy decides where such a name leads, also to a server inside your company, \
+         and Orchard cannot check or prevent that. If this proxy opens encrypted connections, its \
+         operator can read"
     );
     let warnings = room["warnings"].as_array().unwrap();
     let is_there = warnings.iter().any(|one| text(one).starts_with(&warning));
     assert!(is_there, "{warnings:#?}");
 
-    shop.host.stop();
-    let notes = shop.place.path("notes");
-    fs::create_dir(&notes).unwrap();
-    let (lookups, shim) = lookups::Lookups::of(&notes);
-    shop.host = again(&shop.place, &[("LD_PRELOAD", shim.to_str().unwrap())]);
     let task = shop.begin();
     shop.host.until_status(&task, "Implement", "result");
     shop.until_clean();
@@ -981,9 +983,6 @@ fn an_agent_in_a_room_reaches_its_server_through_the_proxy_that_the_owner_confir
     assert!(log.contains("It got HTTP/1.1 200"), "{log}");
     let question = format!("CONNECT {server} HTTP/1.1\r\nHost: {server}\r\n\r\n");
     assert_eq!(*asked.lock().unwrap(), [question]);
-    let names = lookups.all();
-    assert!(names.contains(&"localhost".into()), "{names:?}");
-    assert!(!names.contains(&"gateway.invalid".into()), "{names:?}");
     shop.host.stop();
 }
 
@@ -998,11 +997,7 @@ fn a_room_whose_proxy_is_not_the_confirmed_one_or_cannot_be_used_starts_nothing(
     let mut shop = Workshop::with(&product, "", WORKS);
     let task = shop.host.add_task(&shop.project, "Quiet hours");
     let file = shop.place.path("room-proxy");
-    let own = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();
-    let near = format!("localhost:{}", own.unwrap().port());
     let changed = "this has changed: the proxy on the way to its servers.";
-    let all =
-        "All servers of a closed room go through the proxy that you named with `--room-proxy`.";
     let known = |servers: Value| json!({ "servers": servers });
     for (proxy, product, says) in [
         (Some(at(other)), known(json!([server])), changed),
@@ -1021,11 +1016,10 @@ fn a_room_whose_proxy_is_not_the_confirmed_one_or_cannot_be_used_starts_nothing(
             known(json!([server])),
             "Orchard cannot find out where your proxy proxy.invalid:3128 is.",
         ),
-        (Some(at(port)), known(json!([server, near])), all),
         (
             Some(at(port)),
-            known(json!(["2130706433:443"])),
-            "2130706433:443 is not a name or an address in its usual form",
+            known(json!([server, format!("127.1:{port}")])),
+            "is your proxy itself, and no run may ask for that.",
         ),
     ] {
         shop.host.stop();

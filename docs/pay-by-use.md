@@ -55,7 +55,7 @@ orchard account add claude --name Work \
 - **What does not work yet:** a sign-in at the proxy, and one with `https://` or SOCKS. A small helper on this computer that signs in for you is a proxy like any other. It may listen at any number but the one of Orchard itself.
 - **What is refused:** an address of this computer or of a private network, because a proxy would look for it elsewhere.
 - **Orchard takes no proxy from your environment.** `HTTPS_PROXY` changes nothing here.
-- **This is for the accounts on this page.** For the closed rooms of plugins you name the proxy when you start Orchard: `orchard serve --room-proxy http://proxy.example:3128`. You confirm it together with each room.
+- **This is for the accounts on this page.** For the closed rooms of plugins you [name the proxy when you start Orchard](start-on-linux.md#6-keep-it-running).
 - **If your company's settings on this computer name a proxy for Claude Code,** nothing starts, also if it is the same one. With Codex nobody tried that.
 - The command for the token runs as you and outside of all this, so it finds its own way.
 

@@ -135,4 +135,14 @@ If your copy of `orchard.service` says `KillMode=mixed`, that happens after ever
 
 **Programs it doesn't find.** A service doesn't read your shell's settings, so its `PATH` is short: `~/.local/bin`, the system's folders and what mise adds. Accounts shows every folder that Orchard looked in. If yours is another one, add it with `systemctl --user edit orchard`, for example `Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin` below `[Service]`, and restart it.
 
+**A proxy of your company.** If this computer reaches the internet only through one, name it for the closed rooms of plugins. With `systemctl --user edit orchard`, then restart it:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --room-proxy http://proxy.example:3128
+```
+
+Orchard reaches servers in your own network and on this computer directly, and all others through the proxy. The Accounts page shows which is which, and asks you again if you change the proxy. Orchard cannot sign in at a proxy yet. If yours wants that, connections fail and the run's log says so. Don't write a password into the address: Orchard refuses it and doesn't start, and others on this computer could read it. `HTTPS_PROXY` changes nothing here. An account that you pay by use [names its proxy itself](pay-by-use.md#behind-a-proxy).
+
 **Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. We tried them: they give the service its own view of the files, and then no check can build its sandbox. Orchard says so when it starts.

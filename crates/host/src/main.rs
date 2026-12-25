@@ -35,7 +35,7 @@ Usage:
       --bundle       uses this private bundle. Can be repeated. None of its programs run yet.
       --runner       attaches this plugin that starts agents. Can be repeated. It starts none
                      before you confirm an account of it on the page.
-      --room-proxy   leads all servers of a plugin's closed room through this proxy, such as
+      --room-proxy   leads a plugin's closed room to the internet through this proxy, such as
                      http://proxy.example:3128. You confirm it with the room.
       --print-link   shows the link even if the output is not a terminal
 

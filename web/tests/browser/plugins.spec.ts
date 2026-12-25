@@ -349,15 +349,18 @@ test("the owner reads all that is in the closed room of an agent before they con
 
   // Orchard was started with a proxy for these rooms, while the owner still reads.
   const now = roomy();
-  now.room!.servers.forEach((server) => (server.place = "Through your proxy proxy.example:3128. Only the proxy knows where this server is."));
-  const decides = "The proxy decides where each name leads, also to a server inside your company, and Orchard cannot check or prevent that.";
-  now.room!.warnings.splice(1, 0, `All of this goes through your proxy proxy.example:3128, which is in your own network. ${decides}`);
+  const [near, far] = now.room!.servers;
+  near!.place = "This server is in your own network. Orchard connects to it directly, and not through your proxy.";
+  far!.place = "Through your proxy proxy.example:3128. Only the proxy knows where this server is.";
+  const decides = "The proxy decides where such a name leads, also to a server inside your company, and Orchard cannot check or prevent that.";
+  now.room!.warnings.splice(1, 0, `Through your proxy proxy.example:3128, which is in your own network, go the connections to chatgpt.com:443. ${decides} If this proxy opens encrypted connections, its operator can read your token and work, change replies and steer the agent. Orchard cannot tell whether it does this.`);
   plugin.accounts = [{ ...now, shown: "r2" }];
   orchard.mock.changed();
   const use = account.getByRole("button", { name: "Use Codex through t3-code" });
   await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("its closed room");
   await expect(use).toHaveAttribute("aria-disabled", "true");
-  await expect(beside("agents.example.com:443")).toContainText("Through your proxy proxy.example:3128.");
+  await expect(beside("agents.example.com:443")).toContainText("Orchard connects to it directly, and not through your proxy.");
+  await expect(beside("chatgpt.com:443")).toContainText("Through your proxy proxy.example:3128.");
   await expect(room).toContainText(decides);
   await audit(page);
   await page.getByRole("button", { name: "I read what changed" }).click();

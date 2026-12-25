@@ -99,7 +99,7 @@ pub struct Options {
     pub bundles: Vec<PathBuf>,
     /// Plugins that start agents. None of their accounts is used before the owner confirms it.
     pub runners: Vec<PathBuf>,
-    /// The proxy, by its name and port, that all servers of a closed room are behind.
+    /// The proxy, by its name and port, between a closed room and the internet.
     pub room_proxy: Option<String>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,

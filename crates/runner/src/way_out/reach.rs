@@ -33,15 +33,7 @@ impl Reach {
         }
     }
 
-    /// Where `server`, a name with a port, leads now. For the owner, before they agree to it. With
-    /// addresses of several kinds it is the farthest one, and then only those are ever used.
-    /// `None` if a room can reach none of them.
-    pub fn of(server: &str) -> io::Result<Option<Self>> {
-        let all: Vec<_> = server.to_socket_addrs()?.collect();
-        Ok(farthest(&Here::now()?.kinds(&all)))
-    }
-
-    /// The same, also where there are no rooms. There only the address tells. `None` also if nobody
+    /// The kind that [`LeadsTo::of`] names, also where there are no rooms. There only the address tells. `None` also if nobody
     /// finds the server within `limit`.
     pub fn within(limit: Duration, server: &str) -> Option<Self> {
         farthest(&Self::all_within(limit, server)?)
@@ -56,6 +48,42 @@ impl Reach {
         let all = all?.ok()?;
         // A room asks for the list itself and connects to nothing without it.
         Some(Here::now().unwrap_or_default().kinds(&all))
+    }
+}
+
+/// Where a server, a name with a port, leads now. For the owner, before they agree to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeadsTo {
+    /// With addresses of several kinds it is the farthest one, and then only those are ever used.
+    /// `None` if a room can reach none of them.
+    pub reach: Option<Reach>,
+    pub addresses: Vec<SocketAddr>,
+}
+
+impl LeadsTo {
+    /// `None` if nobody here knows the name. An error means that nobody can tell where it leads.
+    pub fn of(server: &str) -> io::Result<Option<Self>> {
+        let here = Here::now()?;
+        let Ok(all) = server.to_socket_addrs() else {
+            return Ok(None);
+        };
+        let addresses: Vec<_> = all.collect();
+        let reach = farthest(&here.kinds(&addresses));
+        Ok(Some(Self { reach, addresses }))
+    }
+
+    /// Whether both can be the same program, whatever their names are. On this computer the port
+    /// decides, because one program can listen at all its addresses.
+    pub fn meets(&self, other: &Self) -> bool {
+        let here = Some(Reach::ThisComputer);
+        let are_here = self.reach == here && other.reach == here;
+        self.addresses.iter().any(|one| {
+            let same = |two: &SocketAddr| {
+                one.port() == two.port()
+                    && (are_here || one.ip().to_canonical() == two.ip().to_canonical())
+            };
+            other.addresses.iter().any(same)
+        })
     }
 }
 
@@ -236,6 +264,21 @@ mod tests {
         let clouds = "169.254.169.254:80";
         assert_eq!(Reach::all_within(limit, clouds), Some(vec![None]));
         assert_eq!(Reach::within(limit, clouds), None);
+    }
+
+    #[test]
+    fn two_names_of_one_program_meet() {
+        let found = |reach, address: &str| LeadsTo {
+            reach: Some(reach),
+            addresses: vec![address.parse().unwrap()],
+        };
+        let near = found(Reach::ThisComputer, "127.0.0.1:3128");
+        assert!(near.meets(&found(Reach::ThisComputer, "10.255.0.7:3128")));
+        assert!(!near.meets(&found(Reach::ThisComputer, "127.0.0.1:4000")));
+        let far = found(Reach::OwnNetwork, "10.255.0.1:3128");
+        assert!(far.meets(&found(Reach::OwnNetwork, "[::ffff:10.255.0.1]:3128")));
+        assert!(!far.meets(&found(Reach::OwnNetwork, "10.255.0.2:3128")));
+        assert!(!far.meets(&near));
     }
 
     #[test]

@@ -44,8 +44,9 @@ mod system;
 
 use proxy::Next;
 pub use proxy::Route;
+pub(crate) use proxy::is_another;
 use reach::Here;
-pub use reach::Reach;
+pub use reach::{LeadsTo, Reach};
 
 /// Where that folder is in every room.
 pub(crate) const DOOR: &str = "/run/orchard";

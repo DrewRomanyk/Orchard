@@ -22,7 +22,7 @@ use crate::{
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Route, Secret, Tools, WayOut, allows, local},
+    way_out::{DOOR, Route, Secret, Tools, WayOut, allows, is_another, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -208,6 +208,12 @@ fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {
             return refused(format!("The owner did not confirm where {server} is"));
         };
         allows(server, route, needs.tools.port)?;
+        // Also one that a program would get to directly.
+        for other in needs.routes.values() {
+            if let Route::Proxy { server: proxy, .. } = other {
+                is_another(server, proxy)?;
+            }
+        }
         Ok((server.to_owned(), route.clone()))
     };
     let servers = needs.plan.servers.iter();

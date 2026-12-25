@@ -56,22 +56,27 @@ impl Next<'_> {
     }
 }
 
-/// Refuses a server that is known to be near, because a proxy would look for it elsewhere. A name of
-/// the own network cannot be told from others, and is not looked up here. Also refuses the proxy
-/// itself, because it would connect whoever reaches it to anything. Another name of it cannot be
-/// told.
-pub(super) fn fits(server: &str, proxy: &str) -> Result<()> {
-    let parts = |server: &str| {
-        let (name, port) = server.rsplit_once(':').unwrap_or((server, ""));
-        let name = name.trim_end_matches('.').to_ascii_lowercase();
-        (name, port.to_owned())
-    };
-    let (name, port) = parts(server);
-    if (name.clone(), port) == parts(proxy) {
-        return refused(format!(
-            "{server} is your proxy itself, and no run may ask for that"
-        ));
+fn parts(server: &str) -> (String, &str) {
+    let (name, port) = server.rsplit_once(':').unwrap_or((server, ""));
+    (name.trim_end_matches('.').to_ascii_lowercase(), port)
+}
+
+/// Refuses the proxy itself as a server, because it would connect whoever reaches it to anything.
+/// Only the name counts here. [`super::LeadsTo::meets`] knows more.
+pub(crate) fn is_another(server: &str, proxy: &str) -> Result<()> {
+    if parts(server) != parts(proxy) {
+        return Ok(());
     }
+    refused(format!(
+        "{server} is your proxy itself, and no run may ask for that"
+    ))
+}
+
+/// Refuses a server that is known to be near, because a proxy would look for it elsewhere. A name of
+/// the own network cannot be told from others, and is not looked up here.
+pub(super) fn fits(server: &str, proxy: &str) -> Result<()> {
+    is_another(server, proxy)?;
+    let (name, _) = parts(server);
     let last = name.rsplit('.').next().unwrap_or_default();
     let is_number = last.starts_with("0x") || last.bytes().all(|byte| byte.is_ascii_digit());
     let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-_".contains(c);
