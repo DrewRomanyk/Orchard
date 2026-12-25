@@ -88,6 +88,7 @@ function sends() {
   return {
     resultId: "res-index-r", host: "github.com", repository: "tide/timer", public: false, internal: false, base: "next", branch: "orchard/t-index", parent: "66714c6e02ab",
     author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [],
+    becomes: { kindId: "orchard/pull-request", title: "Pull request", opens: true },
   };
 }
 
@@ -154,7 +155,7 @@ test("one that did not get to the end is finished with a tap, or sent anew", asy
   const { body, path } = orchard.sent().at(-1)!;
   expect([path, body.shown]).toEqual([`${PATH}/finish`, { id: expect.any(String), tries: 1 }]);
   mock.sent(task);
-  await expect(part.getByRole("link")).toHaveText("#7 at tide/timer");
+  await expect(part.getByRole("link", { name: /^#/ })).toHaveText("#7 at tide/timer");
 });
 
 test("one that waits for the owner stands under what needs them, and leads to its card", async ({ page, orchard }) => {
@@ -389,7 +390,7 @@ test("an address that was left open hides neither how it went nor Finish", async
   const part = await look(page, orchard);
   task.pullRequest = {
     shown: { id: "elsewhere", tries: 1 }, state: "sending", resultId: "res-index-r", host: "github.com", repository: "tide/timer", base: "next",
-    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false,
+    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false,
   };
   mock.sent(task);
   await expect(page).toHaveURL(/send=1/);
@@ -448,7 +449,7 @@ test("the card says what is true of a pull request once the task went on", async
   const { mock } = orchard;
   const one = task.pullRequest = {
     shown: { id: "s", tries: 1 }, letBe: false, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, onto: false, number: 7, address: "https://github.com.example/tide/timer/pull/7",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, onto: false, draft: false, notLinked: false, number: 7, address: "https://github.com.example/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   const part = card(page);
@@ -525,4 +526,83 @@ test("reopening says before the tap what becomes of the pull request", async ({ 
   await page.getByRole("button", { name: "Reopen Review" }).click();
   await expect(page.getByText("Reopen this phase")).toHaveCount(0);
   await expect(card(page).getByRole("button", { name: "Finish" })).toHaveCount(0);
+});
+
+test("one is opened as a draft by its kind, and stands on the card and under no other list", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  mock.kindFinds = false;
+  const part = await look(page, orchard);
+  await expect(part).toContainText("Orchard sends the branch, and its kind “Pull request” opens the pull request, as you on GitHub.");
+  await expect(part).toContainText("From then on Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once.");
+  const draft = part.getByRole("checkbox", { name: "As a draft" });
+  await expect(draft).not.toBeChecked();
+  await draft.check();
+  // It is part of what the owner wrote.
+  await part.getByRole("button", { name: "Not now" }).click();
+  await part.getByRole("button", { name: "Open a pull request…" }).click();
+  await expect(draft).toBeChecked();
+  await audit(page);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("Orchard is sending it");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, sends: { becomes: { kindId: "orchard/pull-request", opens: true } } });
+
+  mock.sent(task);
+  await expect(part).toContainText("Opened as a draft: #7 at tide/timer");
+  await expect(part).toContainText("Orchard does not follow it under this task yet. It looks for it again by itself.");
+  await audit(page);
+  mock.linked(task);
+  await expect(part).not.toContainText("does not follow it");
+  const row = part.getByRole("link", { name: task.pullRequest!.title });
+  await expect(row).toBeVisible();
+  await expect(page.getByRole("region", { name: "Artifacts" }).getByRole("listitem")).toHaveCount(0);
+  await audit(page);
+  await row.click();
+  await expect(page.getByLabel("How it is now")).toContainText("Still a draftYes");
+  await expect(page.getByRole("region", { name: "A link that you did not make" })).toHaveCount(0);
+});
+
+test("a later commit is no draft and opens nothing", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  task.pullRequest = {
+    shown: { id: "s-1", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-older", host: "github.com", repository: "tide/timer", base: "next", branch: "orchard/t-index", commit: "8fb29250",
+    title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, number: 7, address: "https://github.com/tide/timer/pull/7",
+  };
+  await orchard.open("tasks/t-index");
+  await card(page).getByRole("button", { name: "Send the later result…" }).click();
+  await expect(card(page)).toContainText("Orchard adds the commit to the branch of #7, as you on GitHub.");
+  await expect(card(page).getByRole("checkbox", { name: "As a draft" })).toHaveCount(0);
+  await expect(card(page)).not.toContainText("From then on Orchard follows it");
+});
+
+test("who opens it can change while the owner reads, and then nothing is sent", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  accepted(orchard);
+  const part = await look(page, orchard);
+  await expect(part).toContainText("its kind “Pull request” opens the pull request");
+  mock.project("prj-orchard").upstream!.opens = "gh";
+  // Another place or result asks GitHub again. This stands for any of them.
+  mock.project("prj-orchard").upstream!.branch = "main";
+  mock.changed([], ["prj-orchard"]);
+  await expect(part).toContainText("Changed while you were here: the branch it is for, how it is opened and followed.");
+  await expect(part.getByRole("button", { name: "Send it to tide/timer" })).toHaveAccessibleDescription("Off until you have read what changed.");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("one that was open already is linked by Orchard, and the owner still says that it belongs here", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  mock.project("prj-orchard").upstream!.opens = "gh";
+  const part = await look(page, orchard);
+  await expect(part).toContainText("Orchard sends the branch and opens the pull request, as you on GitHub.");
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("Orchard is sending it");
+  mock.kindFinds = false;
+  mock.sent(task);
+  mock.linked(task, false);
+  await part.getByRole("link", { name: task.pullRequest!.title }).click();
+  const asks = page.getByRole("region", { name: "A link that you did not make" });
+  await expect(asks).toContainText("Orchard linked this as “The pull request of this work”. Your rules do not count for it before you say that it belongs here.");
+  await asks.getByRole("button", { name: "It belongs here" }).click();
+  await expect(asks).toHaveCount(0);
 });

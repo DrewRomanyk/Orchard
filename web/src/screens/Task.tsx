@@ -199,7 +199,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             <ArtifactsPart task={task} chosen={artifact} open={openArtifact} to={(one) => address({ artifact: one })} />
             <LeftOutPart task={task} />
             <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />
-            <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
+            <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} chosen={artifact} open={openArtifact} to={(one) => address({ artifact: one })} />
             {/* The card that starts a worker says itself what the plan says. */}
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
             <Merged task={task} />

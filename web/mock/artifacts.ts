@@ -14,7 +14,7 @@ const HERE = "https://github.example/orchard/orchard/pull/482";
 
 /** What stands in the `kind.json` of a kind, as far as the mock reads it. */
 interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "description" | "reaches" | "finds"> {
-  name: string; command: string[]; token?: string[]; moments?: string[];
+  name: string; command: string[]; token?: string[]; moments?: string[]; creates?: object;
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
@@ -24,10 +24,10 @@ const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.jso
 
 /** One of the kinds that come with Orchard, from its own file. */
 function own(name: string): T.Kind {
-  const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions, command, token, moments = [], name: id } = manifest(name);
+  const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions, command, token, moments = [], creates, name: id } = manifest(name);
   return {
     id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: true, changed: [], people: [], everyone: false,
-    agreedAt: at(6000), yesAt: at(6000), moments, finds: finds.map(({ says, example }) => ({ says, example })), entries, ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
+    agreedAt: at(6000), yesAt: at(6000), moments, creates: creates !== undefined, finds: finds.map(({ says, example }) => ({ says, example })), entries, ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
     actions: actions.map(({ input, suggests = [], always = [], possibleIf = [], sets: _, ...rest }) => ({ ...rest, suggests, always, possibleIf, input: input.map(({ values = [], valueTitles = {}, optional = false, entries: sorts = [], ...one }) => ({ ...one, values, valueTitles, optional, entries: entries.filter((sort) => sorts.includes(sort.name)).map((sort) => sort.title) })) })),
@@ -38,7 +38,7 @@ function kinds(): T.Kind[] {
   return [own("pull-request"), own("flag-file"), {
     id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
-    shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, uses: [], moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
+    shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, uses: [], moments: [], creates: false, finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
     actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], possibleIf: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, entries: [], startsWith: "column" }] }],
   }];
@@ -268,6 +268,23 @@ export class Artifacts {
     this.all.set(one.id, one);
     this.changed(one);
     return one.id;
+  }
+
+  /** The kind of a pull request that Orchard opens, if it may run. */
+  becomes({ opens }: T.Upstream): T.Becomes | undefined {
+    const one = this.kinds.find(({ id, agreedAt }) => id === PULL && agreedAt !== undefined);
+    return one && { kindId: one.id, title: one.title, opens: one.creates && (opens ?? PULL) === PULL };
+  }
+
+  /** What Orchard opened stands at its task, and is confirmed only if the owner's tap named its kind. */
+  opened(taskId: string, { repository, number, address, branch, base, draft, title }: T.SentPullRequest, confirmed: boolean): string {
+    const id = this.link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: "The pull request of this work", wants: [] });
+    const one = this.get(id);
+    const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", number: number!, repository, base, head: branch };
+    Object.assign(one, { title, link: address, reading: 1, fields: reading(PULL, now) });
+    one.links.at(-1)!.confirmed = confirmed;
+    this.changed(one);
+    return id;
   }
 
   /** Something happens outside, and the next look finds it. */

@@ -1011,62 +1011,12 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     assert!(without.is_null(), "{without}");
 }
 
-/// The owner reopens the work with a note, and accepts what comes of it.
-fn better(orchard: &Orchard, task: &str, note: &str) {
-    let was = orchard.task(task);
-    let phases = was["phaseDetails"].as_array().unwrap();
-    let undoes = phases[1..]
-        .iter()
-        .filter(|phase| !phase["result"].is_null())
-        .map(|phase| phase["result"]["id"].clone());
-    let saves = phases[1..]
-        .iter()
-        .filter(|phase| !phase["save"].is_null())
-        .map(|phase| json!({ "phaseId": phase["id"], "number": phase["save"]["number"] }));
-    let body = json!({
-        "resultId": phases[0]["result"]["id"], "publication": 1,
-        "undoes": undoes.collect::<Vec<_>>(), "closes": [], "saves": saves.collect::<Vec<_>>(),
-        "note": note,
-    });
-    orchard.tap(
-        &format!("/api/phases/{}/reopen", text(&phases[0]["id"])),
-        &body,
-    );
-    for phase in phases {
-        let name = text(&phase["name"]);
-        orchard.resume(task, name);
-        orchard.until_status(task, name, "result");
-        orchard.accept(task, name, true);
-    }
-}
-
 /// The data as version 16 had it, when a task could have only one pull request.
 const ONE_FOR_EACH_TASK: &str = "ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
     ALTER TABLE sendings DROP COLUMN joined;
     ALTER TABLE sendings DROP COLUMN later;
     CREATE UNIQUE INDEX sent_once ON sendings (space, task) WHERE state <> 'set_aside';
     PRAGMA user_version = 16; UPDATE clock SET last=last";
-
-/// As at GitHub, an open pull request has whatever its branch has. While `lags` is there, the push
-/// gets no answer and the pull request shows nothing of it.
-fn follows_its_branch(there: &Path, github: &Path) {
-    let follows = format!(
-        "cd '{}'\nwhile read old new ref; do\n\
-         touch arrived; [ ! -e lags ] || {{ while [ -e lags ]; do sleep 0.05; done; exit; }}\n\
-         for one in all 7; do\n\
-         grep -q '\"state\":\"open\"' $one 2>/dev/null || continue\n\
-         sed \"s/$old/$new/\" $one > new && mv new $one\ndone\ndone\n\
-         [ ! -e reopens ] || mv reopens 7",
-        github.display()
-    );
-    hook(there, "post-receive", &follows);
-}
-
-fn hook(there: &Path, name: &str, script: &str) {
-    let hook = there.join("hooks").join(name);
-    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
 
 fn why_not(orchard: &Orchard, path: &str) -> String {
     let (code, why) = orchard.try_get(path).unwrap();

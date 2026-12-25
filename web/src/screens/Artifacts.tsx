@@ -14,20 +14,34 @@ import { ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
-/** Stands on the task. `to` is the address that opens one of them. */
-export function ArtifactsPart({ task, chosen, open, to }: { task: Task; chosen: string | undefined; open: (id: string) => void; to: (id: string) => string }) {
+export interface Opens {
+  chosen: string | undefined;
+  open: (id: string) => void;
+  /** The address that opens one of them. */
+  to: (id: string) => string;
+}
+
+/** Stands on the task. */
+export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
   const dropped = task.stage === "dropped";
-  if (dropped && !task.artifacts.length) return null;
+  // That one stands on its own card.
+  const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId);
+  if (dropped && !all.length) return null;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby="artifacts">
       <h3 id="artifacts" tabIndex={-1} className="font-semibold">Artifacts</h3>
-      {task.artifacts.length > 0 && (
-        <ul className="grid list-none divide-y divide-border rounded-lg border border-border">
-          {task.artifacts.map((one) => <Row key={one.linkId} of={one} on={one.artifact.id === chosen} open={open} to={to(one.artifact.id)} />)}
-        </ul>
-      )}
-      {!dropped && <More title="Add an artifact">{() => <Add task={task} open={open} />}</More>}
+      <Rows of={all} {...opens} />
+      {!dropped && <More title="Add an artifact">{() => <Add task={task} open={opens.open} />}</More>}
     </section>
+  );
+}
+
+export function Rows({ of, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
+  if (!of.length) return null;
+  return (
+    <ul className="grid list-none divide-y divide-border rounded-lg border border-border">
+      {of.map((one) => <Row key={one.linkId} of={one} on={one.artifact.id === chosen} open={open} to={to(one.artifact.id)} />)}
+    </ul>
   );
 }
 

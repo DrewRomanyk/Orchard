@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
+import { Tick } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { seen } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
@@ -12,6 +13,7 @@ import { heard } from "../ui/points.ts";
 import { same, useShown, type Shown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { checkWord, count, list, short, withoutOf } from "../ui/words.ts";
+import { Rows, type Opens } from "./Artifacts.tsx";
 import { delivered } from "./Drop.tsx";
 import { Files } from "./Files.tsx";
 
@@ -28,12 +30,20 @@ interface Looking {
 const anew = ({ shown }: SentPullRequest) => `${shown.id}.${shown.tries}`;
 
 /** The way of a finished task to GitHub: what would be sent, the tap that sends it, and what became of it. */
-export function PullRequestPart({ task, project, ...open }: Looking & { task: Task; project: Project | undefined }) {
+export function PullRequestPart({ task, project, chosen, open: openOne, to, ...open }: Looking & Opens & { task: Task; project: Project | undefined }) {
   const result = delivered(task);
   const may = task.stage === "on_its_way" && result !== undefined && !task.plan.merged.includes(result);
   const without = withoutOf(task.phaseDetails);
   const sent = task.pullRequest;
-  if (sent) return <Card><Sent task={task} project={project} sent={sent} result={result} may={may} {...open} /></Card>;
+  if (sent) {
+    return (
+      <Card>
+        <Sent task={task} project={project} sent={sent} result={result} may={may} {...open} />
+        {sent.notLinked && <p className="text-muted-foreground">Orchard does not follow it under this task yet. It looks for it again by itself.</p>}
+        <Rows of={task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId)} chosen={chosen} open={openOne} to={to} />
+      </Card>
+    );
+  }
   if (!may || !project) return null;
   if (!project.upstream) {
     return <p id={HEAD} tabIndex={-1} className="text-muted-foreground">To open a pull request for this task from here, name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>.</p>;
@@ -71,13 +81,14 @@ const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
   programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
+  becomes: "how it is opened and followed",
 };
 const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[]).filter((name) => !same(was[name], now[name])).map((name) => NAMES[name]))].join(", ");
 
 const readers = (sends: Sends) => (sends.public ? "Everybody can read it." : sends.internal ? "Everybody in the company that owns it can read it." : "It is private.");
 
 /** What the owner wrote for one result. What they left alone is what Orchard proposes. */
-interface Written { about: string; title?: string; text?: string; oldTitle?: string; old?: string }
+interface Written { about: string; title?: string; text?: string; draft?: boolean; oldTitle?: string; old?: string }
 
 function Proposal({ task, project, look, sent }: { task: Task; project: Project; look: Looking["look"]; sent?: SentPullRequest }) {
   const host = useHost();
@@ -139,11 +150,11 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
 
 function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullRequest; shown: Shown<Read>; again: boolean; leave: () => void }) {
   const { sends, changes, leaves, instead } = of;
-  const { onto } = sends;
+  const { onto, becomes } = sends;
   const key = `send ${task.id}`;
   const [kept, keep] = useDraft<Written>(key);
   const written: Written = !kept || kept.about === sends.resultId ? { ...kept, about: sends.resultId }
-    : { about: sends.resultId, oldTitle: kept.title ?? kept.oldTitle ?? "", old: kept.text ?? kept.old ?? "" };
+    : { about: sends.resultId, ...(kept.draft && { draft: true }), oldTitle: kept.title ?? kept.oldTitle ?? "", old: kept.text ?? kept.old ?? "" };
   // The text belongs to the pull request, and that is there already.
   const [title, text] = [written.title ?? of.title, onto ? "" : written.text ?? of.text];
   const write = (next: Partial<Written>) => keep({ ...written, ...next });
@@ -172,6 +183,12 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
         {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy} onChange={(e) => write({ text: e.target.value })} />}
       </Field>}
       <Unseen title={title} text={text} clear={() => write({ title: seen(title), text: seen(text) })} />
+      {!onto && (
+        <div>
+          <Tick checked={written.draft === true} disabled={change.busy} onTick={(draft) => write({ draft })}>As a draft</Tick>
+          <p className="text-sm text-muted-foreground">GitHub merges no draft. You can say there later that it is ready.</p>
+        </div>
+      )}
       <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5 border-t border-border pt-3" aria-labelledby="one-commit">
         <h4 id="one-commit" className="font-semibold">One commit</h4>
         <Facts rows={[
@@ -198,10 +215,11 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       {of.mergedUnsure && <p className="note"><b>Orchard cannot tell whether everything that was merged before is still in <Name of={sends.base} />.</b> Others changed the same lines since.</p>}
       <Conflicts of={of} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
-        <p><b>With this tap it leaves your computer.</b> Orchard {onto ? `adds the commit to the branch of #${onto}` : "sends the branch and opens the pull request"}, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing.</p>
+        <p><b>With this tap it leaves your computer.</b> Orchard {onto ? `adds the commit to the branch of #${onto}` : becomes?.opens ? <>sends the branch, and its kind “<Inert text={becomes.title} />” opens the pull request</> : "sends the branch and opens the pull request"}, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing{becomes ? " with this tap" : ""}.</p>
+        {becomes && <p>From then on Orchard follows it under this task. What you allowed in this project for “<Inert text={becomes.title} />” counts for it at once.</p>}
         <div className="btns">
           <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem && "Change the title first."} late="Still asking GitHub…" onAct={(was) =>
-            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: (written.title ?? was.title).trim(), text: was.sends.onto ? "" : written.text ?? was.text }, {
+            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: (written.title ?? was.title).trim(), text: was.sends.onto ? "" : written.text ?? was.text, ...(!was.sends.onto && written.draft && { draft: true }) }, {
               say: "Orchard is sending it", shows: paths.read.task(task.id), sent: key, next: leave,
             })}><span>Send it to <Inert text={sends.repository} /></span></Act>
           <Button variant="outline" onClick={leave}>Not now</Button>
@@ -271,7 +289,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {sent.state === "sending" && <p role="status">Orchard is sending it to <Name of={sent.repository} />. This page says how it went.</p>}
       {sent.state === "half" && <p><b>It did not get to the end.</b>{sent.onto && <> It is a later commit for {link}.</>}{sent.letBe && " You left it as it is."}</p>}
       {sent.state === "opened" && (
-        <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {link}</p>
+        <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : sent.draft ? "Opened as a draft:" : "Opened:"}</b> {link}</p>
       )}
       {problem}
       {merged ? <p><b>{own ? "Your work" : "What you sent"} is in {into}.</b></p>

@@ -1,9 +1,11 @@
+import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Project, SetUpstream, UpstreamAt } from "../api/types.ts";
+import type { Kind, Project, SetUpstream, UpstreamAt } from "../api/types.ts";
+import { Choice, Choices } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Quote, When } from "../ui/parts.tsx";
-import { useNothingShown, useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useHost, type Change } from "../ui/use.ts";
+import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
+import { useChange, useDraft, useHost, useRead, type Change } from "../ui/use.ts";
 
 interface Draft { address: string; branch: string }
 
@@ -14,30 +16,36 @@ export function repositoryOf(typed: string): Pick<UpstreamAt, "host" | "reposito
   return parts.length <= 3 && host && owner && name ? { host, repository: `${owner}/${name}` } : undefined;
 }
 
-function useSet(project: Project, change: Change) {
+function useSet(project: Project, change: Change, saved?: () => void) {
   const host = useHost();
   return (body: Omit<SetUpstream, "requestId">, say: string, sent?: string) =>
     void change.send<Project, SetUpstream>(paths.project(project.id) + "/upstream", body, {
       say, focus: "upstream", ...(sent && { sent }),
-      done: (answer) => host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p))),
+      done: (answer) => {
+        host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p)));
+        saved?.();
+      },
     });
 }
 
 /** Where the project's work goes outside of this computer. Reading it sends nothing. A pull request is the owner’s tap at a task. */
 export function UpstreamPart({ project, className }: { project: Project; className: string }) {
+  // What the owner saved here is nothing that changed while they were reading.
+  const [saves, count] = useState(0);
   return (
     <section aria-labelledby="upstream" className={className}>
       <h2 id="upstream" tabIndex={-1} className="text-lg font-semibold">On GitHub</h2>
-      {project.upstream ? <Connected project={project} at={project.upstream} /> : <Connect project={project} />}
+      {project.upstream ? <Connected key={saves} project={project} at={project.upstream} saved={() => count(saves + 1)} /> : <Connect project={project} />}
     </section>
   );
 }
 
-function Connected({ project, at }: { project: Project; at: NonNullable<Project["upstream"]> }) {
+function Connected({ project, at, saved }: { project: Project; at: NonNullable<Project["upstream"]>; saved: () => void }) {
   const change = useChange();
-  const set = useSet(project, change);
-  const { host, repository, branch } = at;
-  const shown = useShown({ host, repository, branch }, { host: "the host", repository: "the repository", branch: "the branch" });
+  const set = useSet(project, change, saved);
+  const { host, repository, branch, opens } = at;
+  const shown = useShown<UpstreamAt>({ host, repository, branch, ...(opens !== undefined && { opens }) }, { host: "the host", repository: "the repository", branch: "the branch", opens: "who opens the pull requests" });
+  const can = useRead(paths.read.kinds).value?.attached.filter((one) => one.creates && one.agreedAt !== undefined);
   return (
     <>
       <p>
@@ -47,8 +55,35 @@ function Connected({ project, at }: { project: Project; at: NonNullable<Project[
       {at.problem && !at.problemSince ? <p><Inert text={at.problem} /></p>
         : at.problem ? <p>It cannot be read since <When at={at.problemSince!} />: <Quote text={at.problem} /> Orchard keeps trying. Until then it goes by what it read last.</p>
         : <p className="text-muted-foreground">{at.readAt ? <>Last read <When at={at.readAt} />.</> : "It is being read."}</p>}
+      {can && (can.length > 0 || opens !== undefined) && <WhoOpens project={project} can={can} shown={shown} change={change} set={set} />}
       <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more")}>Stop reading it</Act>
     </>
+  );
+}
+
+const GH = "gh";
+
+function WhoOpens({ project, can, shown, change, set }: { project: Project; can: Kind[]; shown: Shown<UpstreamAt>; change: Change; set: ReturnType<typeof useSet> }) {
+  const key = `opens ${project.id}`;
+  const [chosen, choose] = useDraft<string>(key);
+  // The Host takes the only one that can, if the owner chose nobody.
+  const now = shown.facts?.opens ?? (can.length === 1 ? can[0]!.id : GH);
+  const next = chosen ?? now;
+  const one = (id: string, title: ReactNode, says: ReactNode) => (
+    <Choice key={id} group={key} title={title} checked={next === id} onChoose={() => choose(id === now ? undefined : id)}>{says}</Choice>
+  );
+  return (
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
+      <fieldset className="w-full">
+        <legend className="mb-1 font-semibold">Who opens a pull request that you send</legend>
+        <Choices>
+          {can.map(({ id, title }) => one(id, <Inert text={title} />, <>The kind <code><Inert text={id} /></code>. It can also follow what becomes of the pull request.</>))}
+          {now !== GH && !can.some(({ id }) => id === now) && one(now, <Inert text={now} />, "This kind cannot run now. Until it can, gh opens them.")}
+          {one(GH, <>GitHub’s program <code>gh</code></>, "It works with every sign-in that gh has.")}
+        </Choices>
+      </fieldset>
+      {next !== now && <Act change={change} shown={shown} look="go" late="Still reading it…" onAct={(was) => set({ upstream: { ...was, opens: next }, was }, "That counts from the next pull request on", key)}>Save who opens them</Act>}
+    </div>
   );
 }
 

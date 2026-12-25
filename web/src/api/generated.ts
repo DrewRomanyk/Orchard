@@ -527,6 +527,17 @@ export type Became = {
   title: string,
 };
 
+/**
+ * Once it is open, the task has it as an artifact of this kind, and whatever the owner chose for that
+ * kind counts for it.
+ */
+export type Becomes = {
+  kindId: string,
+  title: string,
+  /** The program of the kind opens it. Otherwise GitHub's program `gh` does. */
+  opens: boolean,
+};
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */

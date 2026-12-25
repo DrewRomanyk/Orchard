@@ -616,6 +616,7 @@ const PARTS: &[&str] = &[
     "HelpOption",
     "LeadOffer",
     "LeadShown",
+    "Becomes",
     "NotPassed",
     "ReadAt",
     "Reviewed",

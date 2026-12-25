@@ -1127,11 +1127,12 @@ export class Mock {
     // A later commit has no text of its own.
     const before = earlier?.resultId === last.result.id && earlier.onto === Boolean(onto) ? this.#texts.get(task.id) : undefined;
     const over = earlier?.stands && !onto ? `It comes after #${earlier.number}, which was ${earlier.stands}.\n\n` : "";
+    const becomes = this.artifacts.becomes(upstream);
     const parent = onto ? (earlier?.state === "half" ? this.#texts.get(task.id)?.parent : earlier?.commit) : earlier?.stands === "merged" ? earlier.commit : task.phaseDetails[0]?.baseCommit;
     return {
       sends: {
         resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: onto ? found(earlier).branch : earlier ? `${own}-2` : own, parent: found(parent),
-        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...(onto && { onto }), ...sends,
+        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...(onto ? { onto } : becomes && { becomes }), ...sends,
       },
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
@@ -1140,17 +1141,21 @@ export class Mock {
     };
   }
 
-  #send(task: T.Task, { requestId, sends, instead, title, text }: T.SendPullRequest): void {
+  #send(task: T.Task, { requestId, sends, instead, title, text, draft = false }: T.SendPullRequest): void {
     // Less than the Host knows, but enough that no page can leave it out.
     const does = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#\d+|@\w+|\[(?:skip|no) ci\]/i.exec(title)?.[0];
     if (!title || title !== title.trim() || /\s{2}|[\n\t]/.test(title)) throw new Refused("invalid", "The title has to be one line of plain text.");
     if (does) throw new Refused("invalid", `The title says "${does}", and GitHub would do something with it. Write it in another way.`);
     const now = this.#proposed(task);
     if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
+    if (sends.onto && draft) throw new Refused("invalid", "Only a pull request that this opens can be a draft.");
     if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
     const { host, repository, base, branch } = sends;
-    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false };
-    if (sends.onto) Object.assign(task.pullRequest, { onto: true, number: sends.onto, address: `https://${host}/${repository}/pull/${sends.onto}` });
+    const { artifactId } = task.pullRequest ?? {};
+    if (sends.becomes) this.#becomes.add(task.id);
+    else if (!sends.onto) this.#becomes.delete(task.id);
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false, draft, notLinked: false };
+    if (sends.onto) Object.assign(task.pullRequest, { onto: true, ...(artifactId !== undefined && { artifactId }), number: sends.onto, address: `https://${host}/${repository}/pull/${sends.onto}` });
     this.#texts.set(task.id, { title, text, parent: sends.parent });
     if (!sends.onto) this.words.set(task.id, { title, text });
     if (task.leftOut) task.leftOut.sent = true;
@@ -1172,14 +1177,28 @@ export class Mock {
     this.changed([task.id], [task.projectId]);
   }
 
+  /** Tasks whose pull request becomes an artifact, as the owner read it. */
+  readonly #becomes = new Set<string>();
+  /** Whether the kind can read what was opened. */
+  kindFinds = true;
+
+  /** The kind finds what was opened. */
+  linked(task: T.Task, confirmed = true): void {
+    const one = found(task.pullRequest);
+    one.notLinked = false;
+    one.artifactId = this.artifacts.opened(task.id, one, confirmed);
+    this.changed([task.id], [task.projectId]);
+  }
+
   /** GitHub answered, or not. */
   sent(task: T.Task): void {
     const one = found(task.pullRequest);
     const number = one.onto ? one.number : this.#nextNumber;
     if (this.github === "takes" && !one.onto) this.#nextNumber++;
-    if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number, address: `https://${one.host}/${one.repository}/pull/${number}` });
+    if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number, address: `https://${one.host}/${one.repository}/pull/${number}`, notLinked: !one.onto && this.#becomes.has(task.id) });
     else if (this.github === "refuses") Object.assign(one, { state: "half", problem: `gh: Validation Failed (HTTP 422). The branch was sent to ${one.repository}, and no pull request for ${one.base} has this commit.` });
     else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
+    if (one.notLinked && this.kindFinds) return this.linked(task);
     this.changed([task.id], [task.projectId]);
   }
 
@@ -1968,8 +1987,11 @@ export class Mock {
   }
 
   #setUpstream(project: T.Project, { upstream, was }: T.SetUpstream): void {
-    const now = project.upstream && { host: project.upstream.host, repository: project.upstream.repository, branch: project.upstream.branch };
+    const { host, repository, branch, opens } = project.upstream ?? {};
+    const now = project.upstream && { host, repository, branch, ...(opens !== undefined && { opens }) };
     if (JSON.stringify(now) !== JSON.stringify(was)) throw outdated("This has changed since the page showed it.");
+    const kind = upstream?.opens === undefined || upstream.opens === "gh" ? undefined : this.artifacts.kind(upstream.opens);
+    if (kind && !(kind.creates && kind.agreedAt)) throw new Refused("blocked", `“${kind.title}” cannot open a pull request now.`);
     if (upstream?.branch === "nowhere") throw new Refused("invalid", `The branch nowhere at ${upstream.host}/${upstream.repository} could not be read: couldn't find remote ref refs/heads/nowhere`);
     if (upstream) project.upstream = { ...upstream, readAt: iso() };
     else delete project.upstream;

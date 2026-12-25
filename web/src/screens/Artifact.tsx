@@ -237,13 +237,13 @@ function OpenLink({ url, close }: { url: string | undefined; close: () => void }
   );
 }
 
-/** An agent linked it. Until the owner says yes, no rule counts for it. */
+/** An agent linked it, or Orchard did for one that the owner opened. Until the owner says yes, no rule counts for it. */
 function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact }) {
   const change = useChange();
   const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase" });
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
-      <p><b className="font-semibold">{link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />. Your rules do not count for it before you say that it belongs here.</p>
+      <p><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />. Your rules do not count for it before you say that it belongs here.</p>
       <Act change={change} shown={shown} onAct={({ number, role, wants, phaseId }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>
   );

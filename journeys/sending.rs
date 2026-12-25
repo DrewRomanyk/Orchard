@@ -2,7 +2,8 @@
 //! GitHub, so nothing leaves this computer.
 
 use std::{
-    path::PathBuf,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -115,4 +116,54 @@ pub fn send_all(would: &Value) -> Value {
         body["instead"] = would["instead"].clone();
     }
     body
+}
+
+/// The owner reopens the work with a note, and accepts what comes of it.
+pub fn better(orchard: &Orchard, task: &str, note: &str) {
+    let was = orchard.task(task);
+    let phases = was["phaseDetails"].as_array().unwrap();
+    let undoes = phases[1..]
+        .iter()
+        .filter(|phase| !phase["result"].is_null())
+        .map(|phase| phase["result"]["id"].clone());
+    let saves = phases[1..]
+        .iter()
+        .filter(|phase| !phase["save"].is_null())
+        .map(|phase| json!({ "phaseId": phase["id"], "number": phase["save"]["number"] }));
+    let body = json!({
+        "resultId": phases[0]["result"]["id"], "publication": 1,
+        "undoes": undoes.collect::<Vec<_>>(), "closes": [], "saves": saves.collect::<Vec<_>>(),
+        "note": note,
+    });
+    orchard.tap(
+        &format!("/api/phases/{}/reopen", text(&phases[0]["id"])),
+        &body,
+    );
+    for phase in phases {
+        let name = text(&phase["name"]);
+        orchard.resume(task, name);
+        orchard.until_status(task, name, "result");
+        orchard.accept(task, name, true);
+    }
+}
+
+/// As at GitHub, an open pull request has whatever its branch has. While `lags` is there, the push
+/// gets no answer and the pull request shows nothing of it.
+pub fn follows_its_branch(there: &Path, github: &Path) {
+    let follows = format!(
+        "cd '{}'\nwhile read old new ref; do\n\
+         touch arrived; [ ! -e lags ] || {{ while [ -e lags ]; do sleep 0.05; done; exit; }}\n\
+         for one in all 7; do\n\
+         grep -q '\"state\":\"open\"' $one 2>/dev/null || continue\n\
+         sed \"s/$old/$new/\" $one > new && mv new $one\ndone\ndone\n\
+         [ ! -e reopens ] || mv reopens 7",
+        github.display()
+    );
+    hook(there, "post-receive", &follows);
+}
+
+pub fn hook(there: &Path, name: &str, script: &str) {
+    let hook = there.join("hooks").join(name);
+    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
