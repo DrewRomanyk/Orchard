@@ -1,5 +1,5 @@
 //! "Try it": starts the project's own program from exactly the commit of a result, and gives the
-//! owner a link to its page. It runs like a check, but on one port of this computer. Nothing of it
+//! owner a link to its page. It runs like a check, but one port of this computer leads to it. Nothing of it
 //! is stored, and it is no evidence. See `docs/decisions/015-try-it.md`.
 
 use std::{
@@ -13,9 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use orchard_runner::{
-    Attempt, Commit, GuardCommand, Listening, Network, Project, Sandbox, Served, free_port,
-};
+use orchard_runner::{Attempt, Commit, GuardCommand, Network, Project, Sandbox, Served};
 use tokio::runtime::Handle;
 
 use super::{
@@ -27,6 +25,15 @@ use crate::{
     secret::random,
     types::{Preview, PreviewState, Problem, Refusal, StartPreview},
 };
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(target_os = "linux"))]
+mod mac;
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(not(target_os = "linux"))]
+use mac as system;
 
 /// Only for this. No Orchard starts on one of them, so nothing that such a page leaves in the
 /// browser for its port ever meets an Orchard.
@@ -45,12 +52,7 @@ const BY_OWNER: &str = "You stopped it.";
 const TOO_LONG: &str = "It ran for an hour.";
 const DECIDED: &str = "This result is decided, or there is a newer one.";
 const NO_ANSWER: &str = "Nothing answered within two minutes. The program has to listen on the \
-    port that PORT names. It reaches no other one.";
-const STRANGER: &str = "Orchard could not be sure that the page is from this result: something \
-    else listens on its port. That is another program, or a server that its command put into the \
-    background. The command has to stay in the foreground.";
-const FOR_EVERYONE: &str = "The program listens on all addresses, so other computers in your \
-    network could open it. It has to listen at 127.0.0.1 only.";
+    port that PORT names. Orchard opens no other one.";
 const SILENT: &str = "The program does not listen any more.";
 const NOBODY_KNOWS: &str = "Something it started may still be running, and Orchard could not find \
     out. It cannot reach your work or your files. Restart your computer to end it.";
@@ -114,10 +116,6 @@ impl Orchard {
         }
         if shown.map(|one| one.id) != start.newest {
             return Err(outdated("Another result was tried since."));
-        }
-        if cfg!(target_os = "linux") {
-            let why = "Trying a result works only on a Mac so far.";
-            return Err(Refusal::new(Problem::Blocked, why));
         }
         let (view, position) = self.phase_in_task(phase).await?;
         if view.review.is_some() {
@@ -216,10 +214,11 @@ impl Orchard {
             return Ok((why, String::new()));
         }
         let sandbox = Sandbox::try_out(&self.places.private())?;
-        let Some(port) = free_port(PREVIEW_PORTS)? else {
+        let Some(way) = system::Way::free()? else {
             let why = "Every port that Orchard may use for this is taken.";
             return Ok((why.into(), String::new()));
         };
+        let port = way.port();
         let attempt = Attempt::make(&self.places.checks())?;
         let run = || {
             let network = Network::Port(port);
@@ -242,7 +241,7 @@ impl Orchard {
             if let Err(why) = self.still_wanted(wanted, here) {
                 return Ok((why, String::new()));
             }
-            let mut program = Served::start(&held)?;
+            let mut program = way.start(&held)?;
             fault::point("preview started");
             let why = self.watch_preview(wanted, &attempt, &mut program, port, here);
             self.set_preview(&wanted.id, &wanted.project, |preview, _| {
@@ -284,7 +283,7 @@ impl Orchard {
             }
             let mut look = match program.ended() {
                 Ok(Some(status)) => Look::Over(ended_by_itself(status)),
-                Ok(None) => judge(attempt.who_listens(port)),
+                Ok(None) => system::look(attempt, program, port),
                 Err(error) => Look::Unsure(error.to_string()),
             };
             if look == Look::Open {
@@ -371,16 +370,10 @@ fn goes_on(preview: &Preview) -> bool {
     preview.state != PreviewState::Ended
 }
 
-fn judge(who: orchard_runner::Result<Listening>) -> Look {
-    match who {
-        Ok(Listening::Ours) => Look::Open,
-        Ok(Listening::Nobody) => Look::Silent,
-        Ok(Listening::Stranger) => Look::Over(STRANGER.into()),
-        Ok(Listening::OursForEveryone) => Look::Over(FOR_EVERYONE.into()),
-        Err(error) => Look::Unsure(format!(
-            "Orchard could not find out whose program answers. {error}."
-        )),
-    }
+fn unknown(error: &orchard_runner::Error) -> Look {
+    Look::Unsure(format!(
+        "Orchard could not find out whose program answers. {error}."
+    ))
 }
 
 /// What the earlier looks said.
@@ -464,17 +457,6 @@ mod tests {
         assert_eq!(course.after(Look::Open, SECOND), Next::Show);
         assert_eq!(course.after(Look::Open, SECOND), Next::Stay);
         course
-    }
-
-    #[test]
-    fn only_a_look_that_finds_nobody_else_is_open() {
-        assert_eq!(judge(Ok(Listening::Ours)), Look::Open);
-        assert_eq!(judge(Ok(Listening::Nobody)), Look::Silent);
-        let failed = Err(orchard_runner::Error::Failed("No list".into()));
-        assert!(matches!(judge(failed), Look::Unsure(_)));
-        for who in [Listening::Stranger, Listening::OursForEveryone] {
-            assert!(matches!(judge(Ok(who)), Look::Over(_)));
-        }
     }
 
     #[test]

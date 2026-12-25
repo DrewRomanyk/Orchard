@@ -51,7 +51,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `plugin-runs` | The same |
 | `run-through-a-plugin` | The same |
 | `project-settings` | The same |
-| `try-a-result` | The same, and `nettop`. On Linux it is empty. |
+| `try-a-result` | The same, and `ps`. On macOS also `nettop`. |
 | `right-repository` | The same |
 | `review-a-pull-request` | The same |
 | `build-on-others` | The same |

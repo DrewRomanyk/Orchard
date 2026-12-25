@@ -1,10 +1,10 @@
 //! The owner opens the page of a result before accepting it. All through the real program, with the
-//! sandbox and the leash of real checks and one port. Only the last case has Orchard's own page.
+//! sandbox and the leash of real checks and one port that leads there. Only the last case has Orchard's own page.
 
 mod program;
 
-#[cfg(target_os = "macos")]
-mod on_a_mac {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod tries {
     use std::{
         env,
         fs::{self, File},
@@ -259,6 +259,54 @@ finish
     }
 
     #[test]
+    fn an_orchard_that_is_killed_leaves_nothing_of_it() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        shown.tap();
+        let (_, port) = parts(&shown.until("open", 30));
+        let Shown { place, orchard, .. } = shown;
+        orchard.signal("-KILL");
+        orchard.died();
+        let began = Instant::now();
+        let left = || (place.processes(&[]), TcpListener::bind(("127.0.0.1", port)));
+        while !matches!(left(), (all, Ok(_)) if all.is_empty()) {
+            assert!(began.elapsed().as_secs() < 30, "{:?}", left());
+            sleep(Duration::from_millis(50));
+        }
+        let orchard = Orchard::start(&place);
+        assert_eq!(orchard.get("/api/previews"), json!([]));
+        let tries = fs::read_dir(place.data().join("checks")).unwrap();
+        assert_eq!(tries.count(), 0);
+    }
+
+    /// Orchard has the port, so nobody else gets it, and it always takes the first free one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_other_program_can_have_its_port() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        shown.turn.lock().unwrap();
+        let is_free = |port: &u16| {
+            ["127.0.0.1", "::1"].map(|at| TcpListener::bind((at, *port)).is_ok()) == [true; 2]
+        };
+        let mut free = (21800..=21899).filter(is_free);
+        let (first, second) = (free.next().unwrap(), free.next().unwrap());
+        // Where a browser would meet it instead.
+        let stranger = TcpListener::bind(("::1", first)).unwrap();
+        shown.tap();
+        let open = shown.until("open", 30);
+        assert_eq!(parts(&open).1, second);
+        for at in ["127.0.0.1", "0.0.0.0", "::1", "::"] {
+            assert!(TcpListener::bind((at, second)).is_err(), "{at}");
+        }
+        assert!(page(&open, "/needs").ends_with("Nothing rings.\n"));
+        shown.stop();
+        assert_eq!(shown.why(), "You stopped it.");
+        drop(stranger);
+        shown.tap();
+        assert_eq!(parts(&shown.until("open", 30)).1, first);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn another_program_on_its_port_ends_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
         shown.tap();
@@ -364,7 +412,32 @@ finish
         }
     }
 
-    /// The owner's own server answers on that port, and would be taken for the result.
+    /// The owner's own server answers on that port, and would be taken for the result. In its own
+    /// network the program can have the same number, so Orchard waits for two minutes. Here the
+    /// owner stops it before.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_ignores_its_port_gets_no_link() {
+        let own = TcpListener::bind("127.0.0.1:0").unwrap();
+        own.set_nonblocking(true).unwrap();
+        let port = own.local_addr().unwrap().port().to_string();
+        let shown = Shown::new(serve(&["127.0.0.1", &port]));
+        shown.tap();
+        shown.until_printed("Ready.\n");
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(3) {
+            let now = shown.orchard.get("/api/previews")[0].clone();
+            assert_eq!(now["state"], "starting", "{now:#}");
+            assert!(now.get("address").is_none(), "{now:#}");
+            sleep(Duration::from_millis(50));
+        }
+        assert!(own.accept().is_err(), "nobody asked the owner's server");
+        shown.stop();
+        assert_eq!(shown.why_no_link(), "You stopped it.");
+    }
+
+    /// The same where the program shares the network of the computer.
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_program_that_ignores_its_port_gets_no_link() {
         let own = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -377,6 +450,20 @@ finish
         assert!(text(&ended["output"]).contains("EPERM"), "{ended:#}");
     }
 
+    /// Nobody else is in its network, so no other computer can open it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_listens_on_all_addresses_is_open_for_this_computer_only() {
+        let shown = Shown::new(serve(&["0.0.0.0"]));
+        shown.tap();
+        let open = shown.until("open", 30);
+        assert!(page(&open, "/needs").ends_with("Nothing rings.\n"));
+        let (_, port) = parts(&open);
+        // Every address of 127 is this computer. A server on all addresses would answer here too.
+        assert!(TcpStream::connect(("127.0.0.2", port)).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_program_for_the_whole_network_gets_no_link() {
         let shown = Shown::new(serve(&["0.0.0.0"]));

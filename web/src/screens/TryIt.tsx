@@ -74,7 +74,6 @@ function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newes
         void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
           say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
         })}>{again ? "Try it again" : "Try it"}</Act>
-      <p className="text-sm text-muted-foreground">So far this works only if Orchard runs on a Mac.</p>
     </ForNow>
   );
 }
@@ -111,6 +110,10 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
         <ForNow phase={phase}>
           <p><a className="font-semibold text-primary" href={link} target="_blank" rel="noopener noreferrer">Open the page in a new tab</a></p>
           {note && <p><Inert text={note} /></p>}
+          <p className="text-sm text-muted-foreground">
+            It opens on the computer that Orchard runs on, at port {new URL(link).port}. If you sit at another one,
+            forward that port too, as you do for Orchard.
+          </p>
         </ForNow>
       )}
       {(state === "starting" || state === "open") && <ForNow phase={phase}><Stop key={one.id} one={one} phase={phase} change={change}>Stop trying it</Stop></ForNow>}

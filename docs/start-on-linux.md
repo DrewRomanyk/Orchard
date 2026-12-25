@@ -71,12 +71,14 @@ It should say "Checks run in a sandbox made by /usr/bin/bwrap". If not, it says 
 Orchard answers only on the machine itself. In a second terminal **on the laptop**, make its port reachable there, and leave that open too. It opens on the laptop only, for nobody else in the network:
 
 ```sh
-ssh -N -L 4777:127.0.0.1:4777 <user>@<machine>
+ssh -N -L 4777:127.0.0.1:4777 -L 21800:127.0.0.1:21800 <user>@<machine>
 ```
 
 Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one. You also need a new one after you quit the browser.
 
 - **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and forward `4801:127.0.0.1:4801`.
+- **The second port is for "Try it",** which opens the page of your project as a result changes it. Orchard always takes the first free number from 21800, and the page names it beside the link. If it is another one, forward that one the same way.
+- **`bind … Address already in use`** means that a program on the laptop has this number. Then a link shows that program and not the page from the machine. Stop it first, or for 4777 take another port.
 - `channel … open failed: administratively prohibited` means that the machine's administrator does not allow forwards.
 
 ## 5. Your first task

@@ -283,12 +283,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
         &format!("/api/phases/{}/preview", text(&done["id"])),
         &preview,
     );
-    let says = if cfg!(target_os = "macos") {
-        "what somebody else wrote"
-    } else {
-        "only on a Mac"
-    };
-    assert!(why.contains(says), "{why}");
+    assert!(why.contains("what somebody else wrote"), "{why}");
     // Another task waits for it. Nothing is ever merged here, so its acceptance is all there is.
     let next = orchard.add_task(&project, "Take it");
     let wait = json!({ "on": id, "step": "phase", "phase": "Implement", "until": "merged" });
