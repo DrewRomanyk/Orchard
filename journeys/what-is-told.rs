@@ -252,6 +252,32 @@ fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
     orchard.stop();
 }
 
+/// A save holds no repository inside the folder, so the folder stays, and the owner has to hear where.
+#[test]
+fn a_folder_with_something_that_no_save_can_hold_is_kept_and_named() {
+    let (place, orchard, _, task) = a_task(
+        "call get_brief {}\nrun git init --quiet inner\nwrite inner/only-here.txt Valuable.\nfinish",
+    );
+    orchard.start_phase(&task, BUILD);
+    let view = orchard.until_status(&task, BUILD, "stopped");
+    let id = text(&phase(&view, BUILD)["id"]).to_owned();
+    let kept = place.data().join(format!("kept/{id}-1"));
+    let began = Instant::now();
+    let implement = loop {
+        let view = orchard.task(&task);
+        let implement = phase(&view, BUILD);
+        if implement["run"]["kept"] == json!(kept) {
+            break implement.clone();
+        }
+        assert!(began.elapsed().as_secs() < 20, "{implement}");
+        sleep(Duration::from_millis(40));
+    };
+    assert!(kept.join("inner/only-here.txt").is_file());
+    let log = orchard.log_text(&implement);
+    assert_eq!(log.matches(kept.to_str().unwrap()).count(), 1, "{log}");
+    orchard.stop();
+}
+
 /// Git cannot take the edits, so the folder is moved. The Host dies before it writes that down.
 #[test]
 fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {

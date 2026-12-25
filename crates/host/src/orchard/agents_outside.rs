@@ -13,7 +13,6 @@ use super::{
     artifacts::{entry, news, summary, wants},
     fault,
     kinds::{AllKinds, how},
-    named_entries::names_entries,
     nothing_here,
     runs::now,
     worker::{Extra, holder, lost, not_saved, over, project_of},
@@ -347,8 +346,7 @@ impl Orchard {
         // It says so if the artifact is none of their business.
         let there = self.outside_for(&worker, &all, &wanted.artifact).await?;
         let whole = self.store.artifact(SPACE, &wanted.artifact).await?;
-        let whole = whole.ok_or_else(|| nothing_here("artifact"))?;
-        let (whole, entries) = (whole.artifact, whole.entries);
+        let whole = whole.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&whole.kind)?;
         let Some(action) = known.kind.action(&wanted.action) else {
             let names: Vec<_> = there.actions.iter().map(|one| &*one.action).collect();
@@ -366,7 +364,8 @@ impl Orchard {
             })
         });
         let input = read_input(action, given.collect::<Reply<_>>()?)?;
-        if let Err(why) = names_entries(action, &input, &entries) {
+        let nameable = self.nameable(&wanted.artifact).await?;
+        if let Err(why) = nameable.check(action, &input) {
             let why = format!(
                 "{why} Use the `id` of one of the `entries` in the answer of read_artifact."
             );

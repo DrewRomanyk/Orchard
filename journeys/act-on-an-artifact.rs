@@ -745,3 +745,48 @@ fn after_a_crash_nobody_says_that_it_happened_without_knowing_it() {
         host.stop();
     }
 }
+
+/// A program can take the whole Host down with it, and then it must not get its question for ever.
+#[test]
+fn a_moment_during_which_orchard_died_is_not_told_at_once_again() {
+    let outside = Outside::new();
+    outside.rewrite("kind.json", |text| {
+        text.replace("[\"result_accepted\"]", "[\"linked\"]")
+    });
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "case \"moment\":",
+            "case \"moment\":\n await new Promise((go) => setTimeout(go, 20000));",
+        )
+    });
+    let place = &outside.place;
+    let told = || {
+        let asked = outside.asked().into_iter();
+        asked.filter(|one| one == "moment").count()
+    };
+    let tries = || place.rows("SELECT tries || ' ' || (not_before>at) FROM artifact_moments");
+    let host = Orchard::start(place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    link(&host, &outside, "new-menu", &task);
+    until("told", || (told() == 1).then_some(()));
+    assert!(host.stop().success());
+    assert_eq!(
+        tries(),
+        ["0 0"],
+        "whoever stops Orchard says nothing about it"
+    );
+
+    let host = Orchard::start(place);
+    until("told again", || (told() == 2).then_some(()));
+    host.signal("-KILL");
+    host.died();
+    assert_eq!(tries(), ["1 1"]);
+    let host = Orchard::start(place);
+    let began = std::time::Instant::now();
+    while began.elapsed().as_secs() < 2 {
+        assert_eq!(told(), 2, "at once again");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    host.stop();
+}

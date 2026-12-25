@@ -37,7 +37,7 @@ function WhichEntry({ of, value, set, entries }: { of: KindInput; value: Value |
     <fieldset className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
       <legend className="mb-1.5 font-semibold"><Inert text={`${of.title}${of.optional ? " (optional)" : ""}`} /></legend>
       {value !== undefined && !chosen && <p className="note">What this was about is not there any more.</p>}
-      {there.length === 0 ? <p className="text-muted-foreground">There is none now.</p> : (
+      {there.length === 0 ? <p className="text-muted-foreground">Orchard has read none that is still there.</p> : (
         <Choices>
           {of.optional && <Choice group={id} checked={value === undefined} onChoose={() => set(undefined)} title="None" />}
           {shown.map((one) => (

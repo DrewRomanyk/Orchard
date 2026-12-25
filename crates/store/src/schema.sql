@@ -305,7 +305,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `digest` is the kind's files at that reading. `looks` counts the looks that began and `kept` is the
 -- newest one that was kept, so an older one never replaces it. `seen` is the newest news that the
 -- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
--- it. All times are Unix milliseconds.
+-- it. `none_of_more` is 1 if that reading had no entry and said that there are more. All times are Unix
+-- milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -319,6 +320,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     fields TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(fields)),
     known TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(known)),
     more INTEGER NOT NULL DEFAULT 0 CHECK (more IN (0, 1)),
+    none_of_more INTEGER NOT NULL DEFAULT 0 CHECK (none_of_more IN (0, 1)),
     data TEXT NOT NULL DEFAULT 'null',
     digest TEXT NOT NULL DEFAULT '',
     changed_at INTEGER NOT NULL,
@@ -1848,7 +1850,8 @@ CREATE TABLE IF NOT EXISTS artifact_moments (
 ) STRICT;
 
 -- `counts` is 0 once the reason is over. That a link ended or a task was dropped is a reason until
--- somebody links it or takes the task up again.
+-- somebody links it or takes the task up again. A moment that still waits goes in the step that ends
+-- its reason, so nothing that happens later brings it back.
 CREATE VIEW IF NOT EXISTS moments_now AS
 SELECT m.*, l.artifact, l.task,
     a.gone = 0 AND CASE m.name
@@ -1917,12 +1920,16 @@ CREATE TRIGGER IF NOT EXISTS drafts_linked_again AFTER INSERT ON artifact_links 
     UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
     WHERE state = 'asks' AND moment IS NOT NULL
         AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
+    DELETE FROM artifact_moments WHERE told = 0
+        AND number IN (SELECT number FROM moments_now WHERE space = new.space AND counts = 0);
 END;
 
 CREATE TRIGGER IF NOT EXISTS drafts_of_result AFTER UPDATE OF decision, superseded ON results BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
     WHERE state = 'asks' AND moment IS NOT NULL
         AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
+    DELETE FROM artifact_moments WHERE told = 0
+        AND number IN (SELECT number FROM moments_now WHERE space = new.space AND counts = 0);
 END;
 
 CREATE TRIGGER IF NOT EXISTS drafts_of_task_not_done AFTER UPDATE OF done ON plans
@@ -1930,12 +1937,33 @@ WHEN new.done IS NULL AND old.done IS NOT NULL BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
     WHERE state = 'asks' AND moment IS NOT NULL
         AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
+    DELETE FROM artifact_moments WHERE told = 0
+        AND number IN (SELECT number FROM moments_now WHERE space = new.space AND counts = 0);
 END;
 
 CREATE TRIGGER IF NOT EXISTS drafts_taken_up AFTER UPDATE OF taken_up ON drops BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
     WHERE state = 'asks' AND moment IS NOT NULL
         AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
+    DELETE FROM artifact_moments WHERE told = 0
+        AND number IN (SELECT number FROM moments_now WHERE space = new.space AND counts = 0);
+END;
+
+CREATE TRIGGER IF NOT EXISTS moments_without_link AFTER UPDATE OF ended ON artifact_links
+WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
+    DELETE FROM artifact_moments WHERE told = 0
+        AND number IN (SELECT number FROM moments_now WHERE space = new.space AND counts = 0);
+END;
+
+CREATE TRIGGER IF NOT EXISTS moments_of_dropped_task AFTER INSERT ON drops BEGIN
+    DELETE FROM artifact_moments WHERE told = 0
+        AND number IN (SELECT number FROM moments_now WHERE space = new.space AND counts = 0);
+END;
+
+CREATE TRIGGER IF NOT EXISTS moments_of_gone AFTER UPDATE OF gone ON artifacts
+WHEN new.gone > old.gone BEGIN
+    DELETE FROM artifact_moments WHERE told = 0
+        AND number IN (SELECT number FROM moments_now WHERE space = new.space AND counts = 0);
 END;
 
 -- The owner approved that phases of a task start by themselves. The newest one of a task counts. It

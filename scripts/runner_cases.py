@@ -33,6 +33,8 @@ class Bench:
     lives_in_a_room = False
     # Its runner can always say whether a person wrote to the agent. Otherwise it may say unknown.
     tells_who_wrote = False
+    # How many cases may run beside each other. A real product on the owner's computer gets one after another.
+    at_once = 1
     # A first message for each agent that a case needs.
     agents = {}
 

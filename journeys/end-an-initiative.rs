@@ -1050,9 +1050,13 @@ const STILL: &[(&str, &str)] = &[
     ("end_rules", "only takes a right away"),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
-    ("moments", "forgets reasons that are over"),
     ("forget_moments", "about what a kind wants to hear"),
+    (
+        "begin_moment",
+        "a kind hears that its task was dropped, and nothing older, see below",
+    ),
     ("moment_failed", "about a program outside"),
+    ("moment_was_not_told", "about the Host"),
     (
         "keep_proposals",
         "that it was dropped is a reason too, and the owner answers",
@@ -1076,9 +1080,9 @@ fn writers() -> BTreeSet<String> {
             let body = method.split("\n    }\n").next().unwrap();
             let writes = ["INSERT", "UPDATE", "DELETE", ".commit()"];
             let code: String = body.split_whitespace().collect();
-            let locks = code.contains("self.write()") || code.contains("self.change(");
-            let taps = body.contains("tap: Tap<'_>");
-            if taps || (locks && writes.iter().any(|word| body.contains(word))) {
+            let locks =
+                code.contains("self.write()") && writes.iter().any(|word| body.contains(word));
+            if locks || code.contains("self.change(") || body.contains("tap: Tap<'_>") {
                 names.insert(body.split(['(', '<']).next().unwrap().to_owned());
             }
         }
@@ -1111,10 +1115,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let asks = desk.ready("Asks").await?;
     let question = desk.ask(&asks).await?;
     let half = desk.ready("Half").await?;
+    let letter = outside::link(store, "home", outside::letter("one", &half)).await?;
     let accepted = desk.accept(&half, 0).await?;
     let run = done(desk.start(&half, 1).await?).worker;
     // Its worker waits for a letter, and what it waited for came.
-    let letter = outside::link(store, "home", outside::letter("one", &half)).await?;
     let see = |now, one| outside::see(store, "home", &letter.artifact, now, one);
     let unsigned = outside::Letter::default();
     let words = unsigned.clone().remark("r1", "ana", "Softer");
@@ -1149,6 +1153,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
     let of_half = phase(&half, 1).await?;
     let before = desk.work().await?;
+    let moments = store.moments("home", i64::MAX).await?;
+    assert!(moments.iter().any(|one| one.name == "result_accepted"));
     for task in [&undecided, &asks, &half] {
         desk.drop(task).await?;
     }
@@ -1393,6 +1399,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     )
     .await?;
 
+    // What a kind did not hear before the drop is over.
+    for one in moments {
+        let begun = store.begin_moment("home", one.number, i64::MAX / 2).await?;
+        check("begin_moment", !begun).await?;
+    }
+
     // It does not move to the owner either, however long that takes.
     let overdue = "UPDATE requests SET lead_deadline=1 WHERE id=?";
     let late = sqlx::query("SELECT lead_deadline FROM requests WHERE id=?").bind(&question);
@@ -1407,8 +1419,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let back = sqlx::query(back).bind(deadline).bind(&question);
     back.execute(&desk.raw).await?;
 
+    // A kind still hears of the drop.
+    let moments = store.moments("home", i64::MAX).await?;
+    let names: Vec<_> = moments.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["task_dropped"]);
+    assert!(store.begin_moment("home", moments[0].number, 9).await?);
+
     let still: BTreeSet<_> = STILL.iter().map(|(name, _)| (*name).to_owned()).collect();
     tried.remove("lease");
+    tried.remove("begin_moment");
     let both: Vec<_> = tried.intersection(&still).collect();
     assert!(both.is_empty(), "{both:?}");
     let known: BTreeSet<_> = tried.union(&still).cloned().collect();

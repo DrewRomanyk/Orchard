@@ -167,3 +167,48 @@ fn a_kind_proposes_nothing_about_an_entry_that_is_not_there() {
     assert_eq!(drafts, ["r1"], "{shown}");
     host.stop();
 }
+
+/// A busy source gives only its newest ones, and an old question can still wait for its answer.
+#[test]
+fn an_old_entry_can_be_answered_until_a_whole_reading_leaves_it_out() {
+    let outside = remarked();
+    outside.rewrite("main.mjs", |text| {
+        text.replace("test, last, ...own", "test, last, cut, ...own")
+            .replace("reading: {", "reading: { more: file.all.cut === true,")
+    });
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let new: Vec<_> = (0..200).map(|n| format!("n{n}")).collect();
+    remarks(&outside, &new.iter().map(|id| &**id).collect::<Vec<_>>());
+    outside.change("new-menu", |switch| switch["cut"] = true.into());
+    let now = look(&host, &artifact);
+    let shows = |now: &Value, id: &str| {
+        let entries = now["entries"].as_array().unwrap();
+        entries.iter().any(|one| one["id"] == id)
+    };
+    assert!(shows(&now, "n199") && !shows(&now, "r1"));
+
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    let wanted = json!({
+        "artifact": artifact["id"], "action": "set_percent", "reading": now["reading"], "why": "Kim asked.",
+        "input": [{"name": "percent", "value": "20"}, {"name": "about", "value": "r1"}],
+    });
+    let draft = call(&outside.place, run, "propose_action", &wanted).unwrap();
+    assert_eq!(draft["state"], "asks", "{draft}");
+    let now = host.get(&at(&artifact, ""));
+    assert!(shows(&now, "r1"), "the owner reads what a draft is about");
+    let act = at(&artifact, "/act");
+    let mut yes = because_of(&host, &now, 20, "r1");
+    yes["proposal"] = draft["id"].clone();
+    assert_eq!(host.tap(&act, &yes)["state"], "did");
+
+    outside.change("new-menu", |switch| switch["cut"] = false.into());
+    let now = look(&host, &artifact);
+    let (status, why) = host.refused(&act, &because_of(&host, &now, 30, "r1"));
+    assert!(status == 409 && why.contains("gone"), "{status} {why}");
+    host.stop();
+}

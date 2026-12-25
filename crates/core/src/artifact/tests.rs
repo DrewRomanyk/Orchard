@@ -468,7 +468,10 @@ fn an_input_names_an_entry_of_its_sort_that_is_there() {
     }
     for wrong in [word("a1"), word("r"), word(""), number(1.0)] {
         let why = check(of([("about", wrong)])).unwrap_err();
-        assert_eq!(why, "Remark names nothing that is there now.");
+        assert_eq!(
+            why,
+            "Remark names nothing that Orchard has read, or something that is gone."
+        );
     }
     // Whether one may be missing is for `check_input`. Any other text names nothing.
     assert_eq!(check(of([("percent", word("r9"))])), Ok(()));

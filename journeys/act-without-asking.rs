@@ -6,7 +6,7 @@ mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 
-use std::fs;
+use std::{fs, os::unix::fs::symlink, path::Path};
 
 use program::*;
 use serde_json::{Value, json};
@@ -364,6 +364,79 @@ fn nothing_runs_for_a_right_that_ended_during_the_look() {
     assert!(text(&one["says"]).contains("You did not agree"), "{one}");
     assert_eq!(desk.acts(), 0);
     assert_eq!(desk.outside.says("new-menu")["percent"], 10);
+}
+
+/// A program starts by its path, so what was opened before says nothing about what runs.
+#[test]
+fn another_folder_in_the_place_of_a_kind_does_not_run() {
+    let other = |outside: &Outside, old: &Path, new: &Path| {
+        fs::create_dir(new).unwrap();
+        for file in ["kind.json", "main.mjs"] {
+            fs::copy(old.join(file), new.join(file)).unwrap();
+        }
+        outside.rewrite("main.mjs", |text| {
+            text.replace("function act(", "// Another one.\nfunction act(")
+        });
+    };
+    for is_same in [false, true] {
+        let mut hold = None;
+        let desk = Desk::open(Outside::new(), |place| {
+            let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+            hold = Some(held);
+            host
+        });
+        let (hold, host) = (hold.unwrap(), &desk.host);
+        let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+        desk.passes(&artifact);
+        hold.on();
+        desk.let_act("by_itself", if_passed(50));
+        hold.until_there();
+        let old = desk.outside.place.path("the-old-folder");
+        let there = desk.outside.kind("kind.json");
+        let there = there.parent().unwrap();
+        fs::rename(there, &old).unwrap();
+        if is_same {
+            symlink(&old, there).unwrap();
+        } else {
+            other(&desk.outside, &old, there);
+        }
+        hold.go_on();
+        let shown = desk.until_acted(&artifact, 1);
+        let one = &shown["actions"][0];
+        assert_eq!(one["state"], "refused", "{one}");
+        assert!(text(&one["says"]).contains("have changed"), "{one}");
+        assert_eq!(desk.acts(), 0);
+    }
+}
+
+/// The owner's rule is for what the worker proposes, and the draft of a kind stays the kind's.
+#[test]
+fn a_worker_that_wants_the_same_as_a_kind_has_its_own_draft() {
+    let outside = Outside::new();
+    outside.rewrite("kind.json", |text| {
+        text.replace("[\"result_accepted\"]", "[\"phase_started\"]")
+    });
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let desk = Desk::open(outside, Orchard::start);
+    let host = &desk.host;
+    desk.outside.switch("new-menu", 50, "running");
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("worker", json!({}));
+    let run = host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let of_kind = desk.until_acted(&artifact, 1)["actions"][0].clone();
+    assert_eq!(
+        (&of_kind["by"], &of_kind["state"]),
+        (&json!("kind"), &json!("asks"))
+    );
+    let ask = |tool: &str, given: Value| call(&desk.outside.place, run, tool, &given);
+    let read = json!({"artifact": artifact["id"], "look": true});
+    let there = ask("read_artifact", read).unwrap();
+    let wanted = json!({"artifact": artifact["id"], "action": "set_percent",
+        "input": [{"name": "percent", "value": "10"}], "reading": there["reading"], "why": "It is time."});
+    let own = ask("propose_action", wanted).unwrap();
+    assert_ne!(own["id"], of_kind["id"], "{own}");
+    assert_eq!(own["state"], "did", "{own}");
 }
 
 #[test]

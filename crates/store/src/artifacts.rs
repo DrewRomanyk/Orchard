@@ -186,8 +186,12 @@ impl Store {
         let entries = sqlx::query(
             "SELECT *, EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=e.space
                 AND x.artifact=e.artifact AND x.entry=e.id) AS ours
-            FROM artifact_entries e WHERE space=? AND artifact=? AND here=1
-            ORDER BY coalesce(at,'') DESC, number DESC LIMIT ?",
+            FROM artifact_entries e WHERE space=?1 AND artifact=?2 AND here=1
+            AND (number IN (SELECT number FROM artifact_entries WHERE space=?1 AND artifact=?2
+                    AND here=1 ORDER BY coalesce(at,'') DESC, number DESC LIMIT ?3)
+                OR id IN (SELECT j.value FROM artifact_actions x, json_each(x.input) j
+                    WHERE x.space=?1 AND x.artifact=?2 AND x.state='asks'))
+            ORDER BY coalesce(at,'') DESC, number DESC",
         )
         .bind(space)
         .bind(id)
@@ -239,6 +243,19 @@ impl Store {
             })
         };
         rows.iter().map(read).collect()
+    }
+
+    /// The sort of each entry that somebody read and that is not known to be gone, by its ID.
+    /// [`Self::artifact`] has only the newest ones.
+    pub async fn entries_there(&self, space: &str, id: &str) -> Result<BTreeMap<String, String>> {
+        let all: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, sort FROM artifact_entries WHERE space=? AND artifact=? AND here=1",
+        )
+        .bind(space)
+        .bind(id)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(all.into_iter().collect())
     }
 
     /// Call this before the program is asked. Its number says which of two looks began later. `None`
@@ -396,6 +413,7 @@ async fn keep_reading(
             version: before.version.clone(),
             fields: before.known.clone(),
             entries: texts(tx, space, id).await?,
+            none_of_more: row.try_get("none_of_more")?,
         }),
     };
     let anew = !first && before.digest != kind.digest;
@@ -413,6 +431,7 @@ async fn keep_reading(
         && before.version == reading.version
         && row.try_get::<&str, _>("fields")? == fields
         && row.try_get::<bool, _>("more")? == reading.more
+        && row.try_get::<bool, _>("none_of_more")? == next.none_of_more
         && row.try_get::<&str, _>("data")? == look.data;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let number = number + i64::from(!same);
@@ -420,7 +439,7 @@ async fn keep_reading(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
-        began_again=iif(?12,?11,began_again) WHERE space=?13 AND id=?14",
+        began_again=iif(?12,?11,began_again), none_of_more=?13 WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
     .bind(&look.link)
@@ -434,6 +453,7 @@ async fn keep_reading(
     .bind(&kind.digest)
     .bind(now)
     .bind(anew)
+    .bind(next.none_of_more)
     .bind(space)
     .bind(id)
     .execute(&mut *tx)

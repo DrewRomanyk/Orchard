@@ -6,10 +6,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use orchard_packs::{AtMoment, Moment};
 use orchard_store::{KindProposes, MomentView};
 
-use super::{
-    Orchard, Reply, SPACE, acting::words, kinds::Known, named_entries::names_entries, runs::now,
-    show::moment,
-};
+use super::{Orchard, Reply, SPACE, acting::words, kinds::Known, runs::now, show::moment};
 
 /// A program that gave no answer is asked again by nobody else.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -77,6 +74,9 @@ impl Orchard {
     }
 
     async fn tell_one(&self, known: &Arc<Known>, named: Moment, one: &MomentView) -> Reply<()> {
+        if !(self.store.begin_moment(SPACE, one.number, now()).await?) {
+            return Ok(());
+        }
         let told = one.clone();
         let asked = self.ask_kind(known, move |kind, ask| {
             let phase = told.phase.as_ref().map(|(id, name)| (&**id, &**name));
@@ -99,7 +99,8 @@ impl Orchard {
         };
         // Whoever stops Orchard says nothing about the kind.
         if self.is_closing() {
-            return Ok(());
+            let again = self.store.moment_was_not_told(SPACE, one.number);
+            return Ok(again.await?);
         }
         let proposed = match said {
             Ok(proposed) => proposed,
@@ -111,12 +112,11 @@ impl Orchard {
             }
         };
         let there = self.store.artifact(SPACE, &one.artifact).await?;
-        let (acts_as, entries) = there
-            .map(|there| (there.artifact.acts_as, there.entries))
-            .unwrap_or_default();
+        let acts_as = there.and_then(|there| there.artifact.acts_as);
+        let nameable = self.nameable(&one.artifact).await?;
         let proposed = proposed.into_iter().filter_map(|new| {
             let action = known.kind.action(&new.action)?;
-            if let Err(why) = names_entries(action, &new.input, &entries) {
+            if let Err(why) = nameable.check(action, &new.input) {
                 eprintln!("{} proposed what cannot be: {why}", known.kind.name);
                 return None;
             }

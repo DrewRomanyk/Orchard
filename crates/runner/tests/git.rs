@@ -2595,6 +2595,19 @@ fn a_push_whose_answer_is_lost_goes_on_once_the_branch_is_there() {
 }
 
 #[test]
+fn a_push_that_ends_without_a_clear_no_can_still_arrive() {
+    let there = There::new();
+    let before = there.branches();
+    there.hook("pre-receive", "kill -9 $PPID");
+    let half = there.send().unwrap_err();
+    assert_eq!(there.branches(), before, "it is not there yet");
+    assert_eq!(half.got, got(Known::Maybe, Known::No), "{half:?}");
+    there.hook("pre-receive", "");
+    assert_eq!(there.send_after(half.got), Ok(ours(7)));
+    assert_eq!(there.posts(), 1);
+}
+
+#[test]
 fn one_that_somebody_went_on_with_is_found_by_our_commit() {
     let there = There::new();
     let main = there.branches();

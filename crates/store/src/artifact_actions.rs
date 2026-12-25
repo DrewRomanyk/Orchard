@@ -374,13 +374,14 @@ impl Store {
         }
         let input = values_json(new.input);
         let open: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT id, action=? AND input=? AND version=? AND task=? FROM artifact_actions
+            "SELECT id, action=? AND input=? AND version=? AND task=? AND by=? FROM artifact_actions
             WHERE space=? AND artifact=? AND state='asks'",
         )
         .bind(new.action)
         .bind(&input)
         .bind(&version)
         .bind(&task)
+        .bind(by.name())
         .bind(space)
         .bind(new.artifact)
         .fetch_all(&mut *tx)
