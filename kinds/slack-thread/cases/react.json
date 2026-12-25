@@ -1,0 +1,451 @@
+{
+  "why": "A reaction stands there once, and is no news of the thread",
+  "steps": [
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/users.info?user=U0ANA",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "user": {
+              "id": "U0ANA",
+              "team_id": "T0ACME",
+              "name": "ana",
+              "real_name": "Ana Ünal",
+              "deleted": false,
+              "is_bot": false,
+              "profile": {"real_name":"Ana Ünal","display_name":"Ana Ünal"}
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "T0ACME/C0KITCHEN/1782000000.000100",
+          "reading": {
+            "title": "Ana Ünal in #kitchen: Do we have a new menu?",
+            "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
+            "place": "acme.slack.com/kitchen",
+            "version": "dd8a5656d3a62eea63bb34436d6923a489376438",
+            "actsAs": "the app orchard",
+            "fields": {
+              "began_by": "Ana Ünal",
+              "channel": "#kitchen",
+              "start": "there",
+              "answers": 0,
+              "answered_by": "nobody",
+              "last_by": "Ana Ünal",
+              "last_at": "2026-06-21T00:00:00.000Z",
+              "private": false,
+              "shared": false,
+              "closed": false,
+              "as_app": true,
+              "calls_without_you": false
+            },
+            "entries": [
+              {
+                "id": "message-1782000000.000100",
+                "type": "start",
+                "by": {"name":"Ana Ünal","id":"T0ACME/U0ANA"},
+                "text": "Do we have a new menu?",
+                "at": "2026-06-21T00:00:00.000Z",
+                "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100"
+              }
+            ],
+            "data": {
+              "start": {
+                "id": "message-1782000000.000100",
+                "type": "start",
+                "by": {"name":"Ana Ünal","id":"T0ACME/U0ANA"},
+                "text": "Do we have a new menu?",
+                "at": "2026-06-21T00:00:00.000Z",
+                "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100"
+              },
+              "reactions": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "action": "react",
+        "input": {"message":"message-1782000000.000100","emoji":"👍"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
+        }
+      ],
+      "answers": [{"unsure":"Slack shows no sign of it. It can still have happened, so look there before you try again."}]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "action": "react",
+        "input": {"message":"message-1782000000.000100","emoji":"👍"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
+        },
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/reactions.add",
+          "sends": {"channel":"C0KITCHEN","timestamp":"1782000000.000100","name":"+1"},
+          "status": 200,
+          "body": {"ok":true}
+        }
+      ],
+      "answers": [{"did":{"says":"Your reaction :+1: is there."}}]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "action": "react",
+        "input": {"message":"message-1782000000.000100","emoji":"👍"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","reactions":[{"name":"+1","users":["U0ORCH"],"count":1}]}],
+            "has_more": false
+          }
+        }
+      ],
+      "answers": [{"did":{"says":"Your reaction :+1: is there."}}]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "action": "react",
+        "input": {"message":"message-1782000000.000100","emoji":"👍"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","reactions":[{"name":"+1","users":["U0ORCH"],"count":1}]}],
+            "has_more": false
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/reactions.add",
+          "sends": {"channel":"C0KITCHEN","timestamp":"1782000000.000100","name":"+1"},
+          "status": 200,
+          "body": {"ok":false,"error":"already_reacted"}
+        }
+      ],
+      "answers": [{"did":{"says":"Your reaction :+1: was there already."}}]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","reactions":[{"name":"+1","users":["U0ORCH"],"count":1}]}],
+            "has_more": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/users.info?user=U0ANA",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "user": {
+              "id": "U0ANA",
+              "team_id": "T0ACME",
+              "name": "ana",
+              "real_name": "Ana Ünal",
+              "deleted": false,
+              "is_bot": false,
+              "profile": {"real_name":"Ana Ünal","display_name":"Ana Ünal"}
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "T0ACME/C0KITCHEN/1782000000.000100",
+          "reading": {
+            "title": "Ana Ünal in #kitchen: Do we have a new menu?",
+            "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
+            "place": "acme.slack.com/kitchen",
+            "version": "dd8a5656d3a62eea63bb34436d6923a489376438",
+            "actsAs": "the app orchard",
+            "fields": {
+              "began_by": "Ana Ünal",
+              "channel": "#kitchen",
+              "start": "there",
+              "answers": 0,
+              "answered_by": "nobody",
+              "last_by": "Ana Ünal",
+              "last_at": "2026-06-21T00:00:00.000Z",
+              "private": false,
+              "shared": false,
+              "closed": false,
+              "as_app": true,
+              "calls_without_you": false
+            },
+            "entries": [
+              {
+                "id": "message-1782000000.000100",
+                "type": "start",
+                "by": {"name":"Ana Ünal","id":"T0ACME/U0ANA"},
+                "text": "Do we have a new menu?",
+                "at": "2026-06-21T00:00:00.000Z",
+                "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100"
+              }
+            ],
+            "data": {
+              "start": {
+                "id": "message-1782000000.000100",
+                "type": "start",
+                "by": {"name":"Ana Ünal","id":"T0ACME/U0ANA"},
+                "text": "Do we have a new menu?",
+                "at": "2026-06-21T00:00:00.000Z",
+                "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100"
+              },
+              "reactions": [{"message":"message-1782000000.000100","name":"+1","count":1}]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "action": "react",
+        "input": {"message":"message-1782000000.000100","emoji":"👍"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [
+              {
+                "type": "message",
+                "user": "U0ANA",
+                "text": "Do we have a new menu?",
+                "ts": "1782000000.000100",
+                "reactions": [{"name":"+1","users":["U0ORCH"],"count":1}],
+                "thread_ts": "1782000000.000100"
+              },
+              {"type":"message","user":"U0BO","text":"Yes.","ts":"1782000060.000200","thread_ts":"1782000000.000100","parent_user_id":"U0ANA"}
+            ],
+            "has_more": false
+          }
+        }
+      ],
+      "answers": [{"refused":"Somebody wrote, edited or deleted a message of the thread since you looked."}]
+    }
+  ]
+}
