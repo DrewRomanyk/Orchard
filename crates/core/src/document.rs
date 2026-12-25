@@ -142,6 +142,9 @@ pub struct Mentions {
     pub somewhere: Vec<&'static str>,
     /// Nobody can tell its headings for certain, so one can say something that is in neither list.
     pub unclear: bool,
+    /// A heading itself could read as another one. Unlike `unclear`, nothing in the text below the
+    /// headings can be the reason.
+    pub odd_heading: bool,
 }
 
 impl Mentions {
@@ -164,6 +167,7 @@ impl Mentions {
             under,
             somewhere: somewhere.collect(),
             unclear,
+            odd_heading: has_odd_heading(text),
         }
     }
 }
@@ -252,6 +256,99 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     (1..=6).contains(&level).then_some((level, text))
 }
 
+/// Whether [`is_odd`] holds for a heading, in any form in which a reader could see one.
+fn has_odd_heading(text: &str) -> bool {
+    let mut fence: Option<&str> = None;
+    // Whether the lines right above are odd. An underline makes one heading of all of them.
+    let mut above: Option<bool> = None;
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    for line in text.lines() {
+        if let Some(open) = fence {
+            let end = line.trim();
+            if end.starts_with(open) && end.chars().all(|c| open.starts_with(c)) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = code(line) {
+            (fence, above) = (Some(open), None);
+            continue;
+        }
+        let inner = line.trim_start_matches(is_before_text);
+        let marked = inner.trim_start_matches('#');
+        if marked.len() < inner.len() && marked.starts_with(char::is_whitespace) {
+            if is_odd(marked) {
+                return true;
+            }
+            above = None;
+        } else if has_heading_tag(line) && is_odd(line) {
+            return true;
+        } else if above == Some(true) && is_underline(line) {
+            return true;
+        } else if line.trim().is_empty() {
+            above = None;
+        } else {
+            above = Some(above == Some(true) || is_odd(line));
+        }
+    }
+    false
+}
+
+fn has_heading_tag(line: &str) -> bool {
+    let starts = |rest: &str| {
+        let mut name = rest.chars();
+        matches!(
+            (name.next(), name.next()),
+            (Some('h' | 'H'), Some('1'..='6'))
+        )
+    };
+    line.split('<').skip(1).any(starts)
+}
+
+/// A hidden character, an entity or a letter that is not plain, or marks inside of a word that hide
+/// one of the [`OWNERS`]. Other marks, such as those around `code`, are no reason, because a sign
+/// that always comes is soon ignored.
+fn is_odd(heading: &str) -> bool {
+    // Everybody sees these, and none looks like a letter.
+    const SIGNS: &str = "\t·•–—‘’“”«»…→←≤≥§";
+    let odd = |c: char| (!c.is_ascii() || c.is_ascii_control()) && !SIGNS.contains(c);
+    let is_entity = |rest: &str| {
+        let name = rest
+            .split(';')
+            .next()
+            .filter(|name| name.len() < rest.len());
+        name.is_some_and(|name| {
+            let name = name.strip_prefix('#').unwrap_or(name);
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+    };
+    heading.chars().any(odd)
+        // Orchard writes a hidden character like this in the draft of a connected tool.
+        || heading.contains("\\u{")
+        || heading.contains("<!--")
+        || heading.split('&').skip(1).any(is_entity)
+        || {
+            let (seen, read) = (plain(&without_marks(heading)), plain(heading));
+            let has = |words: &str, name| format!(" {words} ").contains(&format!(" {} ", plain(name)));
+            OWNERS.iter().any(|name| has(&seen, name) && !has(&read, name))
+        }
+}
+
+/// About what a reader sees of it: no tags, no targets of links, and none of the marks for a style.
+fn without_marks(heading: &str) -> String {
+    let mut seen = String::new();
+    let mut until = None;
+    for c in heading.chars() {
+        match (until, c) {
+            (Some(end), _) => until = Some(end).filter(|end| *end != c),
+            (None, '<') => until = Some('>'),
+            (None, '(') if seen.ends_with(']') => until = Some(')'),
+            _ => seen.push(c),
+        }
+    }
+    seen.replace(['*', '_', '~', '`', '[', ']', '\\'], "")
+}
+
 /// Letters that look alike, styles, links and entities can all make a heading read as another.
 fn is_usual(heading: &str) -> bool {
     let usual = |c: char| c.is_ascii_alphanumeric() || " .,:;'\"()/-+!?".contains(c);
@@ -269,17 +366,25 @@ fn code(line: &str) -> Option<&str> {
 /// A line that could start, end or hide a section for a reader: HTML, a reference, an underlined
 /// heading, or a heading or code block that is indented or in a list or quote.
 fn is_unusual(line: &str, after_text: bool) -> bool {
-    let inner = line.trim_start_matches(|c: char| {
-        c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c)
-    });
-    let rule = line.trim_matches(|c: char| c.is_whitespace() || c == '>');
-    let only = |mark: char| !rule.is_empty() && rule.chars().all(|c| c == mark);
+    let inner = line.trim_start_matches(is_before_text);
     line.contains('<')
         || line.contains("]:")
         || ["#", "```", "~~~"]
             .iter()
             .any(|mark| inner.starts_with(mark))
-        || (after_text && (only('=') || only('-')))
+        || (after_text && is_underline(line))
+}
+
+/// The marks of a list or a quote, and any space.
+fn is_before_text(c: char) -> bool {
+    c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c)
+}
+
+/// It makes a heading of the text right above.
+fn is_underline(line: &str) -> bool {
+    let rule = line.trim_matches(|c: char| c.is_whitespace() || c == '>');
+    let only = |mark: char| !rule.is_empty() && rule.chars().all(|c| c == mark);
+    only('=') || only('-')
 }
 
 #[cfg(test)]
@@ -346,9 +451,60 @@ mod tests {
             let mentions = Mentions::of(&format!("# A\n\n## {heading}\n\nA new plan.\n"));
             let expected = Mentions {
                 unclear: true,
+                odd_heading: true,
                 ..Mentions::default()
             };
             assert_eq!(mentions, expected, "{heading}");
+        }
+    }
+
+    #[test]
+    fn only_a_heading_itself_can_be_odd() {
+        for odd in [
+            "## Mon\u{200d}ey",
+            "## Mon\\u{200d}ey",
+            "## M\u{43e}ney",
+            "## Mon&#101;y",
+            "## Mon&#x65;y",
+            "## Mon&shy;ey",
+            "## Größe",
+            "## Mon**e**y",
+            "## Mon<b></b>ey",
+            "## Mon<!-- a > b -->ey",
+            "## Mon[e](https://example.com)y",
+            "## `Mon`ey",
+            "## Personal\u{a0}data",
+            "##\tM\u{43e}ney",
+            "  ## M\u{43e}ney",
+            "> ## M\u{43e}ney",
+            "- # M\u{43e}ney",
+            "M\u{43e}ney\n---",
+            "M\u{43e}ney\nand more\n===",
+            "Mon**e**y\n---",
+            "<h2>M\u{43e}ney</h2>",
+        ] {
+            let text = format!("# A\n\nText.\n\n{odd}\n\nA new plan.\n");
+            assert!(Mentions::of(&text).odd_heading, "{odd}");
+            assert!(Mentions::of(&text.replace('\n', "\r")).odd_heading, "{odd}");
+        }
+        for usual in [
+            DESIGN,
+            "## What `Vec<T>` holds",
+            "## Vec<T>",
+            "## **Approach** & more",
+            "## The `draft_task` tool",
+            "## [Link](https://example.com)",
+            "# 017 · What’s left – a “plan”…",
+            "## **Money**",
+            "## Q&A, and more; notes",
+            "A `Vec<T>` under <5 ms, for Größe &amp; M\u{43e}ney.",
+            "<b>Größe</b>\n\n---",
+            "| Größe |\n|---|\n| 5 |",
+            "```sh\n# Größe\n```",
+            "#Größe",
+        ] {
+            let text = format!("# A\n\n{usual}\n\nA new plan.\n");
+            assert!(!Mentions::of(&text).odd_heading, "{usual}");
         }
     }
 

@@ -335,6 +335,7 @@ function Always() {
         <li>You made the independent review a condition, and it gave no clear word.</li>
         <li>The Lead answered a question of this phase itself. It would accept its own reading.</li>
         <li>The design says something under Money, Permissions, Personal data or Release.</li>
+        <li>A heading of the design cannot be read for certain: it holds a hidden character, a letter that is not a plain one, such as an umlaut, or marks that hide one of these words.</li>
         <li>The change touches a file that a check names in its command, or one that agents follow, such as AGENTS.md.</li>
         <li>The Lead cannot read all of the change, because it is too long or not a text. Or Orchard cannot tell what changed.</li>
         <li>The run that made it started by itself.</li>
