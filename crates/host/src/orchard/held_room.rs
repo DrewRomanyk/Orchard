@@ -123,8 +123,7 @@ impl Orchard {
         let started = runner(start).await.map_err(|refusal| {
             let why = refusal.message;
             let why = why.strip_prefix("Not into a room: ").unwrap_or(&why);
-            let what = format!("Its closed room could not be built. {}", sentence(why));
-            Refusal::new(refusal.error, what)
+            no_room(refusal.error, why)
         });
         let (run, events) = started?;
         Ok(HeldRoom {
@@ -171,10 +170,15 @@ impl Orchard {
         over
     }
 
-    /// Tries until nothing of a run's room is left, whoever started it. If there never was one, none
+    /// Tries until nothing of a run's room is left, whoever started it. If it never came to one, none
     /// can start from here on. Nobody can accept that this stays open: a restart of the computer
-    /// settles it.
-    pub(super) async fn end_room_of(&self, worker: &Worker, room: Option<HeldRoom>) -> Reply<()> {
+    /// settles it. `since` names the start of the computer in which it was about to begin.
+    pub(super) async fn end_room_of(
+        &self,
+        worker: &Worker,
+        since: &str,
+        room: Option<HeldRoom>,
+    ) -> Reply<()> {
         if let Some(HeldRoom { run, mut over }) = room {
             let stopped = blocking(move || run.stop(GRACE)).await?;
             self.remember(worker, &stopped.known).await?;
@@ -182,11 +186,17 @@ impl Orchard {
             let _ = over.wait_for(Option::is_some).await;
         }
         let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
+        let since = since.to_owned();
         self.until_gone(worker, not_shown, move |known| {
-            end_room(&RunFolder::open(&runs, &name)?, known, GRACE)
+            end_room(&RunFolder::open(&runs, &name)?, &since, known, GRACE)
         })
         .await
     }
+}
+
+pub(super) fn no_room(error: Problem, why: &str) -> Refusal {
+    let what = format!("Its closed room could not be built. {}", sentence(why));
+    Refusal::new(error, what)
 }
 
 fn in_words(ending: Ending) -> String {

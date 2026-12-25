@@ -84,6 +84,8 @@ Some products cannot promise `nothing`, because what they started can outlive th
 3. `go` waits within its limit until the program in the room of just this run is ready, and only then creates a session or anything else in the product. It never looks for another place to start. It does not hold the run while it waits, so a `stop` gets past it.
 4. To end the run, Orchard ends the room first, sees that nothing of it is left, and then sends `stop`. The runner cannot look into the room, so its `nothing` is about all the rest: no session that waits, no start on its way, nothing that the product could begin again.
 
+**Once the room runs, everything in `home` is foreign.** The programs in the room write there, and the runner reads there with all the owner's rights. A link in there could lead it to the owner's private files, or make it write over one. So the runner opens nothing in there through a link, also not through a folder on the way. It goes from `home` step by step and follows no link at any of them, takes only ordinary files, and never waits for one. What it writes gets a new name that nobody can guess, and then takes its place. Where a link is in the way, a file counts as not there and `go` says `refused`. What it keeps for itself lies beside `home`, where the room sees nothing. Orchard cannot check this. [The plugin of the tests](../../journeys/run-in-a-room.rs) shows how it is done, and planted links try it.
+
 **The place is free once both are there:** the room is shown to have ended, and `stop` says so for the rest. Neither stands for the other.
 
 | What happens | What follows |
@@ -94,7 +96,7 @@ Some products cannot promise `nothing`, because what they started can outlive th
 | It is never ready | `go` says `refused` before its limit is over, because it created nothing. The run fails because of its room, and its log has the last lines of the program. |
 | `go` says `refused` | Orchard ends the room and sends `stop` |
 | `go` gives no clear answer | [A lost start](lost-start.json), as without a room: look, never repeat it. |
-| A `stop` comes before `go` was sent | It is not sent any more. After a `stop`, a runner refuses it. |
+| A `stop` comes before `go` was sent | It is not sent any more. After a `stop`, a runner refuses it. If the room ran by then, the place needs both proofs all the same. |
 | The owner stops the run while `go` waits | Orchard ends the room at once, waits for the answer of `go`, and then sends `stop` |
 | The room ends by itself during the run | Orchard looks once more, because `look` may tell how the agent ended. Otherwise the run failed. Then `stop`. |
 | Nobody can show that the room has ended | The place stays taken, and the owner cannot accept that. A restart of the computer settles it. |

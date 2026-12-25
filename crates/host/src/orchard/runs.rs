@@ -838,8 +838,11 @@ impl Orchard {
                 self.make_sure(worker, process, known).await?;
             }
             Some(Remains::Plugin(run, room)) => {
-                self.end_room_of(worker, room).await?;
-                fault::point("room ended");
+                // Only a run that was about to have one has one to end.
+                if let Some(since) = &run.room {
+                    self.end_room_of(worker, since, room).await?;
+                    fault::point("room ended");
+                }
                 self.end_through_plugin(worker, &run).await?;
             }
             None => {}

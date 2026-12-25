@@ -998,6 +998,27 @@ fn nothing_slips_in_right_before_the_agent_starts() {
     shop.host.stop();
 }
 
+/// It never had a closed room. So nothing about rooms may keep its place, or tell the owner to
+/// restart the computer.
+#[test]
+fn a_run_without_a_closed_room_ends_whatever_is_wrong_with_the_notes_of_rooms() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    // Orchard can neither read nor write a note there.
+    let runs = fs::read_dir(shop.place.data().join("private/runs")).unwrap();
+    for run in runs {
+        fs::create_dir(run.unwrap().path().join("room.json")).unwrap();
+    }
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    let log = shop.log(&task);
+    assert!(!log.contains("closed room"), "{log}");
+    shop.host.stop();
+}
+
 /// Hours can lie between the two, and the second one can be the real one.
 #[test]
 fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {

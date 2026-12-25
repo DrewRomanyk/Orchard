@@ -129,7 +129,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = REVIEWS;
+const VERSION: i64 = ROOMS;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -139,6 +139,9 @@ const OFFERED: i64 = 27;
 
 /// The version that brought reviews of pull requests.
 const REVIEWS: i64 = 28;
+
+/// The version that says which runs had a closed room.
+const ROOMS: i64 = 29;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -409,6 +412,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
         ),
         ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        ("plugin_runs", "room", "TEXT CHECK (room <> '')"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -423,6 +427,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if version < REVIEWS {
         // Since then the start of the work can move, and a review starts at its own commit.
         tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
+    }
+    if version < ROOMS {
+        tx.execute("DROP VIEW IF EXISTS ran_on").await?;
     }
     rebuild::phases(&mut tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.

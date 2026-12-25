@@ -337,18 +337,32 @@ impl Ending {
 
     /// For a tool that ended without saying how.
     pub(crate) fn unexplained(exit: Exit, last_error: &str) -> Self {
-        let how = match (exit.code, exit.signal) {
-            // The guard reports a signal as 128 and its number.
-            (Some(code @ 129..=159), _) => format!("It was ended by signal {}", code - 128),
-            (Some(code), _) => format!("It ended with code {code} without a result"),
-            (None, Some(signal)) => format!("It was ended by signal {signal}"),
-            (None, None) => "It ended without a result".into(),
-        };
         let detail = match last_error.is_empty() {
-            true => how,
-            false => format!("{how}: {last_error}"),
+            true => how(exit),
+            false => format!("{}: {last_error}", how(exit)),
         };
         Self::failed(Failure::Unknown, &detail)
+    }
+
+    /// For a program that is no agent. What it printed is not Orchard's word.
+    pub(crate) fn with_last_line(exit: Exit, last: &str) -> Self {
+        match last.is_empty() {
+            true => Self::unexplained(exit, ""),
+            false => Self::failed(
+                Failure::Unknown,
+                &format!("{}. Its last line was: {last}", how(exit)),
+            ),
+        }
+    }
+}
+
+fn how(exit: Exit) -> String {
+    match (exit.code, exit.signal) {
+        // The guard reports a signal as 128 and its number.
+        (Some(code @ 129..=159), _) => format!("It was ended by signal {}", code - 128),
+        (Some(code), _) => format!("It ended with code {code} without a result"),
+        (None, Some(signal)) => format!("It was ended by signal {signal}"),
+        (None, None) => "It ended without a result".into(),
     }
 }
 

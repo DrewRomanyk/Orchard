@@ -466,10 +466,16 @@ fn ticks(started: &str) -> Option<(u64, &str)> {
     Some((ticks.parse().ok()?, boot))
 }
 
-/// The name that Linux gives to this start of the computer, and to no other.
+/// The name that Linux gives to this start of the computer, and to no other. The clock plays no part.
 #[cfg(target_os = "linux")]
-pub(crate) fn this_start() -> io::Result<String> {
+pub fn this_start() -> io::Result<String> {
     name_in("/proc/sys/kernel/random/boot_id".as_ref())
+}
+
+/// Only a closed room needs it, and there is none.
+#[cfg(not(target_os = "linux"))]
+pub fn this_start() -> io::Result<String> {
+    Err(io::Error::other("this start of the computer has no name"))
 }
 
 /// Without a name nobody can say that something is from before.

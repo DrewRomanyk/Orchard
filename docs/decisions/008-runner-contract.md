@@ -120,7 +120,7 @@ Omnigent's helpers can outlive its host program, so its plugin could never hones
 
 It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing new is required of a call that exists.
 
-**The mark comes before the room.** A run without the mark of `go` is settled without any proof, because no agent can have started. In a room, something runs before `go` is sent. So the Host sets the same mark before it starts the room, and [the table above](#when-the-host-dies) stays true. That needs nothing new in the store.
+**The mark comes before the room.** A run without the mark of `go` is settled without any proof, because no agent can have started. In a room, something runs before `go` is sent. So the Host sets the same mark before it starts the room, and [the table above](#when-the-host-dies) stays true. With the mark, the store keeps the name that Linux gives to this start of the computer. A run without that name was never about to have a room, so nobody looks for one. From the mark on, both proofs below are needed, also if `go` was never sent.
 
 **Two proofs, and both are needed.** The guard writes into the run's folder that it is about to start the room, and at the end that nothing of the room is left. The room has numbers of its own for its processes, so the system ends all of them with the first one. The plugin's `stop` is about the rest.
 
@@ -130,9 +130,11 @@ It is asked for each account and not for each run, because the owner confirms ac
 | Ended, from before the computer started, or the start never began | `something` or `unknown` | Taken, and the Host asks again. `detached` can be accepted by the owner, as for any plugin. |
 | Not ended, torn or not readable | Whatever it says | Taken. The Host ends the room again. The owner's accepted risk does not help, because this is no doubt about the plugin. A restart of the computer does. |
 
+**What the room leaves in its home folder is foreign.** The plugin works there with all the owner's rights, so a link could lead it to a private file, or make it write over one. The contract forbids to follow any. The Host cannot check that. The token has a folder of its own in the room, so whatever else the Host keeps about a run is not in there.
+
 **A run gets one room at most.** The note about it is never replaced. An end that finds none leaves one, so that no late start comes after it.
 
-**A restart of the computer always settles a room.** A place that nobody can free would be worse than a risk that the owner accepts. So a room leaves a file before its note, whose name is the one that Linux gives to this start of the computer. After a restart it has another name, and then the room has ended, whatever became of the notes. A time would not do, because clocks are set. If Linux does not tell the name, nothing counts as ended.
+**A restart of the computer always settles a room.** A place that nobody can free would be worse than a risk that the owner accepts. After a restart the computer has another name than the one in the store, and then the room has ended, whatever became of the notes. It was a file beside the notes at first. But then a program that tidies up could remove it, and a living room would have counted as ended. A time would not do, because clocks are set. If Linux does not tell the name, nothing counts as ended.
 
 **The Host builds what the owner confirmed.** It asks the plugin for the room again before each start and compares, but takes nothing from the new answer. The room starts before `go`, so there is one more look for a stop in between: then `go` is never sent.
 

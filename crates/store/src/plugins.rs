@@ -26,6 +26,9 @@ pub struct PluginRun {
     pub let_go: bool,
     /// The last `next` whose lines are stored. The plugin may forget what came before it.
     pub after: Option<String>,
+    /// The start of the computer in which a closed room of it was about to begin. `None` if it never
+    /// had one, and then there is none to end.
+    pub room: Option<String>,
 }
 
 /// A model that a tool or a plugin named for a run.
@@ -449,19 +452,21 @@ impl Store {
     }
 
     /// Record that the plugin is about to be told `go`. From here on its agent may run, whatever
-    /// the plugin answers. True only once, and only then may Orchard send it.
-    pub async fn record_go(&self, worker: &Worker) -> Result<bool> {
+    /// the plugin answers. True only once, and only then may Orchard send it. If the agent gets a
+    /// closed room, `room` names this start of the computer, and the room may begin only after this.
+    pub async fn record_go(&self, worker: &Worker, room: Option<&str>) -> Result<bool> {
         let mut tx = self.write().await?;
         if !is_active(&mut tx, worker).await? {
             return Ok(false);
         }
         let recorded = sqlx::query(&format!(
-            "UPDATE plugin_runs SET go_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            "UPDATE plugin_runs SET go_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), room=?4
             WHERE {OF} AND go_at IS NULL"
         ))
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
+        .bind(room)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

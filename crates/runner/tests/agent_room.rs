@@ -30,6 +30,13 @@ use tempfile::TempDir;
 const SECOND: Duration = Duration::from_secs(1);
 const PLACE: &str = "ORCHARD_TEST_PLACE";
 
+/// The name of another start of the computer.
+const EARLIER: &str = "00000000-0000-0000-0000-000000000000";
+
+fn now() -> String {
+    orchard_runner::this_start().unwrap()
+}
+
 fn guard() -> GuardCommand {
     GuardCommand {
         program: own(env!("CARGO_BIN_EXE_orchard-guard")),
@@ -113,7 +120,7 @@ impl Stage {
     ) -> orchard_runner::Result<(Run, Receiver<Event>)> {
         let private = self.path("private");
         let run = self.run();
-        let token = run.write_token("a token")?;
+        let token = run.write_token_for_room("a token")?;
         let own = |name| match &self.instead {
             Some((which, path)) if *which == name => path.clone(),
             _ => self.path(name),
@@ -143,17 +150,9 @@ impl Stage {
         self.start(&self.plan()).unwrap()
     }
 
-    /// The file whose name says since when a room can be there.
-    fn mark(&self) -> PathBuf {
-        let all = fs::read_dir(self.path("private/runs/p1-1")).unwrap();
-        let mut all = all.map(|one| one.unwrap().path());
-        let is_mark = |path: &PathBuf| path.display().to_string().contains("/since-");
-        all.find(is_mark).expect("each room has one")
-    }
-
     /// As the next Host does it, which knows only the folder.
     fn nothing_is_left(&self) -> bool {
-        let stopped = end_room(&self.run(), &[], SECOND).unwrap();
+        let stopped = end_room(&self.run(), &now(), &[], SECOND).unwrap();
         stopped.confirmed && stopped.left.is_empty()
     }
 }
@@ -223,8 +222,8 @@ print(json.dumps({{
     "written": [tried(lambda: write(path + "/new")) for path in
         (home, root + "/work", root + "/scratch", "/tmp")],
     "not written": [tried(lambda: write(path)) for path in
-        (root + "/tool/sign-in", root + "/private/runs/p1-1/secret/token", "/usr/new", "/new")],
-    "read": [open(root + "/tool/sign-in").read(), open(root + "/private/runs/p1-1/secret/token").read()],
+        (root + "/tool/sign-in", root + "/private/runs/p1-1/for-room/token", "/usr/new", "/new")],
+    "read": [open(root + "/tool/sign-in").read(), open(root + "/private/runs/p1-1/for-room/token").read()],
     "not there": [there(path) for path in ("private/orchard.db", "other", "private/runs/p1-1/room.json")],
     "owner's": [name for name in {names} if os.path.exists({owner:?} + "/" + name)],
     "processes": len([name for name in os.listdir("/proc") if name.isdigit()]),
@@ -419,7 +418,7 @@ fn a_torn_note_is_no_proof() {
     let note = fs::read(folder.join("room.json")).unwrap();
     for torn in [&b""[..], &note[..note.len() / 2], b"{}"] {
         fs::write(folder.join("room.json"), torn).unwrap();
-        assert!(end_room(&stage.run(), &[], SECOND).is_err());
+        assert!(end_room(&stage.run(), &now(), &[], SECOND).is_err());
         assert!(runs(&nap));
     }
     fs::write(folder.join("room.json"), &note).unwrap();
@@ -435,7 +434,7 @@ fn a_torn_note_is_no_proof() {
         "the guard removes its record at the end"
     );
     fs::write(folder.join("guard"), "{").unwrap();
-    assert!(end_room(&stage.run(), &[], SECOND).is_err());
+    assert!(end_room(&stage.run(), &now(), &[], SECOND).is_err());
 }
 
 #[test]
@@ -650,7 +649,7 @@ fn a_start_and_an_end_at_once_take_turns() {
             let start = scope.spawn(|| stage.start(&stage.plan()));
             until("the run begins", || stage.path("begins").exists());
             thread::sleep(Duration::from_micros(round * 300));
-            let end = end_room(&stage.run(), &[], Duration::ZERO).unwrap();
+            let end = end_room(&stage.run(), &now(), &[], Duration::ZERO).unwrap();
             let started = start.join().unwrap();
             assert!(end.confirmed, "{round}");
             thread::sleep(Duration::from_millis(100));
@@ -670,18 +669,15 @@ fn what_nobody_can_tell_is_not_ended() {
     // The note of another run.
     let other = RunFolder::open(&stage.path("private/runs"), &Name::new("p1-2").unwrap()).unwrap();
     fs::copy(&note, other.path().join("room.json")).unwrap();
-    fs::copy(
-        stage.mark(),
-        other.path().join(stage.mark().file_name().unwrap()),
-    )
-    .unwrap();
-    let why = end_room(&other, &[], SECOND).unwrap_err().to_string();
+    let why = end_room(&other, &now(), &[], SECOND)
+        .unwrap_err()
+        .to_string();
     assert!(why.contains("about another run"), "{why}");
     assert!(runs(&nap));
     // No note, but a guard that says that something may run.
     fs::remove_file(&note).unwrap();
     for _ in 0..2 {
-        let stopped = end_room(&stage.run(), &[], SECOND).unwrap();
+        let stopped = end_room(&stage.run(), &now(), &[], SECOND).unwrap();
         assert!(!stopped.confirmed && runs(&nap));
     }
 }
@@ -694,7 +690,10 @@ fn a_room_from_before_the_computer_started_has_ended() {
     ended(&events);
     let folder = stage.path("private/runs/p1-1");
     fs::write(folder.join("guard"), "").unwrap();
-    assert!(end_room(&stage.run(), &[], SECOND).is_err(), "nobody knows");
+    assert!(
+        end_room(&stage.run(), &now(), &[], SECOND).is_err(),
+        "nobody knows"
+    );
     let mut note: Value =
         serde_json::from_slice(&fs::read(folder.join("room.json")).unwrap()).unwrap();
     let started = note["guard"]["started"].as_str().unwrap();
@@ -712,8 +711,6 @@ fn a_restart_settles_what_no_note_can_tell() {
     ended(&events);
     let folder = stage.path("private/runs/p1-1");
     let note = fs::read(folder.join("room.json")).unwrap();
-    let mark = stage.mark();
-    let earlier = folder.join("since-00000000-0000-0000-0000-000000000000");
     // `None` stands for a file that is not there.
     let notes = [
         None,
@@ -731,23 +728,17 @@ fn a_restart_settles_what_no_note_can_tell() {
         .iter()
         .flat_map(|note| guards.map(|guard| (note, guard)))
     {
-        let write = || {
-            for (name, what) in [("room.json", *note), ("guard", guard)] {
-                let _ = fs::remove_file(folder.join(name));
-                if let Some(what) = what {
-                    fs::write(folder.join(name), what).unwrap();
-                }
+        for (name, what) in [("room.json", *note), ("guard", guard)] {
+            let _ = fs::remove_file(folder.join(name));
+            if let Some(what) = what {
+                fs::write(folder.join(name), what).unwrap();
             }
+        }
+        let is_over = |since: &str| {
+            let stopped = end_room(&stage.run(), since, &[], Duration::from_millis(50));
+            stopped.is_ok_and(|stopped| stopped.confirmed)
         };
-        write();
-        fs::rename(&mark, &earlier).unwrap();
-        assert!(stage.nothing_is_left(), "{note:?} {guard:?}");
-        let why = stage.start(&stage.plan()).err().unwrap().to_string();
-        assert!(why.contains("had a room already, or was ended"), "{why}");
-        // That try began in this start of the computer, and got no further.
-        fs::remove_file(&mark).unwrap();
-        fs::rename(&earlier, &mark).unwrap();
-        write();
+        assert!(is_over(EARLIER), "{note:?} {guard:?}");
         // Without a guard's record there never was an agent, and a whole record says so as well.
         let is_whole = |text: Option<&[u8]>| text.is_some_and(|text| text.ends_with(b"}"));
         let known = match (note, guard) {
@@ -755,37 +746,60 @@ fn a_restart_settles_what_no_note_can_tell() {
             (note, None) => is_whole(*note),
             (note, guard) => is_whole(*note) && is_whole(guard),
         };
-        let now = end_room(&stage.run(), &[], Duration::from_millis(50));
-        let now = now.is_ok_and(|now| now.confirmed);
-        assert_eq!(now, known, "without a restart: {note:?} {guard:?}");
+        assert_eq!(
+            is_over(&now()),
+            known,
+            "without a restart: {note:?} {guard:?}"
+        );
     }
 }
 
 /// Somebody sets the clock, or it was wrong when the room began.
 #[test]
 fn the_clock_does_not_tell_whether_the_computer_was_restarted() {
+    let name = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    assert_eq!(now(), name.trim());
     let stage = Stage::new();
     let (_run, events) = stage.play("");
     ended(&events);
     let folder = stage.path("private/runs/p1-1");
-    let name = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
-    let mark = folder.join(format!("since-{}", name.trim()));
-    assert_eq!(stage.mark(), mark);
-    let earlier = folder.join("since-00000000-0000-0000-0000-000000000000");
     // Now only a restart can settle it.
     fs::write(folder.join("guard"), "{").unwrap();
-    let (now, long) = (std::time::SystemTime::now(), 20 * 365 * 24 * 3600 * SECOND);
-    for time in [now - long, now, now + long] {
+    let (today, long) = (std::time::SystemTime::now(), 20 * 365 * 24 * 3600 * SECOND);
+    for time in [today - long, today, today + long] {
         for file in fs::read_dir(&folder).unwrap() {
             let file = fs::File::open(file.unwrap().path()).unwrap();
             file.set_modified(time).unwrap();
         }
-        let now = end_room(&stage.run(), &[], SECOND);
-        assert!(!now.is_ok_and(|now| now.confirmed), "{time:?}");
-        fs::rename(&mark, &earlier).unwrap();
-        assert!(stage.nothing_is_left(), "{time:?}");
-        fs::rename(&earlier, &mark).unwrap();
+        assert!(
+            end_room(&stage.run(), &now(), &[], SECOND).is_err(),
+            "{time:?}"
+        );
+        let earlier = end_room(&stage.run(), EARLIER, &[], SECOND).unwrap();
+        assert!(earlier.confirmed, "{time:?}");
     }
+}
+
+/// Something that tidies up does not know which files matter. No missing file is a proof.
+#[test]
+fn a_file_that_somebody_removed_does_not_end_a_room() {
+    let (stage, nap) = (Stage::new(), nap("tidy"));
+    let (_run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    let folder = stage.path("private/runs/p1-1");
+    for file in fs::read_dir(&folder).unwrap().map(Result::unwrap) {
+        let is_known = ["room.json", "guard"]
+            .iter()
+            .any(|own| file.file_name() == *own);
+        if !is_known && file.file_type().unwrap().is_file() {
+            fs::remove_file(file.path()).unwrap();
+        }
+    }
+    assert!(runs(&nap));
+    assert!(stage.nothing_is_left());
+    assert!(!runs(&nap), "it counted as ended, and still runs");
 }
 
 /// The first program in the room compares them, so they have to be those of what was looked at.
