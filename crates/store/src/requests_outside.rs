@@ -822,19 +822,38 @@ async fn next(
     Ok(next_try(again, tries, ended).ok_or(Stopped::LastTry))
 }
 
-/// The next try is due, and something is in its way. Whatever passes has one deadline and one news.
-/// Says whether anything is different now.
-pub(crate) async fn cannot_ask(
+/// The failed request whose next try is due.
+pub(crate) async fn due(
     tx: &mut SqliteConnection,
     (space, artifact, name): Here<'_>,
+    now: i64,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT action FROM action_requests
+        WHERE space=? AND artifact=? AND name=? AND replaced=0 AND next_at<=?",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(name)
+    .bind(now)
+    .fetch_optional(tx)
+    .await
+}
+
+/// The next try of this request is due, and something is in its way. Whatever passes has one deadline
+/// and one news. Says whether anything is different now.
+pub(crate) async fn cannot_ask(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    request: &str,
     unmet: Unmet,
     now: i64,
 ) -> Result<bool> {
-    let all = newest(tx, space, artifact, None).await?;
-    let Some(one) = all.iter().find(|one| one.name == name) else {
+    let (space, artifact) = here;
+    let all = newest(tx, space, artifact, Some(request)).await?;
+    let Some(one) = all.iter().find(|one| one.next_at.is_some()) else {
         return Ok(false);
     };
-    let here = (space, artifact);
     if unmet == Unmet::Real {
         stop(tx, space, &one.action, Stopped::Condition).await?;
         tell_failed(tx, here, one, Stopped::Condition, now).await?;

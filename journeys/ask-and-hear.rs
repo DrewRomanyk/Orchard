@@ -20,12 +20,12 @@ use orchard_core::{
         Reading, Test, Type, Value, Values, Who,
     },
     effective::{Again, Later, Part, PartState},
-    request::{State, Why, in_the_way},
+    request::{State, Unmet, Why, in_the_way},
 };
 use orchard_store::{
     ActionEnd, ActionState, ActionView, ActionWords, Allowed, ArtifactNewsView, AskedView, ByRule,
     CanAct, ChosenOver, ComesLater, Held, LinkIds, NewAction, NewRule, NewSending, NotNow, OfKind,
-    Refusal, RulePlace, Running, Seen, Stopped, Store, Tapped, ToActFor, UpstreamView,
+    Refusal, RuleHere, RulePlace, Running, Seen, Stopped, Store, Tapped, ToActFor, UpstreamView,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -303,9 +303,10 @@ impl World {
                 (here.rule.choice).allows(Asker::Orchard, &none, &here.fields, here.standing, part);
             if let Err(no) = may
                 && here.rule.action == action
-                && here.standing.is_next_try()
+                && here.next_try.is_some()
             {
-                if let Some(unmet) = in_the_way(&here.rule.choice, &no, &here.fields) {
+                let choice = &here.rule.choice;
+                if let Some(unmet) = in_the_way(choice, Some(&no), None, &here.fields) {
                     store.next_try_waits("home", &here, id, unmet, now).await?;
                 }
                 return Ok(Allowed::No(NotNow::Rule(no)));
@@ -330,6 +331,24 @@ impl World {
         (self.desk.store)
             .begin_by_rule("home", wanted, self.now.get())
             .await
+    }
+
+    async fn links_a_second_task(&self) -> Result<()> {
+        let task = self.desk.ready("Another menu").await?;
+        let mut new = outside::letter("one", &task);
+        new.kind = "pulls";
+        new.link = Some("https://github.com/acme/site/pull/12");
+        let ids = outside::link(&self.desk.store, "home", new).await?;
+        assert_eq!(ids.artifact, self.ids.artifact);
+        Ok(())
+    }
+
+    /// The rule for a merge as each linked task has it now.
+    async fn found_for_each_task(&self) -> Result<Vec<RuleHere>> {
+        let (store, now) = (&self.desk.store, self.now.get());
+        let mut all = (store.rules_here("home", &self.ids.artifact, &self.kind, now)).await?;
+        all.retain(|one| one.rule.action == MERGE);
+        Ok(all)
     }
 
     /// The same, and its program says that it asked.
@@ -1236,6 +1255,92 @@ async fn a_next_try_never_waits_without_a_word() -> Result<()> {
         assert!(matches!(why, Allowed::No(_)), "{why:?}");
     }
     assert_eq!(world.told().await?, [told(FAILED, Some("waits"))]);
+    Ok(())
+}
+
+/// Two tasks share the artifact and the rule, and each finds the same failed test at the same moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_real_failure_is_told_once_however_many_tasks_find_it() -> Result<()> {
+    for _ in 0..12 {
+        let world = World::by_itself().await?;
+        world.links_a_second_task().await?;
+        let id = world.asks(MERGE).await?.unwrap();
+        world.job("1", PartState::Failed, Some("timed_out")).await?;
+        world.checks.set("failed");
+        world.wait(5);
+        world.look().await?;
+        let together = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let mut all = tokio::task::JoinSet::new();
+        let found = world.found_for_each_task().await?;
+        assert_eq!(found.len(), 2);
+        for here in found {
+            let store = Store::open(&world.desk.file).await?;
+            let (together, now) = (together.clone(), world.now.get());
+            let artifact = world.ids.artifact.clone();
+            all.spawn(async move {
+                together.wait().await;
+                (store.next_try_waits("home", &here, &artifact, Unmet::Real, now)).await
+            });
+        }
+        let mut told_it = 0;
+        while let Some(one) = all.join_next().await {
+            told_it += usize::from(one.expect("it ended")?);
+        }
+        assert_eq!(told_it, 1);
+        assert_eq!(world.told().await?, [told(FAILED, Some("real"))]);
+        let stopped = world.request(&id).await?.stopped;
+        assert_eq!(stopped, Some(Stopped::Condition));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_word_about_a_request_never_ends_the_one_that_took_its_place() -> Result<()> {
+    let world = World::by_itself().await?;
+    let first = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    world.checks.set("failed");
+    world.wait(5);
+    world.look().await?;
+    let late = world.found_for_each_task().await?.remove(0);
+    assert_eq!(late.next_try.as_ref(), Some(&first));
+
+    // Before that word is written, the test passes, the next try goes and fails, and all looks as before.
+    world.checks.set("passed");
+    let second = world.asks(MERGE).await?.expect("its next try");
+    world.job("2", PartState::Failed, Some("timed_out")).await?;
+    world.checks.set("failed");
+    world.wait(15);
+    world.look().await?;
+    let (store, now) = (&world.desk.store, world.now.get());
+    let artifact = &world.ids.artifact;
+    for why in [Unmet::Real, Unmet::Passes] {
+        assert!(!(store.next_try_waits("home", &late, artifact, why, now)).await?);
+    }
+    let request = world.request(&second).await?;
+    assert_eq!((request.stopped, request.next_at.is_some()), (None, true));
+    assert_eq!(world.told().await?, []);
+
+    let now_found = world.found_for_each_task().await?.remove(0);
+    assert_eq!(now_found.next_try, Some(second));
+    assert!((store.next_try_waits("home", &now_found, artifact, Unmet::Real, now)).await?);
+    assert_eq!(world.told().await?, [told(FAILED, Some("real"))]);
+    Ok(())
+}
+
+/// A run of somebody else only holds it up, and the failed test is the end of it.
+#[tokio::test]
+async fn a_failed_test_ends_the_tries_also_while_something_else_is_at_work() -> Result<()> {
+    let world = World::by_itself().await?;
+    let id = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    world.run(JOB, "theirs", PartState::Running, None);
+    world.checks.set("failed");
+    world.wait(5);
+    assert_eq!(world.holds(MERGE).await?, NotNow::Rule(No::Condition(0)));
+    let stopped = world.request(&id).await?.stopped;
+    assert_eq!(stopped, Some(Stopped::Condition));
+    assert_eq!(world.told().await?, [told(FAILED, Some("real"))]);
     Ok(())
 }
 

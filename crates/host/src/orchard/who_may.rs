@@ -9,7 +9,7 @@ use orchard_core::{
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place},
-    request::{in_the_way, unmet},
+    request::in_the_way,
 };
 use orchard_store::{
     self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
@@ -329,11 +329,9 @@ impl Orchard {
             let action = known.action_at(&there.artifact, &one.rule.action);
             let impossible = action.as_ref().and_then(|it| it.impossible(&one.fields));
             if may.is_err() || impossible.is_some() {
-                let why = match may {
-                    Err(no) => in_the_way(choice, &no, &one.fields),
-                    Ok(_) => impossible.map(|condition| unmet(condition, &one.fields)),
-                };
-                if let Some(why) = why.filter(|_| one.standing.is_next_try())
+                let no = may.as_ref().err();
+                if let Some(why) = in_the_way(choice, no, impossible, &one.fields)
+                    && one.next_try.is_some()
                     && (self.store.next_try_waits(SPACE, &one, id, why, now())).await?
                 {
                     self.changed();

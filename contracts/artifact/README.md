@@ -339,7 +339,7 @@ What Orchard does after `failed`, in this order:
 1. **Another version is there.** The count begins anew, and the next ask is about the new one.
 2. **`real` names the outcome or a failed part of `also`.** No second try. The task's agent gets the news.
 3. **Otherwise it waits for the pause and looks again.** It asks again only if this is the same version, every condition holds, `always` too, it did not happen meanwhile, and no run of any part that `later` names is at work, old or new. A condition of the rule about `part` itself, such as "is missing", is only for the first ask.
-4. **A condition does not hold.** If it is about a part that is missing or runs, Orchard goes on waiting. That uses up no try, and the page says for what. If it is about anything else, such as a failed test, a conflict or a reviewer who wants changes, that is a real reason, and the agent gets the news at once.
+4. **A condition does not hold.** If it is about a part that is missing or runs, Orchard goes on waiting. That uses up no try, and the page says for what. If it is about anything else, such as a failed test, a conflict or a reviewer who wants changes, that is a real reason, and the agent gets the news at once. It counts before everything that only holds a try up, in whatever order the rule names them.
 5. **Whatever else only holds it up,** such as a run of somebody else, parts that nobody can tell or an artifact that nobody can read, is waited for as well. For all of it together there is one deadline: `minutes` after the try was due Orchard tells the agent once, and still goes on when nothing is in the way.
 6. **All tries are used up.** It stands under "Needs you" with each try, its outcome and its link. One tap asks again and begins a new count.
 
