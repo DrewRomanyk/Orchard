@@ -1,5 +1,5 @@
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import type { FolderRead, ReadAt, Refusal, Run, StartThread, Thread, ThreadMessage, WriteInThread } from "../src/api/types.ts";
+import type { FolderRead, ReadAt, Refusal, Run, StartThread, Task, Thread, ThreadMessage, WriteInThread } from "../src/api/types.ts";
 
 type No = [error: Refusal["error"], message: string];
 
@@ -13,18 +13,20 @@ export interface KeptThread {
   seen: number;
   /** The folder that it reads, and what the newest run got of it. */
   reads?: FolderRead;
+  /** The tasks that the owner made of it. */
+  became?: Thread["became"];
   isEnding?: boolean;
   needsReview?: boolean;
 }
 
 const open = ({ state }: ThreadMessage) => state !== undefined && state !== "answered";
 
-const shown = ({ id, talk, run, status, seen, reads, isEnding = false, needsReview = false }: KeptThread): Thread => {
+const shown = ({ id, talk, run, status, seen, reads, became = [], isEnding = false, needsReview = false }: KeptThread): Thread => {
   const waits = status !== "working" && !isEnding ? talk.find(open) : undefined;
   const last = talk.at(-1)!;
   return {
     id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, isEnding, needsReview,
-    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, ...(waits && { waits: waits.at }), ...(reads && { reads }),
+    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, ...(waits && { waits: waits.at }), ...(reads && { reads }),
   };
 };
 
@@ -80,6 +82,12 @@ export class Threads {
 
   see(one: KeptThread, newest: number): void {
     one.seen = Math.max(one.seen, ...one.talk.map(({ n }) => n).filter((n) => n <= newest));
+  }
+
+  /** The owner had it beside them when they wrote this task. */
+  becomes(one: KeptThread, task: Thread["became"][number]): Task["cameFrom"] {
+    one.became = [...one.became ?? [], task];
+    return { threadId: one.id, begins: shown(one).begins };
   }
 
   /** Only an agent that looked has read what waits, some time after its start. */

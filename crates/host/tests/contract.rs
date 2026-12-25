@@ -435,6 +435,8 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "AcceptBy",
     "Answered",
+    "Became",
+    "CameFrom",
     "CheckThen",
     "Preparing",
     "TheirFile",

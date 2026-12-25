@@ -1457,10 +1457,13 @@ export class Mock {
     const project = this.project(projectId);
     const flow = found(this.world.packs.flatMap((p) => p.workflows).find((f) => f.id === body.workflow));
     if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
+    if (body.draft !== undefined && body.thread !== undefined) throw new Refused("invalid", "A task begins with a draft or with a thread, not with both.");
+    const thread = body.thread === undefined ? undefined : found(this.threads.get(body.thread));
     const draft = body.draft === undefined ? undefined : this.#endDraft(body.draft);
     const id = `t-${randomUUID()}`;
+    const cameFrom = thread && this.threads.becomes(thread, { taskId: id, title: body.title });
     const task: T.Task = {
-      ...(draft && { draftedBy: draft.tool }),
+      ...(draft && { draftedBy: draft.tool }), ...(cameFrom && { cameFrom }),
       id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...structuredClone(alone),
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
@@ -1472,7 +1475,7 @@ export class Mock {
     this.world.texts.set(id, new Map([[1, body.design]]));
     this.world.tasks.push(task);
     project.openTasks++;
-    this.changed([id], [projectId]);
+    this.changed([id], [projectId], thread && [thread.id]);
     return this.#full(task);
   }
 

@@ -8,8 +8,8 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
-    Asks, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET, Order,
-    Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown, TalkState, Tapped,
+    Asks, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET,
+    Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown, TalkState, Tapped,
     ThreadView, Worker,
 };
 use sqlx::Result;
@@ -567,5 +567,38 @@ async fn a_thread_reads_one_folder_and_each_answer_keeps_its_commit() -> Result<
     let view = desk.thread(&other).await?;
     let wrote = store.write_in_thread(tap(), &other, says, shown(&view), finds, order());
     assert_eq!(wrote.await?, OLD);
+    Ok(())
+}
+
+/// Both pages say so at once. A thread that is not there leaves no task behind.
+#[tokio::test]
+async fn a_task_and_the_thread_it_came_from_name_each_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (id, _) = desk.begin("Why is it slow?\nIt was fast.", order()).await?;
+    let (other, _) = desk.begin("Two", order()).await?;
+    let cursor = store.changes("home", None).await?.cursor;
+    let mut became = Vec::new();
+    for title in ["Cache it", "Measure it"] {
+        let task = desk.new_task(title, Some(Began::Thread(&id))).await?;
+        became.push(Became {
+            task: done(task),
+            title: title.into(),
+        });
+    }
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert!(changes.threads.contains(&id) && !changes.threads.contains(&other));
+    assert_eq!(desk.thread(&id).await?.became, became);
+    assert_eq!(desk.thread(&other).await?.became, []);
+    let task = store.task("home", &became[0].task).await?.unwrap();
+    let from = task.came_from.unwrap();
+    assert_eq!((from.thread, &*from.begins), (id, "Why is it slow?"));
+
+    let gone = desk.new_task("Three", Some(Began::Thread("h99"))).await?;
+    assert_eq!(gone, Refusal::Missing.into());
+    assert_eq!(store.task_lines("home", None).await?.len(), 2);
+    let plain = desk.task("Four").await?;
+    let plain = store.task("home", &plain).await?.unwrap();
+    assert_eq!(plain.came_from, None);
     Ok(())
 }
