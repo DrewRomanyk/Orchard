@@ -509,6 +509,8 @@ fn a_review_through_a_plugin_needs_its_word_too() {
     let word = read.replace("[]", "[], \"review\": \"clear\"");
     for (name, next) in [("Implement", read), ("Verify", &format!("{read}{word}"))] {
         shop.host.until_status(&task, name, "result");
+        // Or a check moves on between the look and the tap, and Orchard refuses the tap.
+        shop.host.until_checked(&task, name);
         let accepted = shop.host.accept(&task, name, true);
         shop.until_clean();
         // This plugin plays the same script in each phase.
@@ -823,6 +825,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     assert_eq!(held["run"]["closing"], true, "its log can still grow");
     assert!(!shop.is_clean());
     // The result can be accepted, but no other agent of this task joins one that may still work.
+    shop.host.until_checked(&task, "Implement");
     shop.host.accept(&task, "Implement", false);
     let next = shop.host.task(&task);
     let why = text(&phase(&next, "Verify")["handoffBlocked"]);
