@@ -104,6 +104,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        show!("/api/tasks/{id}/review-text", review_text, id),
         show!("/api/tasks/{id}/pull-request", pull_request, id),
         show!("/api/initiatives", initiatives),
         show!("/api/initiatives/{id}", initiative, id),

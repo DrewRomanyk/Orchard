@@ -1856,6 +1856,22 @@ export type Review = {
 };
 
 /**
+ * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
+ * Each part is Markdown in which no word of the reviewer does anything on GitHub.
+ */
+export type ReviewText = {
+  /** Which commit it is about, and what the review says. */
+  start: string,
+  /**
+   * The summary, each finding with the heaviest first, and what could not be checked. If
+   * `Review.whose` is `others_copy`, the owner chooses each one.
+   */
+  parts: Array<string>,
+  /** That a model wrote it. */
+  end: string,
+};
+
+/**
  * - `clear`: nothing has to be repaired before going on.
  * - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
  */

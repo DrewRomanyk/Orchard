@@ -2,6 +2,7 @@ pub mod accept;
 pub mod beforehand;
 #[cfg(test)]
 mod cases;
+pub mod comment;
 pub mod delivery;
 pub mod document;
 pub mod handoff;
