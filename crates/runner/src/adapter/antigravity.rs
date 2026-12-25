@@ -243,9 +243,12 @@ impl Adapter for Antigravity {
     }
 
     fn what_is_left(&self) -> std::result::Result<WhatIsLeft, WhyNot> {
-        let command = probe::question(&self.program, &["usage", "--json"], &[], &[]);
+        // A server of its own would go on afterwards. These have to stand before the command.
+        let no_server = ["--no-server", "--settings", r#"{"sharedServer":"off"}"#];
+        let args = [&no_server[..], &["usage", "--json"]].concat();
+        let command = probe::question(&self.program, &args, &[], &[]);
         // Google's service answers this too. Seen with agy 1.6.4.
-        match probe::answer_alone(command, Duration::from_secs(20)) {
+        match probe::answer_alone(command, left::LIMIT) {
             Err(_) => Err(WhyNot::no_version(&self.program, "Antigravity")),
             Ok(None) => Err(WhyNot::slow("Antigravity")),
             Ok(Some(answer)) => Some(answer)

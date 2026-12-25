@@ -1,9 +1,12 @@
+use std::time::Duration;
+
 use serde_json::{Map, Value};
 
 use super::at;
 use crate::text::one_line;
 
-/// What a tool said about the limits of its account.
+/// What a tool said about the limits of its account at the moment it was asked. Whoever asks notes
+/// the time, and drops a limit that started again since then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhatIsLeft {
     /// In the tool's order, also those of which nothing is used. Never empty.
@@ -23,6 +26,9 @@ pub struct LeftOf {
     /// Seconds since 1970, UTC. `None` if the tool does not say.
     pub resets: Option<i64>,
 }
+
+/// For how long a tool may take. It has one more second to end, so nobody waits longer than 20.
+pub const LIMIT: Duration = Duration::from_secs(19);
 
 /// More than any tool has. A page lists them all.
 const MOST: usize = 30;
@@ -49,19 +55,27 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
         let group = group.as_object()?;
         more |= has_others(group, &["name", "description", "buckets"]);
         let of = Some(words(group.get("name"))?);
-        for limit in group.get("buckets")?.as_array()? {
+        let buckets = group.get("buckets")?.as_array()?;
+        more |= buckets.is_empty();
+        for limit in buckets {
             let limit = limit.as_object()?;
             let known = ["id", "name", "window", "remaining_fraction", "reset_time"];
             more |= has_others(limit, &known);
-            let name = match limit.get("window").and_then(Value::as_str) {
-                Some("weekly") => Some(WEEKLY.into()),
-                Some("5h") => Some(FIVE_HOURS.into()),
-                _ => words(limit.get("name")),
+            let share = limit.get("remaining_fraction");
+            let known = match limit.get("window").and_then(Value::as_str) {
+                Some("weekly") => Some(WEEKLY),
+                Some("5h") => Some(FIVE_HOURS),
+                _ => None,
             };
-            // One that counts in another way.
-            let (Some(name), Some(share)) = (name, limit.get("remaining_fraction")) else {
-                more = true;
-                continue;
+            let (name, share) = match (known, words(limit.get("name")), share) {
+                // Without its share it could be used up, and the others would look like all.
+                (Some(known), _, share) => (known.to_owned(), share?),
+                (None, Some(name), Some(share)) => (name, share),
+                // One that counts in another way.
+                _ => {
+                    more = true;
+                    continue;
+                }
             };
             limits.push(LeftOf {
                 of: of.clone(),
@@ -91,10 +105,13 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
     // It can forbid the use for reasons that no share shows.
     let forbidden = answer.get("ordinaryUsageAllowed") == Some(&Value::Bool(false));
     let mut more = has_others(answer, &known) || forbidden;
-    let groups = answer.get("rateLimitsByLimitId").and_then(Value::as_object);
-    let groups: Vec<_> = match groups.filter(|groups| !groups.is_empty()) {
-        Some(groups) => groups.iter().map(|(id, group)| (&**id, group)).collect(),
-        None => vec![("", answer.get("rateLimits")?)],
+    let groups: Vec<_> = match answer.get("rateLimitsByLimitId") {
+        Some(Value::Object(groups)) if !groups.is_empty() => {
+            groups.iter().map(|(id, group)| (&**id, group)).collect()
+        }
+        None | Some(Value::Null | Value::Object(_)) => vec![("", answer.get("rateLimits")?)],
+        // The other field may leave out a group that is used up.
+        Some(_) => return None,
     };
     let is_alone = groups.len() == 1;
     let mut limits = Vec::new();
@@ -116,11 +133,10 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
         more |= has_others(group, &known)
             || is_there("individualLimit")
             || is_there("rateLimitReachedType")
+            || !(is_there("primary") || is_there("secondary"))
             || group.get("spendControlReached") == Some(&Value::Bool(true));
-        let of = words(group.get("limitName")).or_else(|| match is_alone {
-            true => None,
-            false => Some(one_line(id, 80)),
-        });
+        let id = Some(one_line(id, 80)).filter(|id| !is_alone && !id.is_empty());
+        let of = words(group.get("limitName")).or(id);
         for window in ["primary", "secondary"] {
             if !is_there(window) {
                 continue;
@@ -135,7 +151,7 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
                 resets: window
                     .get("resetsAt")
                     .and_then(Value::as_i64)
-                    .filter(|at| (1..=LAST).contains(at)),
+                    .and_then(moment),
             });
         }
     }
@@ -147,6 +163,10 @@ const FIVE_HOURS: &str = "Five hours";
 
 /// The end of the year 9999.
 const LAST: i64 = 253_402_300_799;
+
+fn moment(at: i64) -> Option<i64> {
+    (1..=LAST).contains(&at).then_some(at)
+}
 
 fn lasting(minutes: Option<i64>) -> String {
     const HOUR: i64 = 60;
@@ -176,7 +196,7 @@ fn words(value: Option<&Value>) -> Option<String> {
 fn percent(share: f64) -> Option<u8> {
     (0.0..=100.0)
         .contains(&share)
-        .then(|| (share + 1e-6).floor() as u8)
+        .then(|| (share + 1e-9).floor() as u8)
 }
 
 /// A time such as "2026-12-29T01:42:22Z". `None` for any other form.
@@ -213,7 +233,7 @@ fn seconds(time: &str) -> Option<i64> {
         .map(|year| 365 + i64::from(is_leap(year)))
         .sum();
     let months: i64 = (1..month).filter_map(long).sum();
-    Some((((years + months + day - 1) * 24 + hour) * 60 + minute) * 60 + second)
+    moment((((years + months + day - 1) * 24 + hour) * 60 + minute) * 60 + second)
 }
 
 #[cfg(test)]
@@ -270,8 +290,10 @@ mod tests {
             ]
         );
         assert!(!found.more);
-        let rounded = agy(&json!([{ "name": "A", "buckets": [weekly(&json!(0.1199))] }]));
-        assert_eq!(rounded.unwrap().limits[0].left, 11);
+        for share in [0.1199, 0.119_999_999] {
+            let rounded = agy(&json!([{ "name": "A", "buckets": [weekly(&json!(share))] }]));
+            assert_eq!(rounded.unwrap().limits[0].left, 11);
+        }
     }
 
     #[test]
@@ -295,6 +317,8 @@ mod tests {
         }
         let many = group("description", &vec![good; MOST + 1]).unwrap();
         assert!(many.more && many.limits.len() == MOST);
+        let groups = json!([{ "name": "A", "buckets": [weekly(&json!(1))] }, { "name": "B", "buckets": [] }]);
+        assert!(agy(&groups).unwrap().more);
         // Nothing of it is understood, so it is no reading.
         assert_eq!(group("description", &[other]), None);
     }
@@ -306,6 +330,14 @@ mod tests {
             let found = agy(&json!([{ "name": "A", "buckets": limits }]));
             assert_eq!(found, None, "{share}");
         }
+        // A limit that is used up may have no share. The other one must not stand there alone.
+        let mut used_up = weekly(&json!(0));
+        used_up
+            .as_object_mut()
+            .unwrap()
+            .remove("remaining_fraction");
+        let limits = [used_up, weekly(&json!(0.81))];
+        assert_eq!(agy(&json!([{ "name": "A", "buckets": limits }])), None);
         assert_eq!(agy(&json!([])), None);
         assert_eq!(agy(&json!({})), None);
         let other = json!({ "status": "ERROR", "command": { "name": "usage" } });
@@ -365,11 +397,34 @@ mod tests {
         for (field, value) in [
             ("spendControlReached", json!(true)),
             ("individualLimit", json!({})),
+            ("rateLimitReachedType", json!("made-up")),
+            ("later", json!(null)),
         ] {
             let mut group = codex_group(&json!(12));
             group[field] = value;
             let answer = codex_answer(&json!({ "codex": group }));
             assert!(of_codex(&answer).unwrap().more, "{field}");
+        }
+        let mut group = codex_group(&json!(12));
+        group["secondary"]["later"] = json!(1);
+        assert!(
+            of_codex(&codex_answer(&json!({ "codex": group })))
+                .unwrap()
+                .more
+        );
+        let mut silent = codex_group(&json!(12));
+        silent["primary"] = json!(null);
+        silent["secondary"] = json!(null);
+        let groups = json!({ "": codex_group(&json!(12)), "silent": silent });
+        let found = of_codex(&codex_answer(&groups)).unwrap();
+        assert!(found.more && found.limits.iter().all(|one| one.of.is_none()));
+        // Only if there is no list does the single one count.
+        assert_eq!(
+            of_codex(&codex_answer(&json!([codex_group(&json!(100))]))),
+            None
+        );
+        for groups in [json!({}), json!(null)] {
+            assert!(of_codex(&codex_answer(&groups)).is_some());
         }
         for used in [json!(101), json!(-1), json!("12"), json!(null)] {
             let answer = codex_answer(&json!({ "codex": codex_group(&used) }));
@@ -383,7 +438,8 @@ mod tests {
     #[test]
     fn a_time_is_read_or_left_out() {
         for (text, expected) in [
-            ("1970-01-01T00:00:00Z", Some(0)),
+            ("1970-01-01T00:00:00Z", None),
+            ("1970-01-01T00:00:01Z", Some(1)),
             ("2000-02-29T12:00:00Z", Some(951_825_600)),
             ("2027-01-15T08:00:00.123Z", Some(1_800_000_000)),
             ("9999-12-31T23:59:59Z", Some(LAST)),

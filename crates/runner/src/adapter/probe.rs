@@ -3,7 +3,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -94,7 +94,8 @@ pub fn run_to_end(
     run_up_to(command, limit, stop, 256 * 1024, false)
 }
 
-/// The same, and nothing of what the command started goes on afterwards.
+/// The same, and what is left of the command's group then ends with it. Only what moved to a group
+/// of its own goes on, so also pass the switches that keep a tool from starting a server.
 pub fn answer_alone(command: Command, limit: Duration) -> io::Result<Option<Answer>> {
     run_up_to(command, limit, &AtomicBool::new(false), 256 * 1024, true)
 }
@@ -114,8 +115,8 @@ pub enum Talked<T> {
     TooSlow,
 }
 
-/// Talks with a tool that answers in lines and works until its input ends. Nothing of it goes on
-/// afterwards. An error if it did not start.
+/// Talks with a tool that answers in lines and works until its input ends. Its group ends as with
+/// [`answer_alone`], at most a second after the limit. An error if it did not start.
 pub fn talk<T>(
     mut command: Command,
     first: String,
@@ -127,13 +128,19 @@ pub fn talk<T>(
     let mut to = child.stdin.take().expect("it was asked for");
     let out = collect(child.stdout.take().expect("it was asked for"), 1 << 20);
     let end = Instant::now() + limit;
-    let mut say = |text: String| to.write_all(text.as_bytes()).is_ok();
-    let mut heard = Vec::new();
-    let mut says = say(first);
-    let talked = 'talk: loop {
-        if !says {
-            break Talked::Stopped;
+    // A tool that does not read would hold up whoever writes, so that is another thread. Once
+    // nobody has anything more to say, the input of the tool ends.
+    let (say, says) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        for text in says {
+            if to.write_all(text.as_bytes()).is_err() {
+                break;
+            }
         }
+    });
+    let _ = say.send(first);
+    let mut heard = Vec::new();
+    let talked = 'talk: loop {
         match out
             .0
             .recv_timeout(end.saturating_duration_since(Instant::now()))
@@ -146,28 +153,28 @@ pub fn talk<T>(
             let line: Vec<_> = heard.drain(..=line).collect();
             match hears(&String::from_utf8_lossy(&line)) {
                 Next::Wait => {}
-                Next::Say(text) => says = says && say(text),
+                Next::Say(text) => drop(say.send(text)),
                 Next::Done(said) => break 'talk Talked::Said(said),
                 Next::Stop => break 'talk Talked::Stopped,
             }
         }
     };
-    drop(to);
+    drop(say);
     // It may close its own files first.
     let end = Instant::now() + Duration::from_secs(1);
     while Instant::now() < end && !has_ended(child.id()).unwrap_or(true) {
         thread::sleep(Duration::from_millis(20));
     }
-    end_all(&mut child);
+    let _ = end_all(&mut child);
     Ok(talked)
 }
 
 /// What a program started belongs to its group. Only before anybody collected the program, because
 /// the number of its group can be another one's afterwards.
-fn end_all(child: &mut Child) {
+fn end_all(child: &mut Child) -> io::Result<ExitStatus> {
     let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
     let _ = child.kill();
-    let _ = child.wait();
+    child.wait()
 }
 
 /// `most` is how many bytes of each output count. `alone` also ends what the command leaves behind.
@@ -184,16 +191,22 @@ fn run_up_to(
     let err = collect(child.stderr.take().expect("it was asked for"), most);
     let end = Instant::now() + limit;
     let status = loop {
-        if alone && has_ended(child.id()).unwrap_or(false) {
-            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-        }
-        match child.try_wait() {
+        let ended = match alone {
+            false => child.try_wait(),
+            // Not collected before its group has ended, as `end_all` says.
+            true => match has_ended(child.id()) {
+                Ok(true) => end_all(&mut child).map(Some),
+                Ok(false) => Ok(None),
+                Err(why) => Err(why),
+            },
+        };
+        match ended {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < end && !stop.load(Ordering::Relaxed) => {
                 thread::sleep(Duration::from_millis(20))
             }
             _ => {
-                end_all(&mut child);
+                let _ = end_all(&mut child);
                 return Ok(None);
             }
         }
@@ -312,6 +325,18 @@ mod tests {
         assert!(matches!(talk(1_000, || Next::Wait), Talked::TooSlow));
         let ends = talk_once("exit 0");
         assert!(matches!(ends, Talked::Stopped));
+    }
+
+    #[test]
+    fn a_tool_that_does_not_read_holds_up_nobody() {
+        let limit = Duration::from_millis(300);
+        let began = Instant::now();
+        let long = "x".repeat(1 << 20);
+        let talked = talk(sh("echo go; sleep 60"), long.clone(), limit, |_| {
+            Next::<()>::Say(long.clone())
+        });
+        assert!(matches!(talked.unwrap(), Talked::TooSlow));
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     fn talk_once(script: &str) -> Talked<()> {
