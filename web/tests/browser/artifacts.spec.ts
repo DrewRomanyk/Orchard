@@ -866,12 +866,17 @@ test("what decides in a dialog is in sight on a phone, and never covers the end 
   await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
   await ask.getByRole("radio", { name: /^By itself/ }).check();
   await inSight(ask.getByRole("button", { name: "Let this happen" }), ask.getByLabel("The whole rule"));
-  // The yes takes the place of the look. The second tap of a double one is not the yes, and what would change is in sight.
+  // The yes takes the place of the look. A tap right after it came is none, and what would change is in sight.
   await ask.getByRole("radio", { name: "Everywhere" }).check();
   const sent = orchard.sent().length;
-  await ask.getByRole("button", { name: "See what would change" }).dblclick();
+  await ask.evaluate((el) => new MutationObserver((_, all) => {
+    const yes = [...el.querySelectorAll("button")].find((one) => one.textContent === "Let this happen");
+    if (yes) { all.disconnect(); setTimeout(() => { yes.click(); el.dataset.tapped = ""; }, 200); }
+  }).observe(el, { childList: true, subtree: true }));
+  await ask.getByRole("button", { name: "See what would change" }).click();
   const would = ask.getByRole("region", { name: "What would change" });
   await expect(would).toBeFocused();
+  await expect(ask).toHaveAttribute("data-tapped");
   await expect(would.getByRole("listitem").first()).toBeInViewport({ ratio: 1 });
   await inSight(ask.getByRole("button", { name: "Let this happen" }), would.getByRole("listitem").last());
   expect(orchard.sent().slice(sent).map(({ path }) => path).filter((path) => path.includes("override"))).toEqual(["/api/kinds/orchard%2Fpull-request/override/look"]);
