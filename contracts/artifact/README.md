@@ -10,7 +10,7 @@ switch-file/
   cases/         recorded questions and answers, for `orchard check-kind`
 ```
 
-[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons.
+[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: overrides for one kind, actions whose outcome comes later, and Create.
 
 **What you can rely on, and what not.** Orchard controls its own approvals: no kind, panel, agent or text can give one. But an installed program runs with the owner's rights, also while it only looks. Orchard cannot see what it really does. So the owner reads its folder, its command and what it reaches, and allows exactly these files. [How a folder comes in, and an update of it](../../kinds/README.md): Orchard runs a copy, so your program can write nothing beside itself that should last, and an update brings a new folder.
 

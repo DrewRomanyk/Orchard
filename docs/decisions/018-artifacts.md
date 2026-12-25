@@ -49,6 +49,7 @@ The owner chooses for each project and action: only me, the Lead, the worker of 
 - **Nothing changes between the look and the action through Orchard.** Both are one turn at the artifact, and the action names that look. A look that was cut off is none.
 - **Ten in a row without the owner** is the end, counted and not looked up by time, because a clock can go back, so two programs cannot answer each other for ever.
 - **Orchard is no wall.** An agent with a sign-in of its own can act past it. The page says so.
+- **The kind offers whole conditions, and the owner picks one** (decided on 2026-12-25, [not built](../../contracts/artifact/additions.md#ready-made-choices)). "As soon as it can" and "when all reviewers agreed" are two sentences that anybody understands, and six conditions are not. The sentences are the kind's, or Orchard would know what a merge is.
 
 ## Waiting
 
@@ -59,6 +60,38 @@ A wait always ends: with news, after its deadline, or because nobody can look an
 ## An action that nobody is sure about
 
 A program can die after it merged and before it said so. Orchard then says `unsure` and never tries again by itself. A kind can offer a question that proves whether it happened. Without proof the owner looks and decides. A second try names the risk of doing it twice.
+
+It is also never one of the tries below.
+
+## What is different for one owner
+
+Decided on 2026-12-25, [not built](../../contracts/artifact/additions.md#overrides). A company starts its CI with a comment, or a bot merges. Before, the only way was a copy of the whole kind, and nobody repairs a copy.
+
+**One kind, and one text without code that says what is different:** everywhere, and for one place such as a repository. The narrowest counts, value by value.
+
+- **Orchard keeps the text in its own data,** and a file only brings it in or takes it out. A file that Orchard watches would be a second truth beside the choices on the page, and any agent could write in it.
+- **What stands in for an action has to meet what both need.** Otherwise a comment with "/merge" would be a merge without its conditions.
+- **Something that does not fit after an update rests.** Falling back to the kind's own action would do what the owner replaced on purpose.
+- **A place that nobody knows allows nothing by itself,** because an exception could forbid it.
+
+Not taken: a kind that inherits from another one, because then two programs answer for one artifact. Patches to `kind.json`, because they could take `always` away. Patterns such as `acme/*`, until somebody needs them. An override that agents may propose, because it says what they may do.
+
+## An action that only asks
+
+Decided on 2026-12-25, [not built](../../contracts/artifact/additions.md#an-action-whose-outcome-comes-later). A comment asks a bot to merge, and a job does it minutes later or fails. "Did" is then true for the comment and wrong for the merge.
+
+**So the outcome is a state of its own:** asked, running, happened, failed, or no answer. It is worked out from the next looks. The state of a named check counts, and the text of a bot does not, because anybody can write a comment.
+
+**A failed one is tried again by itself, three times for one version, with growing pauses.** The owner asked for that: infrastructure fails, and a night should not end there. Four borders keep it harmless:
+
+- **Only a failure is repeated.** After no answer the first one can still happen, so a second one could do it twice.
+- **Before each try everything is looked at anew:** version, conditions, whether it happened, whether the last job has ended.
+- **A reason that somebody has to repair is not repeated.** A failed test, a conflict or a wanted change is a condition that does not hold. The agent gets it as news.
+- **If nobody can tell why, the page says so,** and the limit is the same. To guess from the log of a job would be to believe the text of others.
+
+**The job of the request is no check of the content.** GitHub would call a pull request unstable because the merge job failed, and nobody could ask again. So the kind leaves that one part out, unless GitHub demands it. The price: whoever names a real test there takes it out of the conditions. The page says so at the yes.
+
+Not taken: a limit in hours, because one commit is what failed. Webhooks, for the reason below. A step "start the missing job" inside the merge, because an action with a rule of its own does the same and needs no new word.
 
 ## What it does not do
 
