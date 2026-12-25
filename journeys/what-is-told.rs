@@ -43,10 +43,13 @@ fn at(phase: &Value, rest: &str) -> String {
 /// The test calls the tools itself, so it can be faster than the Host, which still writes down the
 /// process of the worker. That changes the task too.
 fn until_noted(place: &Place) {
-    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    until_none(place, "SELECT phase FROM runs WHERE process_group IS NULL");
+}
+
+fn until_none(place: &Place, rows: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !place.rows(not_noted).is_empty() {
-        assert!(Instant::now() < deadline, "the process was never noted");
+    while !place.rows(rows).is_empty() {
+        assert!(Instant::now() < deadline, "there still are some: {rows}");
         sleep(Duration::from_millis(40));
     }
 }
@@ -1369,6 +1372,11 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
+    // Orchard ends the first agent some time after its result, and writes that down.
+    until_none(
+        &place,
+        "SELECT phase FROM workers WHERE state = 'fenced' AND stopped = 0",
+    );
     until_noted(&place);
     // A last line of the log can still come in and change when something last happened.
     let shown = || {
