@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test, type TestContext } from "node:test";
+import type { ViteDevServer } from "vite";
+import { pageLoader } from "./page.ts";
+
+// Whether a real page moves a button is for the browser tests. Here is what follows from it, with a button that
+// stands where a test says.
+
+/** What the hook gets instead of React, the Host and the browser. */
+const page = {
+  /** The Host said something, and the page has not drawn it yet. */
+  news: () => {},
+  /** The page has drawn it. */
+  drawn: () => {},
+  /** The owner taps or types. */
+  own: () => {},
+};
+const button = { y: 100, scrolled: 0, dataset: {} as Record<string, string> };
+const element = {
+  dataset: button.dataset,
+  getBoundingClientRect: () => ({ x: 0, y: button.y, width: 80 }),
+  parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, parentElement: null },
+};
+
+let vite: ViteDevServer;
+let isMoved: () => boolean;
+before(async () => {
+  Object.assign(globalThis, {
+    standIns: {
+      useRef: (current: unknown) => ({ current }),
+      useEffect: (effect: () => void) => effect(),
+      useHost: () => ({ subscribe: (hears: () => void) => ((page.news = hears), () => {}) }),
+    },
+    addEventListener: (_: string, hears: () => void) => (page.own = hears),
+    requestAnimationFrame: (draws: () => void) => ((page.drawn = draws), 1),
+    cancelAnimationFrame: () => {},
+  });
+  vite = await pageLoader({
+    name: "stand-ins",
+    enforce: "pre",
+    transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
+      : `const { useRef, useEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
+  });
+  const { useMoved } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  isMoved = useMoved({ current: element as unknown as HTMLElement });
+});
+after(() => vite.close());
+beforeEach(() => {
+  Object.assign(button, { y: 100, scrolled: 0 });
+  delete button.dataset.moved;
+});
+const still = (t: TestContext) => t.mock.timers.enable({ apis: ["setTimeout"] });
+
+test("a button that the page moved takes no tap for half a second", (t) => {
+  still(t);
+  page.news();
+  button.y = 40;
+  page.drawn();
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(499);
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(1);
+  assert.equal(isMoved(), false);
+});
+
+test("a tap that comes before the next frame counts for what stood there too", (t) => {
+  still(t);
+  page.news();
+  button.y = 40;
+  assert.equal(isMoved(), true);
+});
+
+test("a button that stayed, or that the owner moved, takes the tap at once", (t) => {
+  still(t);
+  page.news();
+  button.y += 8;
+  assert.equal(isMoved(), false, "nothing else came under the finger");
+  page.news();
+  Object.assign(button, { y: 20, scrolled: 88 });
+  assert.equal(isMoved(), false, "the owner scrolled");
+  page.own();
+  page.news();
+  button.y = 300;
+  assert.equal(isMoved(), false, "it follows from the owner's own tap");
+});
