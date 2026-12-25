@@ -5,7 +5,8 @@ import { isBlank, letters, LONGEST } from "./text.mjs";
 
 // All that one item can bring fits into one answer.
 export const MOST_LINES = 200;
-const MOST_READ = 20_000, MOST_FILES = 50;
+const MOST_READ = 20_000, MOST_FILES = 50, MOST_OF_ONE = 60;
+const REST = "The rest of this is only in Omnigent.";
 // Of what a failed command printed, as in Orchard's own runner.
 const LAST = 800;
 // Both sign-ins have such tokens, and a run gets a new access while it works. The end is optional, so that
@@ -88,8 +89,14 @@ function parts([kind, text]) {
   for (let at = 0; at < Math.min(all.length, MOST_READ); at += LONGEST) {
     whole.push(all.slice(at, at + LONGEST).join(""));
   }
-  if (all.length > MOST_READ) whole.push("The rest of this is only in Omnigent.");
+  if (all.length > MOST_READ) whole.push(REST);
   return whole.filter((part) => !isBlank(part)).map((part) => ({ kind, text: part, sent: false }));
+}
+
+/** Never more than fit into any answer, or the log would stand still there. */
+function whole(item, how) {
+  const its = meaning(item, how).flatMap(parts);
+  return its.length > MOST_OF_ONE ? [...its.slice(0, MOST_OF_ONE - 1), { ...its[0], text: REST }] : its;
 }
 
 /** One item is always the same lines, whatever stands around it. So a mark behind it says enough. `place` is
@@ -98,7 +105,7 @@ export function take(items, room, how) {
   const lines = [];
   let place = null;
   for (const item of items) {
-    const its = meaning(item, how).flatMap(parts);
+    const its = whole(item, how);
     if (lines.length + its.length > room) return { lines, place, isFull: true };
     lines.push(...its);
     place = item.id;

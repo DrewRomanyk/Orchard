@@ -191,7 +191,8 @@ const TEXTS = {
 };
 const isFit = (one) => {
   if (!isText(one?.id) || label(one.id, 150) !== one.id || !isText(one.type)) return false;
-  const texts = (Object.hasOwn(TEXTS, one.type) ? TEXTS[one.type] : []).map((name) => one[name]);
+  const names = ["response_id", ...Object.hasOwn(TEXTS, one.type) ? TEXTS[one.type] : []];
+  const texts = names.map((name) => one[name]);
   if (isMessage(one) && Array.isArray(one.content)) texts.push(...one.content.map((part) => part?.text));
   return texts.every((text) => (text ?? "") === "" || isText(text));
 };
@@ -209,6 +210,11 @@ export function refuseCommand(text) {
 export class Omnigent {
   constructor(server, token, isAdmin, hide) {
     Object.assign(this, { server, token, isAdmin, hide, until: Infinity });
+  }
+
+  /** Whether that time is over. It can end a moment before the clock says so. */
+  get isLate() {
+    return Date.now() > this.until - 50;
   }
 
   /** From now on, all questions together have only so long. */
@@ -279,24 +285,30 @@ export class Omnigent {
   }
 
   /** One page of its history, without what has a strange form. `isBroken` is that some of that stands before
-   * the last one of these, and `isWhole` that nothing at all comes after it. */
+   * the last one of these, and `isWhole` that nothing at all comes after it. `isStuck` is that all of it has one
+   * and more follows. */
   async page(session, which, limit = PAGE) {
     const said = await this.call("GET", `${path(session)}/items?${which}&limit=${limit}`, null, { most: HISTORY });
     if (!said) throw new Gone("Omnigent no longer has this session.");
     if (!Array.isArray(said.data)) throw strange(this.server, 200);
     const data = said.data.filter(isFit), isBroken = said.data.lastIndexOf(data.at(-1)) >= data.length;
     const isWhole = said.has_more === false && data.at(-1) === said.data.at(-1);
-    return { data, isBroken, isWhole };
+    return { data, isBroken, isWhole, isStuck: !data.length && said.has_more !== false };
   }
 
-  /** The same with fewer, as long as they are too long for one answer. */
+  /** The same with fewer, as long as they are too long for one answer. If none of these can be read, once more
+   * with many. */
   async items(session, which, limit = PAGE) {
+    let page;
     try {
-      return await this.page(session, which, limit);
+      page = await this.page(session, which, limit);
     } catch (error) {
       if (!(error instanceof TooLong) || limit === 1) throw error;
       return this.items(session, which, fewer(limit));
     }
+    if (page.isStuck && limit < PAGE) page = await this.page(session, which, PAGE);
+    if (page.isStuck) throw new TooLong("Omnigent has too many items that this plugin cannot read.");
+    return page;
   }
 
   /** Which turn answers the first message, which is Orchard's. Undefined until Codex began with it. */
@@ -329,7 +341,7 @@ export class Omnigent {
 
   /** Its place, or that of an older one if it has a strange form. Empty if there is none at all. */
   async newest(session) {
-    const { data, isWhole } = await this.items(session, "order=desc");
+    const { data, isWhole } = await this.items(session, "order=desc", 1);
     if (!data.length && !isWhole) throw strange(this.server, 200);
     return data[0]?.id ?? "";
   }

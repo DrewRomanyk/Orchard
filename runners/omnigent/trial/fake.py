@@ -38,6 +38,8 @@ class Server(ThreadingHTTPServer):
         self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
         # How long a stop takes, and what somebody does just before it.
         self.stops_after, self.on_stop, self.refuses = 0, None, None
+        # Any answer that has this item takes so many seconds.
+        self.slow, self.wish = {}, "Run: cargo fetch"
         # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
         self.log = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -94,7 +96,7 @@ class Server(ThreadingHTTPServer):
     def says(self, session, role, text="Hello", **more):
         """Each message of somebody begins a turn."""
         session["turn"] += role == "user"
-        self.does(session, "message", role=role, content=[{"type": "text", "text": text}], **more)
+        return self.does(session, "message", role=role, content=[{"type": "text", "text": text}], **more)
 
     def does(self, session, kind, /, **more):
         self.counted += 1
@@ -119,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def show(self, session):
         error = session["error"] and {"code": "codex_turn_error", "message": session["error"]}
-        wishes = [{"elicitation_id": "e-1", "params": {"message": "Run: cargo fetch"}}]
+        wishes = [None, {"elicitation_id": "e-1", "params": {"message": self.server.wish}}]
         if session["host"] in self.server.away:
             self.server.come_back()
         return self.tell(200, {
@@ -180,8 +182,9 @@ class Handler(BaseHTTPRequestHandler):
                     return refuses(400, "no longer exists", "stale_cursor")
                 items = [one for one in everything[at + 1:] if one in items]
                 after = None
-            at = next((at + 1 for at, one in enumerate(items) if of(one, "id") == after), 0)
+            at = next((at + 1 for at, one in enumerate(items) if after and of(one, "id") == after), 0)
             some = items[at:at + most]
+            time.sleep(sum(all_.slow.get(of(one, "id"), 0) for one in some))
             said = {"data": some, "has_more": len(items) > at + most}
             if all_.log == "breaks off" and asked["order"] == ["asc"] and "type" not in asked:
                 body = json.dumps(said).encode()

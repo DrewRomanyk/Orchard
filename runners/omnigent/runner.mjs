@@ -53,13 +53,16 @@ const LASTS = 20 * 60 * 1000;
 const READS_WITHIN = 3000;
 // Omnigent confirmed that everything has ended which could send it more. This is for what was on its way.
 const SETTLES_WITHIN = 2000;
+// Places in the log that are no item: after a gap that was told, before anybody knows where it goes on, and
+// after one that was told at the very end.
+const LOST = "lost", END = "end";
 
 class Runner {
-  constructor(readyWithin) {
+  constructor(readyWithin, settlesWithin) {
     this.lasting = new Lasting();
     // Read once. The owner can sign in to another server between two questions.
     this.to = this.lasting.signIn();
-    this.readyWithin = readyWithin;
+    Object.assign(this, { readyWithin, settlesWithin });
   }
 
   async reply(ask) {
@@ -306,8 +309,8 @@ class Runner {
       const state = await this.now(ask, there, file, notes, now);
       if (state) return this.seen(ask, notes, state, await this.read(ask, file, notes, there));
     }
-    await this.close(there, notes, now);
-    if (!notes.isForced && await this.commands(there, file, notes) !== "refused") {
+    await this.close(there, file, notes, now);
+    if (!notes.isForced && !await this.areRefused(there, file, notes)) {
       file.add(notes, { ending: OPENED, isForced: true });
     }
     this.finish(file, notes, notes.ending);
@@ -350,16 +353,22 @@ class Runner {
     return Date.now() - since[0] > ANSWERS_WITHIN ? "open" : "waits";
   }
 
+  /** The last look at them. A command or its answer can still have been on its way when the agent ended. */
+  async areRefused(there, file, notes) {
+    if (await this.commands(there, file, notes) === "open") return false;
+    await sleep(Math.max(0, notes.ended + this.settlesWithin - Date.now()));
+    return await this.commands(there, file, notes) === "refused";
+  }
+
   finish(file, notes, over) {
-    file.add(notes, { over, ended: Date.now() });
+    file.add(notes, { over, ended: notes.ended ?? Date.now() });
   }
 
   /** What it does now, or how it ended. */
   async state(there, file, notes, now) {
-    const wishes = now.pending_elicitations ?? [], isGone = now.host_online === false;
-    if (wishes.length && !isGone) {
-      return { is: "waiting", turn: null, on: wishes.slice(0, 50).map((one) => wish(one, this.hide(notes))) };
-    }
+    const isGone = now.host_online === false;
+    const wishes = [now.pending_elicitations].flat().filter((one) => one && typeof one === "object").slice(0, 50);
+    if (wishes.length && !isGone) return { is: "waiting", turn: null, on: this.wishes(file, notes, wishes) };
     if (isIdle(now)) {
       if (!notes.turn) file.add(notes, { turn: await there.turn(notes.session) });
       const { session, turn } = notes;
@@ -378,11 +387,22 @@ class Runner {
       : "The start can still be on its way.");
   }
 
+  /** Each keeps the text that it had first, also if other words of it have to be hidden later. */
+  wishes(file, notes, all) {
+    const now = all.map((one) => wish(one, this.hide(notes)));
+    const wishes = { ...Object.fromEntries(now.map(({ id, text }) => [id, text])), ...notes.wishes };
+    if (hash(wishes) !== hash(notes.wishes)) file.add(notes, { wishes });
+    return now.map((one) => ({ ...one, text: wishes[one.id] }));
+  }
+
   /** Something could wake the agent again, or somebody write to it. So it is over only once Omnigent
    * ended its program in the room, or Orchard the room. A lost connection ends nothing: after a restart
    * of the server everything seems to be gone, and comes back. */
-  async close(there, { session, closed }, now) {
-    if (closed) return;
+  async close(there, file, notes, now) {
+    const { session, closed, ended } = notes;
+    // Omnigent confirmed it before, and nobody began anything since.
+    if (ended && now.runner_online === false) return;
+    if (closed) return file.add(notes, { ended: Date.now() });
     if (now.host_online === false) {
       throw new Lost("Omnigent has no connection to the room, so it cannot end the agent.");
     }
@@ -391,6 +411,7 @@ class Runner {
     if (now?.host_online !== true || now.runner_online !== false) {
       throw new Away("Omnigent has not ended this agent yet.");
     }
+    file.add(notes, { ended: Date.now(), isConfirmed: true });
   }
 
   over({ over }) {
@@ -405,29 +426,41 @@ class Runner {
     file.add(notes, { access });
   }
 
-  /** The place is how many lines of its own this plugin told, and the last item of Omnigent. That is null if
-   * this run never had such a place. */
+  /** The place is of which run it is, how many lines of its own this plugin told, and the last item of Omnigent.
+   * One that this run never had is a gap. */
   place({ after }, notes) {
-    const own = [this.start(notes), ...Array(notes.losses ?? 0).fill(LOSS)];
-    const [, told, item = ""] = /^(\d+)(?:\.(.*))?$/.exec(after ?? "0") ?? [];
-    const isKnown = Number(told) <= own.length && (notes.session || !item);
-    return { own, told: isKnown ? Number(told) : own.length, item: isKnown ? item : null };
+    const own = [this.start(notes), ...Array(notes.losses ?? 0).fill(LOSS)], run = hash(notes.run).slice(0, 8);
+    const at = (item) => `${run}.${own.length}.${item}`;
+    if ((after ?? "0") === "0") return { own, at, told: 0, item: "", isGap: false };
+    const [, its, told, item] = /^(\w+)\.(\d+)\.(.*)$/.exec(after) ?? [];
+    const isKnown = its === run && Number(told) <= own.length;
+    return { own, at, told: isKnown ? Number(told) : 0, item: isKnown ? item : LOST, isGap: !isKnown };
+  }
+
+  /** Whether no line follows this place. If Omnigent never confirmed the end, a gap comes before that. */
+  isLast(item, { final, isConfirmed, session }) {
+    return item === END || (item === final && Boolean(isConfirmed || !session));
   }
 
   /** What Omnigent has after that place, as far as it fits into one answer and into the time. What does not come
    * now comes at the next look. The state of the run is known before and waits for none of it. */
   async read(ask, file, notes, there) {
-    const { own, told, item } = this.place(ask, notes), { demands, session } = notes;
+    const { own, told, item, isGap } = this.place(ask, notes), { demands, session } = notes;
     const how = { folder: demands.place.folder, message: demands.message, hide: this.hide(notes) };
-    const read = { lines: [], item, isGap: false };
+    const read = { lines: [], item, isGap };
     there.hurry(READS_WITHIN);
     try {
       for (let isEnd = false; !isEnd && read.item !== notes.final;) {
-        const page = read.item === null ? null : await there.since(session, read.item, notes.page);
+        const page = read.item === LOST ? null : await there.since(session, read.item, notes.page);
         // What is gone is gone before the first line of an answer.
         if ((!page || page.isBroken) && read.lines.length) break;
         // Some cannot be read, so it goes on from the newest. Never from the beginning again.
-        if (!page) return { ...read, item: notes.final ?? await there.newest(session), isGap: true };
+        if (!page) {
+          read.isGap ||= read.item !== LOST;
+          read.item = LOST;
+          read.item = notes.final ?? await there.newest(session);
+          break;
+        }
         read.isGap ||= page.isBroken;
         const end = page.data.findIndex(({ id }) => id === notes.final) + 1 || page.data.length;
         const room = MOST_LINES - (own.length - told) - read.lines.length;
@@ -441,30 +474,34 @@ class Runner {
     } catch (error) {
       if (error instanceof Gone) return this.gone(file, notes);
       if (!isNoAnswer(error)) throw error;
-      // So many at once may never come in time.
-      if (read.item === item && item !== null) file.add(notes, { page: fewer(notes.page) });
+      // So many at once may never come in time. If a single one does not, it is like one that is too long.
+      if (there.isLate && read.item === item && item !== LOST) {
+        if (notes.page === 1) Object.assign(read, { item: LOST, isGap: true });
+        file.add(notes, { page: notes.page === 1 ? undefined : fewer(notes.page) });
+      }
     }
-    return read;
+    const isUnsure = read.item === notes.final && !read.lines.length && !this.isLast(read.item, notes);
+    return isUnsure ? NO_MORE : read;
   }
 
   /** The last item of the run. What Orchard once heard to be the end has to stay it. */
   settle(file, notes, item) {
-    const isOver = notes.over && Date.now() - notes.ended >= SETTLES_WITHIN;
+    const isOver = notes.over && Date.now() - notes.ended >= this.settlesWithin;
     if (isOver && notes.final === undefined) file.add(notes, { final: item });
   }
 
   /** Omnigent has no lines any more. */
   gone(file, notes) {
-    if (notes.over && notes.final === undefined) file.add(notes, { final: "gone" });
-    return { lines: [], item: "gone", isGap: true };
+    if (notes.over && notes.final === undefined) file.add(notes, { final: END });
+    return NO_MORE;
   }
 
   /** The last lines. The end that is known does not wait for them, and Orchard asks again for a while. */
   async rest(ask, file, notes) {
-    const { item } = this.place(ask, notes), nothing = { lines: [], item, isGap: false };
+    const { item, isGap } = this.place(ask, notes), nothing = { lines: [], item, isGap };
     if (!notes.session && notes.final === undefined) file.add(notes, { final: "" });
-    if (item === notes.final) return nothing;
-    if (!notes.session) return { ...nothing, item: "", isGap: true };
+    if (!notes.session) return { ...nothing, item: "" };
+    if (this.isLast(item, notes)) return nothing;
     try {
       return await this.read(ask, file, notes, await this.signedIn({ notes }));
     } catch (error) {
@@ -477,7 +514,7 @@ class Runner {
    * Codex is signed in anew since then, nobody knows any more what to hide. */
   hide(notes) {
     const { to } = this, its = tried(() => codex.signIn()).value?.secrets ?? [];
-    if (notes?.codex && notes.codex !== hash(its)) return hideAll;
+    if (notes && notes.codex !== hash(its)) return hideAll;
     return hider([to.refresh, this.lasting.access(to)?.token, ...its].filter(Boolean));
   }
 
@@ -488,7 +525,7 @@ class Runner {
   }
 
   seen(ask, notes, state, read) {
-    const { own, told } = this.place(ask, notes), isStarted = state.is !== "prepared";
+    const { own, at, told } = this.place(ask, notes), isStarted = state.is !== "prepared";
     // Orchard takes no null here.
     const asked = notes.model ?? label(notes.demands?.model);
     return {
@@ -499,9 +536,8 @@ class Runner {
       },
       lines: isStarted ? [...own.slice(told), ...read.lines] : [],
       missing: read?.isGap ? "lines" : "nothing",
-      // A place that says nothing stays, until something could be read.
-      next: read?.item === null ? ask.after : isStarted ? `${own.length}.${read.item}` : "0",
-      last: state.is === "over" && read.item === notes.final,
+      next: isStarted ? at(read.item) : "0",
+      last: state.is === "over" && this.isLast(read.item, notes),
     };
   }
 
@@ -529,6 +565,9 @@ class Runner {
 }
 
 const isNoAnswer = (error) => [Away, SignedOut, Declined].some((kind) => error instanceof kind);
+
+// Some lines can be missing, and no other comes.
+const NO_MORE = { lines: [], item: END, isGap: true };
 
 const LOSS = {
   kind: "problem", sent: false,
@@ -585,9 +624,11 @@ function endOf({ status, last_task_error: error }, turn, items, hide) {
 function failure(error, its, hide) {
   // It can say that something failed a moment before it says why there.
   const said = error ?? its.find(({ type }) => type === "error");
-  const detail = cut(hide(said?.message), 1000) ?? "Omnigent names no reason.";
-  // Codex's own words. Omnigent hands on no kind, and no time.
-  if (/usage limit/i.test(detail)) return { is: "failed", because: "usage_limit", resets: null, detail };
+  const text = said?.message, detail = cut(hide(text), 1000) ?? "Omnigent names no reason.";
+  // Codex's own words, before anything of them is hidden. Omnigent hands on no kind, and no time.
+  if (typeof text === "string" && /usage limit/i.test(text)) {
+    return { is: "failed", because: "usage_limit", resets: null, detail };
+  }
   return { is: "failed", because: "unknown", detail };
 }
 
@@ -609,12 +650,15 @@ function tried(find) {
   }
 }
 
-const { values } = parseArgs({ options: { "ready-within": { type: "string" } } });
+// Only the trials name other times.
+const { values } = parseArgs({ options: { "ready-within": { type: "string" }, "settles-within": { type: "string" } } });
+const time = (name, usual) => Number(values[name] ?? usual);
 // One process answers one call, so whatever a later one needs is in the notes.
 const line = await new Promise((done) => createInterface({ input: process.stdin }).once("line", done));
 const ask = JSON.parse(line);
 within(TIMES[ask.call] ?? TIMES.look);
-const reply = await new Runner(Number(values["ready-within"] ?? READY_WITHIN)).reply(ask);
+const runner = new Runner(time("ready-within", READY_WITHIN), time("settles-within", SETTLES_WITHIN));
+const reply = await runner.reply(ask);
 await new Promise((done) => process.stdout.write(`${JSON.stringify({ call: ask.call, ...reply })}\n`, done));
 // An idle connection would keep the process.
 process.exit();

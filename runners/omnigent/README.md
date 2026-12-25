@@ -55,12 +55,12 @@ The first line links to the session in Omnigent. After it comes what Orchard's o
 | Any other tool | Its name |
 
 - **Calls of Orchard's own tools are not in it,** because Omnigent keeps none of them. What they saved shows in Orchard anyway.
-- **A text ends after 20,000 characters,** and the log says that the rest is only in Omnigent.
-- **What cannot be read is a gap.** That is an item that is gone, longer than 16 MB or of a strange form. Then the log says that lines are missing. If its place is lost, it goes on from the newest item.
+- **A text ends after 20,000 characters and one item after 60 lines,** and the log says that the rest is only in Omnigent.
+- **What cannot be read is a gap.** That is an item that is gone, longer than 16 MB, too slow or of a strange form. Then the log says that lines are missing. If its place is lost, it goes on from the newest item.
 - **The state of a run waits for no line.** Each look first asks how the run is, and then reads the log for at most three seconds. If the last lines cannot be read, Orchard asks for half a minute and then says that some may be missing.
-- **The last line stays the last one.** Before `over`, Omnigent confirmed that everything has ended which sends it the agent's items. The plugin waits two more seconds for what was on its way. What somebody writes in Omnigent later is not in the log.
+- **The last line stays the last one.** Before `over`, Omnigent confirmed that everything has ended which sends it the agent's items. The plugin waits two more seconds for what was on its way, and only then says `over`. What arrives more than two seconds after the end is not in the log. If Omnigent did not confirm the end, for example because you stopped the run, the log says at its end that lines can be missing.
 - **One line can be missing without a gap.** Omnigent keeps a message back that somebody sends while the session starts, and later puts it at its old place. If the log was past that place, the message is not in it. Nothing else that the log shows can change or come in before an older item. This was read in Omnigent's source, not tried.
-- **Both sign-ins become "[hidden]"** wherever they stand as they are written. In another form or in two parts nobody finds them. So this is no wall, and only the sandbox is one. If Codex on this computer is signed out or signed in anew during a run, the plugin no longer knows what to hide. Then the log shows no text of that run, and says why.
+- **Both sign-ins become "[hidden]"** wherever they stand as they are written. In another form or in two parts nobody finds them. So this is no wall, and only the sandbox is one. If Codex on this computer gets another sign-in during a run, the plugin no longer knows what to hide. Then the log shows no text of that run from there on, and says why. That happens if you sign out or in, and also **if Codex renews its sign-in by itself** while you use it.
 
 ## Codex's sandbox
 
