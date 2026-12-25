@@ -163,18 +163,22 @@ fn what_the_owner_started_from_the_folder_for_temporary_files_lives_on() {
     let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     until(&events, "ready");
+    // Another title at each look.
+    let titles = r#"chdir "/"; $end = time + 30; while (time < $end) { $0 = "title " . $n++;
+        select undef, undef, undef, 0.001 } exit"#;
     let shell = [
         "export PWD OLDPWD; unset TMPDIR",
         &format!("cd '{}'", stage.path(SCRATCH).display()),
         &hide("../work/in", "chdir \"/\"", &other()),
         "cd ../work",
         &hide("was", "chdir \"/\"", &other()),
+        &hide("busy", titles, APPLES),
     ];
     let opens = Command::new("/bin/sh")
         .args(["-c", &shell.join("\n")])
         .status();
     assert!(opens.unwrap().success());
-    let ids = ["marked", "in", "was"].map(|name| stage.number(name));
+    let ids = ["marked", "in", "was", "busy"].map(|name| stage.number(name));
     let has = |id: u32, variable: &str| {
         let output = Command::new("/bin/ps")
             .args(["-E", "-ww", "-o", "command=", "-p", &id.to_string()])
@@ -187,11 +191,20 @@ fn what_the_owner_started_from_the_folder_for_temporary_files_lives_on() {
     wait_for("each has only its own", || {
         has(ids[0], "TMPDIR") && has(ids[1], "PWD") && has(ids[2], "OLDPWD")
     });
+    let title = || {
+        let command = ["-o", "command=", "-p", &ids[3].to_string()];
+        Command::new("/bin/ps")
+            .args(command)
+            .output()
+            .unwrap()
+            .stdout
+    };
+    wait_for("it changes its title", || title() != title());
     run.stop(SECOND);
     let (_, ended) = rest(&events);
     let alive = ids.map(lives);
     ids[1..].iter().copied().for_each(end);
-    assert_eq!(alive, [false, true, true]);
+    assert_eq!(alive, [false, true, true, true]);
     assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
 }
 
