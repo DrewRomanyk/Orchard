@@ -3,8 +3,8 @@ name: refactor
 description: "Use when simplifying code, moving responsibility or removing duplication while preserving existing observable behavior. Use cleanup for feature retirement."
 ---
 
-Identify behavior to preserve, including errors, ordering, persisted data and public interfaces. Capture a characterization case at the real boundary. Find the owner of the invariant and eliminate duplicated decisions there.
+Name the behavior to preserve: errors, order, stored data, public interfaces. Find the owner of each rule and remove other copies of its decision. Start where the gain is large and the risk small, and try a new pattern in one place first.
 
-Prefer straightforward deletion or relocation over speculative generalization. Isolate intentional product changes in a separate decision. Replay before and after with the same fixtures. Explain any remaining duplication by the concrete differences that require it.
+Each change gets a fresh thread, a short brief and at most about 100,000 tokens of context. Prefer deletion or relocation over generalization. Run the same cases at the real boundary and measure the size, before and after. Explain duplication that stays by its concrete differences.
 
-Give `verify` the before and after builds with the same characterization cases. If behavior must change, surface that choice separately.
+Give `verify` both builds with these cases. Bring up a change of behavior as a separate decision.

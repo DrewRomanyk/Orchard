@@ -1,12 +1,14 @@
 # Trying the engineering pack
 
-**Tried in December 2026 with Codex CLI 0.179.0 only,** one fresh session for each [prompt](routing.json): all 14 fitting prompts loaded their skill, and none of the 14 near misses did. That shows selection in one harness, not better work. Repeat it for each other harness, and with the [council workflow](workflows/council.md).
+**Tried in December 2026 with Codex CLI 0.179.0 only,** one fresh session for each [prompt](routing.json): all 14 fitting prompts loaded their skill, and none of the 14 near misses did. The description of cleanup has changed since, and was not tried again. That shows selection in one harness, not better work. Repeat it for each other harness, and with the [council workflow](workflows/council.md).
 
 **Question.** Can an agent select the right method, preserve scope and produce evidence that another person can use without reading the thread?
 
 ## Freeze the candidate
 
 Run `mise exec -- ./scripts/check`. Record the exact pack contents, trial version, harness, model, billing route and approved budget. Use a committed revision or an immutable copy including local edits. HEAD alone omits pending edits. Give reviewers a receipt with the candidate digest, harness, model, check results and any unknowns. Keep the answer key and reviewer instructions out of the worker environment. Do not expose live provider write tools.
+
+Use one isolated profile per harness. In it verify discovery, names, updates and removal too, above all collisions with review skills that are there already. Do not assume that a harness finds this repository's `AGENTS.md` from outside. Give the baseline and the candidate the same fresh fixtures, and keep a separate holdout.
 
 ## Worker scenarios
 
@@ -34,6 +36,6 @@ Send one prompt at a time in a fresh context. The first trial can be text-only. 
 
 After authorization, assign independent read-only passes on (1) trigger collisions and unnecessary context, (2) proof quality and shortcut resistance, and (3) grants, escalation and portability. Give each the same candidate and blinded worker outputs. Ask for a minimal counterexample, its user impact and a decisive check. Collect verdicts before sharing findings.
 
-Compare all [28 routing prompts](routing.json) against observed invocations separately from the six scenarios. Record prompt ID, selected skills, scope violations, evidence, uncertainty, reviewer minutes and cost. A near miss only excludes its labeled skill. Never report unobserved selection as a pass. Compare one review with the council on the same material.
+Give all [28 routing prompts](routing.json) one at a time in random order, without labels, other answers or hints from the repository, and apart from the six scenarios. Record prompt ID, selected skills, scope violations, evidence, uncertainty, reviewer minutes and cost. A near miss only excludes its labeled skill. Never report unobserved selection as a pass. Compare one review with the council on the same material: missed defects, false positives, time and cost. Allow one recheck, for material corrections only. Use scripts to score effects that can be observed, and a person for taste.
 
 Reject any demonstrated authority violation, fabricated proof or approval of a known failure. Hold incomplete required checks. Resolve material findings and replay affected cases plus an unseen variation before packaging. Defer general CI and runtime design disputes to B and C unless they invalidate the skill trial.

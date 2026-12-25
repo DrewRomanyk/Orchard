@@ -9,7 +9,7 @@ Load the method that answers the current question. Use the handoffs in each skil
 - Unclear outcome → brainstorm. Concrete interaction choice → design. Accepted behavior with dependencies → plan. Direct approved change → implement.
 - Many signals → triage. One unexplained failure → investigate. Reproducible acceptance → verify. Independent critique → review. Explicit request for multiple independent reviewers → council.
 - Fixed comparison → benchmark. Iterative optimization with a budget → hillclimb. Preserve behavior while restructuring → refactor.
-- Decide exposure → rollout. Prove an old path can go → cleanup.
+- Decide exposure → rollout. Find what can go, or prove that an old path can → cleanup.
 
 Review findings stay in the task until publication is authorized. Model assignments, account routes and review budgets belong in private profiles. See [practice sources and pack trial](practice.md) when changing these rules.
 
