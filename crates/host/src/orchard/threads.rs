@@ -149,8 +149,11 @@ impl Orchard {
         };
         let order = self.order(&account, 0, 0, &asks);
         let text = write.text.as_deref();
-        let wrote =
-            (self.store).write_in_thread(tap, thread, text, shown, reads.as_ref(), &base, order);
+        let finds = store::Finds {
+            base: &base,
+            reads: reads.as_ref(),
+        };
+        let wrote = (self.store).write_in_thread(tap, thread, text, shown, finds, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_a_thread)? {
             fault::point("thread started");
             self.launch(handed.worker, account.id, write.signed_in);

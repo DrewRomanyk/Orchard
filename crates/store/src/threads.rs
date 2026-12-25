@@ -41,6 +41,15 @@ pub struct FolderRead {
     pub at: ReadAt,
 }
 
+/// What the next run in a thread begins with.
+#[derive(Clone, Copy, Debug)]
+pub struct Finds<'a> {
+    /// The commit in its own folder.
+    pub base: &'a str,
+    /// What it gets of the thread's folder, if that has one.
+    pub reads: Option<&'a ReadAt>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadView {
     pub id: String,
@@ -139,16 +148,14 @@ impl Store {
     /// before it can finish.
     ///
     /// As with [`Store::write_to_lead`], a message that is left over starts nothing. It needs another
-    /// tap, which may come without `says`. The next run can be on another account. If the thread has a
-    /// folder, `reads` is what the next run gets of it.
+    /// tap, which may come without `says`. The next run can be on another account.
     pub async fn write_in_thread(
         &self,
         tap: Tap<'_>,
         thread: &str,
         says: Option<&str>,
         shown: TalkShown,
-        reads: Option<&ReadAt>,
-        base: &str,
+        Finds { base, reads }: Finds<'_>,
         order: Order<'_>,
     ) -> Result<Tapped<Option<Handed>>> {
         let says = says.map(str::trim).filter(|says| !says.is_empty());
