@@ -128,6 +128,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         </span>
       </header>
       <Place id="artifact" />
+      {page && <h2 className="sr-only">All about it</h2>}
       <Trouble of={artifact} />
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
@@ -259,14 +260,14 @@ function useSeen({ id, unseen, news }: Artifact): number {
   return before;
 }
 
-export function Entry({ entry: { by, byId, text, at, sort, link, edited, ours, olderVersion }, open }: { entry: ArtifactEntry; open?: (url: string) => void }) {
+export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, ours, olderVersion }, open }: { entry: ArtifactEntry; open?: (url: string) => void }) {
   return (
     <div className="grid gap-1 border-l-3 border-input pl-3">
       <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
-        <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
+        <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{place && <code className="wrap-anywhere"><Inert text={place} /></code>}{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
       </p>
       <p className="whitespace-pre-wrap wrap-anywhere"><Inert text={text} /></p>
-      {link && open && <button type="button" className="link justify-self-start text-sm" onClick={() => open(link)}>Open it there<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
+      {link && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(link)}>Open it there<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
     </div>
   );
 }

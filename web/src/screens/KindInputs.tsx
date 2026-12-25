@@ -30,7 +30,7 @@ export function OneInput({ of, value, set, entries = [] }: { of: KindInput; valu
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <p className="font-semibold"><Inert text={title} /></p>
         <p className="line-clamp-3 border-l-3 border-input pl-3 text-muted-foreground">{about.by && <><Inert text={about.by} />: </>}<Quote text={about.text} /></p>
-        {optional && <button type="button" className="link justify-self-start text-sm" onClick={() => set(undefined)}>Leave this out</button>}
+        {optional && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => set(undefined)}>Leave this out</button>}
       </div>
     );
   }
@@ -65,7 +65,7 @@ export function OneInput({ of, value, set, entries = [] }: { of: KindInput; valu
       )}</Field>
     );
   }
-  return <Field label={label}>{(ids) => type === "text" && !optional
+  return <Field label={label}>{(ids) => type === "long_text" || String(value ?? "").includes("\n")
     ? <Textarea {...ids} rows={4} value={String(value ?? "")} onChange={(e) => set(e.target.value || undefined)} />
     : <Input {...ids} value={String(value ?? "")} onChange={(e) => set(e.target.value || undefined)} />}</Field>;
 }

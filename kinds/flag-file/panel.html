@@ -54,6 +54,10 @@ select { font: inherit; min-height: 32px; max-width: 100%; padding: 2px 8px; bor
 pre { max-height: 12rem; overflow: auto; padding: 8px 10px; border-radius: var(--border-radius-sm); background: var(--color-background-secondary); white-space: pre-wrap; }
 @media (prefers-reduced-motion: reduce) { .shares i { transition: none; } }
 @media (pointer: coarse) { select, input[type="range"] { min-height: 44px; } }
+.steps { display: flex; align-items: flex-end; gap: 14px; overflow-x: auto; }
+.steps li { display: grid; justify-items: start; min-width: 4.5rem; font-variant-numeric: tabular-nums; }
+.steps i { width: 100%; border-radius: 2px 2px 0 0; background: var(--color-text-primary); }
+.steps .quiet { font-size: 12px; }
 </style>
 <main><p id="note" class="quiet">Reading…</p></main>
 <script>
@@ -112,9 +116,6 @@ const percent = (n) => `${Number(n.toFixed(2))} %`;
 
 /** What the owner is trying out here. It goes when the file says something else. */
 let trial;
-/** What changed while the panel is open. Orchard has the whole list. */
-const changes = [];
-
 /** The shares if one variant gets this much. The others divide the rest as they do now. */
 function divided(shares, variant, share) {
   const others = shares.reduce((sum, [name, n]) => sum + (name === variant ? 0 : n), 0);
@@ -175,19 +176,25 @@ function variants({ fields: { default_variant: usual }, data }) {
       name === usual ? h("span", { class: "quiet" }, "Default") : button(`default-${name}`, "Make default…", () => orchard.suggest("set_default", { variant: name }), { ariaLabel: `Make ${name} the default…` })))));
 }
 
-const WATCHED = [["state", "Switch"], ["default_variant", "Default"], ["percent", "Share"]];
 let before;
 function show(artifact) {
-  if (before && before.version !== artifact.version) {
-    const is = artifact.data;
-    const said = WATCHED.filter(([key]) => before.fields[key] !== artifact.fields[key]).map(([key, title]) => `${title}: ${before.fields[key] ?? "none"} → ${artifact.fields[key] ?? "none"}`);
-    if (is) changes.unshift(said.join(", ") || "Something else in the file changed");
-    trial = undefined;
-  }
-  if (before && JSON.stringify(before) === JSON.stringify(artifact)) return;
+  if (JSON.stringify(before) === JSON.stringify(artifact)) return;
+  if (before && before.version !== artifact.version) trial = undefined;
   before = artifact;
   draw(artifact);
   orchard.size(document.querySelector("main").scrollHeight);
+}
+
+/** How the share went up and down, from what Orchard noted. */
+function history({ news, fields }) {
+  const steps = news.filter(({ event, is }) => event === "split_changed" && typeof is === "number").slice(0, 8).reverse();
+  if (steps.length < 2) return undefined;
+  const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return h("section", {}, h("h2", {}, `How many got “${fields.variant}”`), h("ol", { class: "steps" }, steps.map(({ is, at }) => {
+    const one = h("li", {}, h("i"), h("b", {}, percent(is)), h("span", { class: "quiet" }, day.format(new Date(at))));
+    one.firstChild.style.height = `${Math.max(2, is * 0.6)}px`;
+    return one;
+  })));
 }
 
 function draw(artifact) {
@@ -203,10 +210,10 @@ function draw(artifact) {
       state !== "known" && h("p", { class: "quiet" }, "This can be old. Orchard cannot read it now."),
       h("section", {}, h("div", { class: "row between" }, h("p", { class: "state" }, whoGetsWhat(artifact)), button("switch", `Turn it ${next}…`, () => orchard.suggest("switch", { state: next })))),
       rollout(artifact),
+      history(artifact),
       fields.state === "on" && all && h("div", { class: "row between" }, h("p", {}, `Everybody gets “${all[0]}”, so the rule is not needed any more.`), button("finish", "Remove the rule…", () => orchard.suggest("finish_rollout", { variant: all[0] }))),
       variants(artifact),
       fields.targeting !== "static" && h("details", { id: "rule", open }, h("summary", {}, "The rule in the file"), h("pre", { class: "mono", tabIndex: 0 }, JSON.stringify(data.targeting, null, 2))),
-      changes.length > 0 && h("section", {}, h("h2", {}, "Changed while this is open"), h("ul", {}, changes.slice(0, 5).map((each) => h("li", { class: "quiet" }, each)))),
     ].filter(Boolean));
   }
   main.append(h("p", { id: "note", role: "status", class: "quiet" }));

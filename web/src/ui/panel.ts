@@ -96,14 +96,19 @@ export const begin = (id: Id, look: Look, box: { width: number; height: number }
 });
 export const looksNow = (look: Look, box: { width: number; height: number }) => ({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: context(look, box) });
 
+/** So much of what happened, the newest first. */
+const NEWS = 20;
+
 /** All that a panel gets to know: its own artifact. Nothing about the task, the owner's rules or any other artifact. */
-export function shown({ title, link, version, state, readAt, fields, entries, actions, data }: Artifact) {
+export function shown({ title, link, version, state, readAt, fields, entries, actions, news, data }: Artifact) {
   let own: unknown;
   try { own = JSON.parse(data || "null"); } catch { own = null; }
   return {
     title, ...(link !== undefined && { link }), ...(version !== undefined && { version }), state, ...(readAt !== undefined && { readAt }),
     fields: Object.fromEntries(fields.flatMap(({ name, value }) => (value === undefined ? [] : [[name, value]]))),
-    entries: entries.map(({ id, sort, text, by, at, link, edited, ours, olderVersion }) => ({ id, sort, text, by, at, link, edited, ours, olderVersion })),
+    entries: entries.map(({ id, sort, text, by, at, link, place, replyTo, edited, ours, olderVersion }) => ({ id, sort, text, by, at, link, place, replyTo, edited, ours, olderVersion })),
+    // The entry itself stands above.
+    news: news.slice(0, NEWS).map(({ event, says, at, version, was, is, entry }) => ({ event, says, at, version, was, is, entry: entry?.id })),
     drafts: actions.filter((one) => one.state === "asks").map(({ id, action, input, why }) => ({ id, action, input: Object.fromEntries(input.map(({ name, value }) => [name, value])), why })),
     data: own,
   };

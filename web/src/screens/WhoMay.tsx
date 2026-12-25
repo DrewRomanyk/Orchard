@@ -19,7 +19,7 @@ interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId:
 export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere | undefined; choose: () => void }) {
   const waits = here ? waitsUntil(here) : [];
   if (!here || here.who === "owner") {
-    return <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">Only you. <button type="button" className="link" onClick={choose}>Let somebody else<span className="sr-only">: <Inert text={about.action.title} /></span></button></p>;
+    return <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">Only you. <button type="button" className="link min-h-6 touch:min-h-touch" onClick={choose}>Let somebody else<span className="sr-only">: <Inert text={about.action.title} /></span></button></p>;
   }
   return (
     <div className="grid justify-items-start gap-1.5 border-l-3 border-primary pl-3 text-sm">
@@ -33,7 +33,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
       {!here.rests && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{waits.length ? "It acts as soon as that is so." : "All of it is so."}</p>}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <StopHere here={here} {...about} />
-        <button type="button" className="link min-h-8.5" onClick={choose}>Change this<span className="sr-only">: <Inert text={about.action.title} /></span></button>
+        <button type="button" className="link min-h-8.5 touch:min-h-touch" onClick={choose}>Change this<span className="sr-only">: <Inert text={about.action.title} /></span></button>
       </div>
     </div>
   );

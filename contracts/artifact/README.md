@@ -241,13 +241,14 @@ The artifact:
 {
   "title": "new-menu", "link": "https://…", "version": "v7", "state": "known", "readAt": "2026-12-25T09:30:00Z",
   "fields": { "percent": 10 },
-  "entries": [{ "id": "c1", "sort": "Comment", "text": "…", "by": "Kim", "at": "…", "link": "https://…", "edited": false, "ours": false }],
+  "entries": [{ "id": "c1", "sort": "Comment", "text": "…", "by": "Kim", "at": "…", "link": "https://…", "place": "src/menu.ts:12", "replyTo": "c0", "edited": false, "ours": false }],
+  "news": [{ "event": "changed", "says": "The switch was changed", "at": "…", "version": "v7", "was": 5, "is": 10 }],
   "drafts": [{ "id": "…", "action": "set_percent", "input": { "percent": 25 }, "why": "…" }],
   "data": {}
 }
 ```
 
-`state` is `new`, `known`, `unknown` or `gone`. With `unknown` everything else is from `readAt`, so a panel should not show it as new. A field without a value is absent. `data` is what the program gave, and `null` without it. A panel gets no history: it can compare what it hears while it is open, and nothing more. It may be closed and opened at any time, so what the owner types in it can be lost.
+`state` is `new`, `known`, `unknown` or `gone`. With `unknown` everything else is from `readAt`, so a panel should not show it as new. A field without a value is absent. `data` is what the program gave, and `null` without it. `news` are the newest 20 [events](#events) that Orchard made, the newest first. With an entry, `entry` is its ID. It may be closed and opened at any time, so what the owner types in it can be lost.
 
 ### How to write one
 

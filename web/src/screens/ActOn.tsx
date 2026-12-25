@@ -134,7 +134,7 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */
 export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction; artifact: Artifact; action: KindAction | undefined; ask: (question: Question) => void }) {
   const [text, ...rest] = [...draft.input].sort((a, b) => Number(typeof b.value === "string") * String(b.value).length - Number(typeof a.value === "string") * String(a.value).length);
-  const long = text && typeof text.value === "string" && !artifact.entries.some((one) => one.id === text.value) && action?.input.find((one) => one.name === text.name)?.type === "text" ? text : undefined;
+  const long = text && typeof text.value === "string" && !artifact.entries.some((one) => one.id === text.value) && action?.input.find((one) => one.name === text.name)?.type.endsWith("text") ? text : undefined;
   const said = inputSaid(long ? rest : draft.input, action, artifact);
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`draft-${draft.id}`}>
@@ -166,7 +166,7 @@ export function Unsure({ action, of, ask }: { action: ArtifactAction; of: KindAc
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>
         <Act change={change} shown={shown} onAct={settle(false)}>It did not</Act>
-        {of && <button type="button" className="link min-h-8.5 text-sm" onClick={() => ask({ action: of, input: action.input, from: "you", againOf: action.id })}>Try it again…</button>}
+        {of && <button type="button" className="link min-h-8.5 text-sm touch:min-h-touch" onClick={() => ask({ action: of, input: action.input, from: "you", againOf: action.id })}>Try it again…</button>}
       </div>
     </section>
   );

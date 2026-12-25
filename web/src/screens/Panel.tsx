@@ -95,6 +95,14 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
 
   // It begins anew with every page that loads in the frame, also one that the panel went to itself.
   const [loads, loaded] = useState(0);
+  const words = useRef({ ready: 0, before: 0 });
+  const onLoad = () => {
+    // A quick panel is ready before its page has loaded.
+    const { ready: said, before } = words.current;
+    now.current.ready = said > before;
+    words.current.before = said;
+    loaded((n) => n + 1);
+  };
   useEffect(() => {
     const timer = setTimeout(() => { if (!now.current.ready) close("silent"); }, PATIENCE);
     return () => clearTimeout(timer);
@@ -124,6 +132,7 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
         case "start": return send(begin(asked.id, lookOf(), box(), navigator.language));
         case "ready":
           now.current.ready = true;
+          words.current.ready += 1;
           settles ??= setTimeout(settle, SETTLES);
           send(input);
           return send(result(of));
@@ -180,7 +189,7 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
   return (
     <div ref={around} className={cn("relative", large && "h-[82dvh]!")}>
       <iframe
-        ref={frame} src={address} title={name} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" onLoad={() => { now.current.ready = false; loaded((n) => n + 1); }}
+        ref={frame} src={address} title={name} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" onLoad={onLoad}
         className={cn("block size-full border-0 bg-transparent transition-opacity duration-150", !ready && "opacity-0")}
       />
       {wish && (

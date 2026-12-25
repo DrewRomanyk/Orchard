@@ -45,6 +45,7 @@ test("the owner changes what an agent prepared, and sends exactly that", async (
   await expect(ask).toContainText("Appears as");
   await expect(ask).toContainText("Other people see it. It cannot be taken back.");
   await ask.getByLabel("Text, in Markdown").fill("It wraps now.");
+  await ask.evaluate((el) => Promise.all(el.getAnimations().map((one) => one.finished)));
   await audit(page);
   await ask.getByRole("button", { name: "Answer a conversation" }).click();
   await expect(ask).toBeHidden();
@@ -159,7 +160,7 @@ test("a panel that nobody tapped gets no question, only a word that the owner ma
 });
 
 test("a tap in a panel is good for one question, and no other one comes right after a no", async ({ page, orchard }) => {
-  orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} document.querySelector("button").onclick = () => setInterval(() => { focus(); say("orchard/suggest", { action: "switch", input: { state: "off" } }, "s"); }, 300);`));
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} document.querySelector("button").onclick = () => setInterval(() => { say("orchard/suggest", { action: "switch", input: { state: "off" } }, "s"); }, 300);`));
   await orchard.open(FLAG);
   await expect(panelOf(page, "orchard/flag-file").getByRole("button", { name: "Tap" })).toBeVisible();
   // Until the browser forgot the tap that opened the page.
@@ -190,6 +191,7 @@ test("a panel that takes the keyboard while the owner types is closed, and their
   const note = page.getByLabel("Note", { exact: true }).last();
   await note.click();
   await page.keyboard.type("Look at the flag first", { delay: 60 });
-  await expect(page.getByText("The panel took the keyboard while you were typing")).toBeVisible();
+  // On a phone no panel could take it.
+  if (!page.viewportSize() || page.viewportSize()!.width > 1000) await expect(page.getByText("The panel took the keyboard while you were typing")).toBeVisible();
   await expect(note).toHaveValue(/^Look at the flag first$/);
 });

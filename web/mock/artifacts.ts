@@ -118,7 +118,7 @@ function flag(): Kept {
     id: "art-flag", kindId: FLAG, kind: manifest("flag-file").title, icon: "flag", title: "who-pays", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9,
     fields: flagFields("on", 15), data: JSON.stringify(shares(15)),
     links: [{ id: "link-flag", taskId: "t-pays", role: "Turns it on for people", wants: [{ event: "full", how: "wake" }], by: "owner", confirmed: true, number: 1 }],
-    entries: [], more: false, news: [{ id: 9, event: "split_changed", says: "The share for the first variant changed", at: at(130), reading: 7, version: "v7", was: 5, is: 15 }],
+    entries: [], more: false, news: [[130, 5, 15], [1500, 1, 5], [2900, 0, 1]].map(([minutes, was, is], i) => ({ id: 9 - i, event: "split_changed", says: "The share for the first variant changed", at: at(minutes!), reading: 7 - i, version: `v${7 - i}`, was: was!, is: is! })),
     actions: [{
       id: "act-flag", artifactId: "art-flag", artifact: "who-pays", action: "advance", title, state: "did", by: "owner", taskId: "t-pays", at: at(131), decidedAt: at(131), decidedBy: "drew", endedAt: at(130), version: "v6",
       input: [{ name: "variant", value: "new" }, { name: "percent", value: 15 }], changes, protects, seenByOthers: true, canBeUndone: false, says: "The file has the requested setting.",
@@ -312,7 +312,9 @@ export class Artifacts {
     if (state === "did") {
       const now = (name: string) => one.fields.find((each) => each.name === name)?.value;
       if (one.kindId === FLAG) {
-        const percent = name === "set_share" || name === "advance" ? get("variant") === "new" ? Number(get("percent")) : 100 - Number(get("percent")) : Number(now("percent"));
+        const was = Number(now("percent"));
+        const percent = name === "set_share" || name === "advance" ? get("variant") === "new" ? Number(get("percent")) : 100 - Number(get("percent")) : was;
+        if (percent !== was) one.news.unshift({ id: Math.max(one.seen, ...one.news.map((each) => each.id)) + 1, event: "split_changed", says: "The share for the first variant changed", at: at(0), reading: one.reading + 1, was, is: percent });
         one.fields = flagFields(String(get("state") ?? now("state")), percent);
         one.data = JSON.stringify(shares(percent));
         one.version = `v${Number(one.version!.slice(1)) + 1}`;
