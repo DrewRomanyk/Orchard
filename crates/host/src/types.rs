@@ -271,11 +271,16 @@ sent! {
     struct RunsNow {
         phase_id: Id,
         generation: i64,
-        /// Of the phase, or `Lead`.
+        /// Of the phase, or `Lead` or `Thread`.
         name: String,
         ;
-        /// Absent for the Lead.
+        /// Absent in a thread, which belongs to none.
+        project_id: Id,
+        /// Absent for the Lead, and in a thread.
         task_id: Id,
+        /// Only in a thread.
+        thread_id: Id,
+        /// Of the task, or the first line of the thread.
         title: String,
     }
 
@@ -468,6 +473,8 @@ sent! {
         ;
         /// The branch the folder stands on. Absent if it stands on none, or if that cannot be told.
         branch: String,
+        /// The newest commit of that branch. Absent if it has none yet, or if that cannot be told.
+        commit: String,
     }
 
     /// Questions go to the project's Lead first. It cannot decide a design or give permission.
@@ -1221,6 +1228,21 @@ sent! {
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
         /// for it. This is when the owner wrote the oldest of them.
         waits: String,
+        /// The folder that it reads for good. Absent if it reads none.
+        reads: FolderRead,
+    }
+
+    /// A folder of the owner's, and the commit of it that the newest run got a copy of.
+    struct FolderRead {
+        /// Absolute real path.
+        folder: String,
+        at: ReadAt,
+    }
+
+    struct ReadAt {
+        /// The one that the folder stood on when the run started.
+        branch: String,
+        commit: String,
     }
 
     struct ThreadMessage {
@@ -1233,6 +1255,8 @@ sent! {
         ;
         /// Only for the owner's. `with_lead` means that the agent at work has read it.
         state: TalkState,
+        /// Only for an agent's, in a thread that reads a folder: what it had of it.
+        read: ReadAt,
     }
 
     /// A new task that a connected tool wrote down. It is only a text until the owner creates a task
@@ -1376,6 +1400,9 @@ sent! {
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
         /// as a small note. Nothing starts by itself.
         plugin: Id,
+        /// Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
+        /// they took that back, and then `why` says so. `TakeBackYes` sends it back.
+        confirmed_at: String,
         /// Present if a run on it can end without a proof that all of it has ended.
         risk: Risk,
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
@@ -1538,7 +1565,11 @@ sent! {
         holds_agent: bool,
         accounts: Vec<PluginAccount>,
         ;
+        /// When the owner agreed to it as it is now.
         agreed_at: String,
+        /// When the owner agreed to it last, also if it has changed since and does not run. It would
+        /// run again as it was then. `TakeBackYes` sends this back.
+        yes_at: String,
         /// The whole command that the owner runs in a terminal to sign it in.
         sign_in: String,
         /// Why nobody knows its accounts now.
@@ -1664,7 +1695,7 @@ sent! {
         /// The account that the Lead has to work on. Absent if it accepts nothing.
         lead_account_id: Id,
         /// Since then it counts for nothing: the owner took it back, gave the project another Lead
-        /// or none, or the Lead's account is gone or has other settings.
+        /// or none, or the Lead's account is gone or has other settings, or they took back their yes to it.
         ended_at: String,
         /// `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
         /// again sends it. Absent if the workflow is gone.
@@ -1809,9 +1840,17 @@ sent! {
         start: String,
         /// The summary, each finding with the heaviest first, and what could not be checked. If
         /// `Review.whose` is `others_copy`, the owner chooses each one.
-        parts: Vec<String>,
+        parts: Vec<ReviewPart>,
         /// That a model wrote it.
         end: String,
+    }
+
+    /// The same words twice. Orchard's own link to the line stands only in `text`.
+    struct ReviewPart {
+        /// For the owner to read before they choose it.
+        read: String,
+        /// What goes into the text.
+        text: String,
     }
 
     /// The words of a pull request at GitHub. Somebody else can have written them.
@@ -2607,6 +2646,14 @@ received! {
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
         asks: Option<Asks>,
+        /// The full path of a git repository that every run in this thread reads. It gets a copy of the
+        /// last commit there, and nothing changes the folder. With it, `git` and `commit` are needed.
+        folder: Option<String>,
+        /// `Repository.git` of it as it was on screen. Refused as outdated if the folder leads
+        /// elsewhere now.
+        git: Option<String>,
+        /// `Repository.commit` of it as it was on screen. Refused as outdated if there is a newer one.
+        commit: Option<String>,
     }
 
     /// Starts the agent with the same tap, unless one is at work. Then the message waits for it.
@@ -2668,6 +2715,16 @@ received! {
         theirs: Id,
         /// From the account on screen, so nothing else is confirmed.
         shown: String,
+    }
+
+    /// The owner takes back their yes to a plugin with all of its accounts, or to one account. It is
+    /// as new then: they read and confirm everything again before anything starts there.
+    struct TakeBackYes {
+        request_id: RequestId,
+        /// `Plugin.yes_at` or `Account.confirmed_at` on screen, so an old page never ends a newer yes.
+        at: String,
+        /// The workers on screen. All of them end. If another one began since, the tap is outdated.
+        stops: Vec<SeenWorker>,
     }
 
     struct AcceptRisk {

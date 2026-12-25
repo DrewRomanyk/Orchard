@@ -505,6 +505,15 @@ impl Orchard {
         (Self::start_as(place, Some(("ORCHARD_HOLD_AT", &at))), hold)
     }
 
+    /// Fails at one of these points, with `|` between them, once for each time that the file which
+    /// this gives is there.
+    pub fn start_and_fail_at(place: &Place, points: &str) -> (Self, PathBuf) {
+        let file = place.path("fail");
+        let at = format!("{points}={}", file.display());
+        let started = Self::start_as(place, Some(("ORCHARD_FAIL_AT", &at)));
+        (started, file)
+    }
+
     /// With one more variable.
     pub fn start_as(place: &Place, variable: Option<(&str, &str)>) -> Self {
         Self::start_build(&own(env!("CARGO_BIN_EXE_orchard")), place, variable)

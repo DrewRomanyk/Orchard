@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "omnigent",
+  "version": "0.1.0",
+  "description": "A trial, on Linux only. Runs one Codex in a closed room for each run, in sight of a shared Omnigent.",
+  "command": ["node", "--disable-warning=ExperimentalWarning", "./runner.mjs"],
+  "signIn": ["node", "--disable-warning=ExperimentalWarning", "./sign-in.mjs"],
+  "environment": ["HOME", "CODEX_HOME"]
+}

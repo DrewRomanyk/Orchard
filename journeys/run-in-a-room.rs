@@ -1025,6 +1025,24 @@ fn a_near_server_that_nobody_finds_for_a_moment_holds_back_the_start_and_nothing
     let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
     shop.host.tap(&path, &body);
     shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
+
+    // If it is gone from here for good, the owner takes back their yes, and it counts no more.
+    fs::write(&lost, &near).unwrap();
+    let plugin = plugin_when(&shop.host, "without it", |plugin| {
+        let why = plugin["accounts"][0]["why"].as_str();
+        why.is_some_and(|why| why.starts_with(&says))
+    });
+    let at = plugin["accounts"][0]["confirmedAt"].clone();
+    let back = json!({ "at": at, "stops": [] });
+    let path = format!("/api/accounts/{}/take-back", shop.account);
+    shop.host.tap(&path, &back);
+    // Any other name would go through the proxy now. This one can only be here.
+    let says = format!("{near} is not on the internet, so Orchard does not ask a proxy for it.");
+    plugin_when(&shop.host, "as new", |plugin| {
+        let account = &plugin["accounts"][0];
+        account["why"] == says && account["account"].is_null()
+    });
     assert_eq!(asked.lock().unwrap().len(), 0);
     shop.host.stop();
 }

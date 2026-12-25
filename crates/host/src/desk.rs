@@ -85,11 +85,16 @@ desk! {
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
+        /// Every worker on this account of a plugin, also one that Orchard still prepares. They end
+        /// if the owner takes back their yes.
+        at_work_on_account(account: &str) -> Vec<RunsNow>;
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
         /// Programs that start agents, with the accounts that they offer.
         plugins() -> Plugins;
+        /// The same for all accounts of a plugin.
+        at_work_on_plugin(plugin: &str) -> Vec<RunsNow>;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
         /// Those that belong to no project. The one with the newest message comes first.
@@ -166,6 +171,9 @@ desk! {
         agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
         /// From then on Orchard can use this account of the plugin, on the owner's tap only.
         confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
+        /// From then on nothing starts there. What is at work ends, which can take a while.
+        take_back_plugin(owner: &str, plugin: &str, take: TakeBackYes) -> Plugin;
+        take_back_account(owner: &str, account: &str, take: TakeBackYes) -> Account;
         /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
@@ -375,7 +383,8 @@ told! {
         /// What was tried in this run's sandbox before it started.
         #[serde(skip_serializing_if = "Option::is_none")]
         commands: Option<Commands>,
-        /// Only for a Lead: where to read the project's files. Its own folder holds its notes.
+        /// Only for a Lead, and in a thread that reads a folder: where to read those files. Its own
+        /// folder holds a Lead's notes, or nothing.
         #[serde(skip_serializing_if = "Option::is_none")]
         project_files: Option<String>,
         skills: Vec<SkillToRead>,

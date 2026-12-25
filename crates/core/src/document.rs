@@ -615,6 +615,16 @@ mod tests {
             "x `\n`Mon[e](x)y`\n` y\n---",
             "## \\`Mon[e](x)y\\`",
             "## ``` `` Mon[e](x)y `",
+            // What begins here never ends, so a reader sees what follows.
+            "## Under <5 Mon**e**y",
+            "## a](b Mon**e**y",
+            "## a][b Mon**e**y",
+            "## a <b title=\"x> Mon**e**y",
+            "## a <b title='x> Mon**e**y",
+            "## a <!-- Mon**e**y",
+            "## Under <5, a](b Mon**e**y",
+            "## a <b title=\"x](y Mon**e**y",
+            "## Under <5 Personal da**t**a",
         ] {
             let text = format!("# A\n\nText.\n\n{odd}\n\nA new plan.\n");
             assert!(Mentions::of(&text).odd_heading, "{odd}");

@@ -1832,8 +1832,31 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
     assert!(back["settings"][0]["endedAt"].is_string(), "{back:#}");
 }
 
-/// The owner agrees to a plugin and then to an account that it offers.
+/// The owner agrees to a plugin and then to an account that it offers, takes both back and says yes
+/// again.
 fn tap_a_plugin(taps: &mut Taps, place: &Place) {
+    let account = say_yes(taps, place);
+    let orchard = taps.orchard;
+    let path = format!("/api/accounts/{account}/risk");
+    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
+    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
+    let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
+    assert!(without["risk"].is_null(), "the fake proves its end");
+
+    let back = json!({ "at": without["confirmedAt"], "stops": [] });
+    let path = format!("/api/accounts/{account}/take-back");
+    let new = taps.tap("POST /api/accounts/:id/take-back", &path, &back);
+    assert!(new["confirmedAt"].is_null() && new["available"] == false);
+    let plugin = orchard.get("/api/plugins")["attached"][0].clone();
+    let back = json!({ "at": plugin["yesAt"], "stops": [] });
+    let path = "/api/plugins/fake/take-back";
+    let new = taps.tap("POST /api/plugins/:id/take-back", path, &back);
+    assert!(new["agreedAt"].is_null() && new["yesAt"].is_null());
+    assert_eq!(say_yes(taps, place), account);
+}
+
+/// Returns the account.
+fn say_yes(taps: &mut Taps, place: &Place) -> String {
     let orchard = taps.orchard;
     let plugin = plugin_when(orchard, "attached", |plugin| !plugin.is_null());
     let agree = json!({ "needs": plugin["needs"] });
@@ -1849,12 +1872,7 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
     let path = "/api/plugins/fake/accounts";
     let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
-    let account = text(&confirmed["accounts"][0]["account"]);
-    let path = format!("/api/accounts/{account}/risk");
-    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
-    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
-    let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
-    assert!(without["risk"].is_null(), "the fake proves its end");
+    text(&confirmed["accounts"][0]["account"]).into()
 }
 
 /// The taps that start and stop the page of a result. No program here has one, so it only starts.
@@ -1916,8 +1934,12 @@ fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
 }
 
 /// The owner begins a thread, writes to its agent at work, stops it and has read it.
-fn tap_a_thread(taps: &mut Taps) {
-    let begin = json!({ "text": "Why is it slow?", "accountId": STAND_IN, "signedIn": STAND_IN });
+fn tap_a_thread(taps: &mut Taps, place: &Place) {
+    let begin = json!({
+        "text": "Why is it slow?", "accountId": STAND_IN, "signedIn": STAND_IN,
+        "folder": place.repo(), "git": place.repo().join(".git"),
+        "commit": place.git(&["rev-parse", "HEAD"]).trim(),
+    });
     let thread = taps.tap("POST /api/threads", "/api/threads", &begin);
     let path = format!("/api/threads/{}", text(&thread["id"]));
     let write = json!({
@@ -2222,7 +2244,7 @@ finish
         "newest": 0, "reviewed": false,
     });
     taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
-    tap_a_thread(&mut taps);
+    tap_a_thread(&mut taps, &place);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
     let task = taps.tap("POST /api/requests/:id/take", &path, &take);

@@ -500,7 +500,7 @@ WHERE decision = 'accepted' AND superseded = 0;
 -- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A
 -- number is never used again, and a setting never changes: another one takes its place, the owner takes
 -- it back, it ends with the tap that gives the project another Lead or none, or Orchard ends it because the
--- account is gone or has other settings.
+-- account is gone or has other settings, or the owner took back their yes to it.
 CREATE TABLE IF NOT EXISTS who_accepts (
     space TEXT NOT NULL,
     project TEXT NOT NULL,
@@ -1183,6 +1183,29 @@ CREATE TABLE IF NOT EXISTS threads (
     PRIMARY KEY (space, id),
     UNIQUE (space, phase),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
+) STRICT;
+
+-- The one folder that the agents of a thread read. The owner chose it when they began the thread, and
+-- it never changes. `git` is where its branches really are, as the owner confirmed it.
+CREATE TABLE IF NOT EXISTS thread_folders (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    git TEXT NOT NULL,
+    PRIMARY KEY (space, phase),
+    FOREIGN KEY (space, phase) REFERENCES threads (space, phase)
+) STRICT;
+
+-- The commit of that folder that a run got a copy of.
+CREATE TABLE IF NOT EXISTS thread_reads (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    version TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (space, phase) REFERENCES thread_folders (space, phase)
 ) STRICT;
 
 -- The same as `lead_messages`, for a thread.

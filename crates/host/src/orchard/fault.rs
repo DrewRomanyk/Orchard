@@ -1,5 +1,5 @@
-//! Lets a test kill the Host at an exact point, the way a power cut would, hold it there, or let
-//! time pass. Only debug builds have it.
+//! Lets a test kill the Host at an exact point, the way a power cut would, hold it or let a step fail
+//! there, or let time pass. Only debug builds have it.
 
 /// Dies here if `ORCHARD_DIE_AT` names this point. `saved:2` means the second time. Or waits here,
 /// see [`hold`].
@@ -80,6 +80,22 @@ fn hold(name: &str) {
 
 #[cfg(not(debug_assertions))]
 pub fn point(_: &str) {}
+
+/// Whether what comes next here fails, because `ORCHARD_FAIL_AT` is one or more points and a file, as
+/// in `stop recorded|drop recorded=/tmp/fail`. It fails once for each time that the file is there.
+#[cfg(debug_assertions)]
+pub fn fails(name: &str) -> bool {
+    let wanted = std::env::var("ORCHARD_FAIL_AT").unwrap_or_default();
+    let Some((at, file)) = wanted.split_once('=') else {
+        return false;
+    };
+    at.split('|').any(|at| at == name) && std::fs::remove_file(file).is_ok()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn fails(_: &str) -> bool {
+    false
+}
 
 /// Whether everything that takes a while took it, because `ORCHARD_WAITED` names a file that is there.
 #[cfg(debug_assertions)]

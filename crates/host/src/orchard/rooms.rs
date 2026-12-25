@@ -542,8 +542,10 @@ impl Orchard {
                 Err(why) => Err(why),
                 Ok(_) => {
                     let end = *end.get_or_insert_with(|| Instant::now() + ALL);
-                    let is_it =
-                        |known: &&PluginAccount| known.plugin == id && known.theirs == *account.id;
+                    // What they took back says nothing any more about where a server has to be.
+                    let is_it = |known: &&PluginAccount| {
+                        known.holds && known.plugin == id && known.theirs == *account.id
+                    };
                     let known = confirmed.iter().find(is_it);
                     let known = known.and_then(super::attached::confirmed_room);
                     self.ask_for_room(id, account, known.as_ref(), end).await?

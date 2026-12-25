@@ -14,6 +14,8 @@ const STATUS: Record<T.Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
+const NOT_CONFIRMED = "You took back your yes to this account. Nothing starts on it before you confirm it again on the Accounts page.";
+
 class Refused extends Error {
   readonly error: T.Refusal["error"];
   constructor(error: T.Refusal["error"], message: string) {
@@ -78,6 +80,8 @@ export class Mock {
   readonly elsewhere = new Map<string, string>();
   /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
   readonly standsOn = new Map<string, string | undefined>();
+  /** The last commit in a folder, if it is another one than usual. */
+  readonly commits = new Map<string, string>();
   /** Holds every change for this long. */
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
@@ -123,6 +127,8 @@ export class Mock {
   /** The number of the newest word about a point. */
   #words = 1;
   #connected = 0;
+  /** So many taps took back a yes. */
+  #takenBack = 0;
   /** The number of the newest pause of a project, also of one that ended. */
   readonly #pauses = new Map<string, number>();
   /** The tasks whose waits were set here, so that the Host's rules say what follows. A test can also say it by hand. */
@@ -306,7 +312,13 @@ export class Mock {
     const no = this.threads.text(body.text);
     if (no) throw new Refused(...no);
     this.#maySend(body);
-    const one = this.threads.start(body);
+    const { folder } = body;
+    if (folder !== undefined) {
+      const { git, commit } = this.#repository(folder);
+      if (git !== body.git) throw outdated(`This folder belongs to the repository at ${git}, not to the one the page showed.`);
+      if (commit !== body.commit) throw outdated("This folder has another last commit now than the one the page showed.");
+    }
+    const one = this.threads.start(body, folder === undefined ? undefined : { folder, at: this.#readAt(folder) });
     this.#answersIn(one);
     this.changed([], [], [one.id]);
     return one.id;
@@ -331,7 +343,7 @@ export class Mock {
       const no = this.threads.text(body.text);
       if (no) throw new Refused(...no);
       if (!body.working) this.#maySend(body);
-      const not = this.threads.write(one, body);
+      const not = this.threads.write(one, body, !body.working && one.reads ? this.#readAt(one.reads.folder) : undefined);
       if (not) throw new Refused(...not);
       if (!body.working) this.#answersIn(one);
     }
@@ -486,8 +498,8 @@ export class Mock {
     const { paused, lead } = this.project(projectId);
     const mine = this.world.tasks.filter((task) => task.projectId === projectId);
     const running: T.Pausing["running"] = mine.flatMap((task) => task.phaseDetails.filter((phase) => phase.status === "working")
-      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, taskId: task.id, title: task.title })));
-    if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead" });
+      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title })));
+    if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
     const starts = !paused ? [] : mine.filter((task) => this.#held(task)).flatMap((task): T.Pausing["starts"] => {
       const phase = this.#nextByItself(task);
       if (!phase) return [];
@@ -496,6 +508,64 @@ export class Mock {
       return [{ taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, approval: number, at, ...(detail && { detail }) }];
     });
     return { newest: this.#pauses.get(projectId) ?? 0, running, starts };
+  }
+
+  /** Who works on one of these accounts, the Leads and threads last. */
+  #atWork(accounts: string[]): T.RunsNow[] {
+    const on = ({ phaseId, projectId }: T.RunsNow) => {
+      const run = phaseId.startsWith("lead-") ? this.project(projectId!).lead?.run : this.phase(phaseId)[0].run;
+      return run !== undefined && accounts.includes(run.accountId);
+    };
+    const all = this.world.projects.flatMap(({ id }) => this.#pausing(id).running).filter(on);
+    const threads = this.threads.list().filter(({ status, run }) => status === "working" && accounts.includes(run.accountId))
+      .map(({ id, begins, run }) => ({ phaseId: `thread-${id}`, generation: run.generation, name: "Thread", threadId: id, title: begins }));
+    return [...all.filter(({ taskId }) => taskId !== undefined), ...all.filter(({ taskId }) => taskId === undefined), ...threads];
+  }
+
+  /** The owner takes back a yes. What works there is only told to stop, and `closing` says so. A test calls it for a tap on another device. */
+  takeBack(kind: "plugins" | "accounts", id: string, { at, stops }: Omit<T.TakeBackYes, "requestId">): void {
+    const plugin = this.world.plugins.attached.find((one) => (kind === "plugins" ? one.id : one.accounts.find(({ account }) => account === id)?.account) === id);
+    const accounts = kind === "accounts" ? [this.#account(id)] : this.world.accounts.filter((one) => one.plugin === id);
+    const since = kind === "plugins" ? plugin?.yesAt : accounts[0]!.confirmedAt;
+    const running = this.#atWork(accounts.map((one) => one.id));
+    if (since === undefined || since !== at || running.some((one) => !stops.some((seen) => seen.phaseId === one.phaseId && seen.generation === one.generation)))
+      throw outdated("You took this back already or said yes again since, or other agents are at work there now. Look at it again.");
+    const detail = "Orchard ends this run, because you took back your yes to its account.";
+    for (const { phaseId, projectId, taskId, threadId } of running) {
+      if (threadId !== undefined) {
+        const one = this.thread(threadId);
+        this.threads.ends(one, "stopped", detail);
+        one.isEnding = true;
+        continue;
+      }
+      if (taskId === undefined) {
+        this.#leadRests(projectId!, detail);
+        Object.assign(this.project(projectId!).lead!, { status: "stopped", needsReview: true, waiting: [] });
+        continue;
+      }
+      const [phase] = this.phase(phaseId);
+      Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail, closing: true });
+      delete phase.run!.lastSign;
+      Object.assign(phase, { status: "stopped", needsReview: true, handoffBlocked: "Orchard has not confirmed yet that the last worker stopped." });
+      this.#log(phase.id, "orchard", detail);
+    }
+    this.#takenBack += 1;
+    const why = kind === "accounts" ? NOT_CONFIRMED
+      : `You took back your yes to the plugin ${id}. Agree to it again on the Accounts page first, and then confirm this account again. Nothing starts on it before.`;
+    for (const account of accounts) {
+      Object.assign(account, { available: false, budget: "not_set", pays: "", reach: "", why });
+      for (const gone of ["confirmedAt", "signedIn", "risk"] as const) delete account[gone];
+    }
+    for (const one of plugin?.accounts ?? []) {
+      if (!accounts.some((account) => account.id === one.account)) continue;
+      for (const gone of ["account", "confirmedAt", "changed"] as const) delete one[gone];
+      one.shown = `${one.shown}-${this.#takenBack}`;
+    }
+    if (kind === "plugins" && plugin) {
+      for (const gone of ["agreedAt", "yesAt", "signIn"] as const) delete plugin[gone];
+      Object.assign(plugin, { accounts: [], changed: [], needs: `${plugin.needs}-${this.#takenBack}` });
+    }
+    this.changed([...new Set(running.flatMap(({ taskId }) => taskId ?? []))], [...new Set(running.flatMap(({ projectId }) => projectId ?? []))], running.flatMap(({ threadId }) => threadId ?? []));
   }
 
   /** Pauses a project. A test calls it for a tap on another device. */
@@ -661,6 +731,8 @@ export class Mock {
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
+    if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
+    if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -782,6 +854,10 @@ export class Mock {
       this.changed();
       return { account, at: iso(), answered: !this.toolsHang } satisfies T.ToolAnswer;
     }
+    if ((kind === "accounts" || kind === "plugins") && part === "take-back") {
+      if (!repeat) this.takeBack(kind, id, body as T.TakeBackYes);
+      return kind === "accounts" ? this.#account(id) : found(this.world.plugins.attached.find((one) => one.id === id));
+    }
     if (kind === "accounts" && part === "risk") {
       const account = this.#account(id);
       const { accept, number } = body as T.AcceptRisk;
@@ -877,7 +953,10 @@ export class Mock {
   #agree(plugin: T.Plugin, body: T.AgreeToPlugin): void {
     if (plugin.blocked !== undefined) throw new Refused("blocked", plugin.blocked);
     if (body.needs !== plugin.needs) throw outdated("This plugin changed after it was shown.");
-    Object.assign(plugin, { agreedAt: iso(), changed: [], holdsAgent: false, signIn: SIGN_IN, accounts: [offered()] });
+    const at = iso();
+    Object.assign(plugin, { agreedAt: at, yesAt: at, changed: [], holdsAgent: false, signIn: SIGN_IN, accounts: [offered()] });
+    // Now only their own yes is missing.
+    for (const account of this.world.accounts) if (account.plugin === plugin.id && account.why?.startsWith("You took back your yes to the plugin")) account.why = NOT_CONFIRMED;
   }
 
   #confirm(plugin: T.Plugin, body: T.ConfirmAccount): void {
@@ -889,16 +968,19 @@ export class Mock {
     delete one.changed;
     Object.assign(one, { account: id, confirmedAt: iso() }, one.room && { why: NO_START });
     const known = this.world.accounts.find((account) => account.id === id);
-    if (known) {
-      const { says, number } = found(known.risk);
-      Object.assign(known, { risk: { says, number: number + 1 }, signedIn: `confirmed-${number + 1}` });
+    if (known?.risk) {
+      const { says, number } = known.risk;
+      Object.assign(known, { risk: { says, number: number + 1 }, signedIn: `confirmed-${number + 1}`, confirmedAt: one.confirmedAt });
       return;
     }
-    this.world.accounts.push({
-      id, name: one.name, kind: "codex", available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: "confirmed-0",
+    const number = this.#takenBack;
+    const account: T.Account = {
+      id, name: one.name, kind: "codex", available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
       ...(one.room && { why: NO_START }),
-      risk: { number: 0, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
-    });
+      risk: { number, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
+    };
+    if (known) this.world.accounts.splice(this.world.accounts.indexOf(known), 1, account);
+    else this.world.accounts.push(account);
   }
 
   #date = () => new Date(Date.now() + this.ahead).toUTCString();
@@ -951,14 +1033,17 @@ export class Mock {
     const { result } = found(phaseDetails.at(-1));
     if (!review || result?.decision?.kind !== "accepted") throw new Refused("blocked", "Only an accepted review of a pull request has a text to copy.");
     const names = { blocks: "Blocks", matters: "Should be repaired", small: "Small" };
-    const place = ({ place }: T.Finding) => place && `[\`${place.file}\`${place.line ? `, line ${place.line}` : ""}](https://${review.host}/${review.id.scope}/blob/${review.version}/${place.file}${place.line ? `#L${place.line}` : ""})`;
+    const read = ({ place }: T.Finding) => place ? `\`${place.file}\`${place.line ? `, line ${place.line}` : ""}` : "";
+    const link = ({ place, ...one }: T.Finding) => place ? `[${read({ place, ...one })}](https://${review.host}/${review.id.scope}/blob/${review.version}/${place.file}${place.line ? `#L${place.line}` : ""})` : "";
+    const same = (text: string) => ({ read: text, text });
+    const words = (one: T.Finding, place: string) => `**${names[one.weight]}** ${place}\n\n${one.text}\n\nEvidence:\n${one.evidence}`;
     const says = result.review?.word === "clear" ? "It found nothing that has to be repaired. This is no approval." : "It found something that has to be repaired or could not be checked.";
     return {
       start: `**Review of commit ${review.version.slice(0, 7)}.** ${says}`,
       parts: [
-        result.summary,
-        ...(result.findings ?? []).map((one) => `**${names[one.weight]}** ${place(one) ?? ""}\n\n${one.text}\n\nEvidence:\n${one.evidence}`),
-        ...(result.gaps.length ? [`**Not checked**\n\n${result.gaps.map((gap) => `- ${gap}`).join("\n")}`] : []),
+        same(result.summary),
+        ...(result.findings ?? []).map((one) => ({ read: words(one, read(one)), text: words(one, link(one)) })),
+        ...(result.gaps.length ? [same(`**Not checked**\n\n${result.gaps.map((gap) => `- ${gap}`).join("\n")}`)] : []),
       ],
       end: "A model wrote this review with Orchard. I read it before I sent it.",
     };
@@ -1297,11 +1382,22 @@ export class Mock {
     this.project(task.projectId).openTasks++;
   }
 
+  /** The last commit where it stands. */
+  #readAt(folder: string): T.ReadAt {
+    const { branch, commit } = this.#repository(folder);
+    if (branch === undefined || commit === undefined) throw new Refused("blocked", `${folder} stands on no branch, so Orchard cannot tell its last commit. Check out a branch there first.`);
+    return { branch, commit };
+  }
+
   #repository(folder: string): T.Repository {
+    const no = `${folder} is not the top folder of a git repository.`;
+    if (folder.includes("without-git")) throw new Refused("not_found", no);
+    const top = /^(.*)\/below(?:\/|$)/.exec(folder)?.[1];
+    if (top !== undefined) throw new Refused("invalid", `${no} It is inside the one at ${top}. Enter that folder.`);
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
-    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch }) };
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
   }
 
   #newProject(body: T.NewProject): T.Project {

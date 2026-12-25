@@ -29,7 +29,9 @@ use super::{
     merges::Attempt,
     newer::Together,
     nothing_here, places, plans,
-    projects::{check_how_to_try, check_new, real_folder, repository_of},
+    projects::{
+        check_how_to_try, check_new, is_without_git, real_folder, repository_of, same_repository,
+    },
     runner,
     runs::Why,
     show::{self, Around, Copied},
@@ -50,6 +52,15 @@ pub(super) enum Did<T> {
     Now(T),
     /// This tap did it before, and it was about this.
     Before(String),
+}
+
+impl<T> Did<T> {
+    pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Did<U> {
+        match self {
+            Self::Now(done) => Did::Now(change(done)),
+            Self::Before(about) => Did::Before(about),
+        }
+    }
 }
 
 pub(super) fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
@@ -298,11 +309,58 @@ impl Orchard {
         })
     }
 
-    /// The store has cut these off, because the owner ended what they are for.
-    fn halt_all(&self, workers: &[store::Worker], why: Why) {
-        for worker in workers {
+    async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {
+        let running = self.store.running_on(SPACE, yes).await?;
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let threads = self.store.threads(SPACE).await?;
+        Ok(show::at_work(running, &tasks, &threads))
+    }
+
+    /// No other tap and no start comes between, see `owner_turn`.
+    async fn end_yes(&self, owner: &str, yes: store::Yes<'_>, take: &TakeBackYes) -> Reply<()> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &take.request_id);
+        let mut now = None;
+        let done = self.take_back_yes(tap, yes, take).await?.map(|done| {
+            now = Some((done.plugin, done.accounts));
+            done.cut_off
+        });
+        // The agents end first, whatever comes of the rest.
+        self.end_cut_off(done, "yes taken back", Why::YesTakenBack)
+            .await?;
+        match now {
+            Some((plugin, accounts)) => self.forget_yes(plugin, accounts),
+            None => self.read_yes(yes).await?,
+        }
+        // A run that waits to be closed hears why its plugin does not run now.
+        self.plugins.look_again();
+        self.everything_changed();
+        Ok(())
+    }
+
+    /// Ends the runs that the store has cut off, because the owner ended what they are for. The same
+    /// tap again ends all that are cut off and still here. If the first one broke off in between,
+    /// no other tap could end them. `recorded` is the point where a test breaks it off.
+    pub(super) async fn end_cut_off(
+        &self,
+        done: Did<Vec<store::Worker>>,
+        recorded: &str,
+        why: Why,
+    ) -> Reply<()> {
+        let cut_off = match done {
+            Did::Now(cut_off) => {
+                fault::point(recorded);
+                if fault::fails(recorded) {
+                    return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+                }
+                cut_off
+            }
+            Did::Before(_) => self.store.still_cut_off(SPACE).await?,
+        };
+        for worker in &cut_off {
             self.halt(worker, why);
         }
+        Ok(())
     }
 
     /// The owner starts work and knew this pause, or none. In a paused project it is about one task
@@ -701,12 +759,19 @@ impl OwnerDesk for Orchard {
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
         let folder = folder.to_owned();
-        let look = move || repository_of(&real_folder(&folder)?);
+        let look = move || {
+            let real = real_folder(&folder).map_err(|why| match is_without_git(&folder) {
+                true => Refusal::new(Problem::NotFound, why.message),
+                false => why,
+            })?;
+            repository_of(&real)
+        };
         let found = blocking(look).await??;
         Ok(Repository {
             git: found.git.to_string_lossy().into_owned(),
             inside: found.inside,
             branch: found.branch,
+            commit: found.commit.map(|commit| commit.as_str().to_owned()),
         })
     }
 
@@ -714,22 +779,10 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &new.request_id);
         check_new(&new.name, &new.checks)?;
         let repo = real_folder(&new.repo)?;
-        if self.options.demo.as_ref().is_some_and(|own| *own != repo) {
-            let why = "This is a demo, and it works only in its own project. Start Orchard \
-                       without --demo to add a repository of yours.";
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
+        self.not_in_a_demo(&repo)?;
         let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
         if !self.store.was_made(tap).await? {
-            let folder = repo.clone();
-            let found = blocking(move || repository_of(&folder)).await??;
-            if found.git.to_str() != Some(&new.git) {
-                let now = found.git.display();
-                return Err(outdated(&format!(
-                    "This folder belongs to the repository at {now}, not to the one the page \
-                     showed."
-                )));
-            }
+            let found = same_repository(&repo, &new.git).await?;
             self.not_connected_yet(&new.git, base).await?;
             // This can take long, so no other tap waits for it.
             self.try_repository(repo, found.git, base.into()).await?;
@@ -885,10 +938,8 @@ impl OwnerDesk for Orchard {
             }
             done => did(done)?,
         };
-        if let Did::Now(cut_off) = done {
-            fault::point("pause recorded");
-            self.halt_all(&cut_off, Why::Paused);
-        }
+        self.end_cut_off(done, "pause recorded", Why::Paused)
+            .await?;
         self.changed();
         self.full_project(project).await
     }
@@ -1017,9 +1068,9 @@ impl OwnerDesk for Orchard {
             asks: &asked,
         });
         let done = (self.store).choose_lead(tap, project, new, was, set.working);
-        if let Did::Now(Some(fenced)) = did(done.await?)? {
-            self.halt(&fenced, Why::LeadChanged);
-        }
+        let done = did(done.await?)?.map(|fenced| fenced.into_iter().collect());
+        self.end_cut_off(done, "Lead changed", Why::LeadChanged)
+            .await?;
         self.changed();
         self.full_project(project).await
     }
@@ -1028,11 +1079,9 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let phase = self.lead_phase(project).await?;
         let tap = tap(owner, &stop.request_id);
-        let done = self.store.stop(tap, &phase, stop.generation).await?;
-        if let Did::Now(worker) = did(done)? {
-            fault::point("stop recorded");
-            self.halt(&worker, Why::Owner);
-        }
+        let done = did(self.store.stop(tap, &phase, stop.generation).await?)?;
+        self.end_cut_off(done.map(|one| vec![one]), "stop recorded", Why::Owner)
+            .await?;
         self.full_project(project).await
     }
 
@@ -1297,12 +1346,10 @@ impl OwnerDesk for Orchard {
             left_out: approval.left_out.as_deref(),
             starts,
         };
-        if let Did::Now(published) = did(self.store.approve(tap, task, shown).await?)? {
-            fault::point("approve recorded");
-            for worker in &published.fenced {
-                self.halt(worker, Why::NewDesign);
-            }
-        }
+        let done = did(self.store.approve(tap, task, shown).await?)?;
+        let done = done.map(|published| published.fenced);
+        self.end_cut_off(done, "approve recorded", Why::NewDesign)
+            .await?;
         self.changed();
         self.full_task(task).await
     }
@@ -1433,10 +1480,9 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let tap = tap(owner, &stop.request_id);
-        if let Did::Now(worker) = did(self.store.stop(tap, phase, stop.generation).await?)? {
-            fault::point("stop recorded");
-            self.halt(&worker, Why::Owner);
-        }
+        let done = did(self.store.stop(tap, phase, stop.generation).await?)?;
+        self.end_cut_off(done.map(|one| vec![one]), "stop recorded", Why::Owner)
+            .await?;
         self.full_task(&task).await
     }
 
@@ -1818,6 +1864,7 @@ impl OwnerDesk for Orchard {
         let before = self.store.confirmed_before(tap, plugin, theirs, shown);
         if let Some(before) = before.await? {
             did(before)?;
+            self.read_confirmed().await?;
             return Ok(self.show_plugin(one));
         }
         let offered = self.to_confirm(plugin, &confirm)?;
@@ -1825,6 +1872,39 @@ impl OwnerDesk for Orchard {
         self.read_confirmed().await?;
         self.everything_changed();
         Ok(self.show_plugin(one))
+    }
+
+    async fn at_work_on_account(&self, account: &str) -> Reply<Vec<RunsNow>> {
+        self.account(account).await?;
+        self.at_work_on(store::Yes::Account(account)).await
+    }
+
+    async fn at_work_on_plugin(&self, plugin: &str) -> Reply<Vec<RunsNow>> {
+        self.plugin_called(plugin)?;
+        self.at_work_on(store::Yes::Plugin(plugin)).await
+    }
+
+    async fn take_back_plugin(
+        &self,
+        owner: &str,
+        plugin: &str,
+        take: TakeBackYes,
+    ) -> Reply<Plugin> {
+        let one = self.plugin_called(plugin)?;
+        self.end_yes(owner, store::Yes::Plugin(plugin), &take)
+            .await?;
+        Ok(self.show_plugin(one))
+    }
+
+    async fn take_back_account(
+        &self,
+        owner: &str,
+        account: &str,
+        take: TakeBackYes,
+    ) -> Reply<Account> {
+        self.end_yes(owner, store::Yes::Account(account), &take)
+            .await?;
+        Ok(self.show_account(&self.account(account).await?))
     }
 
     async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {
@@ -1889,10 +1969,9 @@ impl OwnerDesk for Orchard {
             unchecked: &plans::seen(complete.unchecked)?,
             waited_for_by: &complete.waited_for_by,
         };
-        if let Did::Now(cut_off) = did(self.store.complete(tap, id, shown).await?)? {
-            fault::point("complete recorded");
-            self.halt_all(&cut_off, Why::Dropped);
-        }
+        let done = did(self.store.complete(tap, id, shown).await?)?;
+        self.end_cut_off(done, "complete recorded", Why::Dropped)
+            .await?;
         self.changed();
         self.initiative(id).await
     }
@@ -1966,10 +2045,9 @@ impl OwnerDesk for Orchard {
             waited_for_by: &drop.waited_for_by,
             note: drop.note.as_deref().unwrap_or_default(),
         };
-        if let Did::Now(cut_off) = did(self.store.drop_task(tap, task, shown).await?)? {
-            fault::point("drop recorded");
-            self.halt_all(&cut_off, Why::Dropped);
-        }
+        let done = did(self.store.drop_task(tap, task, shown).await?)?;
+        self.end_cut_off(done, "drop recorded", Why::Dropped)
+            .await?;
         self.changed();
         self.full_task(task).await
     }

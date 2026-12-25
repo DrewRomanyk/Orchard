@@ -22,7 +22,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/inbox                        Inbox
  * GET    /api/projects                     Project[]
  * POST   /api/projects           NewProject → Project
- * GET    /api/repository?folder=x          Repository  To look at before connecting that folder
+ * GET    /api/repository?folder=x          Repository  To look at before connecting that folder or letting a thread read it
+ *                                                      `not_found` only if the folder is there, and neither it nor one above it has Git
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
@@ -100,6 +101,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
+ * GET    /api/accounts/:id/at-work         RunsNow[]   On an account of a plugin: who ends with the next one
+ * POST   /api/accounts/:id/take-back TakeBackYes → Account   Nothing starts on it before the owner confirms it again
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
@@ -110,6 +113,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
  * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
+ * GET    /api/plugins/:id/at-work          RunsNow[]   On any of its accounts: who ends with the next one
+ * POST   /api/plugins/:id/take-back TakeBackYes → Plugin   With all of its accounts. Orchard still runs it to end those
  * GET    /api/threads                      Thread[]    Talks that belong to no project. The one with the newest message comes first
  * POST   /api/threads            StartThread → Thread  Also starts its agent
  * GET    /api/threads/:id                  Thread

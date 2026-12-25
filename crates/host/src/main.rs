@@ -18,6 +18,12 @@ use orchard_host::{
     types::Refusal,
 };
 use orchard_runner::OnlyGateway;
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+/// The files that `orchard serve` may have open, if the system allows that. The usual limit is often
+/// 1024, or 256 on a Mac, and runs share half of it for their connections. A much higher one makes
+/// some programs slow, and those that Orchard starts get the same.
+const OPEN_FILES: u64 = 8192;
 
 /// How long agents and checks may take to stop when Orchard does.
 const LAST_WORK: Duration = Duration::from_secs(20);
@@ -242,7 +248,21 @@ fn port(text: &str) -> Result<u16, Stop> {
     port.ok_or_else(|| Stop::Usage(format!("{text} is not a port Orchard can use.")))
 }
 
+/// Never lowers the limit. If the system refuses, Orchard runs with the one it has.
+fn open_more_files() {
+    let limit = getrlimit(Resource::Nofile);
+    let most = limit.maximum.unwrap_or(u64::MAX).min(OPEN_FILES);
+    if limit.current.is_some_and(|now| now < most) {
+        let more = Rlimit {
+            current: Some(most),
+            ..limit
+        };
+        let _ = setrlimit(Resource::Nofile, more);
+    }
+}
+
 fn serve(mut serve: Serve) -> Result<(), Stop> {
+    open_more_files();
     let path = env::var("PATH").unwrap_or_default();
     let demo = serve.demo.then(|| Demo::new(&path)).transpose()?;
     if let Some(demo) = &demo {

@@ -988,6 +988,17 @@ fn the_owner_agrees_to_all_that_is_in_the_room_of_an_agent() {
     let gone = now(&a_room(&home));
     assert!(gone["changed"].is_null(), "{gone:#}");
 
+    // Whoever takes back their yes to the account takes back the one to its room. The very same room
+    // is then read and confirmed like a new one.
+    let at = account_of(&host, &known)["confirmedAt"].clone();
+    let back = json!({ "at": at, "stops": [] });
+    host.tap(&format!("/api/accounts/{known}/take-back"), &back);
+    let new = now(&a_room(&home));
+    assert!(new["account"].is_null() && new["why"].is_null(), "{new:#}");
+    assert_eq!(new["room"], gone["room"]);
+    assert_eq!(host.refused(accounts, &confirm_shown(&gone)).0, 409);
+    confirm(&new);
+
     // What no room may have cannot be confirmed, and the yes to the room from before stands.
     let link = place.path("link").to_path_buf();
     std::os::unix::fs::symlink(home.join("history"), &link).unwrap();
