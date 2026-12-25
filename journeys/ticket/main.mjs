@@ -1,0 +1,35 @@
+// A ticket in a file: {title, board, column, ready, agreed, version, comments}. Each question is a line in `asked.jsonl`.
+import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+
+const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
+const asked = JSON.parse(readFileSync(0, "utf8"));
+const read = (id) => JSON.parse(readFileSync(id, "utf8"));
+const id = asked.artifact?.id ?? asked.artifacts?.[0].id;
+if (id) appendFileSync(`${dirname(id)}/asked.jsonl`, JSON.stringify(asked) + "\n");
+
+function look({ id, settings }) {
+  const { title, board, column, ready = null, agreed = null, version, comments } = read(id);
+  const state = { [settings.column_in_review]: "in_review", [settings.column_done]: "done", Open: "open" }[column] ?? null;
+  return { id, reading: { title, version: String(version), fields: { state, ready, agreed }, entries: comments, data: {}, ...(board && { place: board }) } };
+}
+
+function act({ artifact, action, input, operation, settings }) {
+  const ticket = read(artifact.id);
+  if (String(ticket.version) !== artifact.version) return { refused: "It changed." };
+  if (action === "comment") ticket.comments.unshift({ id: operation, type: "comment", by: { name: "Me" }, text: input.text });
+  if (action === "move") ticket.column = input.to === "open" ? "Open" : settings[`column_${input.to}`];
+  if (action === "finish") ticket.column = settings.column_done;
+  writeFileSync(artifact.id, JSON.stringify(ticket));
+  return { did: { says: "It is done.", version: artifact.version } };
+}
+
+if (asked.question === "find") {
+  const id = realpathSync(asked.text);
+  say({ found: { id, title: read(id).title, ...(read(id).board && { place: read(id).board }) } });
+} else if (asked.question === "look") for (const one of asked.artifacts) say(look(one));
+else if (asked.question === "act") say(act(asked));
+else if (asked.question === "did_it") say({ did_not: "Nothing happened." });
+else if (asked.question === "moment")
+  say({ proposals: [{ action: "delete", input: {}, why: "It is over." }, { action: "finish", input: {}, why: "It is accepted." }, { action: "comment", input: { text: "Thanks" }, why: "It is polite." }] });
+say({ done: true });

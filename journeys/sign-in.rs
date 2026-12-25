@@ -991,6 +991,7 @@ fn sample_of(answer: &str) -> Value {
                 orchard_host::types::ActionState::Did
             ))
         }
+        "OverrideLook" => json!(samples::override_look()),
         "Reader" => json!(samples::reader()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
