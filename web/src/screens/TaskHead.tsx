@@ -1,7 +1,7 @@
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
 import { Glyph } from "../frame/Glyph.tsx";
-import { inWords, isQuiet, needing, phaseColor, statesOf } from "../frame/state.ts";
+import { isQuiet, needing, phaseColor, statesOf } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -9,6 +9,7 @@ import { useRead } from "../ui/use.ts";
 import { accountName, isStopping, phaseWord } from "../ui/words.ts";
 import { FromThread } from "./HandOver.tsx";
 import { nextOf } from "./Next.tsx";
+import { AtNow } from "./OutOfSight.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
 function useAbout(task: Task) {
@@ -22,7 +23,6 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
   const about = useAbout(task);
   const group = useRead(task.initiativeId === undefined ? undefined : paths.read.initiatives).value?.find((one) => one.id === task.initiativeId);
   const state = about && statesOf([task], about).get(task.id);
-  const words = state && inWords(task, state, about);
   // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
   const next = nextOf(task);
   const by = next && !next.run ? undefined : task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
@@ -34,9 +34,9 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
       </div>
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
       <p className="flex min-h-5 flex-wrap items-start gap-x-2 leading-5">
-        {state && words && (
+        {state && (
           <span className={`flex gap-1.5 font-semibold ${isQuiet(state) ? "" : "text-needs"}`}>
-            <span className="flex h-5 items-center"><Glyph state={state} /></span><Inert text={words} />
+            <span className="flex h-5 items-center"><Glyph state={state} /></span><span><AtNow task={task} state={state} about={about} /></span>
           </span>
         )}
         {state && by && <span className="text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}

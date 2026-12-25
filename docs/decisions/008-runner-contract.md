@@ -269,7 +269,7 @@ Without the plugin attached, its yes rests and cannot be taken back on the page.
 - **`go` is asked once.** Without a clear answer Orchard looks whether the agent runs. A sign of it is that the plugin sees it work, or its first call to Orchard. After two minutes without any, the run ends and is closed through `stop`.
 - **A stop that comes after `go` was recorded** can be there before the plugin hears of `go`. The agent then still starts. Orchard waits for the answer and stops it at once.
 - **What a plugin said about an account** may be five seconds old at the tap. If somebody else is signed in or pays by then, only the plugin notices, and it has to refuse `go`. A case of the contract checks that.
-- **A plugin that cannot see the agent** ends nothing. After three looks in a row the log says so, and what the agent hands in still counts.
+- **A plugin that cannot see the agent** ends nothing. After three looks in a row the log says so, and what the agent hands in still counts. Every list then says since when Orchard cannot see it. After five minutes it needs the owner, as one thing for as long as it lasts, however often Orchard looks. The next good answer takes all of that away. A plugin that cannot be started at all already needs the owner, so its runs are not named a second time.
 - **A plugin that changed under a running agent** waits for the owner's yes. Until then nobody sees or stops that agent, and the page says so.
 - **When Orchard closes,** each run gets one `stop` of at most ten seconds. The next Host asks again until the answer is certain.
 

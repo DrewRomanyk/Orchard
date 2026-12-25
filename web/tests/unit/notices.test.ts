@@ -116,6 +116,20 @@ test("a second result of the same phase is new, and a question after a question 
   assert.deepEqual(browser.bodies(), ["Ring at night\nAsked: “Which b?”"]);
 });
 
+test("a worker that Orchard cannot see is told once for as long as that lasts, and goes when Orchard sees it again", async () => {
+  const browser = new Browser(), page = browser.window();
+  const unseen = (at: string, detail: string) => item("", { kind: "unseen", title: "Build: Ring at night", detail, requestId: undefined as never, at });
+  await page.hear([], "all", true);
+  await page.hear([unseen("1", "It cannot see it.")], "all", true);
+  await page.hear([unseen("1", "It does not say how it is.")], "all", true);
+  assert.deepEqual(browser.bodies(), ["Build: Ring at night"]);
+  assert.equal(browser.rang.length, 1);
+  await page.hear([], "all", true);
+  assert.deepEqual(browser.bodies(), []);
+  await page.hear([unseen("2", "It cannot see it.")], "all", true);
+  assert.equal(browser.rang.length, 2, "another time is news");
+});
+
 test("nothing comes while the owner looks at Orchard, nor later for the same thing", async () => {
   const browser = new Browser(), page = browser.window(true);
   await page.hear([], "all", true);

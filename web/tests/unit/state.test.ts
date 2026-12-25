@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary } from "../../src/api/types.ts";
-import { homeOf, inWords, statesOf } from "../../src/frame/state.ts";
+import { homeOf, inWords, statesOf, unseenIn } from "../../src/frame/state.ts";
 
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
   id: "t", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
@@ -26,6 +26,20 @@ test("a result that is with the Lead needs nothing from the owner, and the task 
   assert.equal(state(task("result"), ...items), "waiting");
   assert.equal(inWords(task("result"), "waiting", items), "The Lead is looking at a result");
   assert.equal(state(task("result"), item("result")), "result");
+});
+
+test("a worker that Orchard cannot see is still at work, and needs the owner only once the inbox says so", () => {
+  const seen = task("done", "working");
+  const lost = { ...seen, phases: seen.phases.map((phase) => (phase.status === "working" ? { ...phase, unseen: { since: "2026-12-22T09:00:00Z", why: "Dark." } } : phase)) };
+  assert.equal(state(lost, item("working", "working")), "working");
+  assert.deepEqual(unseenIn(lost, "working", []).unseen.map(({ id }) => id), ["t-1"]);
+  assert.deepEqual(unseenIn(seen, "working", []).unseen, []);
+  const asks = [{ ...item("unseen"), phaseId: "t-1" }];
+  assert.equal(state(lost, ...asks), "unseen");
+  assert.equal(inWords(lost, "unseen", asks), "Phase 1: working");
+  assert.equal(unseenIn(lost, "unseen", asks).unseen.length, 1);
+  // What else the task asks says nothing about its worker.
+  assert.deepEqual(unseenIn(lost, "approve_design", [item("approve_design")]).unseen, []);
 });
 
 test("a task stands under its initiative, and under its project if that is complete and the task still needs the owner", () => {

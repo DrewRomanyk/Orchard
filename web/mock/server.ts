@@ -47,6 +47,8 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** The phases whose workers it cannot see, as if a plugin ran them. `asks` once that is too long. */
+  readonly unseen = new Map<string, { since: string; why: string; asks: boolean }>();
   /** How far its clock is ahead, in milliseconds, for a test that lets time pass. */
   ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
@@ -184,6 +186,17 @@ export class Mock {
     this.#cursor++;
     const data: T.Changed = { tasks, projects, threads };
     for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  /** Loses sight of the worker of a phase, so many minutes ago, or sees it again. */
+  losesSight(phase: T.Phase, minutes: number | undefined): void {
+    if (minutes === undefined) this.unseen.delete(phase.id);
+    else {
+      // The Host has no last sign of a worker that a plugin runs.
+      delete phase.run!.lastSign;
+      this.unseen.set(phase.id, { since: new Date(Date.now() - minutes * 60_000).toISOString(), why: "The plugin t3-code cannot see this agent now.", asks: minutes >= 5 });
+    }
+    this.changed();
   }
 
   /** What becomes of the result that the owner tries. */
@@ -439,6 +452,9 @@ export class Mock {
           if (!waits || starts.stuck) add({ ...at, section: "needs_you", kind: "start", title: name, detail: (waits ? starts.stuck : starts && !starts.holds ? starts.says : undefined) ?? `Design r${publication?.revision} is approved.`, at: task.updatedAt });
         } else if (phase.delivery?.state === "failed") {
           add({ ...at, section: "needs_you", kind: "branch", title: name, detail: phase.delivery.why!, at: task.updatedAt });
+        } else if (phase.status === "working" && this.unseen.get(phase.id)?.asks) {
+          const { since, why } = this.unseen.get(phase.id)!;
+          add({ ...at, section: "needs_you", kind: "unseen", title: name, detail: `${why} That does not end it, and what it hands in counts. Stop it if this stays so.`, at: since });
         } else if (phase.status === "working") {
           add({ ...at, section: "working", kind: "working", title: name, detail: `On ${this.#account(phase.run!.accountId).name}`, at: phase.run!.startedAt });
         }
@@ -760,7 +776,7 @@ export class Mock {
       if (!id) return w.projects.map((one) => this.#withUnseen(one));
       this.project(id);
       if (part === "pause") return this.#pausing(id);
-      if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
+      if (part === "tasks") return this.#summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
       if (part === "downloads") return this.downloads;
       if (part === "pull-request") return this.#incoming(id, query.get("link") ?? "");
@@ -772,7 +788,7 @@ export class Mock {
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies T.Changes;
     }
     if (kind === "tasks") {
-      if (!id) return summaries(w.tasks);
+      if (!id) return this.#summaries(w.tasks);
       const task = this.task(id);
       if (!part) return this.#full(task);
       if (part === "pull-request") return this.#proposed(task);
@@ -2217,10 +2233,24 @@ export class Mock {
     this.changed([phase.taskId]);
   }
 
+  #summary({ id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, initiativeId, phaseDetails }: T.Task): T.TaskSummary {
+    const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
+      const unseen = status === "working" ? this.unseen.get(id) : undefined;
+      return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }) };
+    });
+    return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, ...(initiativeId !== undefined && { initiativeId }), phases };
+  }
+
+  /** The last change first, as the Host gives them. */
+  #summaries(tasks: T.Task[]): T.TaskSummary[] {
+    return tasks.map((task) => this.#summary(task))
+      .sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1));
+  }
+
   #full(task: T.Task): T.Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
-    return { ...task, ...summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+    return { ...task, ...this.#summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
   }
 
   #toTest(task: T.Task, phase: T.Phase, result: T.PhaseResult): T.PhaseResult {
@@ -2328,15 +2358,6 @@ const seenAs = (checks: T.SeenCheck[]) => checks.map((c) => `${c.name}\n${c.stat
 /** A set-aside ref names a commit, and the Host says which one. */
 const commitOf = (ref: string) => createHash("sha1").update(ref).digest("hex");
 const iso = () => new Date().toISOString();
-
-function summary(task: T.Task): T.TaskSummary {
-  const { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, initiativeId } = task;
-  return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, ...(initiativeId !== undefined && { initiativeId }), phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
-}
-
-/** The last change first, as the Host gives them. */
-const summaries = (tasks: T.Task[]): T.TaskSummary[] => tasks.map(summary)
-  .sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1));
 
 /** Every workflow here tells a phase about all the accepted results before it. */
 const earlier = (task: T.Task, phase: T.Phase): string[] =>

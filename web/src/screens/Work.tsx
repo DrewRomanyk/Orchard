@@ -4,7 +4,7 @@ import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts"
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { useWork, WORK } from "../frame/Sidebar.tsx";
-import { inWords, isQuiet, live, needing, phaseColor, type State } from "../frame/state.ts";
+import { isQuiet, live, needing, phaseColor, type State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title, Wait } from "../ui/parts.tsx";
@@ -12,6 +12,7 @@ import { go, href } from "../ui/route.ts";
 import { useKeepPlace } from "../ui/use.ts";
 import { count, initiativeWord, phaseWord, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn } from "./Choices.tsx";
+import { AtNow } from "./OutOfSight.tsx";
 
 const STATES = { all: "All", needs: "Needs you", working: "Under way", waiting: stateWord.waiting, done: stateWord.done };
 type Which = keyof typeof STATES;
@@ -186,7 +187,7 @@ export function WorkRow({ task, project, state, about }: { task: TaskSummary; pr
         className="col-start-2 lg:col-start-auto font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
         <Inert text={task.title} />
       </a>
-      <p className="col-start-2 text-sm text-muted-foreground lg:col-start-auto lg:leading-5"><Inert text={inWords(task, state, about)} /></p>
+      <p className="col-start-2 text-sm text-muted-foreground lg:col-start-auto lg:leading-5"><AtNow task={task} state={state} about={about} /></p>
       <Phases task={task} about={about} />
     </li>
   );

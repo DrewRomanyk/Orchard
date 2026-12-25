@@ -298,6 +298,7 @@ impl Orchard {
                 .collect(),
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
+            unseen: self.live.out_of_sight(),
             stuck: lock(&self.stuck).clone(),
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),
@@ -308,6 +309,12 @@ impl Orchard {
                 copy: self.places.project(&project.id),
             }),
         })
+    }
+
+    fn summaries(&self, tasks: &[store::TaskLine]) -> Vec<TaskSummary> {
+        let unseen = self.live.out_of_sight();
+        let tasks = tasks.iter().map(show::summary);
+        tasks.map(|task| show::with_sight(task, &unseen)).collect()
     }
 
     async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {
@@ -597,12 +604,12 @@ impl OwnerDesk for Orchard {
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
         self.project_view(project).await?;
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        Ok(tasks.iter().map(show::summary).collect())
+        Ok(self.summaries(&tasks))
     }
 
     async fn tasks(&self) -> Reply<Vec<TaskSummary>> {
         let tasks = self.store.task_lines(SPACE, None).await?;
-        Ok(tasks.iter().map(show::summary).collect())
+        Ok(self.summaries(&tasks))
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {
