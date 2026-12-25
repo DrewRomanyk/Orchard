@@ -8,9 +8,8 @@ const DEEPEST: usize = 32;
 /// Reading this many names takes about a second or two.
 const MOST: usize = 1_000_000;
 
-/// Whether a repository has only files and folders among its branches and objects. A link could
-/// show or change another repository, and anything else could keep git waiting. Every branch
-/// counts, because git reads them all.
+/// A link among the branches and objects could show or change another repository, and anything else
+/// but files and folders could keep git waiting. Every branch counts, because git reads them all.
 pub(super) fn all_plain(git: &Path) -> Result<()> {
     let mut walk = Walk { git, left: MOST };
     walk.folder(&git.join("refs"), DEEPEST)?;

@@ -8,7 +8,6 @@ pub enum Error {
     Refused(String),
     /// A branch is not where the caller expected. It holds this commit now, or none.
     Moved(Option<String>),
-    /// Something that should work did not.
     Failed(String),
 }
 

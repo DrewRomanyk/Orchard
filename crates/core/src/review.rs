@@ -1,5 +1,4 @@
-//! The one word with which an independent review ends. It is what one worker says, and no check. See
-//! decision 012.
+//! It is what one worker says, and no check. See decision 012.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Word {
@@ -24,7 +23,6 @@ impl Word {
     }
 }
 
-/// Why a result cannot be proposed with this word, or without one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Misfit {
     Missing,
@@ -34,8 +32,7 @@ pub enum Misfit {
     FindingsWithoutText,
 }
 
-/// Whether a result with so many gaps may end like this. `is_review` is what the workflow of its
-/// task says about the phase.
+/// `is_review` is what the workflow of its task says about the phase.
 pub fn may_end(is_review: bool, word: Option<Word>, gaps: usize) -> Result<(), Misfit> {
     match (is_review, word) {
         (false, None) => Ok(()),

@@ -52,7 +52,7 @@ pub use reach::{LeadsTo, Reach};
 
 /// Where that folder is in every room.
 pub(crate) const DOOR: &str = "/run/orchard";
-/// The name of the socket in its folder. It is there only until the room has handed over its ports.
+/// It is there only until the room has handed over its ports.
 pub(crate) const SOCKET: &str = "out";
 const LONGEST_HEAD: usize = 8 * 1024;
 /// For all of what a program asks for, and for the system to find the addresses of a server.
@@ -69,7 +69,7 @@ pub const MOST_TO_TOOLS: usize = 8;
 /// some can outlast the room. Each counts as an open file until the system has answered, so the ones
 /// of many rooms cannot pile up without an end. Until then other rooms have less.
 const MOST_LOOKUPS: usize = 8;
-/// The log has a line for each connection up to this many. After that it has the sums at the end.
+/// After that the log has the sums at the end.
 const MOST_LINES: usize = 200;
 /// Different ones that the log names.
 const MOST_REFUSED: usize = 20;
@@ -79,19 +79,18 @@ const LONGEST_NAME: usize = 100;
 /// The open files that all rooms together hold or may need at once. The other half is the Host's.
 static FILES: AtomicUsize = AtomicUsize::new(0);
 
-/// The most that [`FILES`] may be.
 pub(crate) fn for_all() -> usize {
     let half = getrlimit(Resource::Nofile).current.unwrap_or(4096) / 2;
     usize::try_from(half).unwrap_or(usize::MAX)
 }
 
-/// How many connections one room may have at the same time, of these files for all rooms. Each takes
-/// two, so a full room leaves most of them to the others.
+/// Of these files for all rooms. Each connection takes two, so a full room leaves most of them to
+/// the others.
 pub(crate) fn share(for_all: usize) -> usize {
     (for_all / 16).clamp(1, MOST)
 }
 
-/// So many of them. Dropping this gives them back.
+/// Dropping this gives them back.
 pub(crate) struct Files(usize);
 
 impl Files {
@@ -110,7 +109,6 @@ impl Drop for Files {
     }
 }
 
-/// The Host's own tools for one run.
 #[derive(Clone)]
 pub struct Tools {
     /// Where the Host listens. In the room, this number leads to `take` and not to the Host.
@@ -120,12 +118,11 @@ pub struct Tools {
     pub take: Arc<dyn Fn(TcpStream) + Send + Sync>,
 }
 
-/// The variable with the secret of a room. Only the first program in there gets it.
+/// Only the first program in the room gets it.
 pub(crate) const SECRET: &str = "ORCHARD_ROOM_SECRET";
 
-/// What the Host tells the first program of one room, so that no other held program gets the way out
-/// by coming first. Not in the arguments, because everybody can read those. An ordinary program of the
-/// same user can read it all the same.
+/// So that no other held program gets the way out by coming first. Not in the arguments, because
+/// everybody can read those. An ordinary program of the same user can read it all the same.
 #[derive(Clone)]
 pub(crate) struct Secret(String);
 
@@ -153,10 +150,9 @@ struct Shared {
     /// Where nobody in the room may get to, by whatever name, because each would connect them to
     /// anything.
     proxies: BTreeSet<String>,
-    /// This computer is set up to reach others through a proxy.
+    /// Set up to reach others through a proxy.
     behind_a_proxy: bool,
     state: Mutex<State>,
-    /// Something in there changed that a connection may wait for.
     changed: Condvar,
     news: Sender<LogLine>,
     /// For its ports and for the Host's tools, from before the room starts.
@@ -275,7 +271,6 @@ pub(crate) fn local(servers: &BTreeMap<String, Route>, tools: Option<&Tools>) ->
     ports(servers, tools).into_keys().collect()
 }
 
-/// All proxies that belong to a room.
 pub(crate) fn proxies<'a>(
     servers: &'a BTreeMap<String, Route>,
     named: Option<&'a str>,
@@ -361,7 +356,7 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Until there is what `find` looks for. `None` if it takes too long or the room ends.
+    /// `None` if it takes too long or the room ends.
     fn wait<T>(&self, end: Instant, mut find: impl FnMut(&mut State) -> Option<T>) -> Option<T> {
         let mut state = self.state();
         loop {
@@ -579,7 +574,7 @@ impl Shared {
     }
 }
 
-/// One connection of the room. Dropping this makes place for another.
+/// Dropping this makes place for another.
 struct Placed {
     shared: Arc<Shared>,
     number: u64,
@@ -780,8 +775,8 @@ impl Placed {
         Ok(found)
     }
 
-    /// All addresses of this server, asked for once. The system looks for them on a thread of its
-    /// own, because nothing can interrupt it.
+    /// Asked for once. The system looks for them on a thread of its own, because nothing can
+    /// interrupt it.
     fn look_up(&self, server: &str, end: Instant) -> io::Result<Vec<SocketAddr>> {
         let shared = &self.shared;
         let late = || io::Error::from(io::ErrorKind::TimedOut);
@@ -860,9 +855,8 @@ pub(crate) fn stands(to: &TcpStream, end: Instant) -> io::Result<()> {
     to.set_nonblocking(false)
 }
 
-/// Why a room could not get to this server now. Whoever asks before a start costs no run. The room
-/// looks again at each connection. Of a server behind a proxy this says nothing, because only the
-/// proxy knows where that is.
+/// Whoever asks before a start costs no run. The room looks again at each connection. Of a server
+/// behind a proxy this says nothing, because only the proxy knows where that is.
 pub(crate) fn why_not_there(server: &str, route: &Route, limit: Duration) -> Option<WhyNot> {
     let next = route.next(server);
     let Some(kinds) = Reach::all_within(limit, next.server) else {
@@ -912,7 +906,6 @@ fn answer(mut to: &TcpStream, what: &str) -> io::Result<()> {
     )
 }
 
-/// The server in the first line of a request.
 fn wanted(head: &str) -> Option<&str> {
     let mut words = head.split("\r\n").next()?.split(' ');
     let is_right = words.next() == Some("CONNECT");

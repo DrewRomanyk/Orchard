@@ -57,6 +57,6 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |
 
-**In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts) and [a thread](../web/tests/host/thread.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.
+**In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts), [a thread](../web/tests/host/thread.spec.ts) and [a connection that breaks](../web/tests/host/harness.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.
 
 A test starts a program of this workspace through [`own`](../crates/runner/tests/common/own_program.rs), because Cargo can replace the one in `target/debug` at any moment. Add a line here when a new journey can run.

@@ -1,6 +1,5 @@
-//! Sends the work of a finished task: one commit, one new branch, one pull request. Every step first
-//! looks whether an earlier try did it, so it can be asked for again after any stop. See decision
-//! 014.
+//! Every step first looks whether an earlier try did it, so it can be asked for again after any
+//! stop. See decision 014.
 
 use std::time::Duration;
 
@@ -24,7 +23,7 @@ const ARRIVES: [Duration; 4] = [
     Duration::from_secs(4),
 ];
 
-/// Everything that goes into the commit. The same makes the same commit, with the same ID.
+/// The same makes the same commit, with the same ID.
 #[derive(Debug, Clone)]
 pub struct OneCommit {
     pub parent: Commit,
@@ -48,15 +47,14 @@ pub struct Request {
     pub sign_in: SignIn,
     pub branch: String,
     pub commit: Commit,
-    /// Of the pull request, as the text. Neither is sent to one that is open already.
+    /// Neither title nor text is sent to a pull request that is open already.
     pub title: String,
     pub text: String,
     /// `None` opens a new one.
     pub onto: Option<Onto>,
 }
 
-/// An open pull request that gets a later commit. The commit is made on top of `before`, so the push
-/// only adds to the branch.
+/// The commit is made on top of `before`, so the push only adds to the branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Onto {
     pub number: u64,
@@ -93,7 +91,6 @@ impl Got {
     };
 }
 
-/// How a pull request stood when it was asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stood {
     Open,
@@ -112,7 +109,7 @@ pub struct Opened {
     pub merged_as: Option<Commit>,
 }
 
-/// What somebody reads at a pull request now. The owner can have changed both since it was opened.
+/// The owner can have changed both since it was opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Words {
     pub title: String,
@@ -136,7 +133,6 @@ pub enum Found {
     },
 }
 
-/// What a look found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Looked {
     pub found: Found,
@@ -149,11 +145,9 @@ pub struct Looked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Half {
     pub got: Got,
-    /// For people.
     pub why: String,
 }
 
-/// How an open pull request stands that should get our commit.
 struct Now {
     opened: Opened,
     has_ours: bool,
@@ -198,7 +192,6 @@ pub(super) struct Who {
     pub login: String,
 }
 
-/// A commit of a pull request.
 #[derive(Deserialize)]
 struct Part {
     sha: String,
@@ -569,7 +562,6 @@ impl Request {
         }
     }
 
-    /// What the open pull request that should get our commit has now.
     fn asked(&self, onto: &Onto) -> Result<Now> {
         let number = onto.number;
         let one = match self.numbered(number)? {
@@ -685,7 +677,6 @@ impl Request {
         }
     }
 
-    /// Whether our commit is one of those of a pull request.
     fn has_ours(&self, number: u64) -> Result<bool> {
         let parts: Vec<Part> = self.list(&format!("pulls/{number}/commits"), &[])?;
         let has = parts.iter().any(|part| part.sha == self.commit.as_str());
@@ -699,13 +690,12 @@ impl Request {
         Ok(has)
     }
 
-    /// How the one with this number stands now. The inner error is an answer that says nothing about
-    /// this one. The outer one is no answer at all, so another one would get none either.
+    /// The inner error is an answer that says nothing about this one. The outer one is no answer at
+    /// all, so another one would get none either.
     pub fn stands(&self, number: u64) -> Result<std::result::Result<Opened, String>> {
         Ok(self.stands_and_says(number)?.map(|(one, _)| one))
     }
 
-    /// The same, and what one reads there.
     pub fn stands_and_says(
         &self,
         number: u64,
@@ -723,7 +713,6 @@ impl Request {
         self.sign_in.numbered(&self.place, number)
     }
 
-    /// A list about the repository.
     fn list<T: DeserializeOwned>(&self, what: &str, fields: &[&str]) -> Result<Vec<T>> {
         let fields: Vec<_> = ["per_page=100"].iter().chain(fields).copied().collect();
         self.read(what, &fields)
@@ -821,7 +810,7 @@ impl Request {
 }
 
 impl SignIn {
-    /// The pull request with this number. The inner error is an answer that says nothing about it.
+    /// The inner error is an answer that says nothing about it.
     pub(super) fn numbered(
         &self,
         place: &Upstream,

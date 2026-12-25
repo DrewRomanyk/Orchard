@@ -26,13 +26,12 @@ pub struct Answer {
     pub err: String,
 }
 
-/// Asks a tool about itself, such as its version or whether it is signed in. Gives up in time.
-/// The answer may hold personal details, so callers look for known words and pass nothing on.
+/// Gives up in time. The answer may hold personal details, so callers look for known words and pass
+/// nothing on.
 pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Option<Answer> {
     ask_with(program, args, own, &[], limit)
 }
 
-/// The same with some variables of Orchard's choice.
 pub fn ask_with(
     program: &Path,
     args: &[&str],
@@ -43,7 +42,7 @@ pub fn ask_with(
     answer(question(program, args, own, set), limit)
 }
 
-/// The command for that. It has nothing to read and starts outside of every project.
+/// It has nothing to read and starts outside of every project.
 pub fn question(program: &Path, args: &[&str], own: &[&str], set: &[(&str, &str)]) -> Command {
     let mut command = Command::new(program);
     command
@@ -63,7 +62,7 @@ pub fn question(program: &Path, args: &[&str], own: &[&str], set: &[(&str, &str)
     command
 }
 
-/// The same for a tool that is asked in lines it reads, and that may answer with this many bytes.
+/// For a tool that is asked in lines it reads, and that may answer with this many bytes.
 pub fn answer_to(mut command: Command, says: &str, most: u64, limit: Duration) -> Option<Answer> {
     if !says.is_empty() {
         let (from, mut to) = io::pipe().ok()?;
@@ -76,16 +75,16 @@ pub fn answer_to(mut command: Command, says: &str, most: u64, limit: Duration) -
         .flatten()
 }
 
-/// Runs a command to its end and gives back what it said. `None` if it did not end in time.
+/// `None` if it did not end in time.
 pub fn answer(command: Command, limit: Duration) -> Option<Answer> {
     run_to_end(command, limit, &AtomicBool::new(false))
         .ok()
         .flatten()
 }
 
-/// The same, with an error if it did not start. It also ends once `stop` is set. What the command
-/// leaves behind goes on if the command itself ended, because that can be the browser that the
-/// owner signs in with.
+/// An error if it did not start. It also ends once `stop` is set. What the command leaves behind
+/// goes on if the command itself ended, because that can be the browser that the owner signs in
+/// with.
 pub fn run_to_end(
     command: Command,
     limit: Duration,
@@ -94,9 +93,9 @@ pub fn run_to_end(
     run_up_to(command, limit, stop, 256 * 1024, None)
 }
 
-/// The same, and what is left of the command's group then ends with it. Only what moved to a group
-/// of its own goes on, so also pass the switches that keep a tool from starting a server. A command
-/// that is too slow is told to end first, and has a second to end such a part of it by itself.
+/// What is left of the command's group ends with it. Only what moved to a group of its own goes on,
+/// so also pass the switches that keep a tool from starting a server. A command that is too slow is
+/// told to end first, and has a second to end such a part of it by itself.
 pub fn answer_alone(
     command: Command,
     limit: Duration,
@@ -175,7 +174,7 @@ pub fn talk<T>(
     Ok(talked)
 }
 
-/// Waits until it has ended, for a second at most.
+/// For a second at most.
 fn ends_soon(child: &Child) {
     let end = Instant::now() + Duration::from_secs(1);
     while Instant::now() < end && !has_ended(child.id()).unwrap_or(true) {
@@ -242,7 +241,6 @@ fn run_up_to(
     }))
 }
 
-/// What comes out of a program, piece by piece.
 struct Collected(mpsc::Receiver<Vec<u8>>);
 
 impl Collected {

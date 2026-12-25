@@ -1,5 +1,3 @@
-//! What comes with macOS: `sandbox-exec` and a profile of rules.
-
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -28,7 +26,6 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     }
 }
 
-/// The program that builds the sandbox, and its arguments.
 pub(super) fn command(
     room: &CheckRoom,
     program: &Path,

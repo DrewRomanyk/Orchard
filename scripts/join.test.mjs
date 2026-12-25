@@ -1,0 +1,351 @@
+// node --test scripts/join.test.mjs
+// What join.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const [here, other] = process.platform === "darwin" ? ["Mac", "Linux"] : ["Linux", "Mac"];
+const PASSED = `
+== Rust: git: cargo test --test git
+test result: ok. 70 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.00s
+
+pass    1.0 s  Rust: git
+
+== Web: node web/scripts/check.mjs
+....
+pass 12
+fail 0
+skipped 2
+
+pass   10.0 s  Web
+
+== Contracts: uv run
+Ran 9 tests in 3.1s
+
+OK (skipped=4)
+
+pass    3.1 s  Contracts
+
+== Contract: uv run
+Ran 39 tests in 0.1s
+
+OK (skipped=49)
+
+pass    0.4 s  Contract
+
+== Format: cargo fmt
+
+pass    0.2 s  Format
+
+All of it, 14.3 s:
+pass       1.0 s  Rust: git
+pass      10.0 s  Web
+pass       3.1 s  Contracts
+pass       0.4 s  Contract
+pass       0.2 s  Format
+
+Left out, so this is not the whole suite:
+  Rust: git, one::two. Not tried: no systemd here
+`;
+const FAILED = `
+== Rust: git: cargo test --test git
+it_breaks was wrong
+test result: FAILED. 69 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.00s
+
+FAIL    1.0 s  Rust: git
+
+All of it, 1.0 s:
+FAIL       1.0 s  Rust: git
+not run           Rust: lint
+`;
+
+let root, repo, home;
+const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+const write = (path, text) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const program = (name, text) => {
+  write(join(root, "bin", name), text);
+  chmodSync(join(root, "bin", name), 0o755);
+};
+const hub = () => JSON.parse(readFileSync(join(root, "hub.json"), "utf8"));
+const change = (how) => {
+  const now = hub();
+  how(now);
+  write(join(root, "hub.json"), JSON.stringify(now));
+};
+
+/** GitHub, as far as join.mjs asks it. */
+function gitHub(path) {
+  const fs = process.getBuiltinModule("node:fs");
+  const now = JSON.parse(fs.readFileSync(path, "utf8"));
+  const args = process.argv.slice(2);
+  const value = (flag) => args[args.indexOf(flag) + 1];
+  const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
+  const answer = (what) => console.log(typeof what === "string" ? what : JSON.stringify(what));
+  const [group, what] = args;
+  if (group === "api") {
+    const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
+    if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
+    else if (kind === "status") answer({ statuses: now.statuses.filter(one => one.sha === sha) });
+    else if (fields.body) {
+      now.comments.push({ sha, body: fields.body });
+      answer({ html_url: "https://example.test/comment" });
+    } else answer(now.comments.filter(one => one.sha === sha));
+  } else if (what === "list") {
+    answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--head") || one.headRefName === value("--head"))));
+  } else if (what === "view") answer(now.pulls.find(one => one.number === Number(args[2])));
+  else if (what === "merge") {
+    const one = now.pulls.find(one => one.number === Number(args[2]));
+    if (value("--match-head-commit") !== one.headRefOid) process.exit(1);
+    one.state = "MERGED";
+  } else {
+    now.text = fs.readFileSync(0, "utf8");
+    answer("https://example.test/pull");
+  }
+  fs.writeFileSync(path, JSON.stringify(now));
+}
+
+/** Makes a pull request that changes one file, from `next` or from another commit. */
+function pull(number, file, text, more = {}) {
+  const headRefName = `part/${number}`;
+  git("checkout", "--quiet", "-B", headRefName, more.from ?? "origin/next");
+  write(join(repo, file), text);
+  git("add", ".");
+  git("commit", "--quiet", "-m", `Change ${file}`);
+  git("push", "--quiet", "--force", "origin", headRefName);
+  const headRefOid = git("rev-parse", "HEAD");
+  git("checkout", "--quiet", "--detach", "origin/next");
+  const one = { number, title: `Part ${number}`, headRefName, headRefOid, baseRefName: "next", isDraft: false, state: "OPEN", ...more };
+  change(now => now.pulls = [...now.pulls.filter(one => one.number !== number), one]);
+  return headRefOid;
+}
+const checkSays = (text, code = 0, more = "") => write(join(root, "check"), `cat <<'END'\n${text}\nEND\n${more}\nexit ${code}\n`);
+const typesSay = (text) => write(join(root, "types"), text);
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "join-")));
+  [repo, home] = [join(root, "repo"), join(root, "home")];
+  write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n");
+  mkdirSync(join(home, ".cache/orchard"), { recursive: true });
+  execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")]);
+  execFileSync("git", ["init", "--quiet", "-b", "next", repo]);
+  git("config", "user.name", "Somebody");
+  git("config", "user.email", "somebody@example.test");
+  git("remote", "add", "origin", join(root, "origin"));
+  write(join(repo, "shared.txt"), "first\n");
+  write(join(repo, "types.txt"), "types\n");
+  mkdirSync(join(repo, "scripts"));
+  copyFileSync(fileURLToPath(new URL("join.mjs", import.meta.url)), join(repo, "scripts/join.mjs"));
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Begin");
+  git("push", "--quiet", "origin", "next");
+  git("fetch", "--quiet", "origin");
+
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [] }));
+  program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
+  for (const name of ["lockf", "flock"]) {
+    program(name, `#!/bin/sh\n[ "$1" = -k ] && shift\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
+  }
+  program("mise", `#!/bin/sh
+[ "$CARGO_TARGET_DIR" = "$PWD/target" ] || { echo "It shares a build folder"; exit 9; }
+case "$*" in
+  *"cargo test"*) . "${root}/types" ;;
+  *check.mjs*) . "${root}/check" ;;
+esac
+`);
+  typesSay("echo 'test result: ok. 1 passed; 0 failed'");
+  checkSays(PASSED);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function run(...args) {
+  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/join.mjs", ...args], { cwd: repo, env, encoding: "utf8" });
+  return { code: status, out: stdout, error: stderr };
+}
+function works(...args) {
+  const ran = run(...args);
+  assert.equal(ran.code, 0, ran.out + ran.error);
+  return ran.out;
+}
+function refuses(pattern, ...args) {
+  const ran = run(...args);
+  assert.equal(ran.code, 1, ran.out);
+  assert.match(ran.error, pattern);
+}
+const atOrigin = (branch) => git("ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0];
+function nothingWasMade() {
+  assert.equal(atOrigin("train/one"), "");
+  assert.equal(git("worktree", "list").split("\n").length, 1);
+  assert(!existsSync(join(home, ".cache/orchard/join/one")));
+}
+/** A joint pull request, #9, of two parts. */
+function train() {
+  pull(1, "a.txt", "a\n");
+  pull(2, "b.txt", "b\n");
+  works("make", "one", "1", "2");
+  const headRefOid = atOrigin("train/one");
+  change(now => now.pulls.push({ number: 9, title: "Joint", headRefName: "train/one", headRefOid, baseRefName: "next", isDraft: false, state: "OPEN" }));
+  return headRefOid;
+}
+const passedOn = (name, sha) => change(now => now.statuses.unshift({ sha, context: `join/${name}`, state: "success", description: "5 passed" }));
+const isMerged = () => hub().pulls.find(one => one.number === 9).state === "MERGED";
+
+test("status says what stands on what and what conflicts", () => {
+  const first = pull(1, "shared.txt", "mine\n");
+  pull(2, "b.txt", "b\n", { from: first });
+  pull(3, "c.txt", "c\n", { baseRefName: "part/2", isDraft: true });
+  pull(4, "d.txt", "d\n", { baseRefName: "main" });
+  const next = pull(5, "shared.txt", "theirs\n");
+  git("push", "--quiet", "origin", `${next}:next`);
+  const lines = works("status").split("\n");
+  assert.match(lines[1], /^#1 .* conflicts .*Part 1$/);
+  assert.match(lines[2], /conflicts in shared\.txt/);
+  assert.match(lines[3], /^#2 .* conflicts .* #1 +Part 2$/);
+  assert.match(lines[5], /^#3 .* joins .* draft .* #2 +Part 3$/);
+  assert(!lines.some(line => line.startsWith("#4")), "it goes into main");
+});
+
+test("make joins the present heads in their order, with the types that belong to all of them", () => {
+  const heads = [pull(2, "b.txt", "b\n"), pull(1, "a.txt", "a\n")];
+  typesSay("echo both > types.txt; echo 'test result: ok. 1 passed; 0 failed'");
+  works("make", "one", "2", "1");
+  git("fetch", "--quiet", "origin", "train/one");
+  const log = git("log", "--first-parent", "--reverse", "--format=%s", "origin/next..FETCH_HEAD").split("\n");
+  assert.deepEqual(log, ["Join #2: Part 2", "Join #1: Part 1", "Write the page's types for all of them together"]);
+  for (const head of heads) git("merge-base", "--is-ancestor", head, "FETCH_HEAD");
+  assert.equal(git("show", "FETCH_HEAD:types.txt"), "both");
+});
+
+test("make says which others come along", () => {
+  const first = pull(1, "a.txt", "a\n");
+  pull(2, "b.txt", "b\n", { from: first });
+  assert.match(works("make", "one", "2"), /bring this along: #1: Part 1/);
+  works("open", "one");
+  assert.match(hub().text, /- #1: Part 1 \(came along with another\)/);
+});
+
+test("make leaves nothing behind after a conflict", () => {
+  pull(1, "shared.txt", "mine\n");
+  pull(2, "shared.txt", "theirs\n");
+  refuses(/#2 conflicts [^]*\n {2}shared\.txt\n/, "make", "one", "1", "2");
+  nothingWasMade();
+});
+
+test("make takes no head that is old, no draft and nothing that goes elsewhere", () => {
+  const old = pull(1, "a.txt", "a\n");
+  pull(1, "a.txt", "newer\n", { from: old });
+  change(now => now.pulls[0].headRefOid = old);
+  refuses(/its branch is at/, "make", "one", "1");
+  pull(2, "b.txt", "b\n", { isDraft: true });
+  refuses(/#2 is a draft/, "make", "one", "2");
+  pull(3, "c.txt", "c\n", { baseRefName: "main" });
+  refuses(/goes into main/, "make", "one", "3");
+  nothingWasMade();
+});
+
+test("make leaves nothing behind if no test wrote the types", () => {
+  pull(1, "a.txt", "a\n");
+  typesSay("echo 'test result: ok. 0 passed; 0 failed'");
+  refuses(/types could not be written/, "make", "one", "1");
+  nothingWasMade();
+});
+
+test("make never moves a branch that is there", () => {
+  const commit = train();
+  pull(3, "c.txt", "c\n");
+  rmSync(join(home, ".cache/orchard/join/one"), { recursive: true });
+  refuses(/There is a train\/one/, "make", "one", "3");
+  assert.equal(atOrigin("train/one"), commit);
+});
+
+test("check counts all kinds of tests and writes that down on the commit", () => {
+  const sha = train();
+  const out = works("check", "one");
+  assert.match(out, /87 passed, 0 failed, 56 skipped/);
+  assert.match(out, /not by a test that ran: Contract, Format\n/);
+  assert.match(out, /Not tried: no systemd here/);
+  const [{ description, ...status }] = hub().statuses;
+  assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}`, "success"]);
+  assert.equal(description, "87 passed, 0 failed, 56 skipped");
+  works("open", "one");
+  assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
+  assert.match(hub().text, new RegExp(`${other}:\\*\\* no result`));
+});
+
+for (const [name, text, code, says] of [
+  ["a test fails", FAILED, 1, /\*\*Rust: git\*\*[^]*it_breaks was wrong[^]*Not run, .*: Rust: lint/],
+  ["it stops before the end", "no such option", 2, /ended with 2[^]*no such option/],
+  ["it ends well without a test", "", 0, /0 passed/],
+]) {
+  test(`check writes down a failure if ${name}`, () => {
+    train();
+    checkSays(text, code);
+    const ran = run("check", "one");
+    assert.equal(ran.code, 1);
+    assert.match(ran.out, says);
+    assert.equal(hub().statuses[0].state, "failure");
+  });
+}
+
+test("check writes nothing down if the files changed meanwhile", () => {
+  train();
+  checkSays(PASSED, 0, "echo changed > shared.txt");
+  refuses(/belongs to no commit/, "check", "one");
+  assert.deepEqual(hub().statuses, []);
+  refuses(/Somebody changed files/, "check", "one");
+});
+
+test("check writes nothing down if somebody stops it", () => {
+  train();
+  write(join(root, "check"), `kill -TERM "$(cat "${root}/asked-by")"\nsleep 30\n`);
+  refuses(/Stopped before the end/, "check", "one");
+  assert.deepEqual([hub().statuses, hub().comments], [[], []]);
+});
+
+test("merge needs a passed result of both computers", () => {
+  const sha = train();
+  passedOn("Mac", sha);
+  refuses(/Linux has no result/, "merge", "9");
+  passedOn("Linux", sha);
+  change(now => now.statuses.unshift({ ...now.statuses[0], state: "failure" }));
+  refuses(/Linux did not pass/, "merge", "9");
+  assert(!isMerged());
+  passedOn("Linux", sha);
+  assert.match(works("merge", "9"), /#9 is merged/);
+  assert(isMerged());
+});
+
+test("merge takes no result of another commit", () => {
+  const sha = train();
+  for (const name of ["Mac", "Linux"]) passedOn(name, sha);
+  git("checkout", "--quiet", "--detach", sha);
+  git("commit", "--quiet", "--allow-empty", "-m", "One more");
+  git("push", "--quiet", "origin", "HEAD:train/one");
+  refuses(/has moved on/, "merge", "9");
+  change(now => now.pulls.find(one => one.number === 9).headRefOid = git("rev-parse", "HEAD"));
+  refuses(/Mac has no result/, "merge", "9");
+  assert(!isMerged());
+});
+
+test("merge says what came into next after the tests", () => {
+  const sha = train();
+  for (const name of ["Mac", "Linux"]) passedOn(name, sha);
+  git("push", "--quiet", "origin", `${pull(5, "later.txt", "later\n")}:next`);
+  assert.match(works("merge", "9"), /next got 1 commits meanwhile/);
+});
+
+test("merge only takes a joint pull request into next", () => {
+  const sha = train();
+  for (const name of ["Mac", "Linux"]) passedOn(name, sha);
+  change(now => now.pulls.find(one => one.number === 9).baseRefName = "main");
+  refuses(/only merges train/, "merge", "9");
+  refuses(/only merges train/, "merge", "1");
+  assert(!isMerged());
+});

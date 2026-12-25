@@ -1,12 +1,10 @@
-//! Who accepts the result of a phase, as the owner set it for a project. See decision 012. A
-//! workflow only suggests, and this is what counts.
+//! See decision 012.
 
 use crate::{document::Mentions, review::Word, touched::Touched};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Owner,
-    /// The Lead, and the owner as soon as Orchard sees a reason for doubt.
     LeadWhenSure,
 }
 
@@ -25,7 +23,6 @@ impl Who {
     }
 }
 
-/// What has to hold for exactly the commit of the result before anybody but the owner accepts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
     ChecksPassed,
@@ -55,7 +52,6 @@ pub struct Phase<'a> {
     pub needs: &'a [Need],
 }
 
-/// Why the phase at this place cannot be set like this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Misfit {
     /// The owner may accept whatever they like, so a condition would promise something.
@@ -84,23 +80,19 @@ pub fn may_be_set(phases: &[Phase<'_>]) -> Result<(), Misfit> {
     Ok(())
 }
 
-/// How the checks of a project stand on the commit of a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checks {
-    /// The project has none.
     None,
     Passed,
     /// At least one failed, is missing, was left out or still runs.
     NotPassed,
 }
 
-/// What Orchard knows about a result, all from one moment and for exactly its commit and approval.
+/// All from one moment, for exactly the commit and approval of the result.
 #[derive(Clone, Debug)]
 pub struct Seen<'a> {
-    /// The task reviews a pull request.
     pub of_pull_request: bool,
     pub checks: Checks,
-    /// The word of the newest review.
     pub review: Option<Word>,
     /// Any review that still counts found something.
     pub found_something: bool,
@@ -113,13 +105,12 @@ pub struct Seen<'a> {
     pub design: &'a Mentions,
     /// The Lead works on the account that the owner had on screen when they set this.
     pub same_account: bool,
-    /// The project has the same checks as when Orchard looked at the change, and none ran again.
+    /// As when Orchard looked at the change. False also if one ran again.
     pub same_checks: bool,
     /// `None` if nobody knows where the work began, and so what it changed.
     pub touched: Option<&'a Touched>,
 }
 
-/// Why the owner decides, although the Lead may accept results of this phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doubt {
     OfPullRequest,
@@ -131,7 +122,7 @@ pub enum Doubt {
     Gaps,
     LeadAnswered,
     DesignSays(Vec<String>),
-    /// These words stand in it, and nobody can tell under which heading.
+    /// Nobody can tell under which heading these words stand.
     DesignUnclear(Vec<String>),
     OddHeading,
     OtherAccount,
@@ -199,7 +190,6 @@ impl Doubt {
                     files.join(", ")
                 )
             }
-            // It can be a very long list.
             Self::Unread(files) => match &files[..] {
                 [one] => format!("The Lead cannot read what changed in {one}."),
                 all => format!("The Lead cannot read what changed in {} files.", all.len()),
@@ -208,8 +198,8 @@ impl Doubt {
     }
 }
 
-/// Everything that speaks for the owner. The Lead may accept only if this is empty. They are signs
-/// and no proof: a worker can leave out a gap, and a test can be weakened.
+/// Signs and no proof: a worker can leave out a gap, and a test can be weakened. The Lead may
+/// accept only if this is empty.
 pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
     let needs_review = needs.contains(&Need::IndependentReview);
     let no_checks = seen.checks == Checks::None && needs.contains(&Need::ChecksPassed);
@@ -355,7 +345,7 @@ mod tests {
             "a changed test is only named"
         );
         type Change<'a> = fn(&mut Seen<'a>);
-        // The last is whether it counts also if the owner named no condition.
+        // The last is whether it counts also without a named condition.
         let cases: [(Change<'_>, Doubt, bool); 11] = [
             (|s| s.of_pull_request = true, Doubt::OfPullRequest, true),
             (|s| s.checks = Checks::None, Doubt::NoChecks, false),

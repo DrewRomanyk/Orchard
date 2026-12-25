@@ -113,7 +113,7 @@ pub struct Written {
 /// What became of edits made after the last save.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Aside {
-    /// Where they are kept. `None` when there were none.
+    /// `None` when there were none.
     pub kept: Option<Kept>,
     pub left_out: LeftOut,
 }
@@ -124,15 +124,14 @@ pub struct Kept {
     pub commit: Commit,
 }
 
-/// Orchard's own bare copy of one project, or of a Lead's notes.
-/// Workers never get this folder or anything linked to it.
+/// Of one project, or of a Lead's notes. Workers never get this folder or anything linked to it.
 #[derive(Debug, Clone)]
 pub struct Project {
     dir: PathBuf,
 }
 
 impl Project {
-    /// Creates the copy if it is missing. Safe to repeat.
+    /// Safe to repeat.
     pub fn open(dir: &Path) -> Result<Self> {
         if !dir.is_absolute() {
             return refused("A project folder needs an absolute path");
@@ -155,7 +154,7 @@ impl Project {
         Ok(project)
     }
 
-    /// The commit that starts a Lead's notes: no files. Always the same one.
+    /// No files. Always the same one.
     pub fn empty_base(&self) -> Result<Commit> {
         let tree = self.git().args(["mktree"]).word(b"")?;
         let id = self
@@ -165,7 +164,7 @@ impl Project {
         Commit::parse(&id)
     }
 
-    /// First step of a save. Writes the commit and moves nothing.
+    /// First step of a save. Moves nothing.
     pub fn write_save(&self, folder: &Path, last: &Commit, note: &str) -> Result<Written> {
         // First, because looking at the files already stores them.
         self.may_save_again(last)?;
@@ -200,7 +199,8 @@ impl Project {
         ))
     }
 
-    /// Last step of a save, after the caller recorded the commit. `from` is `None` for a new branch.
+    /// Last step of a save, after the caller recorded the commit. `from` is `None` for a new
+    /// branch.
     pub fn move_branch(&self, branch: &Branch, from: Option<&Commit>, to: &Commit) -> Result<()> {
         self.swap(&branch.reference(), from, to)
     }
@@ -248,7 +248,6 @@ impl Project {
         })
     }
 
-    /// The edits kept for a run, if there are any.
     pub fn aside(&self, phase: &Name, run: u64) -> Result<Option<Commit>> {
         self.at(&aside_reference(phase, run))
     }
@@ -295,7 +294,7 @@ impl Project {
         swap_reference(|| self.git(), reference, from, to)
     }
 
-    /// Whether `new` contains `old`. Both are in this copy.
+    /// Both are in this copy.
     pub fn is_ancestor(&self, old: &Commit, new: &Commit) -> Result<bool> {
         let output = self
             .git()
@@ -314,7 +313,7 @@ impl Project {
         self.contained_within(NO_LIMIT, commits, head)
     }
 
-    /// The same for somebody who cannot wait long. Git ends after `limit`, and that is an error.
+    /// For somebody who cannot wait long. Git ends after `limit`, and that is an error.
     pub fn contained_within(
         &self,
         limit: Duration,
@@ -355,13 +354,12 @@ impl Project {
         self.dir.join("shallow").exists()
     }
 
-    /// A path in the bare copy that no other call uses.
+    /// No other call uses it.
     fn scratch(&self, kind: &str) -> PathBuf {
         self.dir.join(format!("orchard-{kind}-{}", unique()))
     }
 }
 
-/// What `Project::scratch` is asked for.
 const SCRATCH: [&str; 5] = ["index", "stage", "window", "merge", "incoming"];
 
 const SAVES_PER_HOUR: usize = 200;
@@ -393,7 +391,7 @@ fn read_reference(git: Git, reference: &str) -> Result<Option<Commit>> {
     }
 }
 
-/// Compare and swap. Finding the wanted commit already there counts as done.
+/// Finding the wanted commit already there counts as done.
 fn swap_reference(
     git: impl Fn() -> Git,
     reference: &str,

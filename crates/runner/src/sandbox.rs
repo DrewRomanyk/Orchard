@@ -28,23 +28,20 @@ pub(crate) use linux::{Id, SERVERS, SETTINGS, SYSTEM, id};
 use mac as system;
 pub(crate) use system::Ids;
 
-/// What keeps checks apart on this computer. There is only one that was tried, and a
-/// [`CheckRoom`] is built exactly like it. So its notice is always about the same sandbox.
+/// There is only one sandbox that was tried, and a [`CheckRoom`] is built exactly like it. So its
+/// notice is always about the same one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sandbox {
-    /// The program that builds it.
     pub program: PathBuf,
     /// What it cannot promise here. Show it with every result.
     pub notice: Option<&'static str>,
-    /// Orchard's private folder.
     private: PathBuf,
     how: system::How,
 }
 
 impl Sandbox {
-    /// Starts a program in it, and refuses with the reason and the next step if that does not
-    /// work. Checks never run without it. `private` is Orchard's private folder, which no check
-    /// can read.
+    /// Refuses with the reason and the next step if that does not work. Checks never run without
+    /// it. `private` is Orchard's private folder, which no check can read.
     pub fn try_out(private: &Path) -> Result<Self> {
         // Before anything is written there or compared with it.
         real(private)?;
@@ -75,16 +72,16 @@ impl Sandbox {
         })
     }
 
-    /// Bubblewrap with everything up to the program in a network of its own.
+    /// With everything up to the program in a network of its own.
     pub(crate) fn around_tool(&self, folder: &Path) -> Result<(PathBuf, Vec<String>)> {
         let (program, args) = system::tool_command(self, folder);
         let args: Result<_> = args.iter().map(|path| text(path)).collect();
         Ok((program, args?))
     }
 
-    /// Bubblewrap with everything up to the program in the room. Each of `shown` is there at its
-    /// own path, from the outside in, and the last part says what it was. `door` is where the socket
-    /// of its way out is.
+    /// With everything up to the program. Each of `shown` is there at its own path, from the
+    /// outside in, and the last part says what it was. `door` is where the socket of its way out
+    /// is.
     pub(crate) fn around_agent(
         &self,
         shown: &[(&'static str, &Path)],
@@ -121,16 +118,16 @@ pub enum Network {
     Port(u16),
 }
 
-/// A place to run a project's checks. The code there may have been written by a worker, so it
-/// gets no network and can write to its own folders only.
+/// The code there may have been written by a worker, so it gets no network and can write to its own
+/// folders only.
 #[derive(Debug, Clone)]
 pub struct CheckRoom {
-    /// A clean copy of the exact commit, made for this check by [`crate::Project::copy`]. Take
-    /// this and the next two from a new [`crate::Attempt`].
+    /// Of the exact commit, made for this check by [`crate::Project::copy`]. Take this and the next
+    /// two from a new [`crate::Attempt`].
     pub copy: PathBuf,
-    /// Temporary files. Remove it with the copy.
+    /// Remove it with the copy.
     pub scratch: PathBuf,
-    /// Build output and caches. Only for this check: an earlier one could have put anything here.
+    /// Only for this check: an earlier one could have put anything here.
     pub output: PathBuf,
     pub sandbox: Sandbox,
     /// The only readable folders in the owner's home, such as those of a [`crate::Toolbox`]. All of
@@ -145,10 +142,10 @@ pub struct CheckRoom {
 }
 
 impl CheckRoom {
-    /// Whether [`Network::Loopback`] opens anything on this system. Where it does not, tell the owner.
+    /// Where it opens nothing, tell the owner.
     pub const LOOPBACK_OPENS: bool = cfg!(not(target_os = "linux"));
 
-    /// The command, wrapped so that it runs in this room. Start it with [`crate::Waiting`].
+    /// Start the command with [`crate::Waiting`].
     ///
     /// **Not for a check.** On Linux only [`CheckRoom::leashed`] looks at the folders again once
     /// they are in their place. Without it, something that exchanges one of them for a link in
@@ -158,8 +155,8 @@ impl CheckRoom {
         self.looked_at()?.inside(program, args, false)
     }
 
-    /// The same room with only what is there now, and all of it in `readable`. Comes before
-    /// anything is compared, because a link has another name than what it leads to.
+    /// With only what is there now, and all of it in `readable`. Comes before anything is compared,
+    /// because a link has another name than what it leads to.
     fn looked_at(&self) -> Result<Self> {
         let own = [&self.copy, &self.scratch, &self.output];
         for path in own.into_iter().chain(&self.readable) {
@@ -191,9 +188,9 @@ impl CheckRoom {
         })
     }
 
-    /// Copies downloads the owner prepared for this project into the output folder, in place of
-    /// whatever is there. For tools like `uv` that cannot use a cache they may not write to.
-    /// `prepared` is laid out like `~/.cache`. Keep it small: it is copied for every check.
+    /// In place of whatever is there. For tools like `uv` that cannot use a cache they may not
+    /// write to. `prepared` is laid out like `~/.cache`. Keep it small: it is copied for every
+    /// check.
     pub fn use_prepared(&self, prepared: &Path) -> Result<()> {
         if fs::canonicalize(&self.output).ok().as_ref() != Some(&self.output) {
             return refused("The output folder is missing or leads elsewhere");
@@ -217,10 +214,10 @@ impl CheckRoom {
         Ok(fs::rename(new, cache)?)
     }
 
-    /// The command, wrapped like [`CheckRoom::wrap`] and held by [`crate::leash`], so that nothing
-    /// it starts outlives it. `leash` is how to run [`crate::leash::main`], such as
-    /// `orchard leash`. Start it as the leader of a new group. To end it early, send SIGTERM to
-    /// that group and wait. Any exit code but the command's own means that there is no result.
+    /// Wrapped like [`CheckRoom::wrap`] and held by [`crate::leash`], so that nothing the command
+    /// starts outlives it. `leash` is how to run [`crate::leash::main`], such as `orchard leash`.
+    /// Start it as the leader of a new group. To end it early, send SIGTERM to that group and wait.
+    /// Any exit code but the command's own means that there is no result.
     pub fn leashed(
         &self,
         attempt: &Attempt,

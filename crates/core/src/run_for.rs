@@ -1,5 +1,4 @@
-//! What a run is for. That there is no task does not say that it is a Lead, so whoever means the
-//! Lead has to say so.
+//! That there is no task does not say that it is a Lead, so whoever means the Lead has to say so.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunFor {
@@ -7,7 +6,7 @@ pub enum RunFor {
     Task { project: String, task: String },
     /// A project's Lead.
     Lead { project: String },
-    /// A thread, which belongs to no project. See decision 017.
+    /// It belongs to no project. See decision 017.
     Thread,
 }
 

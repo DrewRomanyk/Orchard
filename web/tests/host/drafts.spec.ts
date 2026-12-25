@@ -1,19 +1,17 @@
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { expect, type Page } from "@playwright/test";
-import { test } from "./real.ts";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./orchard.ts";
 
-test("a tool leaves a draft over its own line, and the owner makes a task of it", async ({ page, real }) => {
-  await page.goto(real.link);
-  await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${real.url}#/projects/new`);
+test("a tool leaves a draft over its own line, and the owner makes a task of it", async ({ page, orchard }) => {
+  await orchard.open("projects/new");
   await page.getByLabel("Name", { exact: true }).fill("Bells");
-  await page.getByLabel("Repository folder").fill(real.repo);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("link", { name: "Change the settings" })).toBeVisible();
 
-  await page.goto(`${real.url}#/connected-tools`);
+  await page.goto(`${orchard.url}#/connected-tools`);
   await page.getByLabel("Name").fill("My laptop");
   await page.getByRole("button", { name: "Let it read" }).click();
   const tool = page.getByRole("article", { name: "My laptop" });
@@ -25,7 +23,7 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await expect(tool).toContainText("It may leave drafts of new tasks.");
   expect(await asked(line, given)).toContain("/new?draft=1");
 
-  await page.goto(`${real.url}#/needs-you`);
+  await page.goto(`${orchard.url}#/needs-you`);
   await page.getByRole("link", { name: /Read a draft by My laptop/ }).click();
   await expect(page.locator(".note").first()).toContainText("It says something under Money.");
   await expect(page.getByLabel("Title")).toHaveValue("Quiet \\u{202e} hours");
@@ -35,7 +33,7 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await expect(page.locator("h1")).toHaveText("Quiet hours");
   await expect(page.getByText("First written by My laptop, a connected tool.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve r1" })).toBeVisible();
-  await page.goto(`${real.url}#/needs-you`);
+  await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByText("Read a draft by")).toHaveCount(0);
 });
 

@@ -9,7 +9,6 @@ use std::{
 use super::Traces;
 use crate::group::{Recorded, Seen, Stopped, Table, Tree, listed};
 
-/// What it gets to end by itself.
 const GRACE: Duration = Duration::from_secs(2);
 const LIMIT: Duration = Duration::from_secs(10);
 /// One that is ended can have started another one just before.
@@ -144,7 +143,7 @@ impl Traces {
     }
 }
 
-/// The folder that each of them works in, as `lsof` lists it. `None` if it could not look.
+/// As `lsof` lists it. `None` if it could not look.
 fn working(may: &[Seen]) -> io::Result<Option<String>> {
     if may.is_empty() {
         return Ok(Some(String::new()));

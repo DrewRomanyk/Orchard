@@ -1,6 +1,6 @@
-//! Whether the owner's own setup sends a tool's requests through a gateway or a proxy. A run leaves
-//! that setup out, so it would go straight to the tool's maker, and nobody would notice. Only what
-//! an organization manages holds for a run too, and no tool says which of the two it is.
+//! A run leaves the owner's own setup out, so it would go straight to the tool's maker past a
+//! gateway or a proxy in there, and nobody would notice. Only what an organization manages holds
+//! for a run too, and no tool says which of the two it is.
 
 use std::{path::Path, time::Duration};
 
@@ -11,7 +11,7 @@ use crate::text::one_line;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
-/// Where a tool sends its requests outside of Orchard.
+/// Outside of Orchard.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Goes {
     ToItsMaker,
@@ -120,8 +120,8 @@ pub fn of_claude(program: &Path) -> Goes {
     .map_or(Goes::Silent, |answer| claude_said(&answer.out))
 }
 
-/// Whether Claude Code would go straight to this address if a run asks it to. Settings that an
-/// organization manages win over that. It gets no setup of the owner's and sends nothing.
+/// Settings that an organization manages win over this address. The question gets no setup of the
+/// owner's and sends nothing.
 pub fn claude_to(program: &Path, address: &str) -> Goes {
     let set = [
         ("CLAUDE_CONFIG_DIR", "/dev/null/none"),
@@ -243,8 +243,7 @@ pub fn provider(address: &str, headers: &[(String, String)], more: &str) -> Stri
     )
 }
 
-/// Whether Codex would go straight to this address if a run asks it to. It gets no setup of the
-/// owner's, reaches nothing, and needs no token for the question.
+/// The question gets no setup of the owner's, reaches nothing, and needs no token.
 pub fn codex_to(program: &Path, by_use: &ByUse) -> Goes {
     let provider = provider(&by_use.address, &by_use.headers, "");
     let args = ["doctor", "--json", "--network-only"];
