@@ -15,7 +15,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// One that is ended can have started another one just before.
 const ROUNDS: usize = 5;
 
-/// How often it asks about a program that became another one meanwhile.
+/// How often it asks about a program that `ps` did not show whole.
 const TRIES: usize = 3;
 /// Only these tell a program where its temporary files go. Others can have the same folder by chance:
 /// a shell of the owner's that was there keeps it in `PWD` and `OLDPWD`.
@@ -69,16 +69,27 @@ impl Traces {
             return Ok(vec![]);
         };
         let (mut ask, mut ours) = (may.to_vec(), vec![]);
-        for _ in 0..TRIES {
+        for left in (0..TRIES).rev() {
             if ask.is_empty() {
                 break;
             }
             let (commands, more) = (told(&ask, &[])?, told(&ask, &["-E"])?);
             let mut left_out = vec![];
             for one in ask {
+                let Some(line) = more.get(&one.id) else {
+                    left_out.push(one);
+                    continue;
+                };
+                if !has(line, scratch) {
+                    if is_only_a_name(line) && left > 0 {
+                        left_out.push(one);
+                    }
+                    continue;
+                }
+                // What somebody only wrote behind a command is no variable. If the command changed
+                // between the two looks, nobody can tell which it is.
                 let command = commands.get(&one.id);
-                let both = command.and_then(|c| more.get(&one.id)?.strip_prefix(c.as_str()));
-                match both {
+                match command.and_then(|command| line.strip_prefix(command.as_str())) {
                     Some(variables) if has(variables, scratch) => ours.push(one),
                     Some(_) => {}
                     None => left_out.push(one),
@@ -183,6 +194,13 @@ fn told(of: &[Seen], more: &[&str]) -> io::Result<Told> {
     Ok(lines.collect())
 }
 
+/// What `ps` writes while one program becomes another. Some never show more, so in the end that is
+/// all there is to know about them.
+fn is_only_a_name(line: &str) -> bool {
+    let line = line.trim_end();
+    line.starts_with('(') && line.ends_with(')')
+}
+
 /// Whether one of the marks is exactly this folder.
 ///
 /// Known limit: `ps` puts only a space between two variables. So another one whose value itself has
@@ -275,10 +293,12 @@ mod tests {
         assert_eq!(with("sh", "sh A=1").unwrap(), []);
         // The owner looks for it in a terminal.
         assert_eq!(with(mark, mark).unwrap(), []);
-        // Nothing about it, only half, or another program at each look.
+        // Nothing about it, or a mark that may belong to another command.
         for (command, more) in [("", ""), ("sh", ""), ("", mark), ("node", mark)] {
             assert!(with(command, more).is_err(), "{command} {more}");
         }
+        // A program can change its title all the time. Without a mark that does not matter.
+        assert_eq!(with("node: 1", "node: 2 A=1").unwrap(), []);
         // One that has ended may be left out, also if something else has its number now.
         let ended = Seen {
             started: "Thu Jan  1 00:00:00 2026".into(),
@@ -302,6 +322,28 @@ mod tests {
         };
         let marked = traces().marked(&[found.clone(), own.clone()], one);
         assert_eq!(marked.unwrap(), [found]);
+    }
+
+    #[test]
+    fn a_program_that_just_becomes_another_one_is_asked_again() {
+        let own = own();
+        let looks = std::cell::Cell::new(0);
+        let shown_at = |try_: usize| {
+            looks.set(0);
+            let look = |_: &[Seen], more: &[&str]| {
+                let said = match (looks.get() / 2 >= try_, more.is_empty()) {
+                    (false, _) => "(node)",
+                    (true, true) => "node",
+                    (true, false) => "node TMPDIR=/data/scratch/p1-1",
+                };
+                looks.set(looks.get() + 1);
+                Ok(Told::from([(own.id, said.to_owned())]))
+            };
+            traces().marked(std::slice::from_ref(&own), look).unwrap()
+        };
+        assert_eq!(shown_at(1), std::slice::from_ref(&own));
+        assert_eq!(shown_at(TRIES - 1), std::slice::from_ref(&own));
+        assert_eq!(shown_at(TRIES), []);
     }
 
     #[test]

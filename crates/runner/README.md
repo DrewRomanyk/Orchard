@@ -48,7 +48,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - **With the run's `TMPDIR` in its environment, it is ended.** No other run has the same one. For Claude, `CLAUDE_CODE_TMPDIR` counts too. No other variable does: a shell of the owner's that was in the folder has it in `PWD` or `OLDPWD`. `ps` tells the environment, but macOS hides that of its own programs, such as `sleep`. Shortly before the signal, Orchard looks again whether the number still belongs to a program with the same start.
 - **If it only works in the run's folders, the log names it, and it goes on.** It can be a terminal or an editor of the owner. The same goes for what is in the session of a guard that died with its Host: nothing held that number, so it can be a later program's. If `lsof` cannot look, the log says so.
 - **If `ps` leaves out a program that still runs,** the stop is not confirmed.
-- **Taken for the run's:** `ps` puts only a space between two variables. A program of the owner's that has a variable with a space and then `TMPDIR=` and the run's folder in its value would be ended.
+- **Taken for the run's:** `ps` puts only a space between two variables. A program of the owner's that has a variable with a space and then `TMPDIR=` and the run's folder in its value would be ended. So would one that the owner started with this very `TMPDIR` typed by hand.
 - **Not found:** a program with a session of its own, no parent, another folder and no such environment. The tests have one. Nor is one found by its environment if the folder's path has a character that `ps` does not know, such as a very new emoji. The same goes for what a run has another service start, such as `launchctl` or Docker.
 
 The process around a check does not do this yet.
