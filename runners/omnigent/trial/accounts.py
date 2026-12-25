@@ -614,6 +614,28 @@ class Accounts(Case):
         self.server.says(self.session, "assistant", "three")
         self.assertEqual(self.read_on(run, now["next"])[0], [("said", "three")])
 
+    def test_an_item_with_which_the_server_always_fails_is_a_gap_and_one_failure_is_none(self):
+        run = self.begin()
+        self.server.says(self.session, "assistant", "one")
+        _, now = self.read_on(run)
+        self.server.fails = {self.server.says(self.session, "assistant", "two")["id"]}
+        for _ in range(8):
+            now = self.look(run, now["next"])
+            self.assertEqual((now["state"]["is"], now["lines"], now["missing"]), ("working", [], "nothing"))
+        self.server.fails = set()
+        said, now = self.read_on(run, now["next"])
+        self.assertEqual((said, now["missing"]), ([("said", "two")], "nothing"))
+        self.server.fails = {self.server.says(self.session, "assistant", "three")["id"]}
+        self.server.says(self.session, "assistant", "four")
+        missing = []
+        for _ in range(10):
+            now = self.look(run, now["next"])
+            self.assertEqual((now["state"]["is"], now["lines"]), ("working", []))
+            missing.append(now["missing"])
+        self.assertEqual(missing, ["nothing"] * 8 + ["lines", "nothing"])
+        self.server.says(self.session, "assistant", "five")
+        self.assertEqual(self.read_on(run, now["next"])[0], [("said", "five")])
+
     def test_the_newest_item_can_be_too_long_and_the_gap_is_told_once(self):
         run = self.begin()
         _, now = self.read_on(run)
@@ -787,6 +809,32 @@ class Accounts(Case):
         self.assertEqual(first["text"], "Run: echo [hidden]")
         self.sign_in_to_codex()
         self.assertEqual(self.look(run)["state"]["on"], [first])
+
+    def test_two_permissions_without_a_number_keep_their_own_texts(self):
+        run = self.begin()
+        self.session["status"] = "waiting"
+        for wishes in (["first"], ["rm everything"], ["first", "rm everything"]):
+            self.server.wishes = [{"params": {"message": f"Run: {one}"}} for one in wishes]
+            shown = self.look(run)["state"]["on"]
+            self.assertEqual([one["text"] for one in shown], [f"Run: {one}" for one in wishes])
+            self.assertEqual(len({one["id"] for one in shown}), len(wishes))
+
+    def test_a_stop_gets_past_a_look_that_waits_for_the_last_items(self):
+        run = self.begin()
+        self.ends()
+        halted, seen = threading.Event(), []
+        self.server.on_stop = halted.set
+        looks = threading.Thread(target=lambda: seen.append(self.look(run)))
+        looks.start()
+        self.assertTrue(halted.wait(10))
+        time.sleep(0.3)
+        self.server.leave(self.host)
+        began = time.monotonic()
+        self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+        self.assertLess(time.monotonic() - began, 1.2)
+        self.assertEqual(seen, [])
+        looks.join()
+        self.assertEqual(seen[0]["state"]["end"], {"is": "completed"})
 
     def test_the_end_of_a_session_that_is_gone_stays_too(self):
         run = self.begin()

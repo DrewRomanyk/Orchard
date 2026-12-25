@@ -95,8 +95,8 @@ export async function ask(server, path, {
   return { status: answer.status, said: said ?? {} };
 }
 
-const strange = (server, status) =>
-  new Away(`${place(server)} answered in a way that this plugin does not know (HTTP ${status}).`);
+const strange = (server, status) => Object.assign(
+  new Away(`${place(server)} answered in a way that this plugin does not know (HTTP ${status}).`), { status });
 
 // Something in between can answer with these numbers, too.
 const isItsOwn = (said) => isText(said.error?.code) || isText(said.login_url) || Array.isArray(said.detail);

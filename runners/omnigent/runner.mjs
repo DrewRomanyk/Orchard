@@ -51,6 +51,8 @@ const ANSWERS_WITHIN = 10_000;
 const LASTS = 20 * 60 * 1000;
 // How long one look reads what the agent did. The rest comes with the next one.
 const READS_WITHIN = 3000;
+// How often the server may fail with the same items before fewer are asked for.
+const FAILS = 3;
 // Omnigent confirmed that everything has ended which could send it more. This is for what was on its way.
 const SETTLES_WITHIN = 2000;
 // Places in the log that are no item: after a gap that was told, before anybody knows where it goes on, and
@@ -262,6 +264,11 @@ class Runner {
     const until = Date.now() + ask.wait;
     for (let first; ;) {
       const now = await alone(ask.files, PATIENCE, () => this.look(ask, new Notes(ask)));
+      // Meanwhile nobody holds the run, so a stop gets past it.
+      if (now.settles) {
+        await sleep(now.settles);
+        continue;
+      }
       const news = JSON.stringify(now);
       first ??= news;
       const isNews = news !== first || now.is !== "seen" || now.lines.length || now.last;
@@ -288,7 +295,8 @@ class Runner {
     }
   }
 
-  /** First how the run is. The log comes last and has only what is left of the time. */
+  /** First how the run is. The log comes last and has only what is left of the time. Or only how long to wait
+   * until the end can be told. */
   async lookThere(ask, file, notes) {
     const there = await this.signedIn({ notes }), now = await there.see(notes.session);
     if (!now) {
@@ -310,8 +318,11 @@ class Runner {
       if (state) return this.seen(ask, notes, state, await this.read(ask, file, notes, there));
     }
     await this.close(there, file, notes, now);
-    if (!notes.isForced && !await this.areRefused(there, file, notes)) {
-      file.add(notes, { ending: OPENED, isForced: true });
+    if (!notes.isForced) {
+      // Twice, because a command or its answer can still have been on its way when the agent ended.
+      const are = await this.commands(there, file, notes), settles = notes.ended + this.settlesWithin - Date.now();
+      if (are !== "open" && settles > 0) return { settles };
+      if (are !== "refused") file.add(notes, { ending: OPENED, isForced: true });
     }
     this.finish(file, notes, notes.ending);
     const read = await this.read(ask, file, notes, there);
@@ -356,13 +367,6 @@ class Runner {
     if (hash(notes.commands) !== hash({ item, since })) file.add(notes, { commands: { item, since } });
     if (!since.length) return "refused";
     return Date.now() - since[0] > ANSWERS_WITHIN ? "open" : "waits";
-  }
-
-  /** The last look at them. A command or its answer can still have been on its way when the agent ended. */
-  async areRefused(there, file, notes) {
-    if (await this.commands(there, file, notes) === "open") return false;
-    await sleep(Math.max(0, notes.ended + this.settlesWithin - Date.now()));
-    return await this.commands(there, file, notes) === "refused";
   }
 
   finish(file, notes, over) {
@@ -480,14 +484,23 @@ class Runner {
     } catch (error) {
       if (error instanceof Gone) return this.gone(file, notes);
       if (!isNoAnswer(error)) throw error;
-      // So many at once may never come in time. If a single one does not, it is like one that is too long.
-      if (there.isLate && read.item === item && item !== LOST) {
+      // So many at once may never come in time, or one of them makes the server fail each time. If a single one
+      // does that, it is like one that is too long.
+      if (read.item === item && item !== LOST && (there.isLate || this.failsAgain(file, notes, item, error))) {
         if (notes.page === 1) Object.assign(read, { item: LOST, isGap: true });
         file.add(notes, { page: notes.page === 1 ? undefined : fewer(notes.page) });
       }
     }
     const isUnsure = read.item === notes.final && !read.lines.length && !this.isLast(read.item, notes);
     return isUnsure ? NO_MORE : read;
+  }
+
+  /** Whether the server failed often enough at this place. One failure can be over a moment later. */
+  failsAgain(file, notes, at, { status }) {
+    if (status !== 500) return false;
+    const times = notes.fails?.at === at ? notes.fails.times + 1 : 1;
+    file.add(notes, { fails: { at, times } });
+    return times % FAILS === 0;
   }
 
   /** Whether a person wrote to this agent in Omnigent. The log can say yes at any time. No is a claim, so it needs
@@ -670,10 +683,11 @@ function failure(error, its, hide) {
 
 /** Omnigent has questions, too. As long as this plugin cannot tell them apart, the owner decides. */
 function wish(one, hide) {
-  const { elicitation_id: id = null, params } = one;
+  const { elicitation_id: id = null, params } = one, said = params?.message ?? one.message ?? null;
   return {
-    id: hash(id), for: "permission",
-    text: cut(hide(params?.message ?? one.message)) ?? "Omnigent waits for a decision and does not say for which.",
+    // Two without a number are the same only if they say the same.
+    id: id === null ? hash(id, said) : hash(id), for: "permission",
+    text: cut(hide(said)) ?? "Omnigent waits for a decision and does not say for which.",
   };
 }
 
