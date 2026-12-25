@@ -13,6 +13,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -26,7 +27,13 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
@@ -39,7 +46,7 @@
           "body": { "requested_reviewers": [{ "login": "lou" }], "requested_teams": [] }
         }
       ],
-      "answers": [{ "did": { "says": "A review is wanted now from: lou" } }]
+      "answers": [{ "did": { "says": "GitHub waits for a review of: lou" } }]
     },
     {
       "ask": {
@@ -53,6 +60,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -66,7 +74,13 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
@@ -79,7 +93,7 @@
           "body": { "requested_reviewers": [{ "login": "lou" }], "requested_teams": [{ "name": "Kitchen" }] }
         }
       ],
-      "answers": [{ "did": { "says": "A review is wanted now from: lou, Kitchen" } }]
+      "answers": [{ "did": { "says": "GitHub waits for a review of: lou, Kitchen" } }]
     },
     {
       "ask": {
@@ -93,6 +107,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -106,13 +121,19 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
         }
       ],
-      "answers": [{ "refused": "It has other commits now." }]
+      "answers": [{ "refused": "Somebody changed it since you looked." }]
     },
     {
       "ask": {
@@ -126,6 +147,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -139,7 +161,13 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
@@ -152,7 +180,7 @@
           "body": { "message": "Review cannot be requested from pull request author." }
         }
       ],
-      "answers": [{ "refused": "GitHub answered 422. Review cannot be requested from pull request author." }]
+      "answers": [{ "refused": "GitHub refused it: Review cannot be requested from pull request author." }]
     },
     {
       "ask": {
@@ -166,6 +194,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -179,7 +208,13 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                },
                 "reviewRequests": { "nodes": [{ "requestedReviewer": { "login": "lou" } }] },
                 "comments": { "nodes": [] },
                 "reviewThreads": { "nodes": [] }
@@ -188,7 +223,50 @@
           }
         }
       ],
-      "answers": [{ "did": { "says": "A review of Lou is wanted." } }]
+      "answers": [{ "did": { "says": "GitHub waits for a review of Lou." } }]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "lou" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                },
+                "reviewRequests": { "nodes": [] },
+                "comments": { "nodes": [] },
+                "reviewThreads": { "nodes": [] }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "unsure": "GitHub shows no sign of it. It can still have happened, so look there before you try again." }]
     }
   ]
 }

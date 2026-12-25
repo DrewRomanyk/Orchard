@@ -2,14 +2,15 @@
 import { graphql, Refused, send } from "./github.mjs";
 
 const NOW = `id number state isDraft headRefOid baseRefName isInMergeQueue isMergeQueueEnabled mergeStateStatus
-  repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }`;
+  repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }`;
+const ask = async (host, id, what) => (await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { ${what} } } }`, { id })).node;
 
 const WHY_NOT = {
-  BEHIND: "Its branch has to take in the base branch first.",
-  BLOCKED: "A rule of the repository does not allow it yet, such as a check or a review.",
-  DIRTY: "It has conflicts.",
-  DRAFT: "It is a draft.",
-  UNKNOWN: "GitHub is still working out whether it can be merged. Try it again in a minute.",
+  BEHIND: "The repository wants it to take in the newest changes of its target branch first.",
+  BLOCKED: "The repository does not allow it yet. A check or an approval is missing, or a conversation is open.",
+  DIRTY: "It has conflicts with its target branch. Somebody has to solve them first.",
+  DRAFT: "It is still a draft.",
+  UNKNOWN: "GitHub is still finding out if it can be merged. Try again in a minute.",
 };
 
 export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAllowed }) {
@@ -42,7 +43,7 @@ const actions = {
   },
 
   async answer({ host, pr, path, comment, text, operation }) {
-    const number = comment.match(/^line-(\d+)$/)?.[1] ?? no("Only a comment on a line has a conversation. Its ID begins with line-.");
+    const number = comment.match(/^line-(\d+)$/)?.[1] ?? no("Only a comment on a line of a file can be answered here. Its ID begins with line-.");
     const first = await send(host, "GET", `${path}/pulls/comments/${number}`);
     if (!first.pull_request_url.endsWith(`/pulls/${pr.number}`)) no("This comment belongs to another pull request.");
     // GitHub takes no answer to an answer, only one to the first comment.
@@ -51,18 +52,19 @@ const actions = {
   },
 
   async ask_review({ host, pr, path, who }) {
-    if (pr.state !== "OPEN") no("It is not open.");
+    if (pr.state !== "OPEN") no("It is not open any more, so nobody can be asked.");
     const team = who.split("/")[1];
     const now = await write(host, "POST", `${path}/pulls/${pr.number}/requested_reviewers`, team ? { team_reviewers: [team] } : { reviewers: [who] });
     const names = [...now.requested_reviewers.map(({ login }) => login), ...now.requested_teams.map(({ name }) => name)];
-    return { says: `A review is wanted now from: ${names.join(", ")}`.slice(0, 500) };
+    return { says: `GitHub waits for a review of: ${names.join(", ")}` };
   },
 
   async merge({ host, pr, path, version, method, base }) {
-    if (pr.state !== "OPEN") no(pr.state === "MERGED" ? "It is merged already." : "It is closed.");
+    if (pr.baseRefName !== base) no(`Its target branch is ${pr.baseRefName} now, and not ${base}.`);
+    if (pr.state === "MERGED") return { says: `It was merged into ${base} already.`, version };
+    if (pr.state === "CLOSED") no("It was closed.");
     if (pr.isDraft) no(WHY_NOT.DRAFT);
-    if (pr.baseRefName !== base) no(`It goes into ${pr.baseRefName} now, and not into ${base}.`);
-    if (pr.isInMergeQueue) no("It is in the merge queue already.");
+    if (pr.isInMergeQueue) return { says: `It waits in line for ${base} already.`, version };
     // GitHub would let an administrator merge past the rules without a word.
     if (WHY_NOT[pr.mergeStateStatus]) no(WHY_NOT[pr.mergeStateStatus]);
     if (pr.isMergeQueueEnabled) {
@@ -71,21 +73,23 @@ const actions = {
         "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }",
         { id: pr.id, head: version },
       );
-      return { says: `It is not merged yet. It is number ${enqueuePullRequest.mergeQueueEntry.position} in the merge queue of ${base}, which has a method of its own.`, version };
+      return { says: `It is not merged yet. It waits in line for ${base}, at place ${enqueuePullRequest.mergeQueueEntry.position}.`, version };
     }
-    if (!methods(pr.repository).includes(method)) no(`The repository allows only: ${methods(pr.repository).join(", ")}.`);
+    if (!methods(pr.repository).includes(method)) no(`The repository does not allow this way to merge, only: ${methods(pr.repository).join(", ")}.`);
     const { sha } = await write(host, "PUT", `${path}/pulls/${pr.number}/merge`, { sha: version, merge_method: method });
-    return { says: `It is merged into ${base} as ${sha.slice(0, 10)}.`, version };
+    return { says: `It is merged into ${base}, as commit ${sha.slice(0, 10)}.`, version };
   },
 
   async close({ host, pr, path, version }) {
-    if (pr.state !== "OPEN") no("It is not open.");
+    if (pr.state === "MERGED") no("It was merged, so it cannot be closed any more.");
+    if (pr.state === "CLOSED") return { says: "It was closed already.", version };
     await write(host, "PATCH", `${path}/pulls/${pr.number}`, { state: "closed" });
-    return { says: "It is closed, without a merge.", version };
+    return { says: "It is closed, and nothing was merged.", version };
   },
 
   async make_ready({ host, pr, version }) {
-    if (pr.state !== "OPEN" || !pr.isDraft) no("It is no open draft.");
+    if (pr.state !== "OPEN") no("It is not open any more.");
+    if (!pr.isDraft) return { says: "It was ready for review already.", version };
     await mutate(host, "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }", { id: pr.id });
     return { says: "It is ready for review.", version };
   },
@@ -93,49 +97,66 @@ const actions = {
 
 export async function act(host, id, { artifact: { version }, action, input, operation }) {
   try {
-    const { node: pr } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { ${NOW} } } }`, { id });
-    if (pr.headRefOid !== version) no("It has other commits now.");
+    const pr = await ask(host, id, NOW);
+    if (pr.headRefOid !== version) no("Somebody changed it since you looked.");
     const path = `/repos/${pr.repository.nameWithOwner}`;
     return { did: await actions[action]({ ...input, host, pr, path, version, operation }) };
   } catch (error) {
-    const words = error.message.slice(0, 500);
-    return written && !(error instanceof Refused) ? { unsure: words } : { refused: words };
+    return written && !(error instanceof Refused) ? { unsure: error.message } : { refused: error.message };
   }
 }
 
-const PROOF = `${NOW}
+const COMMENTS = "nodes { fullDatabaseId viewerDidAuthor body }";
+const TRACES = `${NOW}
   reviewRequests(first: 100) { nodes { requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
-  comments(last: 100) { nodes { fullDatabaseId viewerDidAuthor body } }
-  reviewThreads(last: 100) { nodes { comments(last: 30) { nodes { fullDatabaseId viewerDidAuthor body } } } }`;
+  comments(last: 100) { ${COMMENTS} }
+  reviewThreads(last: 100) { nodes { comments(last: 30) { ${COMMENTS} } } }`;
 
-export async function didIt(host, id, { artifact: { version }, action, input, operation }) {
+/** What shows that an action happened, or nothing. */
+const traces = {
+  comment(pr, { operation }) {
+    const mine = pr.comments.nodes.find(({ viewerDidAuthor, body }) => viewerDidAuthor && body.startsWith(mark(operation)));
+    return mine && { says: "The comment is there.", entry: `comment-${mine.fullDatabaseId}` };
+  },
+  answer(pr, { operation }) {
+    const mine = pr.reviewThreads.nodes.flatMap(({ comments }) => comments.nodes).find(({ viewerDidAuthor, body }) => viewerDidAuthor && body.startsWith(mark(operation)));
+    return mine && { says: "The answer is there.", entry: `line-${mine.fullDatabaseId}` };
+  },
+  ask_review(pr, { input: { who } }) {
+    const names = pr.reviewRequests.nodes.map(({ requestedReviewer: one }) => (one?.login ?? one?.combinedSlug)?.toLowerCase());
+    return names.includes(who.toLowerCase()) && { says: `GitHub waits for a review of ${who}.` };
+  },
+  merge(pr, { input: { base } }) {
+    if (pr.baseRefName !== base) return;
+    if (pr.state === "MERGED") return { says: `It is merged into ${base}.`, version: pr.headRefOid };
+    return pr.isInMergeQueue && { says: `It waits in line for ${base}.`, version: pr.headRefOid };
+  },
+  close: (pr) => pr.state === "CLOSED" && { says: "It is closed.", version: pr.headRefOid },
+  make_ready: (pr) => !pr.isDraft && { says: "It is ready for review.", version: pr.headRefOid },
+};
+
+export async function didIt(host, id, asked) {
   try {
-    const { node: pr } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { ${PROOF} } } }`, { id });
-    const same = pr.headRefOid === version;
-    const mine = ({ viewerDidAuthor, body }) => viewerDidAuthor && body.startsWith(mark(operation));
-
-    if (action === "comment") {
-      const found = pr.comments.nodes.find(mine);
-      if (found) return { did: { says: "The comment is there.", entry: `comment-${found.fullDatabaseId}` } };
-    }
-    if (action === "answer") {
-      const found = pr.reviewThreads.nodes.flatMap(({ comments }) => comments.nodes).find(mine);
-      if (found) return { did: { says: "The answer is there.", entry: `line-${found.fullDatabaseId}` } };
-    }
-    if (action === "ask_review") {
-      const names = pr.reviewRequests.nodes.map(({ requestedReviewer: one }) => (one?.login ?? one?.combinedSlug)?.toLowerCase());
-      if (names.includes(input.who.toLowerCase())) return { did: { says: `A review of ${input.who} is wanted.` } };
-    }
-    if (action === "merge") {
-      if (same && pr.state === "MERGED" && pr.baseRefName === input.base) return { did: { says: `It is merged into ${input.base}.`, version } };
-      if (same && pr.isInMergeQueue) return { did: { says: "It is in the merge queue.", version } };
-      // GitHub compares the head by itself, so a merge that is still on its way fails too.
-      if (!same && pr.state === "OPEN") return { did_not: "It is open and has other commits now, so GitHub refuses this merge." };
-    }
-    if (action === "close" && same && pr.state === "CLOSED") return { did: { says: "It is closed.", version } };
-    if (action === "make_ready" && same && !pr.isDraft) return { did: { says: "It is ready for review.", version } };
-    return { unsure: "GitHub shows no trace of it. That is no proof." };
+    const pr = await ask(host, id, TRACES);
+    const other = pr.headRefOid !== asked.artifact.version;
+    const words = asked.action === "comment" || asked.action === "answer" || asked.action === "ask_review";
+    const trace = (words || !other) && traces[asked.action](pr, asked);
+    if (trace) return { did: trace };
+    // GitHub compares the commit by itself, so a merge that is still on its way fails too. Out of a line it can have fallen again.
+    if (asked.action === "merge" && other && !pr.isMergeQueueEnabled) return { did_not: "Somebody changed it before it was merged, so GitHub does not merge what you saw any more." };
+    return { unsure: "GitHub shows no sign of it. It can still have happened, so look there before you try again." };
   } catch (error) {
-    return { unsure: error.message.slice(0, 500) };
+    return { unsure: error.message };
   }
+}
+
+/** The work is accepted, so its merge is next, if nothing at all stands in its way and it is what was accepted. */
+export async function propose(host, id, { moment: { commit }, artifact: { version } }) {
+  const pr = await ask(host, id, NOW);
+  const { baseRefName: base, repository } = pr;
+  const ready = pr.state === "OPEN" && !pr.isDraft && !pr.isInMergeQueue && ["CLEAN", "HAS_HOOKS"].includes(pr.mergeStateStatus);
+  if (!ready || pr.headRefOid !== version || (commit && commit !== version)) return [];
+  const usual = repository.viewerDefaultMergeMethod.toLowerCase();
+  const method = methods(repository).includes(usual) ? usual : methods(repository)[0];
+  return [{ action: "merge", input: { method, base }, why: `The result is accepted, and GitHub says that nothing stands in the way of a merge into ${base}.` }];
 }

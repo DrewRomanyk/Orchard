@@ -8,6 +8,9 @@ let stopped;
 /** GitHub itself said no, so nothing happened there. Any other error leaves that open. */
 export class Refused extends Error {}
 
+/** gh keeps a token in the keyring of the system if there is one, and a program that Orchard starts may not reach that. */
+export const signIn = (host) => `This program finds no sign-in for ${host}. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname ${host} --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer.`;
+
 /** A link can name any host, so none gets the token of another one. gh prints one only where it is signed in. */
 export function signedIn(host) {
   try {
@@ -25,16 +28,18 @@ function address(host, path) {
 
 /** GitHub blocks who goes on asking after a limit. So the first one ends all requests of this run. */
 function limit(headers, message) {
-  const wait = headers.get("retry-after");
+  const wait = Number(headers.get("retry-after"));
   const until = headers.get("x-ratelimit-remaining") === "0" && Number(headers.get("x-ratelimit-reset"));
   if (!wait && !until && !/rate limit/i.test(message)) return;
-  const end = wait ? ` It ends in ${wait} seconds.` : until ? ` It ends at ${new Date(until * 1000).toISOString()}.` : "";
-  stopped = `A limit of GitHub is reached.${end}`;
+  // GitHub wants a minute if it names no time.
+  const end = until || Date.parse(headers.get("date") ?? new Date()) / 1000 + (wait || 60);
+  stopped = new Refused("GitHub answers this account no more questions for a while, because there were too many.");
+  stopped.notBefore = new Date(end * 1000).toISOString();
 }
 
 export async function send(host, method, path, body) {
-  if (stopped) throw new Refused(stopped);
-  if (!signedIn(host)) throw new Refused(`gh is not signed in at ${host}.`);
+  if (stopped) throw stopped;
+  if (!signedIn(host)) throw new Refused(signIn(host));
   const url = address(host, path);
   const answer = await fetch(outside ? `${outside}/${url}` : url, {
     method,
@@ -47,25 +52,30 @@ export async function send(host, method, path, body) {
     },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(25_000),
+  }).catch(() => {
+    throw new Error("GitHub could not be reached, or gave no answer in time.");
   });
   const said = await answer.json().catch(() => null);
   const message = [said?.message, ...(said?.errors ?? []).map((error) => error.message ?? error)].filter(Boolean).join(" ");
   if (!answer.ok || (said?.errors && !said.data)) limit(answer.headers, message);
-  if (stopped) throw new Refused(stopped);
+  if (stopped) throw stopped;
   if (answer.ok && said) return said;
-  const words = `GitHub answered ${answer.status}. ${message}`.trim();
-  throw answer.status >= 400 && answer.status < 500 && answer.status !== 408 ? new Refused(words) : new Error(words);
+  if (answer.status === 401) throw new Refused(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`);
+  if (answer.status === 404) throw new Refused(HIDDEN);
+  if (answer.status >= 400 && answer.status < 500 && answer.status !== 408) throw new Refused(`GitHub refused it: ${message}`);
+  throw new Error(`GitHub has a problem of its own (${answer.status}).`);
 }
 
+const HIDDEN = "GitHub does not show it. It was deleted, or this account may not see it.";
 const NO = ["NOT_FOUND", "FORBIDDEN", "UNPROCESSABLE", "INSUFFICIENT_SCOPES"];
 
 /** GraphQL can answer in part. `hidden` has the names on the way to everything that it did not say. */
 export async function graphql(host, query, variables) {
   const { data, errors = [] } = await send(host, "POST", "/graphql", { query, variables });
   if (!data || Object.values(data).includes(null)) {
-    const lost = errors.some(({ type }) => type === "NOT_FOUND") ? " It is gone, or this account may not see it." : "";
-    const words = (errors.map(({ message }) => message).join(" ") || "GitHub answered without data.") + lost;
-    throw errors.length && errors.every(({ type }) => NO.includes(type)) ? new Refused(words) : new Error(words);
+    if (errors.some(({ type }) => type === "NOT_FOUND")) throw new Refused(HIDDEN);
+    const words = errors.map(({ message }) => message).join(" ");
+    throw errors.length && errors.every(({ type }) => NO.includes(type)) ? new Refused(`GitHub refused it: ${words}`) : new Error(`GitHub gave no clear answer. ${words}`.trim());
   }
   return { ...data, hidden: new Set(errors.flatMap(({ path = [] }) => path)) };
 }

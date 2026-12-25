@@ -6,13 +6,14 @@
         "question": "act",
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
-        "input": { "text": "Thank you, the order is fine." },
+        "input": { "text": "Thank you!\n\nThe order is fine." },
         "operation": "op-7"
       },
       "outside": [
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -26,7 +27,13 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
@@ -34,7 +41,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
-          "sends": { "body": "<!-- orchard:op-7 -->\nThank you, the order is fine." },
+          "sends": { "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
           "status": 201,
           "body": { "id": 390 }
         }
@@ -46,13 +53,14 @@
         "question": "act",
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
-        "input": { "text": "Thank you, the order is fine." },
+        "input": { "text": "Thank you!\n\nThe order is fine." },
         "operation": "op-7"
       },
       "outside": [
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -66,26 +74,33 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
         }
       ],
-      "answers": [{ "refused": "It has other commits now." }]
+      "answers": [{ "refused": "Somebody changed it since you looked." }]
     },
     {
       "ask": {
         "question": "act",
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
-        "input": { "text": "Thank you, the order is fine." },
+        "input": { "text": "Thank you!\n\nThe order is fine." },
         "operation": "op-7"
       },
       "outside": [
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -99,7 +114,13 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
@@ -107,25 +128,26 @@
         {
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
-          "sends": { "body": "<!-- orchard:op-7 -->\nThank you, the order is fine." },
+          "sends": { "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
           "status": 403,
           "body": { "message": "Unable to create comment because issue is locked." }
         }
       ],
-      "answers": [{ "refused": "GitHub answered 403. Unable to create comment because issue is locked." }]
+      "answers": [{ "refused": "GitHub refused it: Unable to create comment because issue is locked." }]
     },
     {
       "ask": {
         "question": "act",
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
-        "input": { "text": "Thank you, the order is fine." },
+        "input": { "text": "Thank you!\n\nThe order is fine." },
         "operation": "op-7"
       },
       "outside": [
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -139,7 +161,13 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true }
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
               }
             }
           }
@@ -147,25 +175,26 @@
         {
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
-          "sends": { "body": "<!-- orchard:op-7 -->\nThank you, the order is fine." },
-          "status": 504,
+          "sends": { "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
+          "status": 502,
           "body": ""
         }
       ],
-      "answers": [{ "unsure": "GitHub answered 504." }]
+      "answers": [{ "unsure": "GitHub has a problem of its own (502)." }]
     },
     {
       "ask": {
         "question": "did_it",
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
-        "input": { "text": "Thank you, the order is fine." },
+        "input": { "text": "Thank you!\n\nThe order is fine." },
         "operation": "op-7"
       },
       "outside": [
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -174,19 +203,25 @@
                 "number": 12,
                 "state": "OPEN",
                 "isDraft": false,
-                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "baseRefName": "main",
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true },
-                "comments": {
-                  "nodes": [
-                    { "fullDatabaseId": "391", "viewerDidAuthor": false, "body": "<!-- orchard:op-7 -->\nThank you, the order is fine." },
-                    { "fullDatabaseId": "392", "viewerDidAuthor": true, "body": "<!-- orchard:op-7 -->\nThank you, the order is fine." }
-                  ]
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
                 },
                 "reviewRequests": { "nodes": [] },
+                "comments": {
+                  "nodes": [
+                    { "fullDatabaseId": "391", "viewerDidAuthor": false, "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
+                    { "fullDatabaseId": "392", "viewerDidAuthor": true, "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." }
+                  ]
+                },
                 "reviewThreads": { "nodes": [] }
               }
             }
@@ -200,13 +235,14 @@
         "question": "did_it",
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
-        "input": { "text": "Thank you, the order is fine." },
+        "input": { "text": "Thank you!\n\nThe order is fine." },
         "operation": "op-7"
       },
       "outside": [
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -220,16 +256,24 @@
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
                 "mergeStateStatus": "CLEAN",
-                "repository": { "nameWithOwner": "cafe/shop", "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true },
-                "comments": { "nodes": [{ "fullDatabaseId": "391", "viewerDidAuthor": false, "body": "<!-- orchard:op-7 -->\nThank you, the order is fine." }] },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                },
                 "reviewRequests": { "nodes": [] },
+                "comments": {
+                  "nodes": [{ "fullDatabaseId": "391", "viewerDidAuthor": false, "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." }]
+                },
                 "reviewThreads": { "nodes": [] }
               }
             }
           }
         }
       ],
-      "answers": [{ "unsure": "GitHub shows no trace of it. That is no proof." }]
+      "answers": [{ "unsure": "GitHub shows no sign of it. It can still have happened, so look there before you try again." }]
     }
   ]
 }
