@@ -75,6 +75,10 @@ name = "act-without-asking"
 path = "../../journeys/act-without-asking.rs"
 
 [[test]]
+name = "kinds-that-come-along"
+path = "../../journeys/kinds-that-come-along.rs"
+
+[[test]]
 name = "plugin-runs"
 path = "../../journeys/plugin-runs.rs"
 

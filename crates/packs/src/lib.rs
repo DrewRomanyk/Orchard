@@ -12,7 +12,7 @@ mod files;
 mod group;
 mod kind;
 mod open;
-mod outside;
+pub mod outside;
 mod pack;
 mod program;
 mod run;
