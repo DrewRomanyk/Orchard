@@ -9,9 +9,9 @@ use std::{
     time::Duration,
 };
 
-use orchard_runner::{OnlyGateway, Reach, Route};
+use orchard_runner::{OnlyGateway, Reach};
 
-use super::{ByUse, CAN_STILL, Found, Kept, Program, Setup, new_token};
+use super::{ByUse, CAN_READ, CAN_STILL, Found, Kept, NOT_HELD, Program, Proxy, Setup, new_token};
 use crate::{PORT, link::port_in};
 
 /// Some commands wait for the owner in a browser the first time.
@@ -20,6 +20,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 pub const USAGE: &str = "\
   orchard account add <claude|codex> --model <name> [--name <name>] [--address <url>]
                       [--header <name=value>] [--place <internet|own-network|this-computer>]
+                      [--proxy <http://host:port>]
                       [--data <folder>] [-- <command>]
       Keep an account that is paid by use, at a gateway or at the maker of the tool. Orchard keeps
       the command that prints a fresh token, never a token. It shows the account and asks you.
@@ -29,6 +30,8 @@ pub const USAGE: &str = "\
                      settings file of the tool.
       --header       one that the gateway wants with each request, never a secret. Can be repeated.
       --place        where the address is. Without it, Orchard looks and shows what it found.
+      --proxy        the one of your company, if this computer reaches the address only through it.
+                     Not together with --place. On Linux only, and without a sign-in.
       -- <command>   a program with its arguments, without a shell. For a pipe write
                      -- sh -c '<commands>'. Without it, Orchard looks into that file too.
 
@@ -119,11 +122,26 @@ fn add(
         return Err(Told::Usage(why));
     }
     let server = account.server();
-    account.place = new.place.or_else(|| find(&server));
-    if account.place.is_none() {
+    if let Some(proxy) = &new.proxy {
+        if !OnlyGateway::EXISTS {
+            return Err(Told::Usage(NOT_HELD.into()));
+        }
+        let place = find(proxy).ok_or_else(|| {
+            Told::Usage(format!(
+                "Orchard cannot find your proxy {proxy}. Is the name right, and is this computer in \
+                 the network where it works?"
+            ))
+        })?;
+        let server = proxy.clone();
+        account.proxy = Some(Proxy { server, place });
+    } else {
+        account.place = new.place.or_else(|| find(&server));
+    }
+    if account.route().is_none() {
         return Err(Told::Usage(format!(
             "Orchard cannot find out where {server} is. Say it with --place: `internet`, \
-             `own-network` for one at home, at work or behind a tunnel, or `this-computer`."
+             `own-network` for one at home, at work or behind a tunnel, or `this-computer`. If this \
+             computer gets there only through a proxy, name that one with --proxy instead."
         )));
     }
     let port = port_in(&kept.private).unwrap_or(PORT);
@@ -143,11 +161,15 @@ fn add(
     if kept.read()?.has(&account.name) {
         writeln!(out, "It replaces the account that has this name now.")?;
     }
-    write!(
+    writeln!(
         out,
         "Orchard keeps this command and never a token. It runs the command as you, now once and \
-         later whenever an agent needs a token.\nRun it and save the account? [y/N] "
+         later whenever an agent needs a token."
     )?;
+    if let Some(proxy) = &account.proxy {
+        writeln!(out, "\nYour proxy {}: {CAN_READ}\n", proxy.server)?;
+    }
+    write!(out, "Run it and save the account? [y/N] ")?;
     out.flush()?;
     let mut answer = String::new();
     answers.read_line(&mut answer)?;
@@ -195,6 +217,8 @@ struct New {
     headers: BTreeMap<String, String>,
     command: Option<Vec<String>>,
     place: Option<Reach>,
+    /// Its name and its port.
+    proxy: Option<String>,
 }
 
 impl Asked {
@@ -218,6 +242,7 @@ impl Asked {
                 headers: BTreeMap::new(),
                 command: None,
                 place: None,
+                proxy: None,
             }),
             _ => return Err(usage("Say `add`, `list` or `remove` after `account`.")),
         };
@@ -242,6 +267,9 @@ impl Asked {
                     let why = "--place is `internet`, `own-network` or `this-computer`.";
                     new.place = Some(known.ok_or_else(|| usage(why))?.0);
                 }
+                ("--proxy", What::Add(new)) => {
+                    new.proxy = Some(Proxy::server_in(&value()?).map_err(usage)?);
+                }
                 ("--header", What::Add(new)) => {
                     let header = value()?;
                     // What stands there can be a secret, so it is not repeated.
@@ -261,6 +289,17 @@ impl Asked {
                     return Err(Told::Usage(why));
                 }
             }
+        }
+        if let What::Add(New {
+            place: Some(_),
+            proxy: Some(_),
+            ..
+        }) = what
+        {
+            return Err(usage(
+                "--place says where the address is. Behind a proxy only the proxy knows that, so \
+                 leave out one of them.",
+            ));
         }
         Ok(Self { data, what })
     }
@@ -318,6 +357,7 @@ impl New {
             command: command
                 .ok_or_else(|| Told::Usage("Say the command for the token after `--`.".into()))?,
             place: None,
+            proxy: None,
         };
         Ok((account, sources))
     }
@@ -358,20 +398,37 @@ const PLACES: [(Reach, &str, &str); 3] = [
 
 /// Why no run could ever get to this account. `port` is Orchard's own.
 fn never(account: &ByUse, port: u16, is_enforced: bool) -> Option<String> {
-    let (server, place) = (account.server(), account.place?);
+    let (server, route) = (account.server(), account.route()?);
+    if account.proxy.is_some() {
+        if !is_enforced {
+            return Some(NOT_HELD.into());
+        }
+        let why = OnlyGateway::never(&server, &route, port)?;
+        return Some(format!("{why}. Leave out --proxy, or name another one."));
+    }
     let host = server.rsplit_once(':').map_or("", |(host, _)| host);
-    if ["localhost", "127.0.0.1", "[::1]"].contains(&host) && place != Reach::ThisComputer {
+    if ["localhost", "127.0.0.1", "[::1]"].contains(&host)
+        && account.place != Some(Reach::ThisComputer)
+    {
         return Some(format!(
             "{server} is on this computer, so --place is `this-computer`."
         ));
     }
-    let why = OnlyGateway::never(&server, &Route::Direct(place), port).filter(|_| is_enforced)?;
+    let why = OnlyGateway::never(&server, &route, port).filter(|_| is_enforced)?;
     Some(format!("{why}. Let the gateway listen at another number."))
 }
 
 /// `is_enforced` if this system can do it.
 fn held_to(account: &ByUse, is_enforced: bool) -> String {
     let (name, server) = (account.program.name(), account.server());
+    if let Some(Proxy { server: proxy, .. }) = &account.proxy {
+        return format!(
+            "During a run, Orchard keeps {name} from every address but {server}, and gets there only \
+             through your proxy {proxy} at the place above. The proxy decides where {server} leads, \
+             also to a server inside your company, and Orchard cannot check that. If the proxy moves \
+             to another kind of place, add the account again. {name} {CAN_STILL}"
+        );
+    }
     match is_enforced {
         true => format!(
             "During a run, Orchard keeps {name} from every address but {server}, and that only at the \
@@ -405,8 +462,15 @@ impl fmt::Display for Shown<'_> {
         writeln!(f, "{}", account.name)?;
         writeln!(f, "  Tool     {}", account.program.name())?;
         writeln!(f, "  Address  {address}")?;
-        if let Some((_, _, place)) = PLACES.iter().find(|one| Some(one.0) == account.place) {
-            writeln!(f, "  Place    {place}")?;
+        let shown = |place: Reach| {
+            let known = PLACES.iter().find(|one| one.0 == place);
+            known.map_or("", |one| one.2)
+        };
+        if let Some(place) = account.place {
+            writeln!(f, "  Place    {}", shown(place))?;
+        }
+        if let Some(Proxy { server, place }) = &account.proxy {
+            writeln!(f, "  Proxy    {server}, {}", shown(*place))?;
         }
         writeln!(f, "  Models   {}", account.models.join(", "))?;
         for (name, value) in &account.headers {
@@ -689,6 +753,25 @@ mod tests {
             (&["add", "claude", "--header", "made-up"], "a name, `=`"),
             (&["add", "claude", "--place", "home"], "`own-network`"),
             (
+                &["add", "claude", "--proxy", "http://a:made-up@b.example:1"],
+                "cannot sign in at a proxy yet",
+            ),
+            (
+                &["add", "claude", "--proxy", "https://made-up.example:1"],
+                "http://proxy.example:3128",
+            ),
+            (
+                &[
+                    "add",
+                    "claude",
+                    "--place",
+                    "internet",
+                    "--proxy",
+                    "http://b.example:1",
+                ],
+                "leave out one of them",
+            ),
+            (
                 &[
                     "add",
                     "claude",
@@ -747,6 +830,79 @@ mod tests {
         let args = "add codex --address http://localhost:4000 --model a --place internet -- true";
         let (outcome, said) = desk.run(&args.split(' ').collect::<Vec<_>>(), "y\n");
         assert!(matches!(outcome, Err(Told::Usage(_))) && said.is_empty());
+    }
+
+    #[test]
+    fn a_proxy_is_confirmed_with_its_place_and_the_address_is_never_looked_up() {
+        let desk = Desk::new();
+        let add = |address: &str, proxy: &str, answer: &str| {
+            let args = format!(
+                "add codex --name Work --address {address} --proxy {proxy} --model a -- sh -c"
+            );
+            let args = args.split(' ').map(Into::into);
+            let mut out = Vec::new();
+            let outcome = run(
+                args.chain(["echo made-$((1 + 1))-up".to_owned()]),
+                Some(&desk.data()),
+                |_| None,
+                |server| {
+                    assert!(
+                        server.ends_with("proxy.example:3128"),
+                        "looked for {server}"
+                    );
+                    (!server.starts_with("no-")).then_some(Reach::OwnNetwork)
+                },
+                || Ok(Arc::default()),
+                &mut answer.as_bytes(),
+                &mut out,
+            );
+            (outcome, String::from_utf8(out).unwrap())
+        };
+        let (address, proxy) = ("https://gateway.invalid/v1", "http://proxy.example:3128");
+        let (outcome, said) = add(address, proxy, "y\n");
+        if !OnlyGateway::EXISTS {
+            assert_eq!(outcome, Err(Told::Usage(NOT_HELD.into())));
+            assert_eq!((said, desk.kept()), (String::new(), vec![]));
+            return;
+        }
+        assert_eq!(outcome, Ok(()), "{said}");
+        assert!(said.contains("  Proxy    proxy.example:3128, in your own network\n"));
+        assert!(!said.contains("  Place "), "{said}");
+        let decides = "The proxy decides where gateway.invalid:443 leads, also to a server inside";
+        assert!(said.contains(decides), "{said}");
+        // Right before the yes.
+        let last = format!("Your proxy proxy.example:3128: {CAN_READ}\n\nRun it and save");
+        assert!(said.contains(&last), "{said}");
+        let account = desk.kept().remove(0);
+        let proxy = Proxy {
+            server: "proxy.example:3128".into(),
+            place: Reach::OwnNetwork,
+        };
+        assert_eq!((account.place, account.proxy), (None, Some(proxy)));
+
+        for (address, proxy, says) in [
+            (
+                address,
+                "http://no-proxy.example:3128",
+                "cannot find your proxy no-",
+            ),
+            (
+                "http://localhost:4000",
+                "http://proxy.example:3128",
+                "Leave out --proxy",
+            ),
+            (
+                "https://0x7f000001",
+                "http://proxy.example:3128",
+                "in its usual form",
+            ),
+        ] {
+            let (outcome, said) = add(address, proxy, "y\n");
+            let Err(Told::Usage(why)) = outcome else {
+                panic!("{outcome:?}")
+            };
+            assert!(why.contains(says) && said.is_empty(), "{why}");
+        }
     }
 
     #[test]

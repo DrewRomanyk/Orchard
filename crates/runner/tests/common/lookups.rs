@@ -4,7 +4,7 @@
 
 use std::{
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -15,20 +15,33 @@ const NOTES: &str = r#"
 #include <dlfcn.h>
 #include <netdb.h>
 #include <stdio.h>
-#include <stdlib.h>
 typedef int find(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 int getaddrinfo(const char *name, const char *port, const struct addrinfo *how, struct addrinfo **all) {
-    const char *file = getenv("ORCHARD_TEST_LOOKUPS");
-    FILE *to = file && name ? fopen(file, "a") : NULL;
+    FILE *to = name ? fopen(NOTES, "a") : NULL;
     if (to) { fprintf(to, "%s\n", name); fclose(to); }
     return ((find *)dlsym(RTLD_NEXT, "getaddrinfo"))(name, port, how, all);
 }
 "#;
 
-/// The names that this process looked up.
+/// The names that a process and its children looked up.
 pub struct Lookups(PathBuf);
 
 impl Lookups {
+    /// Those of any process that gets this file as `LD_PRELOAD`.
+    pub fn of(folder: &Path) -> (Self, PathBuf) {
+        let [code, shim, names] = ["notes.c", "notes.so", "names"].map(|name| folder.join(name));
+        fs::write(&code, NOTES).unwrap();
+        let made = Command::new("cc")
+            .args(["-shared", "-fPIC"])
+            .arg(format!("-DNOTES={names:?}"))
+            .arg("-o")
+            .args([&shim, &code])
+            .arg("-ldl")
+            .status();
+        assert!(made.unwrap().success());
+        (Self(names), shim)
+    }
+
     pub fn all(&self) -> Vec<String> {
         let all = fs::read_to_string(&self.0).unwrap_or_default();
         all.lines().map(Into::into).collect()
@@ -41,18 +54,11 @@ pub fn noted(test: &str) -> Option<Lookups> {
         return Some(Lookups(file.into()));
     }
     let dir = tempfile::tempdir().unwrap();
-    let (code, shim) = (dir.path().join("notes.c"), dir.path().join("notes.so"));
-    fs::write(&code, NOTES).unwrap();
-    let made = Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .args([&shim, &code])
-        .arg("-ldl")
-        .status();
-    assert!(made.unwrap().success());
+    let (names, shim) = Lookups::of(dir.path());
     let output = Command::new(env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env("LD_PRELOAD", shim)
-        .env(FILE, dir.path().join("names"))
+        .env(FILE, names.0)
         .stdin(Stdio::null())
         .output()
         .unwrap();

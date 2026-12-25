@@ -788,8 +788,8 @@ fn elsewhere(next: &Next<'_>, kinds: &[Option<Reach>]) -> Option<WhyNot> {
 fn no_answer(next: &Next<'_>, what: &str, behind_a_proxy: bool) -> String {
     let hint = match behind_a_proxy && !next.is_proxy && next.reach == Reach::Outside {
         true => {
-            " This computer is set up to reach the internet through a proxy, and a closed room \
-                 cannot use that yet."
+            " This computer is set up to reach the internet through a proxy. An account that is \
+                 paid by use can name it with `--proxy`. A closed room cannot use one yet."
         }
         false => "",
     };
@@ -934,7 +934,7 @@ mod tests {
         };
         let far = Route::Direct(Reach::Outside);
         assert_eq!(said(&far, false), "a.example:443 did not answer.");
-        let hint = "through a proxy, and a closed room cannot use that yet";
+        let hint = "through a proxy. An account that is paid by use can name it with `--proxy`.";
         assert!(said(&far, true).contains(hint));
         assert!(!said(&Route::Direct(Reach::OwnNetwork), true).contains(hint));
         let proxy = Route::Proxy {
