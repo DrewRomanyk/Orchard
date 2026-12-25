@@ -26,6 +26,7 @@ test("a merge by a comment was only asked for, until its own check says how it w
   await audit(page);
   await ask.getByRole("button", { name: "Merge with the bot" }).click();
   await expect(ask).toBeHidden();
+  await expect(page.getByText("“Merge with the bot” was asked for. It is not done yet.").first()).toBeVisible();
   await expect(happened(page)).toContainText("Merge with the bot was asked for, and nobody answered yet by you");
   await expect(happened(page)).toContainText("“acme/merge” tells how it went.");
   await audit(page);

@@ -38,6 +38,8 @@ test("one that has no end keeps a second one away, and only for its own action",
   assert.equal(openRequest(all, "merge"), undefined);
   assert.equal(openRequest(all, "ci")?.id, "ci");
   assert.equal(openRequest(all, "old"), undefined);
+  // It can still happen.
+  assert.equal(openRequest([action("late", request({ state: "no_answer" }))], "late")?.id, "late");
 });
 
 test("a rule says how often it asks, in the words of the Host", () => {
