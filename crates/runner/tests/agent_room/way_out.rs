@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::*;
-use crate::common::alone::is_alone_in_a_network;
+use crate::common::alone::{is_alone_in_a_network, may_open};
 
 /// What every program here starts with. `ask` is what a program does that knows proxies.
 const TOOLS: &str = r#"
@@ -257,6 +257,11 @@ fn a_server_below_1024_is_refused_before_anything_starts() {
 /// One that reads nothing, and more connections than a room can have, hold up only themselves.
 #[test]
 fn a_room_that_floods_the_way_out_holds_up_only_itself() {
+    if !is_alone("way_out::a_room_that_floods_the_way_out_holds_up_only_itself") {
+        return;
+    }
+    // Enough for the most that a room may ever have.
+    may_open(4096);
     let (server, quiet) = (Server::new("a server"), Server::new("quiet"));
     let slow = TcpListener::bind("127.0.0.1:0").unwrap();
     let slow_port = slow.local_addr().unwrap().port();
@@ -327,7 +332,9 @@ print(json.dumps({{"stuck": code, "sent": sent > 100000, "beside": beside, "clos
     assert_eq!(said["beside"], "200 a server got hello");
     assert_eq!(said["tools"], "tools got hello");
     assert_eq!(said["again"], "200");
-    let full = lines.iter().filter(|line| line.contains("more than 100"));
+    let full = lines
+        .iter()
+        .filter(|line| line.contains("already had 100 connections"));
     assert_eq!(full.count(), 1, "{lines:?}");
 }
 
@@ -521,14 +528,14 @@ fn names_that_nobody_finds_hold_up_neither_the_end_nor_another_room() {
     let before = count();
     let mut stage = Stage::new();
     stage.servers = [("never.example:443".into(), Reach::Outside)].into();
-    let program = "held = [socket.create_connection(PROXY) for _ in range(40)]\n\
+    let program = "held = [socket.create_connection(PROXY) for _ in range(20)]\n\
                    for one in held: one.sendall(b'CONNECT never.example:443 HTTP/1.1\\r\\n\\r\\n')\n\
                    open(os.environ['HOME'] + '/lives', 'w').close()\ntime.sleep(60)";
     let (run, events) = play(&stage, program);
     until("it asked", || {
         stage.path("private/notes/home/lives").exists()
     });
-    until("the system looks for them", || count() >= before + 48);
+    until("the system looks for them", || count() >= before + 28);
     let began = Instant::now();
     assert!(run.stop(Duration::from_millis(100)).confirmed);
     ended(&events);
@@ -562,9 +569,9 @@ fn all_rooms_together_leave_half_of_the_files_to_the_host() {
     };
     may_open(240);
     // Half of it is 120. Each room has 2 for its door, 2 ports and 8 connections to the tools, and
-    // each connection of its own takes 2.
+    // 7 connections of its own, which take 2 each. So the fifth has 4 left, and the sixth nothing.
     let holds = "home = os.environ['HOME']\nheld = []\n\
-        for _ in range(WANTS):\n    one = socket.create_connection(PROXY); held.append(one)\n\
+        for _ in range(20):\n    one = socket.create_connection(PROXY); held.append(one)\n\
         time.sleep(1)\ndef is_open(one):\n    one.setblocking(False)\n    \
         try: return one.recv(1) != b''\n    except BlockingIOError: return True\n    \
         except OSError: return False\n\
@@ -572,39 +579,43 @@ fn all_rooms_together_leave_half_of_the_files_to_the_host() {
         open(home + '/full', 'w').close()\n\
         while not os.path.exists(home + '/go'): time.sleep(0.01)";
     let home = |stage: &Stage, name: &str| stage.path("private/notes/home").join(name);
-    let first = room(&holds.replace("WANTS", "20"));
-    let (_one, first_events) = first.start(&first.plan()).unwrap();
-    until("the first has its own", || home(&first, "full").exists());
-    let second = room(&holds.replace("WANTS", "60"));
-    let (_two, second_events) = second.start(&second.plan()).unwrap();
-    until("the second has the rest", || home(&second, "full").exists());
-    // 120 without 24 for both rooms is 48 connections.
-    let third = room("print('[]')");
-    let why = third.start(&third.plan()).err().unwrap().to_string();
+    let mut full = vec![];
+    for _ in 0..5 {
+        let stage = room(holds);
+        let (run, events) = stage.start(&stage.plan()).unwrap();
+        until("it has its own", || home(&stage, "full").exists());
+        full.push((stage, run, events));
+    }
+    let sixth = room("print('[]')");
+    let why = sixth.start(&sixth.plan()).err().unwrap().to_string();
     assert!(why.contains("as many open files as they may"), "{why}");
-    assert!(!third.path("private/notes/home/lives").exists());
+    assert!(!sixth.path("private/notes/home/lives").exists());
     // The Host still can.
     let more: Vec<_> = (0..60)
         .map(|_| fs::File::open("/dev/null").unwrap())
         .collect();
     drop(more);
-    let first_said = |events: &Receiver<Event>| {
-        let (lines, _) = ended(events);
-        let number = lines.iter().find_map(|line| line.parse::<usize>().ok());
-        (number, lines)
-    };
-    fs::write(home(&first, "go"), "").unwrap();
-    fs::write(home(&second, "go"), "").unwrap();
-    assert_eq!(first_said(&first_events).0, Some(20));
-    let (number, lines) = first_said(&second_events);
-    assert_eq!(number, Some(28), "{lines:?}");
-    let full = |line: &String| line.contains("all rooms together had too many");
-    assert!(lines.iter().any(full), "{lines:?}");
+    let had: Vec<_> = (full.iter())
+        .map(|(stage, _, events)| {
+            fs::write(home(stage, "go"), "").unwrap();
+            let (lines, _) = ended(events);
+            let says = |what: &str| lines.iter().any(|line| line.contains(what));
+            let number = lines.iter().find_map(|line| line.parse::<usize>().ok());
+            let (own, all) = (
+                says("already had 7"),
+                says("All runs together had too many"),
+            );
+            (number.unwrap(), own, all)
+        })
+        .collect();
+    let its_own = (7, true, false);
+    let the_rest = (2, false, true);
+    assert_eq!(had, [its_own, its_own, its_own, its_own, the_rest]);
     // And then there is room again.
-    drop((_one, _two, first_events, second_events));
-    let fourth = room(&format!("print(json.dumps([says('{name}')]), flush=True)"));
+    drop(full);
+    let seventh = room(&format!("print(json.dumps([says('{name}')]), flush=True)"));
     until("there is room again", || {
-        let started = fourth.start(&fourth.plan());
+        let started = seventh.start(&seventh.plan());
         started.is_ok_and(|(_run, events)| told(&events).0 == json!(["200 a server got hello"]))
     });
 }
@@ -739,16 +750,6 @@ fn a_room_starts_nothing_if_its_ports_went_elsewhere() {
     }
 }
 
-/// So that all rooms together may have half as many.
-fn may_open(files: u64) {
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-    let limit = Rlimit {
-        current: Some(files),
-        ..getrlimit(Resource::Nofile)
-    };
-    setrlimit(Resource::Nofile, limit).unwrap();
-}
-
 #[test]
 fn names_that_nobody_finds_do_not_pile_up_from_room_to_room() {
     let (_dir, hosts) = never_answers();
@@ -767,7 +768,7 @@ fn names_that_nobody_finds_do_not_pile_up_from_room_to_room() {
          time.sleep(0.5)"
     );
     let mut said = vec![];
-    for _ in 0..5 {
+    for _ in 0..12 {
         let mut stage = Stage::new();
         stage.servers = [("never.example:443".into(), Reach::Outside)].into();
         fs::write(stage.path("tool/program.py"), &program).unwrap();
@@ -780,8 +781,8 @@ fn names_that_nobody_finds_do_not_pile_up_from_room_to_room() {
         let (_run, events) = started.unwrap();
         said.extend(ended(&events).0);
     }
-    // Of the 32 for all rooms, 12 are for a room itself and 2 for a connection. Without a limit, 40
-    // threads would wait now.
+    // Of the 32 for all rooms, 12 are for a room itself and 2 for a connection. Each has 2 of these.
+    // Without a limit, 24 threads would wait now.
     until("only the searches are left", || count() <= before + 18);
     assert!(count() > before + 8, "nothing outlasted its room");
     let refused = |line: &String| line.contains("did not look for never.example:443");

@@ -135,6 +135,8 @@ Each is one small or medium pull request.
 
 ## The first real pull request
 
+**Done.** Orchard opened #259, #261, #263, #271 and #273 in its own repository, and all are merged. This was the plan for the first one:
+
 Everything up to here ran against a folder and a stand-in for `gh`. So the first one goes to Orchard's own private repository, with the owner's tap, and somebody looks at this:
 
 1. **Before the tap:** is the repository shown as private, and is the author the one that the owner expects?

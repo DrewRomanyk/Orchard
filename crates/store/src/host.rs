@@ -16,7 +16,7 @@ use crate::{
     sessions::{Admitted, Role, admitted},
     threads::FolderRead,
     values::{PhaseFacts, is_for, json, new_id},
-    who_accepts::end_with_account,
+    who_accepts::{OTHER_SETTINGS, end_with_account},
     workers::{Asks, Worker},
 };
 
@@ -219,7 +219,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if is_another {
-            end_with_account(&mut tx, space, id).await?;
+            end_with_account(&mut tx, space, id, OTHER_SETTINGS).await?;
         }
         sqlx::query(
             "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
@@ -256,7 +256,7 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         for account in &gone {
-            end_with_account(&mut tx, space, account).await?;
+            end_with_account(&mut tx, space, account, OTHER_SETTINGS).await?;
         }
         for forget in [
             "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account IN

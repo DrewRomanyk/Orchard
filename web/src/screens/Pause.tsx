@@ -40,10 +40,10 @@ export function PauseArea({ project, tasks }: { project: Project; tasks: TaskSum
   );
 }
 
-const one = ({ phaseId, generation }: { phaseId: string; generation: number }) => `${phaseId} ${generation}`;
+export const oneWorker = ({ phaseId, generation }: { phaseId: string; generation: number }) => `${phaseId} ${generation}`;
 
 /** Who is at work: a phase with its task, or the Lead. */
-function Worker({ of, lead = "the Lead" }: { of: Pausing["running"][number]; lead?: string }) {
+export function Worker({ of, lead = "the Lead" }: { of: Pausing["running"][number]; lead?: string }) {
   return of.taskId === undefined ? lead
     : <><Inert text={of.name} /> of <a className="text-primary" href={href(["tasks", of.taskId], { phase: of.phaseId })}><Inert text={of.title ?? "a task"} /></a></>;
 }
@@ -67,7 +67,7 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
   const shown = useShown(now && { newest: now.newest, running: now.running }, {
     newest: "whether this project was paused",
     // One that ended takes nothing from what the owner read, and whoever may finish needs no list.
-    running: (was, now) => (stops && now.some((worker) => !was.some((seen) => one(seen) === one(worker))) ? "who is at work" : undefined),
+    running: (was, now) => (stops && now.some((worker) => !was.some((seen) => oneWorker(seen) === oneWorker(worker))) ? "who is at work" : undefined),
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="pausing">
@@ -77,7 +77,7 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
         {() => running.length > 0 && (
           <fieldset>
             <legend className="font-semibold">{running.length === 1 ? "One is at work now. What about it?" : `${running.length} are at work now. What about them?`}</legend>
-            <ul className="pl-4.5">{running.map((worker) => <li key={one(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
+            <ul className="pl-4.5">{running.map((worker) => <li key={oneWorker(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
             <Choices className="mt-2">
               <Choice group="pause" checked={!stop} onChoose={() => setStop(false)} title={running.length === 1 ? "Let it finish" : "Let them finish"}>
                 Nothing starts after that. A worker that asks something then waits quietly for your answer.
@@ -119,7 +119,7 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
       {/* The list from before the pause can still be here. What it leaves out is no news to the owner. */}
       <Wait of={read} what="what starts then">{(pausing) => pausing.newest === paused.number && <Ends project={project} paused={paused} starts={pausing.starts} />}</Wait>
       <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
-        {running.length > 0 && <p>Still at work: <InOneLine parts={running.map((worker) => ({ key: one(worker), is: <Worker of={worker} /> }))} />.</p>}
+        {running.length > 0 && <p>Still at work: <InOneLine parts={running.map((worker) => ({ key: oneWorker(worker), is: <Worker of={worker} /> }))} />.</p>}
         {goOn.length > 0 && <p>Goes on all the same: <InOneLine parts={goOn.map(({ id, title }) => ({ key: id, is: <a className="text-primary" href={href(["tasks", id])}><Inert text={title} /></a> }))} />.</p>}
         {questions + others > 0 && <p>{waitsThere({ questions, others })}.</p>}
       </div>

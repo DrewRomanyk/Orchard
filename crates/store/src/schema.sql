@@ -500,7 +500,7 @@ WHERE decision = 'accepted' AND superseded = 0;
 -- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A
 -- number is never used again, and a setting never changes: another one takes its place, the owner takes
 -- it back, it ends with the tap that gives the project another Lead or none, or Orchard ends it because the
--- account is gone or has other settings.
+-- account is gone or has other settings, or the owner took back their yes to it.
 CREATE TABLE IF NOT EXISTS who_accepts (
     space TEXT NOT NULL,
     project TEXT NOT NULL,

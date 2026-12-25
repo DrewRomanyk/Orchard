@@ -1,5 +1,6 @@
 import { eventReader } from "./events.ts";
 import { inMemory, type Keep } from "./key.ts";
+import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
@@ -42,7 +43,10 @@ export interface Status {
   heardAt?: Date;
   /** When the page last found that it cannot reach the Host. */
   failedAt?: Date;
-  /** This page is older than its session, and waits with loading again because the owner is writing something. */
+  /**
+   * This page is older than its session, and waits with loading again because the owner is writing something. Or the
+   * Host said something that this page does not know, and then the owner loads it, because loading may not help.
+   */
   old?: boolean;
 }
 
@@ -212,7 +216,7 @@ export class Host {
   renew<T>(path: Read<T>, next: (was: T) => T): void {
     const entry = this.#entries.get(path);
     if (entry?.loaded.value === undefined) return;
-    entry.loaded = { ...entry.loaded, value: next(entry.loaded.value as T) };
+    entry.loaded = { ...entry.loaded, ...this.#understood(path, next(entry.loaded.value as T)) };
     this.#tell();
   }
 
@@ -375,7 +379,7 @@ export class Host {
       if (life !== this.#life) return { kind: "ignored" };
       this.#unsure.delete(at);
       void this.#changed();
-      if (shows !== undefined) this.#entry(shows).loaded = { value };
+      if (shows !== undefined) this.#entry(shows).loaded = this.#understood(shows, value);
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
@@ -571,7 +575,17 @@ export class Host {
       const refusal = await refusalOf(answer);
       return refusal.error === "signed_out" ? "signed_out" : { refusal };
     }
-    return { value: (await answer.json()) as unknown };
+    return this.#understood(path, await answer.json());
+  }
+
+  /**
+   * Every answer passes here before it is on screen. One with a state that this page does not know counts as none, so
+   * no button can rest on it, wherever it is.
+   */
+  #understood(path: string, value: unknown): Loaded<unknown> {
+    if (knowsAll(typeAt(path), value)) return { value };
+    if (!this.#status.old) this.#set({ ...this.#status, old: true });
+    return { refusal: { error: "failed", message: "This page is out of date. Orchard says something here that the page does not know, so nothing is shown and nothing can be decided here until you load the page again." } };
   }
 
   /**

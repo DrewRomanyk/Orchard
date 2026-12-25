@@ -1686,3 +1686,27 @@ test("a tap right after scrolling accepts, also while news comes in", async ({ p
   await expect.poll(() => accepted(orchard).length).toBe(1);
   await expect(page.getByText(NOTHING_SENT)).toBeHidden();
 });
+
+test("a state that the page does not know shows no button for a decision, and says that the page is out of date", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late");
+  const accept = page.getByRole("button", { name: /^Accept/ });
+  await expect(accept).toBeVisible();
+  const phase = mock.task("t-late").phaseDetails.find(({ status }) => status === "result")!;
+  // As a Host would send it that is newer than this page.
+  (phase as { status: string }).status = "audited";
+  mock.changed();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This task cannot be shown");
+  await expect(page.getByRole("main")).toContainText("This page is out of date.");
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "load the page again" })).toBeVisible();
+  await audit(page);
+
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await expect(page.getByRole("main").getByRole("button").first(), "what it knows still works").toBeVisible();
+  phase.status = "result";
+  mock.changed();
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await expect(accept).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+});

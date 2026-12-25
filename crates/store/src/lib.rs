@@ -51,8 +51,10 @@ pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
-pub use pauses::{InProject, PauseShown, PauseView, Paused, Running};
-pub use plugins::{KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun};
+pub use pauses::{PauseShown, PauseView, Paused, Running};
+pub use plugins::{
+    KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, TakenBack, Yes,
+};
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
@@ -66,7 +68,7 @@ pub use results::{
     Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
-pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
+pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
     Arrived, Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There,
 };
@@ -430,6 +432,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
         ),
         ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "plugin_accounts",
+            "holds",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (holds IN (0, 1))",
+        ),
         (
             "readers",
             "may_draft",

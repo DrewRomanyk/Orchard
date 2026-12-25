@@ -54,7 +54,7 @@ export type AcceptSetting = {
   leadAccountId?: string,
   /**
    * Since then it counts for nothing: the owner took it back, gave the project another Lead
-   * or none, or the Lead's account is gone or has other settings.
+   * or none, or the Lead's account is gone or has other settings, or they took back their yes to it.
    */
   endedAt?: string,
   /**
@@ -102,6 +102,11 @@ export type Account = {
    * as a small note. Nothing starts by itself.
    */
   plugin?: string,
+  /**
+   * Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
+   * they took that back, and then `why` says so. `TakeBackYes` sends it back.
+   */
+  confirmedAt?: string,
   /** Present if a run on it can end without a proof that all of it has ended. */
   risk?: Risk,
   /**
@@ -1465,7 +1470,13 @@ export type Plugin = {
    */
   holdsAgent: boolean,
   accounts: Array<PluginAccount>,
+  /** When the owner agreed to it as it is now. */
   agreedAt?: string,
+  /**
+   * When the owner agreed to it last, also if it has changed since and does not run. It would
+   * run again as it was then. `TakeBackYes` sends this back.
+   */
+  yesAt?: string,
   /** The whole command that the owner runs in a terminal to sign it in. */
   signIn?: string,
   /** Why nobody knows its accounts now. */
@@ -1907,6 +1918,14 @@ export type Review = {
   follows?: string,
 };
 
+/** The same words twice. Orchard's own link to the line stands only in `text`. */
+export type ReviewPart = {
+  /** For the owner to read before they choose it. */
+  read: string,
+  /** What goes into the text. */
+  text: string,
+};
+
 /**
  * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
  * Each part is Markdown in which no word of the reviewer does anything on GitHub.
@@ -1918,7 +1937,7 @@ export type ReviewText = {
    * The summary, each finding with the heaviest first, and what could not be checked. If
    * `Review.whose` is `others_copy`, the owner chooses each one.
    */
-  parts: Array<string>,
+  parts: Array<ReviewPart>,
   /** That a model wrote it. */
   end: string,
 };
@@ -2034,10 +2053,15 @@ export type RunningWorker = {
 export type RunsNow = {
   phaseId: string,
   generation: number,
-  /** Of the phase, or `Lead`. */
+  /** Of the phase, or `Lead` or `Thread`. */
   name: string,
-  /** Absent for the Lead. */
+  /** Absent in a thread, which belongs to none. */
+  projectId?: string,
+  /** Absent for the Lead, and in a thread. */
   taskId?: string,
+  /** Only in a thread. */
+  threadId?: string,
+  /** Of the task, or the first line of the thread. */
   title?: string,
 };
 
@@ -2562,6 +2586,18 @@ export type TakeBackReader = {
   requestId: string,
 };
 
+/**
+ * The owner takes back their yes to a plugin with all of its accounts, or to one account. It is
+ * as new then: they read and confirm everything again before anything starts there.
+ */
+export type TakeBackYes = {
+  requestId: string,
+  /** `Plugin.yes_at` or `Account.confirmed_at` on screen, so an old page never ends a newer yes. */
+  at: string,
+  /** The workers on screen. All of them end. If another one began since, the tap is outdated. */
+  stops: Array<SeenWorker>,
+};
+
 /** The owner decides a result themselves that is with the Lead. */
 export type TakeResult = {
   requestId: string,
@@ -3050,4 +3086,171 @@ export type WriteToLead = {
   reviewed: boolean,
   /** As in `AskLead`. */
   pause?: number,
+};
+
+/** The words of each state, and what holds one. For `known.ts`. */
+export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
+  AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
+  AcceptNeed: ["checks_passed", "independent_review"],
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart" },
+  AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
+  AcceptWho: ["owner", "lead_when_sure"],
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
+  AccountKind: ["stand_in", "codex", "antigravity", "claude"],
+  AnswerKind: ["decision", "interpretation"],
+  Answered: { kind: "AnswerKind" },
+  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
+  Budget: ["not_set", "no_limit", "left", "spent"],
+  BudgetChoice: ["not_set", "no_limit"],
+  Bundle: { later: "BundlePart" },
+  BundlePart: { part: "PartKind" },
+  Bundles: { refused: "Refused", attached: "Bundle" },
+  ByItself: { before: "StartsShown", asks: "Asks" },
+  ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
+  ChangedName: { becomes: "FileKind" },
+  Changes: { files: "FileChange", more: "ChangedName" },
+  Check: { state: "CheckState" },
+  CheckState: ["waiting", "running", "pass", "fail", "cancelled", "skipped", "unknown"],
+  CheckThen: { state: "CheckState" },
+  ChosenBefore: { asks: "Asks" },
+  ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
+  Complete: { open: "SeenTask", unchecked: "SeenTask" },
+  CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
+  Continue: { asks: "Asks" },
+  Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
+  Delivery: { state: "DeliveryState" },
+  DeliveryState: ["waiting", "delivered", "failed"],
+  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit" },
+  Downloads: { preparing: "Preparing" },
+  Draft: { mentions: "Mentions" },
+  DropTask: { stops: "SeenWorker" },
+  Ending: ["finished", "asked", "stopped", "failed", "lost"],
+  FileChange: { becomes: "FileKind" },
+  FileHolds: ["ordinary", "program", "link", "submodule"],
+  FileKind: ["program", "ordinary", "link"],
+  FileWas: ["added", "changed", "removed"],
+  Finding: { weight: "Weight", place: "FoundAt" },
+  FinishPullRequest: { shown: "SendingShown" },
+  FolderKind: ["bundle", "pack", "runner"],
+  FolderRead: { at: "ReadAt" },
+  GoOn: { starts: "SeenStart" },
+  HelpKind: ["clarification", "decision", "permission", "dependency", "environment", "failure"],
+  HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
+  HelpState: ["open", "answered", "closed"],
+  Inbox: { items: "InboxItem", paused: "WaitsThere" },
+  InboxItem: { section: "Section", kind: "InboxKind" },
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request"],
+  Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
+  Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
+  InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
+  InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
+  Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
+  LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
+  LeadOffer: { with: "With" },
+  LeadShown: { asks: "Asks" },
+  LeadStatus: ["idle", "working", "stopped"],
+  LeaveOut: { rest: "Rest" },
+  LeavePullRequest: { shown: "SendingShown" },
+  LineStart: { kind: "AccountKind", asks: "Asks" },
+  LogKind: ["said", "ran", "edited", "orchard", "problem"],
+  LogLine: { kind: "LogKind" },
+  Message: { kind: "MessageKind" },
+  MessageKind: ["decision", "interpretation", "note", "check", "design", "question"],
+  Models: { models: "OfferedModel" },
+  NewProject: { checks: "CheckCommand" },
+  NewWait: { step: "StepKind", until: "Point" },
+  NotPassed: { state: "CheckState" },
+  OlderChecks: { checks: "CheckCommand" },
+  OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
+  Original: { options: "HelpOption" },
+  Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
+  PackFrom: ["orchard", "bundle", "folder"],
+  PartKind: ["extension", "kind", "connector", "runner"],
+  PauseProject: { stops: "SeenWorker" },
+  Pausing: { running: "RunsNow", starts: "StartsThen" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery" },
+  PhaseLine: { status: "PhaseStatus" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding" },
+  PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out"],
+  Plugin: { accounts: "PluginAccount" },
+  PluginAccount: { room: "ClosedRoom" },
+  Plugins: { refused: "Refused", missing: "MissingPlugin", attached: "Plugin" },
+  Point: ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"],
+  PointRead: ["reached", "not_yet", "unknown", "dropped", "no_flag"],
+  Preview: { howToTry: "HowToTry", state: "PreviewState" },
+  PreviewState: ["starting", "open", "stopping", "ended"],
+  Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
+  Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", decision: "ProposalDecision" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom" },
+  ProposalState: ["open", "accepted", "declined"],
+  ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
+  PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", instead: "SendingShown" },
+  Refusal: { error: "Problem" },
+  Refused: { what: "FolderKind" },
+  RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
+  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
+  ResultDecision: { checks: "SeenCheck", decision: "Verdict" },
+  ResultVerdict: ["accepted", "sent_back"],
+  Review: { id: "VersionOf", whose: "Whose" },
+  ReviewText: { parts: "ReviewPart" },
+  ReviewThen: { word: "ReviewWord" },
+  ReviewWord: ["clear", "findings"],
+  Reviewed: { word: "ReviewWord" },
+  Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", models: "Model" },
+  RunChecks: { checks: "SeenCheck" },
+  SaidBy: ["repository", "connector", "owner"],
+  SayPoint: { point: "Point" },
+  Section: ["needs_you", "working", "waiting", "settled", "paused"],
+  SeenCheck: { state: "CheckState" },
+  SendPullRequest: { sends: "Sends", instead: "SendingShown" },
+  SendingState: ["sending", "half", "opened"],
+  Sends: { notPassed: "NotPassed" },
+  SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", stands: "Stands" },
+  SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
+  SetBudget: { budget: "BudgetChoice", was: "Budget" },
+  SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
+  SetLead: { was: "LeadShown", asks: "Asks" },
+  SetPlan: { waits: "NewWait" },
+  SetStarts: { starts: "Starts", byUse: "PaidByUse" },
+  SetUpstream: { upstream: "UpstreamAt", was: "UpstreamAt" },
+  SettingsShown: { checks: "CheckCommand" },
+  SinceSet: ["same", "changed", "gone"],
+  Speaker: ["owner", "agent"],
+  Stands: ["open", "closed", "merged"],
+  Start: { asks: "Asks" },
+  StartByItself: { before: "StartsShown", asks: "Asks" },
+  StartPreview: { howToTry: "HowToTry" },
+  StartReview: { id: "VersionOf", asks: "Asks" },
+  StartThread: { asks: "Asks" },
+  Starts: ["ask", "balanced"],
+  StartsItself: { asks: "Asks" },
+  StepKind: ["designing", "phase", "merging"],
+  SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
+  SuggestedWho: ["lead_when_sure", "lead"],
+  TakeBackYes: { stops: "SeenWorker" },
+  TakeUpTask: { opens: "SeenInitiative" },
+  TalkState: ["waits", "with_lead", "answered"],
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
+  TaskStage: ["open", "on_its_way", "done", "dropped"],
+  TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  TheirFile: { was: "FileWas", holds: "FileHolds" },
+  Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
+  ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
+  ToolAnswer: { account: "Account" },
+  Trial: { check: "CheckCommand", state: "CheckState" },
+  TryCheck: { check: "CheckCommand" },
+  Verdict: ["accept", "send_back"],
+  Wait: { step: "StepKind", until: "Point", reads: "PointRead" },
+  WaitLine: { until: "Point" },
+  Weight: ["blocks", "matters", "small"],
+  WhoAccepts: { settings: "AcceptSetting", onlyByTap: "OnlyByTap" },
+  Whose: ["place", "own_copy", "others_copy"],
+  With: ["lead", "owner"],
+  Word: { by: "SaidBy", point: "Point" },
+  Workflow: { phases: "WorkflowPhase" },
+  WorkflowPhase: { accept: "SuggestedAccept" },
+  WriteInThread: { asks: "Asks" },
+  WriteToLead: { thread: "UpTo" },
 };

@@ -2,7 +2,7 @@
 
 An early local experiment in design-led engineering. One approval should survive retries, client changes and agent handoffs.
 
-You describe an outcome and approve a design. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It never pushes, merges or publishes.
+You describe an outcome and approve a design. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It sends that to GitHub as a pull request only when you tap for it, and it never merges.
 
 An agent can run on a plan or pay by use. Plans work, and so do Claude Code and Codex on an account that is paid by use, also [through a company gateway](docs/pay-by-use.md). If your own setup sends Claude Code or Codex through a gateway, Orchard says so and starts nothing on the plan.
 
@@ -68,7 +68,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in, 
 
 - Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
 - An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data.
-- Comments and checks from GitHub, and deploys. Sending an accepted result to GitHub as a pull request [is built](docs/decisions/014-publishing.md), but never ran against the real GitHub.
+- Comments and checks from GitHub, and deploys. Sending an accepted result there as a pull request [works](docs/decisions/014-publishing.md). Orchard opened some of its own that way.
 - More than one person. Counting what an account costs that is paid by use
 - Starting a next worker by itself after a usage limit or a failure
 
@@ -78,7 +78,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in, 
 mise exec -- ./scripts/check
 ```
 
-With `--changed` it runs only what your change needs. [When to run what](docs/first-tasks/README.md#when-to-run-what) says when that is enough. Without it, this runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it does not run inside another one. The whole of it ran only on macOS so far. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
+With `--changed` it runs only what your change needs. [When to run what](docs/first-tasks/README.md#when-to-run-what) says when that is enough. Without it, this runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it does not run inside another one. The whole of it ran on macOS and on Linux. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
 
 [Language servers](docs/language-servers.md) help an agent find its way in the code. They are optional.
 

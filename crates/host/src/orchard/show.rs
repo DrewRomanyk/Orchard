@@ -1195,24 +1195,41 @@ pub fn project(
     }
 }
 
+fn title_of(tasks: &[store::TaskLine], id: &str) -> String {
+    let task = tasks.iter().find(|task| task.id == id);
+    task.map(|task| task.title.clone()).unwrap_or_default()
+}
+
+/// `tasks` has all that they can be of.
+pub fn at_work(
+    running: Vec<store::AtWork>,
+    tasks: &[store::TaskLine],
+    threads: &[store::ThreadView],
+) -> Vec<RunsNow> {
+    let running = running.into_iter().map(|one| {
+        let thread = threads.iter().find(|thread| thread.phase == one.phase);
+        let title = one.task.as_deref().map(|id| title_of(tasks, id));
+        RunsNow {
+            title: title.or_else(|| thread.map(|thread| thread.begins.clone())),
+            phase_id: one.phase,
+            generation: one.generation,
+            name: thread.map_or(one.name, |_| "Thread".into()),
+            project_id: one.project,
+            task_id: one.task,
+            thread_id: thread.map(|thread| thread.id.clone()),
+        }
+    });
+    running.collect()
+}
+
 /// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
 pub fn pausing(
     pause: &store::PauseView,
-    running: Vec<store::InProject>,
+    running: Vec<store::AtWork>,
     starts: Vec<(store::ToStart, Option<String>)>,
     tasks: &[store::TaskLine],
 ) -> Pausing {
-    let title = |id: &str| {
-        let task = tasks.iter().find(|task| task.id == id);
-        task.map(|task| task.title.clone()).unwrap_or_default()
-    };
-    let running = running.into_iter().map(|one| RunsNow {
-        title: one.task.as_deref().map(title),
-        phase_id: one.phase,
-        generation: one.generation,
-        name: one.name,
-        task_id: one.task,
-    });
+    let title = |id: &str| title_of(tasks, id);
     let starts = starts.into_iter().map(|(one, detail)| {
         let mut phases = tasks.iter().flat_map(|task| &task.phases);
         let phase = phases.find(|phase| phase.id == one.phase);
@@ -1229,7 +1246,7 @@ pub fn pausing(
     });
     Pausing {
         newest: pause.number,
-        running: running.collect(),
+        running: at_work(running, tasks, &[]),
         starts: starts.collect(),
     }
 }

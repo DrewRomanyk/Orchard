@@ -47,7 +47,7 @@ function Text({ of, review, draft, leave }: { of: ReviewText; review: Review; dr
   const box = useRef<HTMLTextAreaElement>(null);
   const [said, copy] = useCopy(() => box.current?.select());
   const theirs = review.whose === "others_copy";
-  const proposed = [of.start, ...(theirs ? [] : of.parts), of.end].join("\n\n");
+  const proposed = [of.start, ...(theirs ? [] : of.parts.map((part) => part.text)), of.end].join("\n\n");
   const [text = proposed, keep] = useDraft<string>(draft);
   const write = (next: string) => keep(next === proposed ? undefined : next);
   const has = (part: string) => `\n\n${text}\n\n`.includes(`\n\n${part}\n\n`);
@@ -61,9 +61,9 @@ function Text({ of, review, draft, leave }: { of: ReviewText; review: Review; dr
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
           <p>This pull request comes from somebody else’s copy, so nothing is chosen for you. Read each part, and add those that you stand behind.</p>
           <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3" aria-label="Parts of the review">
-            {of.parts.map((part, i) => (
+            {of.parts.map(({ read, text: part }, i) => (
               <li key={i} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-                <Said by={`Part ${i + 1} of ${of.parts.length}`}><Doc text={part} top={5} /></Said>
+                <Said by={`Part ${i + 1} of ${of.parts.length}`}><Doc text={read} top={5} /></Said>
                 <Button variant="outline" size="sm" className="justify-self-start" aria-disabled={has(part)} onClick={() => { if (!has(part)) add(part); }}>
                   {has(part) ? `Part ${i + 1} is in the text` : `Add part ${i + 1}`}
                 </Button>
