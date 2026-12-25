@@ -147,10 +147,6 @@ const OFFERED: i64 = 27;
 /// The version that brought reviews of pull requests.
 const REVIEWS: i64 = 28;
 
-/// The version that brought the list of what a review found. An older Orchard would show such a
-/// review as if it had found nothing.
-const FOUND: i64 = 31;
-
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
     pub space: &'a str,
