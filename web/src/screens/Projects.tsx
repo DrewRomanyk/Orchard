@@ -100,7 +100,7 @@ export function ProjectPage({ id }: { id: string }) {
               <Facts rows={[
                 ["Claude Code", "Only settings that an organization manages. It does not load your own CLAUDE.md."],
                 ["Codex", "Your own AGENTS.md."],
-                ["Antigravity", "Your own rules and skills. It cannot leave out plugins, hooks, settings that allow actions, or MCP servers that are turned on, so Orchard does not start it while you have any there."],
+                ["Antigravity", "Your own rules and skills. It cannot leave out plugins, hooks, settings that allow actions, or MCP servers, not even disabled ones, so Orchard does not start it while you have any there."],
               ]} />
             </section>
             <FeedbackArea project={id} />

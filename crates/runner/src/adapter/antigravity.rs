@@ -1,4 +1,4 @@
-use std::{env, fs, path::Path, path::PathBuf, time::Duration};
+use std::{env, fs, io::ErrorKind, path::Path, path::PathBuf, time::Duration};
 
 use serde_json::{Map, Value, json};
 
@@ -141,8 +141,17 @@ impl Antigravity {
     }
 
     /// The owner's own MCP servers start with every run, outside the sandbox, and no flag or
-    /// setting of one run stops them. One that the owner turned off does not start.
+    /// setting of one run stops them. Seen with agy 1.6.4: a server with `disabled: true` starts
+    /// too, also with `agy models` and `agy usage`, but not with `agy mcp list`. So this comes
+    /// before all of those. The disabled ones can be left alone once agy no longer starts them, and
+    /// all of them once it can leave them out for one run.
     fn own_servers(&self) -> Option<WhyNot> {
+        let Some(mut servers) = self.servers_in_file() else {
+            return Some(WhyNot::definite(
+                "Orchard cannot tell whether Antigravity has MCP servers of its own, because it \
+                 cannot read ~/.gemini/config/mcp_config.json",
+            ));
+        };
         let list = probe::ask(
             &self.program,
             &["mcp", "list"],
@@ -158,13 +167,31 @@ impl Antigravity {
             }
             Some(a) => a.out,
         };
-        let Some(on) = turned_on(&list) else {
+        let Some(listed) = listed_servers(&list) else {
             return Some(WhyNot::definite(
                 "Orchard cannot tell whether Antigravity has MCP servers of its own, because it \
                  does not understand what `agy mcp list` says",
             ));
         };
-        (!on.is_empty()).then(|| WhyNot::definite(servers_in_the_way(&on)))
+        servers.extend(listed);
+        servers.sort();
+        servers.dedup();
+        (!servers.is_empty()).then(|| WhyNot::definite(servers_in_the_way(&servers)))
+    }
+
+    /// The names in the owner's own file. `None` if it is there and cannot be understood.
+    fn servers_in_file(&self) -> Option<Vec<String>> {
+        let text = match fs::read_to_string(self.home.join(".gemini/config/mcp_config.json")) {
+            Ok(text) if text.trim().is_empty() => return Some(vec![]),
+            Ok(text) => text,
+            Err(why) if why.kind() == ErrorKind::NotFound => return Some(vec![]),
+            Err(_) => return None,
+        };
+        let file: Map<String, Value> = serde_json::from_str(&text).ok()?;
+        match file.get("mcpServers") {
+            None => Some(vec![]),
+            Some(servers) => Some(servers.as_object()?.keys().cloned().collect()),
+        }
     }
 
     /// The owner's own plugins and hooks load in every run and cannot be turned off for one. Their
@@ -325,14 +352,14 @@ impl Adapter for Antigravity {
     }
 }
 
-/// The names of the servers that would start, from what `agy mcp list` prints. `None` if any line
+/// The names of all servers, also of the disabled ones, from what `agy mcp list` prints. `None` if any line
 /// is not as expected, because a server that is overlooked would run without a sandbox.
 ///
 /// ```text
 /// NAME   TYPE   STATUS    COMMAND/URL
 /// mcpls  stdio  disabled  /usr/local/bin/mcpls
 /// ```
-fn turned_on(list: &str) -> Option<Vec<String>> {
+fn listed_servers(list: &str) -> Option<Vec<String>> {
     let mut lines = list.lines().filter(|line| !line.trim().is_empty());
     let head = lines.next()?;
     if head.trim() == "No MCP servers configured." {
@@ -353,7 +380,7 @@ fn turned_on(list: &str) -> Option<Vec<String>> {
     );
     let mut servers = lines.peekable();
     servers.peek()?;
-    let mut on = Vec::new();
+    let mut names = Vec::new();
     for line in servers {
         let line: Vec<char> = line.chars().collect();
         let column = |from: usize, to: usize| {
@@ -364,12 +391,11 @@ fn turned_on(list: &str) -> Option<Vec<String>> {
         let name = column(0, kind)?;
         match &*column(status, command)? {
             _ if name.is_empty() => return None,
-            "disabled" => {}
-            "enabled" => on.push(name),
+            "disabled" | "enabled" => names.push(name),
             _ => return None,
         }
     }
-    Some(on)
+    Some(names)
 }
 
 fn servers_in_the_way(names: &[String]) -> String {
@@ -380,21 +406,17 @@ fn servers_in_the_way(names: &[String]) -> String {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
     };
-    let all = |word: &str| {
-        let commands = named.iter().map(|name| match plain(name) {
-            true => format!("`agy mcp {word} {name}`"),
-            false => format!("`agy mcp {word}` and the name {name}"),
-        });
-        commands.collect::<Vec<_>>().join(", ")
-    };
+    let commands = named.iter().map(|name| match plain(name) {
+        true => format!("`agy mcp remove {name}`"),
+        false => format!("`agy mcp remove` and the name {name}"),
+    });
     format!(
-        "Antigravity has MCP servers of its own that are turned on: {}. They would start with \
-         every worker, outside the sandbox, and Orchard cannot turn them off for one run. You can \
-         turn them off with {}, and on again with {}. This also counts for your own Antigravity \
-         sessions",
+        "Antigravity has MCP servers of its own: {}. It starts them beside every worker, outside \
+         the worker's sandbox, a disabled one as well, and Orchard cannot leave them out for one \
+         run. Take them out with {}. That also forgets how they are set up, and it counts for your \
+         own Antigravity sessions",
         named.join(", "),
-        all("disable"),
-        all("enable"),
+        commands.collect::<Vec<_>>().join(", "),
     )
 }
 
