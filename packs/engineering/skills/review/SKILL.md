@@ -3,7 +3,7 @@ name: review
 description: "Use when asked for a code review, independent critique, risk assessment or counterexample to a claimed fix. Use council only for an explicit multi-review request."
 ---
 
-Before reading the author's explanation, derive a counterexample from the accepted behavior. Prefer fresh context, and disclose a review of your own work.
+Before reading the author's explanation, derive a counterexample from the accepted behavior. Prefer fresh context. Disclose a self-review.
 
 Follow the changed path across real boundaries and try the worst missed case. Look for duplicate state, weakened assertions, moved failures and obsolete paths. An intended compatibility window is no duplication.
 
