@@ -10,9 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{blocking, places::Places, sentence};
+use super::{blocking, go_back, places::Places, sentence};
 use crate::{
-    data::private_folder,
+    data::{private_folder, write_private},
     desk::Reply,
     types::{Problem, Refusal},
 };
@@ -22,6 +22,9 @@ pub(super) const DATABASE: &str = "orchard.db";
 /// What belongs to the database.
 pub(super) const WITH_IT: [&str; 4] = ["accounts.json", "projects", "notes", "threads.git"];
 
+/// The list of what a copy has beside the database. Without it, nobody would see that a part is gone.
+pub(super) const PARTS: &str = "parts";
+
 /// How many copies stay.
 const KEPT: usize = 3;
 
@@ -30,8 +33,9 @@ pub struct Copy {
     number: i64,
 }
 
-/// Copies older data before anything changes it. `None` if this data needs no upgrade.
-pub async fn copy(places: &Places) -> Reply<Option<Copy>> {
+/// Copies older data before anything changes it. `None` if this data needs no upgrade. `program` is
+/// this one, for the owner who wants to go back.
+pub async fn copy(places: &Places, program: &Path) -> Reply<Option<Copy>> {
     let number = orchard_store::data_number(&places.database()).await?;
     let Some(number) = number.filter(|number| *number < orchard_store::VERSION) else {
         return Ok(None);
@@ -41,8 +45,9 @@ pub async fn copy(places: &Places) -> Reply<Option<Copy>> {
         Ok(()) => {
             println!(
                 "An older Orchard left this data, and this one has to change it. How it was before \
-                 is in {}. `orchard go-back` goes back to it.",
-                folder(&all, number).display()
+                 is in {}. To go back to that, stop Orchard and run this: {}",
+                folder(&all, number).display(),
+                go_back::command(program, places.root())
             );
             Ok(Some(Copy { all, number }))
         }
@@ -101,11 +106,15 @@ pub(super) async fn copy_whole(from: &Path, to: &Path) -> Reply<()> {
     orchard_store::copy_data(&from.join(DATABASE), &to.join(DATABASE)).await?;
     let (from, to) = (from.to_owned(), to.to_owned());
     blocking(move || {
+        let mut parts = String::new();
         for name in WITH_IT {
             if from.join(name).try_exists()? {
                 copy_all(&from.join(name), &to.join(name), false)?;
+                parts.push_str(name);
+                parts.push('\n');
             }
         }
+        write_private(&to.join(PARTS), &parts)?;
         Ok::<_, Refusal>(())
     })
     .await?

@@ -13,7 +13,10 @@ use orchard_host::{
     by_use,
     data::DataFolder,
     link,
-    orchard::{Demo, Options, Orchard, PREVIEW_PORTS, go_back::GoBack},
+    orchard::{
+        Demo, Options, Orchard, PREVIEW_PORTS,
+        go_back::{self, GoBack, Kept},
+    },
     own_name, own_parts,
     types::Refusal,
 };
@@ -27,6 +30,9 @@ const OPEN_FILES: u64 = 8192;
 
 /// How long agents and checks may take to stop when Orchard does.
 const LAST_WORK: Duration = Duration::from_secs(20);
+
+/// A word of `orchard go-back`.
+const RUNS_MAY_GO_ON: &str = "--runs-may-go-on";
 
 const USAGE: &str = "\
 Usage:
@@ -51,10 +57,11 @@ Usage:
       Show a new link to sign in to the Orchard that already runs, for example as a service.
       Only for the person who runs it.
 
-  orchard go-back [<number>] [--data <folder>]
+  orchard go-back [<number>] [--data <folder>] [--runs-may-go-on]
       Put the data back as it was before a newer Orchard changed it, for the older one. Stop
       Orchard first. Shows the copies and asks which one, or takes its number. What was done since
       then goes into a folder of its own.
+      --runs-may-go-on   goes back although agents of the newer one may still work
 
   orchard check-bundle <folder>
       Say whether a private bundle fits this Orchard. Changes and starts nothing.
@@ -136,6 +143,8 @@ enum Stop {
     /// About an account alone.
     Account(String),
     NotBack(String),
+    /// Why, and the command that ends it.
+    HalfBack(String, String),
     /// About a bundle alone. Orchard itself can run.
     Misfit(String),
 }
@@ -148,6 +157,11 @@ impl fmt::Display for Stop {
             Self::NoLink(why) => write!(f, "There is no link. {why}"),
             Self::Account(why) => f.write_str(why),
             Self::NotBack(why) => write!(f, "Orchard did not go back. {why}"),
+            Self::HalfBack(why, again) => write!(
+                f,
+                "Going back has begun and is not finished. {why} Remove the cause and run this \
+                 again: {again}"
+            ),
             Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
         }
     }
@@ -493,72 +507,134 @@ fn another_link(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
 /// Only with a copy that the owner names, here or before.
 fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     let mut data = DataFolder::standard();
-    let mut number = None;
-    let number_in = |text: &str| {
-        let why = format!("{text} is no number of a copy.");
-        text.parse::<i64>().map_err(|_| Stop::Usage(why))
-    };
+    let (mut number, mut runs_may_go_on) = (None, false);
     while let Some(word) = args.next() {
         match word.as_str() {
             "--data" => {
                 let missing = || Stop::Usage("--data needs a value.".into());
                 data = Some(args.next().ok_or_else(missing)?.into());
             }
+            RUNS_MAY_GO_ON => runs_may_go_on = true,
             _ if word.starts_with('-') || number.is_some() => {
                 return Err(Stop::Usage(format!("Orchard does not know {word} here.")));
             }
-            _ => number = Some(number_in(&word)?),
+            _ => {
+                let why = format!("{word} is no number of a copy.");
+                number = Some(word.parse().map_err(|_| Stop::Usage(why))?);
+            }
         }
     }
     let data = data.ok_or_else(|| Stop::Usage("There is no home folder, so say --data.".into()))?;
     let not_back = |refusal: Refusal| Stop::NotBack(refusal.message);
     let there = GoBack::open(&data).map_err(not_back)?;
+    let again = go_back::command(&env::current_exe()?, there.data());
     let runtime = tokio::runtime::Runtime::new()?;
-    let newer = if there.is_half_done() {
+    if there.is_half_done() {
         println!("It broke off before. Orchard ends that now.");
-        runtime.block_on(there.finish()).map_err(not_back)?
     } else {
         let copies = runtime.block_on(there.copies()).map_err(not_back)?;
         if copies.is_empty() {
             let why = "There is no copy from before an upgrade of this data.";
             return Err(Stop::NotBack(why.into()));
         }
-        println!("Copies from before an upgrade:");
+        let all_the_same = match number {
+            Some(number) => format!("{again} {number} {RUNS_MAY_GO_ON}"),
+            None => format!("{again} {RUNS_MAY_GO_ON}"),
+        };
+        let runs = runtime.block_on(there.may_go_on());
+        say_what_runs(runs, runs_may_go_on, &all_the_same)?;
+        println!(
+            "Copies from before an upgrade of the data in {}:",
+            there.data().display()
+        );
         for copy in &copies {
             println!("  {:<4} made {}", copy.number, copy.made);
         }
-        let number = match number {
-            Some(number) => number,
-            None => {
-                print!(
-                    "What you did after that goes into a folder of its own, and the older Orchard \
-                     does not know it.\nType the number of the copy to go back to, or nothing to \
-                     leave everything as it is: "
-                );
-                io::stdout().flush()?;
-                let mut line = String::new();
-                io::stdin().read_line(&mut line)?;
-                if line.trim().is_empty() {
-                    println!("Nothing was changed.");
-                    return Ok(());
-                }
-                number_in(line.trim())?
-            }
+        let Some(number) = which_copy(&copies, number)? else {
+            println!("Nothing was changed.");
+            return Ok(());
         };
-        if !copies.iter().any(|copy| copy.number == number) {
-            let why = format!("There is no copy {number}, so nothing was changed.");
-            return Err(Stop::NotBack(why));
-        }
-        runtime.block_on(there.to(number)).map_err(not_back)?
-    };
+        runtime.block_on(there.decide(number)).map_err(not_back)?;
+    }
+    let newer = runtime.block_on(there.finish());
+    let newer = newer.map_err(|refusal| Stop::HalfBack(refusal.message, again))?;
     println!(
         "Your data is as it was before that upgrade. What came after it is in {}.\n\
          Now go back to the older Orchard, because this one would change the data again: `git \
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
-         it.",
+         it.\n\
+         What you took back since that copy counts again. So look at Connected tools, at Accounts \
+         and at the tasks that start by themselves as soon as it runs.",
         newer.display()
     );
     Ok(())
+}
+
+/// Two agents would work on the same phase if one of the newer Orchard's still did.
+fn say_what_runs(
+    runs: Option<Vec<String>>,
+    may_go_on: bool,
+    all_the_same: &str,
+) -> Result<(), Stop> {
+    let (which, advice) = match runs {
+        Some(runs) if runs.is_empty() => return Ok(()),
+        Some(runs) => (
+            format!(
+                "These runs may still work, and the older Orchard will not know that:\n  {}",
+                runs.join("\n  ")
+            ),
+            "Start the newer Orchard once, so that it ends them, and stop it again. If it cannot \
+             do that any more, end their agents yourself.",
+        ),
+        None => (
+            "Nobody can read in this data which runs may still work, and the older Orchard will \
+             not know them."
+                .into(),
+            "Look for agents that still work, and end them yourself.",
+        ),
+    };
+    if may_go_on {
+        println!("{which}\nA phase can get a second agent beside one that still works.");
+        return Ok(());
+    }
+    Err(Stop::NotBack(format!(
+        "Nothing was changed. {which}\n{advice} Then this goes back all the same: {all_the_same}"
+    )))
+}
+
+/// Says what going back means, and asks. `None` if the owner leaves everything as it is.
+fn which_copy(copies: &[Kept], number: Option<i64>) -> Result<Option<i64>, Stop> {
+    let is_there = |number: &i64| copies.iter().any(|copy| copy.number == *number);
+    if let Some(number) = number.filter(|number| !is_there(number)) {
+        let why = format!("There is no copy {number}, so nothing was changed.");
+        return Err(Stop::NotBack(why));
+    }
+    println!(
+        "What you did after that goes into a folder of its own, and the older Orchard does not \
+         know it.\n\
+         What you took back after that counts again: the access of a connected tool, an account, \
+         or your yes to work that starts by itself. Such work can start, and cost, as soon as the \
+         older Orchard runs."
+    );
+    let ask = |what: &str| {
+        print!("{what}, or nothing to leave everything as it is: ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        Ok::<_, Stop>(line.trim().to_owned())
+    };
+    match number {
+        // Whoever wrote it into a script has nobody to ask.
+        Some(number) if !io::stdin().is_terminal() => Ok(Some(number)),
+        Some(number) => {
+            let typed = ask(&format!("Type yes to go back to {number}"))?;
+            Ok((typed == "yes").then_some(number))
+        }
+        None => {
+            let typed = ask("Type the number of the copy to go back to")?;
+            Ok(typed.parse().ok().filter(is_there))
+        }
+    }
 }
 
 /// Orchard runs the command of such an account as the owner, so a person says yes to it.

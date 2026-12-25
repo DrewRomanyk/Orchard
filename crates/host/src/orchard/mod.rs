@@ -262,11 +262,13 @@ impl Orchard {
     pub async fn open(options: Options) -> Reply<Self> {
         let places = Places::open(&options.data)?;
         if go_back::broke_off(&places) {
-            let why =
-                "Going back to older data broke off. Run `orchard go-back` again. It ends that.";
+            let why = format!(
+                "Going back to older data broke off. Run this again, and it ends that: {}",
+                go_back::command(&options.program, places.root())
+            );
             return Err(Refusal::new(Problem::Blocked, why));
         }
-        let copy = before_upgrade::copy(&places).await?;
+        let copy = before_upgrade::copy(&places, &options.program).await?;
         fault::point("data copied");
         let store = Store::open(&places.database()).await?;
         if let Some(copy) = copy {

@@ -4,7 +4,17 @@ use std::path::Path;
 
 use sqlx::{ConnectOptions, Connection, Error, Result, sqlite::SqliteConnectOptions};
 
-use crate::FOR_OTHERS;
+use crate::{FOR_OTHERS, Worker};
+
+/// A run that nobody has seen end.
+pub struct NotStopped {
+    pub worker: Worker,
+    /// Empty for a thread.
+    pub phase: String,
+    /// The title of its task, or the project's name for a Lead.
+    pub of: Option<String>,
+    pub plugin: Option<String>,
+}
 
 /// The number of the data in this file. `None` if there is no data. Data from before there were
 /// numbers has 0.
@@ -53,6 +63,34 @@ async fn read_clock(question: &'static str, at: Option<i64>) -> Result<String> {
         None => question,
     };
     question.fetch_one(&mut clock).await
+}
+
+/// Every run in this file whose agent may still work, the oldest first.
+pub async fn not_stopped(file: &Path) -> Result<Vec<NotStopped>> {
+    type Row = (String, String, i64, String, Option<String>, Option<String>);
+    let mut data = there(file).connect().await?;
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT w.space, w.phase, w.generation, p.name, coalesce(t.title, j.name), o.plugin
+        FROM workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
+        LEFT JOIN projects j ON j.space=p.space AND j.id=p.project
+        LEFT JOIN plugin_runs o USING(space,phase,generation)
+        WHERE w.stopped=0 ORDER BY w.rowid",
+    )
+    .fetch_all(&mut data)
+    .await?;
+    data.close().await?;
+    let run = |(space, phase, generation, name, of, plugin)| NotStopped {
+        worker: Worker {
+            space,
+            phase,
+            generation,
+        },
+        phase: name,
+        of,
+        plugin,
+    };
+    Ok(rows.into_iter().map(run).collect())
 }
 
 /// Writes everything in this file into a new one, also what SQLite keeps beside it so far, and

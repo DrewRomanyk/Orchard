@@ -11,9 +11,10 @@ use std::{
 };
 
 use super::{
-    before_upgrade::{self, DATABASE, WITH_IT},
+    attached::quoted,
+    before_upgrade::{self, DATABASE, PARTS, WITH_IT},
     blocking, fault,
-    places::Places,
+    places::{self, Places},
 };
 use crate::{
     data::{DataFolder, private_folder, read_private, write_private},
@@ -47,6 +48,12 @@ pub struct Kept {
     pub made: String,
 }
 
+/// What the owner types to go back, as one line for a shell.
+pub fn command(program: &Path, data: &Path) -> String {
+    let (program, data) = (quoted(program.as_os_str()), quoted(data.as_os_str()));
+    format!("{program} go-back --data {data}")
+}
+
 impl GoBack {
     pub fn open(data: &Path) -> Reply<Self> {
         let private = data.join("private");
@@ -69,15 +76,41 @@ impl GoBack {
         broke_off(&self.places)
     }
 
+    /// Where this data really is.
+    pub fn data(&self) -> &Path {
+        self.places.root()
+    }
+
+    /// Every run whose agent may still work, one line each. The older Orchard knows none of them and
+    /// would start another agent beside it. `None` if nobody can read that in this data.
+    pub async fn may_go_on(&self) -> Option<Vec<String>> {
+        let runs = orchard_store::not_stopped(&self.places.database()).await;
+        let line = |run: orchard_store::NotStopped| {
+            let what = match (&*run.phase, run.of) {
+                ("", _) => "A thread".into(),
+                (phase, None) => phase.into(),
+                (phase, Some(of)) => format!("{phase} of \"{of}\""),
+            };
+            let through = run.plugin.map(|plugin| format!(", through {plugin}"));
+            let through = through.unwrap_or_default();
+            let line = format!("{what}, run {}{through}", places::run_name(&run.worker));
+            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            orchard_runner::plain(line.as_bytes(), 200)
+        };
+        Some(runs.ok()?.into_iter().map(line).collect())
+    }
+
     /// Every copy that is older than the data, the newest first.
     pub async fn copies(&self) -> Reply<Vec<Kept>> {
         // Data that nobody can read any more is a reason to go back.
         let now = orchard_store::data_number(&self.places.database()).await;
         let now = now.ok().flatten().unwrap_or(i64::MAX);
         if now > orchard_store::VERSION && now != i64::MAX {
-            return Err(refused(
-                "A newer Orchard has used this data. Run `orchard go-back` of that one.".into(),
-            ));
+            return Err(refused(format!(
+                "A newer Orchard has used this data, so only the program of that one can go back. \
+                 Run it like this: {}",
+                command(Path::new("<its folder>/orchard"), self.data())
+            )));
         }
         let all = self.places.before_upgrades();
         let mut copies = Vec::new();
@@ -93,11 +126,17 @@ impl GoBack {
         Ok(copies)
     }
 
-    /// Says where everything of the newer data is now.
-    pub async fn to(&self, number: i64) -> Reply<PathBuf> {
+    /// Lays the copy ready. Unless this fails, going back is decided, and [`GoBack::finish`] has to
+    /// follow.
+    pub async fn decide(&self, number: i64) -> Reply<()> {
         let copy = before_upgrade::folder(&self.places.before_upgrades(), number);
         let found = orchard_store::data_number(&copy.join(DATABASE)).await;
-        if found.ok().flatten() != Some(number) {
+        let is_whole = || {
+            let parts = read_private(&copy.join(PARTS)).ok()?;
+            let mut parts = parts.lines();
+            Some(parts.all(|name| copy.join(name).exists()))
+        };
+        if found.ok().flatten() != Some(number) || is_whole() != Some(true) {
             return Err(refused(format!(
                 "What is in {} is no whole copy of the data {number}, so nothing was changed.",
                 copy.display()
@@ -123,20 +162,20 @@ impl GoBack {
         })
         .await??;
         fault::point("going back");
-        self.finish().await
+        Ok(())
     }
 
-    /// Ends one that was decided. Every step is a new name for something, so it can break off after
-    /// any of them.
+    /// Ends one that was decided, and says where everything of the newer data is now. Every step is
+    /// a new name for something, so it can break off after any of them.
     pub async fn finish(&self) -> Reply<PathBuf> {
         let (root, private) = (self.places.root().to_owned(), self.places.private());
         blocking(move || {
             let going = going(&private);
             // Closed to every worker and check, as all of this was before.
-            let newer = private.join(read_private(&going.join("newer"))?);
+            let newer = private.join(at(&going.join("newer"), read_private)?);
             let of_private = newer.join("private");
-            private_folder(&newer)?;
-            private_folder(&of_private)?;
+            at(&newer, private_folder)?;
+            at(&of_private, private_folder)?;
             let (copy, rest) = (going.join("copy"), going.join("rest"));
             if copy.exists() {
                 for name in OF_RUNS {
@@ -147,7 +186,7 @@ impl GoBack {
                 }
                 rustix::fs::sync();
                 // From now on, what is in its place can be the copy.
-                fs::rename(&copy, &rest)?;
+                at(&copy, |copy| fs::rename(copy, &rest))?;
                 rustix::fs::sync();
                 fault::point("going back");
             }
@@ -164,7 +203,9 @@ impl GoBack {
                     }
                     false => move_away(&private, &of_private, name)?,
                 }
-                fs::rename(rest.join(name), private.join(name))?;
+                at(&rest.join(name), |part| {
+                    fs::rename(part, private.join(name))
+                })?;
                 fault::point("going back");
             }
             rustix::fs::sync();
@@ -199,6 +240,11 @@ async fn lay_ready(copy: &Path, new: &Path, newer: String) -> Reply<()> {
     blocking(rustix::fs::sync).await
 }
 
+/// The system does not say itself which file it means.
+fn at<T>(path: &Path, act: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    act(path).map_err(|why| io::Error::new(why.kind(), format!("{}: {why}", path.display())))
+}
+
 /// Never replaces anything there.
 fn move_away(from: &Path, to: &Path, name: &str) -> io::Result<()> {
     let is_there = |path: &Path| fs::symlink_metadata(path).is_ok();
@@ -212,7 +258,7 @@ fn move_away(from: &Path, to: &Path, name: &str) -> io::Result<()> {
         }
         place = to.join(format!("{name}-{n}"));
     }
-    fs::rename(from.join(name), place)?;
+    at(&from.join(name), |part| fs::rename(part, place))?;
     fault::point("going back");
     Ok(())
 }

@@ -77,10 +77,34 @@ fn went_back(place: &Place, words: &[&str], typed: &str) -> PathBuf {
     newest
 }
 
+/// `orchard go-back` with this number in a terminal, and this typed.
+fn in_a_terminal(place: &Place, number: i64, typed: &str) -> String {
+    let pair = "import os, pty, subprocess, sys\n\
+                ours, theirs = pty.openpty()\n\
+                os.write(ours, sys.argv[1].encode() + b'\\n')\n\
+                sys.exit(subprocess.run(sys.argv[2:], stdin=theirs).returncode)";
+    let asked = Command::new("python3")
+        .args(["-c", pair, typed])
+        .arg(own(env!("CARGO_BIN_EXE_orchard")))
+        .args(["go-back", &number.to_string(), "--data"])
+        .arg(place.data())
+        .output()
+        .unwrap();
+    let why = String::from_utf8_lossy(&asked.stderr);
+    assert!(asked.status.success(), "{why}");
+    String::from_utf8(asked.stdout).unwrap()
+}
+
 fn not_back(place: &Place, words: &[&str], typed: &str) -> String {
     let done = go_back(place, words, typed, "");
     assert!(!done.status.success());
     String::from_utf8(done.stderr).unwrap()
+}
+
+/// What Orchard tells the owner to run.
+fn the_command(place: &Place) -> String {
+    let data = place.data().canonicalize().unwrap();
+    format!("orchard go-back --data {}", data.display())
 }
 
 fn newer(place: &Place) -> BTreeSet<PathBuf> {
@@ -134,7 +158,18 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     orchard.died();
     assert!(run.join("Unsaved.txt").exists());
 
-    let kept = went_back(&place, &[], &format!("{number}\n"));
+    // Nobody saw its agent end.
+    let why = not_back(&place, &[], &format!("{number}\n"));
+    assert!(
+        why.contains("Implement of \"Quiet hours\", run p3-2\n"),
+        "{why}"
+    );
+    let same = format!("{} --runs-may-go-on", the_command(&place));
+    assert!(why.contains(&same), "{why}");
+    assert_eq!(self::number(&place), number + 1);
+    assert!(run.join("Unsaved.txt").exists());
+
+    let kept = went_back(&place, &["--runs-may-go-on"], &format!("{number}\n"));
     assert_eq!(self::number(&place), number);
     assert!(kept.join("work/p3-2/Unsaved.txt").exists());
     let copy = fs::read_dir(kept.join("private/projects")).unwrap().next();
@@ -178,6 +213,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
     let why = not_back(&place, &[], "");
     assert!(why.contains("There is no copy"), "{why}");
 
+    fs::create_dir_all(place.data().join("private/projects")).unwrap();
     let older = make_older(&place);
     Orchard::start(&place).stop();
     let is_as_before = || {
@@ -191,34 +227,96 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         "{why}"
     );
     is_as_before();
-    let why = not_back(&place, &[], "99\n");
-    assert!(
-        why.contains("There is no copy 99, so nothing was changed"),
-        "{why}"
-    );
-    is_as_before();
-    let left = go_back(&place, &[], "\n", "");
-    let said = String::from_utf8(left.stdout).unwrap();
-    assert!(
-        left.status.success() && said.contains(&format!("  {older}")),
-        "{said}"
-    );
+    for typed in ["\n", "99\n", "no\n"] {
+        let left = go_back(&place, &[], typed, "");
+        let said = String::from_utf8(left.stdout).unwrap();
+        assert!(left.status.success(), "{said}");
+        let data = place.data().canonicalize().unwrap();
+        let shown = format!("the data in {}:\n  {older}", data.display());
+        assert!(said.contains(&shown), "{said}");
+        assert!(said.contains("counts again"), "{said}");
+        assert!(said.contains("Nothing was changed."), "{said}");
+        is_as_before();
+    }
+    let said = in_a_terminal(&place, older, "no");
+    assert!(said.contains(&format!("go back to {older}")), "{said}");
+    assert!(said.contains("counts again"), "{said}");
     assert!(said.contains("Nothing was changed."), "{said}");
     is_as_before();
 
     let copy = before(&place).join(format!("data-{older}/orchard.db"));
     let whole = fs::read(&copy).unwrap();
+    let is_not_whole = || {
+        let why = not_back(&place, &[&older.to_string()], "");
+        assert!(
+            why.contains("is no whole copy") && why.contains("nothing was changed"),
+            "{why}"
+        );
+        is_as_before();
+    };
     fs::write(&copy, &whole[..whole.len() / 2]).unwrap();
-    let why = not_back(&place, &[&older.to_string()], "");
-    assert!(why.contains("nothing was changed"), "{why}");
-    is_as_before();
+    is_not_whole();
     Orchard::start(&place).stop();
+    fs::write(&copy, whole).unwrap();
+    let (part, away) = (copy.with_file_name("projects"), place.path("away"));
+    fs::rename(&part, &away).unwrap();
+    is_not_whole();
+    fs::rename(&away, &part).unwrap();
+    let list = copy.with_file_name("parts");
+    let parts = fs::read_to_string(&list).unwrap();
+    assert!(parts.lines().any(|name| name == "projects"), "{parts}");
+    fs::rename(&list, &away).unwrap();
+    is_not_whole();
+    fs::rename(&away, &list).unwrap();
 
     // The data is that old already.
-    fs::write(&copy, whole).unwrap();
     make_older(&place);
     let why = not_back(&place, &[&older.to_string()], "");
     assert!(why.contains("There is no copy"), "{why}");
+
+    place.rows("PRAGMA user_version = 99");
+    let why = not_back(&place, &[&older.to_string()], "");
+    let data = place.data().canonicalize().unwrap();
+    let whose = format!("/orchard' go-back --data {}", data.display());
+    assert!(why.contains(&whose), "{why}");
+    let why = String::from_utf8(ends(&place, ("ORCHARD_NOTHING", "")).stderr).unwrap();
+    assert!(why.contains("with `go-back`"), "{why}");
+}
+
+/// Data that nobody can read is a reason to go back, and also hides what still works.
+#[test]
+fn going_back_from_data_that_nobody_can_read_needs_a_word_and_says_when_it_is_half_done() {
+    let place = Place::new();
+    Orchard::start(&place).stop();
+    let older = make_older(&place);
+    Orchard::start(&place).stop();
+    let database = place.data().join("private/orchard.db");
+    fs::write(&database, "Nobody can read this.").unwrap();
+    let word = older.to_string();
+    let why = not_back(&place, &[&word], "");
+    assert!(why.contains("Nobody can read in this data"), "{why}");
+    let same = format!("{} {older} --runs-may-go-on", the_command(&place));
+    assert!(why.contains(&same), "{why}");
+    assert!(!place.data().join("private/going-back").exists());
+
+    let words = [&*word, "--runs-may-go-on"];
+    let broke_off = go_back(&place, &words, "", "going back:1");
+    assert!(!broke_off.status.success());
+    let step = place.data().join("private/going-back/newer");
+    let mode = |mode| fs::set_permissions(&step, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o644);
+    let why = not_back(&place, &[], "");
+    assert!(
+        why.contains("Going back has begun and is not finished."),
+        "{why}"
+    );
+    assert!(why.contains("going-back/newer"), "{why}");
+    assert!(why.contains(&the_command(&place)), "{why}");
+    mode(0o600);
+    let kept = went_back(&place, &[], "");
+    assert_eq!(number(&place), older);
+    let kept = fs::read_to_string(kept.join("private/orchard.db")).unwrap();
+    assert_eq!(kept, "Nobody can read this.");
 }
 
 #[test]
@@ -253,7 +351,7 @@ fn going_back_can_break_off_after_every_step() {
             steps += 1;
             let said = ends(&place, ("ORCHARD_NOTHING", ""));
             let why = String::from_utf8_lossy(&said.stderr);
-            assert!(why.contains("Run `orchard go-back` again"), "{at}: {why}");
+            assert!(why.contains(&the_command(&place)), "{at}: {why}");
             went_back(&place, &[], "");
         }
         assert_eq!(number(&place).to_string(), older, "{at}");
@@ -293,7 +391,7 @@ fn a_kill_in_the_middle_costs_no_copy_and_only_the_last_three_stay() {
         let said = ends(&place, ("ORCHARD_DIE_AT", "upgraded")).stdout;
         let said = String::from_utf8(said).unwrap();
         assert!(
-            said.contains(&made) && said.contains("orchard go-back"),
+            said.contains(&made) && said.contains(&the_command(&place)),
             "{said}"
         );
         assert_eq!(self::number(&place), number, "it was already upgraded");

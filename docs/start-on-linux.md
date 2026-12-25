@@ -155,8 +155,12 @@ Orchard reaches servers in your own network and on this computer directly, and a
 An older Orchard refuses data that a newer one has changed. So Orchard makes a copy before it changes older data, and says where. If that does not work, it changes nothing and says why. The way back is the same on a Mac:
 
 1. Stop Orchard.
-2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If it breaks off, run it again.
+2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If you start Orchard with `--data`, use the same here. If it breaks off, run it again.
 3. Go back to the older program. `git reflog` in `~/orchard` shows which commit you had. Check that one out, [build it](../README.md#build) and start it.
+
+If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. The older one does not know them and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
+
+**What you took back since the copy counts again,** such as the access of a connected tool, an account, or your yes to work that starts by itself. That work can start, and cost, as soon as the older Orchard runs. Look there first.
 
 **What you did with the newer Orchard is not there afterwards.** It is in a folder with a name like `newer-2026-12-24-213005` in `~/.local/share/orchard/private`, on a Mac in `~/Library/Application Support/Orchard/private`. Delete that once you are sure that you need nothing in it. What already reached your repository or GitHub stays there.
 
