@@ -726,6 +726,52 @@ impl OwnerDesk for Orchard {
         blocking(move || orchard.tools.models(&account)).await
     }
 
+    async fn what_is_left(&self, account: &str) -> Reply<WhatIsLeft> {
+        self.account(account).await?;
+        let unknown = |why: &str| WhatIsLeft {
+            limits: vec![],
+            more: false,
+            read_at: None,
+            why: Some(why.into()),
+        };
+        if self.of_plugin(account).is_some() {
+            let why = "Its plugin does not tell Orchard what is left.";
+            return Ok(unknown(why));
+        }
+        let now = self.store.now().await?;
+        let (orchard, account) = (self.clone(), account.to_owned());
+        let read = blocking(move || orchard.tools.what_is_left(&account, &now)).await?;
+        let read = match read {
+            Ok(read) => read,
+            Err(why) => return Ok(unknown(&why)),
+        };
+        let mut shown = WhatIsLeft {
+            limits: vec![],
+            more: false,
+            read_at: Some(read.at),
+            why: None,
+        };
+        match read.found {
+            Err(why) => shown.why = Some(why),
+            Ok(found) => {
+                shown.more = found.more;
+                for one in found.limits {
+                    let resets = match one.resets {
+                        Some(at) => self.store.moment(at).await?,
+                        None => None,
+                    };
+                    shown.limits.push(LeftOf {
+                        name: one.name,
+                        left: one.left,
+                        of: one.of,
+                        resets,
+                    });
+                }
+            }
+        }
+        Ok(shown)
+    }
+
     async fn packs(&self) -> Reply<Vec<Pack>> {
         let own = self.own_pack().await?;
         let orchard = self.clone();

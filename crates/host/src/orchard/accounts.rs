@@ -126,6 +126,16 @@ impl Listed {
     }
 }
 
+/// What came of asking a tool what is left. Only for a minute, so a page that is open does not start
+/// it over and over.
+#[derive(Clone, Debug)]
+pub struct Read {
+    by: (Option<String>, Option<String>),
+    asked: Instant,
+    pub at: String,
+    pub found: Result<orchard_runner::WhatIsLeft, String>,
+}
+
 #[derive(Clone)]
 struct Miss {
     why: String,
@@ -147,6 +157,8 @@ struct Tool {
     answer: Mutex<Known>,
     /// Held while the tool is asked for them.
     listed: Mutex<Option<Listed>>,
+    /// Held while the tool is asked for it.
+    left: Mutex<Option<Read>>,
 }
 
 struct Bill {
@@ -361,6 +373,7 @@ impl Tools {
                 asking: Mutex::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
+                left: Mutex::default(),
             },
             Tool {
                 id: "antigravity".into(),
@@ -374,6 +387,7 @@ impl Tools {
                 asking: Mutex::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
+                left: Mutex::default(),
             },
             Tool {
                 id: "claude".into(),
@@ -389,6 +403,7 @@ impl Tools {
                 asking: Mutex::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
+                left: Mutex::default(),
             },
         ];
         known.extend(by_use.fit.iter().map(|one| {
@@ -640,6 +655,10 @@ impl Tools {
         if let Some(listed) = lock(&tool.listed).as_mut() {
             listed.owner_asked = true;
         }
+        // One that is being read right now is new, and may hang.
+        if let Ok(mut left) = tool.left.try_lock() {
+            *left = None;
+        }
     }
 
     fn models_if(&self, id: &str, counts: impl Fn(&Listed) -> bool) -> Models {
@@ -669,6 +688,40 @@ impl Tools {
             },
             None => unknown(format!("{} does not say which models it has.", tool.name)),
         }
+    }
+
+    /// What is left of the limits of this account, read at most once a minute. An error says why its
+    /// tool was not asked: a tool that is not ready could open a browser to sign in. Blocks.
+    pub fn what_is_left(&self, id: &str, at: &str) -> Result<Read, String> {
+        if let Some(why) = self.why_not(id) {
+            return Err(why);
+        }
+        let silent = || "Its tool does not say what is left.".to_owned();
+        let tool = self.find(id).ok_or_else(silent)?;
+        let How::Installed(adapter) = &tool.how else {
+            return Err(silent());
+        };
+        let mut left = lock(&tool.left);
+        let by = tool.by().ok_or_else(silent)?;
+        let kept = left.as_ref().filter(|read| read.by == by);
+        if let Some(read) = kept.filter(|read| read.asked.elapsed() < FRESH) {
+            return Ok(read.clone());
+        }
+        let asked = Instant::now();
+        let found = match adapter.what_is_left() {
+            Ok(found) => Ok(found),
+            Err(why) if why.passing => Err(sentence(&why.text)),
+            Err(why) => return Err(sentence(&why.text)),
+        };
+        let at = at.to_owned();
+        Ok(left
+            .insert(Read {
+                by,
+                asked,
+                at,
+                found,
+            })
+            .clone())
     }
 
     /// Prints a token for this account, if it is paid by use.
@@ -871,6 +924,7 @@ impl Tool {
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 
@@ -902,6 +956,7 @@ impl Tool {
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 
@@ -923,6 +978,7 @@ impl Tool {
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 
@@ -1199,6 +1255,8 @@ mod tests {
         who: Mutex<Option<String>>,
         offers: Mutex<Option<Vec<orchard_runner::Model>>>,
         listed: Mutex<usize>,
+        left: Mutex<Option<Result<orchard_runner::WhatIsLeft, WhyNot>>>,
+        read: Mutex<usize>,
     }
 
     impl Adapter for Told {
@@ -1222,6 +1280,10 @@ mod tests {
         fn models(&self) -> Option<Vec<orchard_runner::Model>> {
             *lock(&self.listed) += 1;
             lock(&self.offers).clone()
+        }
+        fn what_is_left(&self) -> Result<orchard_runner::WhatIsLeft, WhyNot> {
+            *lock(&self.read) += 1;
+            lock(&self.left).clone().expect("nobody may ask it")
         }
         fn prepare(
             &self,
@@ -1282,6 +1344,70 @@ mod tests {
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not_start("codex"), None);
         assert_eq!(lock(&tools.known[0].answer).kept(), None);
+    }
+
+    #[test]
+    fn what_is_left_is_read_once_a_minute_and_only_from_a_tool_that_is_ready() {
+        let (tools, tool) = told();
+        let read = |at: &str| tools.what_is_left("codex", at);
+        says(&tool, "It is signed out", false);
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(read(AT).unwrap_err(), "It is signed out.");
+        assert_eq!(*lock(&tool.read), 0, "it could open a browser");
+
+        *lock(&tool.says) = None;
+        tools.ask("codex", Ask::Now, AT);
+        let weekly = orchard_runner::LeftOf {
+            of: None,
+            name: "Weekly".into(),
+            left: 11,
+            resets: None,
+        };
+        let found = orchard_runner::WhatIsLeft {
+            limits: vec![weekly],
+            more: false,
+        };
+        *lock(&tool.left) = Some(Ok(found.clone()));
+        let first = read("first").unwrap();
+        assert_eq!((&*first.at, first.found), ("first", Ok(found)));
+        let slow = WhyNot {
+            text: "It is slow".into(),
+            passing: true,
+        };
+        *lock(&tool.left) = Some(Err(slow));
+        assert_eq!(read("soon").unwrap().at, "first");
+        assert_eq!(*lock(&tool.read), 1);
+        let old = || {
+            let mut left = lock(&tools.known[0].left);
+            let read = left.as_mut().unwrap();
+            read.asked = read.asked.checked_sub(FRESH).unwrap();
+        };
+        old();
+        // An older number is no answer to the newer question.
+        let later = read("later").unwrap();
+        assert_eq!(
+            (&*later.at, later.found),
+            ("later", Err("It is slow.".into()))
+        );
+        assert_eq!(read("soon").unwrap().at, "later", "also not over and over");
+
+        // Somebody else signed in, or the owner asked the tool again.
+        *lock(&tool.who) = Some("another".into());
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(read("another").unwrap().at, "another");
+        tools.owner_asked("codex");
+        assert_eq!(read("again").unwrap().at, "again");
+
+        // One that never says it was not asked.
+        old();
+        let never = WhyNot {
+            text: "It does not say this".into(),
+            passing: false,
+        };
+        *lock(&tool.left) = Some(Err(never));
+        assert_eq!(read("never").unwrap_err(), "It does not say this.");
+        assert!(tools.what_is_left(STAND_IN, AT).is_err());
+        assert!(tools.what_is_left("nobody", AT).is_err());
     }
 
     /// Nobody asks for it by themselves, because that starts the tool once more.

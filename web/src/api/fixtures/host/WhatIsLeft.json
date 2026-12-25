@@ -1,0 +1,30 @@
+[
+  {
+    "limits": [
+      {
+        "left": 11,
+        "name": "Weekly",
+        "of": "Gemini Models",
+        "resets": "2026-12-29T01:42:22Z"
+      },
+      {
+        "left": 81,
+        "name": "Five hours",
+        "of": "Gemini Models"
+      }
+    ],
+    "more": true,
+    "readAt": "2026-12-21T22:20:00Z"
+  },
+  {
+    "limits": [],
+    "more": false,
+    "readAt": "2026-12-21T22:20:00Z",
+    "why": "Orchard could not read from Codex what is left."
+  },
+  {
+    "limits": [],
+    "more": false,
+    "why": "Orchard could not read from Codex what is left."
+  }
+]

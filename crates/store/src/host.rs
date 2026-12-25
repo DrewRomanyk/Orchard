@@ -298,6 +298,14 @@ impl Store {
         .await
     }
 
+    /// A moment in seconds since 1970, as everything here writes it down. None if no calendar has it.
+    pub async fn moment(&self, at: i64) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ',?,'unixepoch')")
+            .bind(at)
+            .fetch_one(&self.0)
+            .await
+    }
+
     /// This moment, as everything here writes it down.
     pub async fn now(&self) -> Result<String> {
         sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")

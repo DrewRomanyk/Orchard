@@ -76,6 +76,10 @@ export class Mock {
     ]],
   ]);
   askedForModels = 0;
+  /** What the tool of an account says about its limits, and how many minutes ago. The others do not say it. */
+  readonly left = new Map<string, Omit<T.WhatIsLeft, "readAt"> & { ago?: number }>([
+    ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }], more: false }],
+  ]);
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Tells no page that something changed. A page that has the news before it knows of the lost answer goes on without a word. */
@@ -689,6 +693,13 @@ export class Mock {
     return models ? { models, ...(cutBy !== undefined && { cutBy }) } : { models: [], why: `${name} does not say which models it has.` };
   }
 
+  #left(id: string): T.WhatIsLeft {
+    const said = this.left.get(id);
+    if (!said) return { limits: [], more: false, why: "This tool does not say what is left while no run asks." };
+    const { ago = 0, ...left } = said;
+    return { ...left, readAt: new Date(Date.now() - ago * 60_000).toISOString() };
+  }
+
   /** Answers one request under /api. */
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!this.up) return void req.socket.destroy();
@@ -762,6 +773,7 @@ export class Mock {
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
+    if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
     if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
     if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
     if (kind === "accounts") return w.accounts;

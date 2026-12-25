@@ -325,9 +325,11 @@ test("a pull request is looked at once, and again only when the owner says so", 
   assert.equal(asked(), 3);
 });
 
-test("a tool that hangs over the list of its models keeps nobody offline, and events ask again", async () => {
+for (const [about, slow] of [
+  ["the list of its models", "/api/accounts/a/models" as Read<{ n: number }>],
+  ["what is left of its limits", "/api/accounts/a/left" as Read<{ n: number }>],
+] as const) test(`a tool that hangs over ${about} keeps nobody offline, and events ask again`, async () => {
   const { wire, host } = await open();
-  const slow = "/api/accounts/a/models" as Read<{ n: number }>;
   const asked = () => wire.calls.filter(({ path }) => path === slow).length;
   host.watch(slow);
   host.watch(THING);

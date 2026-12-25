@@ -105,7 +105,7 @@ const asksOutside = (path: string) => /\/pull-request(\/finish|\?link=.*)?$/.tes
 const isLook = (path: string) => /\/pull-request\?link=/.test(path);
 
 /** The Host may have to ask a tool or a plugin first, and that one can hang. */
-const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
+const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/(models|left)$/.test(path);
 
 /**
  * The only connection to the Host and the only place that holds what it said. Everything on

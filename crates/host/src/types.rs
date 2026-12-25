@@ -1533,6 +1533,31 @@ sent! {
         efforts: Vec<String>,
     }
 
+    /// What an account's tool says about its limits. Orchard keeps it in memory only.
+    struct WhatIsLeft {
+        /// In the tool's order. Empty if nobody knows, and then `why` says so.
+        limits: Vec<LeftOf>,
+        /// The tool said something else that can matter, and Orchard does not know what it means.
+        more: bool,
+        ;
+        /// When Orchard asked, also without an answer that it understands. Absent if it did not,
+        /// because the account is not ready or its tool does not say this.
+        read_at: String,
+        why: String,
+    }
+
+    struct LeftOf {
+        /// Such as "Weekly".
+        name: String,
+        /// In whole percent, rounded down.
+        left: u8,
+        ;
+        /// The models that share this limit, in the tool's words. Absent if it makes no groups.
+        of: String,
+        /// When it starts again. Absent if the tool does not say.
+        resets: String,
+    }
+
     struct KeptAnswer {
         /// When the tool said last that it can be used.
         at: String,

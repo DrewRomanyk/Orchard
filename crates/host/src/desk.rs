@@ -85,6 +85,8 @@ desk! {
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
+        /// Asks its tool, at most once a minute. No request goes to a model.
+        what_is_left(account: &str) -> WhatIsLeft;
         /// Every worker on this account of a plugin, also one that Orchard still prepares. They end
         /// if the owner takes back their yes.
         at_work_on_account(account: &str) -> Vec<RunsNow>;
