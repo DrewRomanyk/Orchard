@@ -50,7 +50,7 @@ test("an input is checked before it is sent, and nothing else goes along", () =>
   assert.deepEqual(clean([percent], [{ name: "hidden", value: "x" }, { name: "percent", value: 5 }, { name: "percent", value: 6 }]), [{ name: "percent", value: 5 }]);
 });
 
-test("a sentence of the kind has the inputs in it, and says what is missing", () => {
+test("a sentence of the kind has the inputs in it, or there is none yet", () => {
   assert.equal(changesSaid("{percent} % get it", [{ name: "percent", value: 25 }], [percent]), "25 % get it");
-  assert.equal(changesSaid("{percent} % get it", [], [percent]), "… % get it");
+  assert.equal(changesSaid("{percent} % get it", [], [percent]), undefined);
 });

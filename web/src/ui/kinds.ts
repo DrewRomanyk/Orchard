@@ -67,12 +67,17 @@ export function ruleSaid(kind: Pick<Kind, "fields">, action: Pick<KindAction, "t
   return `${whom} may do ${what}${WHERE[scope]} without asking you${how && `, with ${how}`}${only && `, if ${only}`}. Otherwise it is a draft for you.`;
 }
 
-/** A sentence of the kind with the inputs in it. */
-export const changesSaid = (changes: string, input: InputValue[], of: KindInput[]): string =>
-  changes.replace(/\{(\w+)\}/g, (all, name: string) => {
-    const value = input.find((one) => one.name === name)?.value;
-    return value === undefined ? "…" : of.some((one) => one.name === name) ? valueSaid(of.find((one) => one.name === name)?.type, value) : all;
+/** A sentence of the kind with the inputs in it. None as long as one of them is missing. */
+export function changesSaid(changes: string, input: InputValue[], of: KindInput[]): string | undefined {
+  let missing = false;
+  const said = changes.replace(/\{(\w+)\}/g, (all, name: string) => {
+    const [value, one] = [input.find((each) => each.name === name)?.value, of.find((each) => each.name === name)];
+    if (!one) return all;
+    if (value === undefined) missing = true;
+    return valueSaid(one.type, value);
   });
+  return missing ? undefined : said;
+}
 
 /** Why this input cannot be sent. */
 export function wrong(of: KindInput[], input: InputValue[]): string | undefined {

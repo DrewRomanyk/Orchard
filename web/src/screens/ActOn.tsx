@@ -62,6 +62,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
     { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
   );
   const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
+  const afterwards = changesSaid(action.changes, named(sent, artifact), action.input);
   const early = useEarly(answered !== undefined);
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
@@ -77,7 +78,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
       <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
       <Facts rows={[
         ["At", <><Inert text={artifact.title} />{artifact.version && <> <code>{versionSaid(artifact.version)}</code></>}</>],
-        ["Afterwards", <Inert key="a" text={changesSaid(action.changes, named(sent, artifact), action.input)} />],
+        ...(afterwards !== undefined ? [["Afterwards", <Inert key="a" text={afterwards} />] as [string, ReactNode]] : []),
         ...(artifact.actsAs ? [["Appears as", <Inert key="b" text={artifact.actsAs} />] as [string, ReactNode]] : []),
         ["Know that", <ul key="c" className="grid list-none gap-1">
           <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>

@@ -387,9 +387,9 @@ function Wants({ link, kind, artifact, task }: { link: ArtifactLink; kind: Kind;
               </li>
             ))}
           </ul>
-          <Act change={change} shown={shown} off={same(chosen, now) && "Nothing is different."} onAct={({ number, role, phaseId }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), {
+          {!same(chosen, now) && <Act change={change} shown={shown} onAct={({ number, role, phaseId }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), {
             number, role, wants: kind.events.map(({ name }) => ({ event: name, how: chosen[name]! })), ...(phaseId !== undefined && { phaseId }),
-          }, { say: "The task hears it like this from now on", shows: paths.read.artifact(artifact.id), sent: key })}>Save</Act>
+          }, { say: "The task hears it like this from now on", shows: paths.read.artifact(artifact.id), sent: key })}>Save</Act>}
         </>
       )}</More>
     </Part>

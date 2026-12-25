@@ -306,7 +306,7 @@ export class Artifacts {
     const { state, says } = this.ends ?? { state: "did" as const, says: "" };
     this.ends = undefined;
     const done: T.ArtifactAction = {
-      id: `act-${randomUUID()}`, artifactId: one.id, artifact: one.title, action: name, title: action.title, input, changes: changesSaid(action.changes, input, action.input), protects: action.protects, version: one.version ?? "", state, by, at: at(0), decidedAt: at(0), endedAt: at(0),
+      id: `act-${randomUUID()}`, artifactId: one.id, artifact: one.title, action: name, title: action.title, input, changes: changesSaid(action.changes, input, action.input) ?? action.title, protects: action.protects, version: one.version ?? "", state, by, at: at(0), decidedAt: at(0), endedAt: at(0),
       ...(by === "owner" && { decidedBy: this.owner }), seenByOthers: action.seenByOthers, canBeUndone: action.canBeUndone, ...(one.actsAs && { actsAs: one.actsAs }), ...(action.risk && { risk: action.risk }), says, ...(one.links[0] && { taskId: one.links[0].taskId }), ...more,
     };
     if (state === "did") {
