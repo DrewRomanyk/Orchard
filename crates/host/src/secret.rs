@@ -41,8 +41,8 @@ pub fn hex(bytes: &[u8]) -> String {
     text
 }
 
-/// Passes at the earlier of two clocks. The steady one cannot be set back but stops while a Mac
-/// sleeps. The other one keeps going.
+/// Passes at the earlier of two clocks. The steady one cannot be set back but stops while the
+/// computer sleeps. The other one keeps going.
 #[derive(Clone, Copy, Debug)]
 pub struct Deadline(Instant, SystemTime);
 
@@ -53,5 +53,14 @@ impl Deadline {
 
     pub fn passed(&self) -> bool {
         Instant::now() >= self.0 || SystemTime::now() >= self.1
+    }
+
+    /// As after a sleep that was long enough: only the clock that keeps going has reached it.
+    #[cfg(test)]
+    pub fn slept_through() -> Self {
+        Self(
+            Instant::now() + Duration::from_secs(3600),
+            SystemTime::now(),
+        )
     }
 }

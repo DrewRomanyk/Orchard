@@ -866,6 +866,7 @@ pub fn repository(branch: Option<&str>) -> Repository {
         git: s("/code/orchard/.git"),
         inside: true,
         branch: branch.map(s),
+        commit: branch.map(|_| read_at().commit),
     }
 }
 
@@ -1041,6 +1042,18 @@ pub fn thread(status: LeadStatus) -> Thread {
         needs_review: stopped,
         unread: !stopped,
         run: run(),
+        // One that stopped reads none.
+        reads: (!stopped).then(|| FolderRead {
+            folder: s("/Users/drew/bells"),
+            at: read_at(),
+        }),
+    }
+}
+
+fn read_at() -> ReadAt {
+    ReadAt {
+        branch: s("main"),
+        commit: s("a41f09c2be70a41f09c2be70a41f09c2be70a41f"),
     }
 }
 
@@ -1057,6 +1070,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         at: s(AT),
         text: s("Why is the export slow?"),
         state,
+        read: state.is_none().then(read_at),
     }
 }
 
@@ -1209,7 +1223,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "StartThread",
-            json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks()}),
+            json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
+            "folder": "/Users/drew/bells", "git": "/Users/drew/bells/.git", "commit": read_at().commit}),
         ),
         (
             "WriteInThread",
