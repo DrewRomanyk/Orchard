@@ -4,7 +4,6 @@ use std::{
     time::Duration,
 };
 
-use orchard_core::delivery::{Content, written_by_a_person};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -59,7 +58,7 @@ struct ExtensionFile {
     time_limit_seconds: u64,
 }
 
-/// Waits for a connector, like `stack-watch`. The Host so far loads only `run-checks`, by itself.
+/// The Host so far loads only `run-checks`, by itself.
 pub fn load_extensions(folders: &[PathBuf]) -> Loaded<Extension> {
     load_all(folders, Extension::load, |extension| &extension.name)
 }
@@ -139,9 +138,6 @@ fn check_extension(file: &ExtensionFile) -> Checked {
     check_list("reports", &file.reports, 16)?;
     for kind in &file.reports {
         check_kind("reports", kind)?;
-        ensure(!is_reserved(kind), || {
-            format!("reports '{kind}', which only Orchard may establish")
-        })?;
     }
     ensure((1..=3600).contains(&file.time_limit_seconds), || {
         "timeLimitSeconds must be 1 to 3600".into()
@@ -178,22 +174,8 @@ pub(crate) fn check_kind(field: &str, kind: &str) -> Checked {
     })
 }
 
-/// Kinds that reach a worker without a decision, or that name a person. A check result is the
-/// one fact an extension may report, and it needs a value to be one.
-fn is_reserved(kind: &str) -> bool {
-    written_by_a_person(kind) || is_fact(kind, "")
-}
-
+/// Such as a commit or the name of a branch.
 fn is_revision(text: &str) -> bool {
-    !text.is_empty() && is_fact("merged", text)
-}
-
-fn is_fact(kind: &str, revision: &str) -> bool {
-    let bare = Content {
-        kind,
-        revision,
-        key: "",
-        value: "",
-    };
-    bare.states_a_fact()
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"._/-".contains(&b);
+    (1..=64).contains(&text.len()) && text.bytes().all(plain)
 }

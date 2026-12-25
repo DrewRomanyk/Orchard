@@ -28,8 +28,16 @@ name = "survive-handoff"
 path = "../../journeys/survive-handoff.rs"
 
 [[test]]
-name = "keep-pr-moving"
-path = "../../journeys/keep-pr-moving.rs"
+name = "follow-an-artifact"
+path = "../../journeys/follow-an-artifact.rs"
+
+[[test]]
+name = "hear-of-a-task"
+path = "../../journeys/hear-of-a-task.rs"
+
+[[test]]
+name = "act-only-once"
+path = "../../journeys/act-only-once.rs"
 
 [[test]]
 name = "answer-once"

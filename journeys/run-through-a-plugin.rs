@@ -1219,31 +1219,54 @@ fn a_plugin_that_answers_no_stop_loses_the_yes_all_the_same() {
     shop.host.stop();
 }
 
-/// The owner agreed to other files, so not even a stop runs these.
+/// The owner agreed to other files, so not even a stop runs these. Only a call that Orchard had
+/// compared before the change can still meet them, and one such call is held right there.
 #[test]
 fn a_plugin_that_is_another_one_by_now_is_not_even_run_to_stop_its_agent() {
-    let shop = Workshop::new("yes", WRITES);
-    let task = shop.begin();
+    let mut shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    shop.host.stop();
+    let (host, hold) = Orchard::start_and_hold_at(&shop.place, "plugin compared");
+    shop.host = host;
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    plugin_when(&shop.host, "confirmed", confirmed);
+    let task = shop.begin_in(&project);
     shop.until_said(&task, "Written.");
     let script = shop.place.path("runners/workshop/plugin.py");
-    let ran = shop.place.path("other-code-ran");
     let original = fs::read_to_string(&script).unwrap();
-    fs::write(&script, format!("open({ran:?}, 'w').close()\n{original}")).unwrap();
-    let is_other = |plugin: &Value| plugin["agreedAt"].is_null();
+    // The new one notes elsewhere what it is asked.
+    let other = original.replace("PLACE / \"calls\"", "PLACE / \"other-calls\"");
+    assert_ne!(other, original);
+    let noted = shop.place.path("other-calls");
+    let others = || fs::read_to_string(&noted).unwrap_or_default();
+    let ask = format!("/api/accounts/{}/ask", shop.account);
+    let asks_anew = || assert_eq!(shop.host.tap(&ask, &json!({}))["answered"], true);
+
+    hold.on();
+    hold.until_there();
+    fs::write(&script, &other).unwrap();
+    hold.go_on();
+    let is_other = |one: &Value| one["agreedAt"].is_null() && one["holdsAgent"] == true;
     let changed = plugin_when(&shop.host, "another one", is_other);
     assert!(changed["yesAt"].is_string(), "it would count again");
+    // Looks at a run come one after the other, and so do questions about the plugin itself. A look
+    // was refused by now and here a question is, so nothing from before the change is on its way.
+    asks_anew();
+    let _ = fs::remove_file(&noted);
+
+    asks_anew();
     let (path, body) = shop.take_back_tap(true);
     let new = shop.host.tap(&path, &body);
     assert!(new["yesAt"].is_null());
     shop.until_said(&task, "does not even run it to stop this agent");
     still_works_unproven(&shop, &task);
     plugin_when(&shop.host, "held", |plugin| plugin["holdsAgent"] == true);
-    assert!(!ran.exists(), "it ran without a yes");
+    assert_eq!(others(), "", "it ran without a yes");
     // As it was, Orchard may ask it for the stop, and for nothing else.
     fs::write(&script, original).unwrap();
     shop.calls();
     shop.until_clean();
-    assert!(!ran.exists());
+    assert_eq!(others(), "", "it ran without a yes");
     assert!(!shop.calls().contains(&"describe".into()));
     assert!(shop.plugin()["agreedAt"].is_null());
     shop.host.stop();

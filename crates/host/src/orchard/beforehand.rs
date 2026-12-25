@@ -8,11 +8,12 @@ use std::{
 };
 
 use orchard_core::{Budget, handoff::Blocked};
-use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
+use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToContinue, ToStart};
 
 use super::{
     Orchard, Reply, SPACE,
     asks::For,
+    fault,
     first::StartedBy,
     lock,
     owner::{outdated, refused},
@@ -40,6 +41,10 @@ impl Orchard {
             Ok(found) => found,
             Err(error) => return eprintln!("What may start by itself is not known: {error}"),
         };
+        let awaited = match self.store.to_continue(SPACE).await {
+            Ok(awaited) => awaited,
+            Err(error) => return eprintln!("What may go on by itself is not known: {error}"),
+        };
         let stuck = Arc::new(Mutex::new(BTreeMap::new()));
         // Side by side, so that one slow repository holds up no other task.
         let starts = found.into_iter().map(|one| {
@@ -50,7 +55,15 @@ impl Orchard {
                 }
             })
         });
-        for one in starts.collect::<Vec<_>>() {
+        let goes_on = awaited.into_iter().map(|one| {
+            let stuck = stuck.clone();
+            self.spawn(|orchard| async move {
+                if let Err(why) = orchard.continue_one(&one).await {
+                    lock(&stuck).insert(one.phase, (one.task, why.message));
+                }
+            })
+        });
+        for one in starts.chain(goes_on).collect::<Vec<_>>() {
             let _ = one.await;
         }
         if self.is_closing() {
@@ -66,11 +79,9 @@ impl Orchard {
         if !tasks.is_empty()
             && let Some(outside) = self.outside.get()
         {
-            let projects = vec![];
             outside.feed.changed(Changed {
                 tasks,
-                projects,
-                threads: vec![],
+                ..Changed::default()
             });
         }
     }
@@ -110,6 +121,45 @@ impl Orchard {
             Err(why) => return Err(refused(why)),
         };
         self.launch(handed.worker, ready.account.id, who);
+        Ok(())
+    }
+
+    /// The news came that the agent of a phase waited for. Its account goes on, if work may start by
+    /// itself there.
+    async fn continue_one(&self, one: &ToContinue) -> Reply<()> {
+        let account = self.usable(&one.account).await?;
+        may_spend(&account)?;
+        self.is_known_to_have(&account, &one.asks).await?;
+        self.ask_before_start(&one.account).await?;
+        self.can_ask(&account, &one.asks, For::Start).await?;
+        let _turn = self.owner_turn.lock().await;
+        if self.is_closing() {
+            return Ok(());
+        }
+        let view = self.task_view(&one.task).await?;
+        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
+        let old = store::Worker {
+            space: SPACE.into(),
+            phase: one.phase.clone(),
+            generation: one.generation,
+        };
+        let who = self.tools.who(&account.id);
+        let handed = match self.store.continue_awaited(&old, order).await? {
+            Ok(handed) => handed,
+            // It goes on once these are over, or somebody else was faster. Nothing is wrong.
+            Err(store::Refusal::Outdated)
+            | Err(store::Refusal::Handoff(
+                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+            )) => return Ok(()),
+            Err(store::Refusal::Handoff(Blocked::AskOwner)) => {
+                let why = format!("Nothing starts by itself on {}.", account.name);
+                return Err(Refusal::new(Problem::Blocked, why));
+            }
+            Err(why) => return Err(refused(why)),
+        };
+        fault::point("went on");
+        self.launch(handed.worker, account.id, who);
         Ok(())
     }
 

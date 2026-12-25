@@ -17,9 +17,10 @@ use tokio::{
 
 use crate::{
     Feed,
-    desk::{LogPart, OwnerDesk},
+    desk::{LogPart, OwnerDesk, Reply},
     door::Visitor,
     guard::{Sent, cookie_name},
+    panel,
     server::{Access, App, Route},
     types::*,
 };
@@ -65,6 +66,11 @@ macro_rules! show {
 }
 
 #[derive(Deserialize)]
+struct Text {
+    text: String,
+}
+
+#[derive(Deserialize)]
 struct Of {
     of: String,
 }
@@ -85,13 +91,51 @@ struct Folder {
     folder: String,
 }
 
+async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Reply<Response> {
+    Ok(panel::closed(&app.desk.panel(&address).await?))
+}
+
 pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
     vec![
         Route::new(Access::Anyone, Method::GET, "/api/session", who),
         Route::new(Access::Anyone, Method::POST, "/api/session", sign_in),
         Route::new(Access::Owner, Method::DELETE, "/api/session", sign_out),
         read("/api/events", events),
+        Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
         show!("/api/inbox", inbox),
+        show!("/api/kinds", kinds),
+        change(
+            "/api/kinds",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.bring_kind(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/kinds/{kind}/take-out", take_out_kind),
+        tap!("/api/kinds/{kind}/agree", agree_to_kind),
+        tap!("/api/kinds/{kind}/take-back", take_back_kind),
+        tap!("/api/kinds/{kind}/people", choose_person),
+        show!("/api/artifacts", artifacts),
+        read(
+            "/api/artifacts/find",
+            async |State(app): Host<D>, Query(Text { text }): Query<Text>| {
+                app.desk.find_artifact(&text).await.map(Json)
+            },
+        ),
+        show!("/api/artifacts/{id}", artifact, id),
+        change(
+            "/api/artifacts",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.link_artifact(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/artifacts/{id}/seen", see_news),
+        tap!("/api/artifacts/{id}/look", look_again),
+        tap!("/api/artifacts/{id}/act", act),
+        tap!("/api/actions/{id}/decline", decline_action),
+        tap!("/api/actions/{id}/settle", settle_action),
+        tap!("/api/links/{id}", change_link),
+        tap!("/api/links/{id}/unlink", unlink),
+        tap!("/api/links/{id}/news", handle_news),
         show!("/api/projects", projects),
         show!("/api/projects/{id}/tasks", project_tasks, id),
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
@@ -99,6 +143,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/trials", trials, id),
         show!("/api/projects/{id}/downloads", downloads, id),
         show!("/api/projects/{id}/accepts", who_accepts, id),
+        show!("/api/projects/{id}/rules", rules, id),
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
@@ -231,6 +276,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/how-to-try", set_how_to_try),
         tap!("/api/projects/{id}/accepts", set_accepts),
         tap!("/api/projects/{id}/accepts/take-back", take_back_accepts),
+        tap!("/api/projects/{id}/rules", set_rule),
+        tap!("/api/projects/{id}/rules/end", end_rules),
         tap!("/api/projects/{id}/pause", pause),
         tap!("/api/projects/{id}/go-on", go_on),
         tap!("/api/tasks/{id}/go-on", choose_task),

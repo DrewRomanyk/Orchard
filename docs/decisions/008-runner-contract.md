@@ -95,7 +95,11 @@ Omnigent's helpers can outlive its host program, so its plugin could never hones
 
 ### What the owner agrees to
 
-A plugin's program runs as the owner, without a sandbox. So a yes holds for exactly what they saw, and one function looks before each start whether that is still there: the real path of its folder, its name and version, its program with the arguments and the names of its variables, and a digest of every file except `.git` at the top and `.DS_Store`. If one is different, nothing runs, and an update costs one tap. This does not cover somebody with the owner's rights who changes a file between the look and the start, or what lies outside the folder, such as a new version of Node.
+A plugin's program runs as the owner, without a sandbox. So a yes holds for exactly what they saw, and one function looks before each start whether that is still there: the real path of its folder, its name and version, its program with the arguments and the names of its variables, and a digest of every file except `.git` at the top and `.DS_Store`. If one is different, nothing runs, and an update costs one tap. What lies outside the folder, such as a new version of Node, is not covered.
+
+**It is a look before each start and no lock.** If a file changes right after the look, the call that is on its way can still run the new code. The next look notices it. Orchard does not start the program from a private copy, because that would protect from nobody new: whoever can write into the folder can already run programs as the owner. A copy would cost up to 10 MB at each call, about one a second for each run, and a crash would leave it behind.
+
+An agent in its sandbox cannot write there, also if the plugin lies in the project that it works on. It gets a clone in Orchard's data folder, a plugin that overlaps with that folder is refused, and an accepted result only moves a branch that is not checked out. Two limits: Antigravity's commands [reach `/tmp`](../../crates/runner/README.md#what-each-tools-sandbox-stops), so a plugin does not belong in a temporary folder. And an agent with full access, such as one in T3 Code, can do all that the owner can.
 
 For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts until the owner confirms it again, and the accepted risk ends. If somebody else pays, its budget is gone. The versions of the product and one more optional call do not count, but a missing call does, and `room` counts both ways.
 

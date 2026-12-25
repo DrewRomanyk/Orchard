@@ -18,7 +18,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use host::{Desk, LEAD, Owner, PAGE_KEY, READER, Running, WORKER, read_answer, samples, with};
+use host::{
+    A_PANEL, Desk, LEAD, Owner, PAGE_KEY, PANEL, READER, Running, WORKER, read_answer, samples,
+    with,
+};
 use lasting::lasting_folder;
 use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
@@ -65,7 +68,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -125,9 +128,65 @@ async fn the_cookie_and_every_answer_carry_their_protections() {
         let policy = answer.header("content-security-policy").unwrap();
         assert!(policy.starts_with("default-src 'none'; script-src 'self'; style-src 'self';"));
         assert!(policy.ends_with("frame-ancestors 'none'"));
+        let panels = format!("; frame-src {}/panels/; ", own_name(host.port));
+        assert!(policy.contains(&panels), "{policy}");
         assert!(!policy.contains("unsafe") && !policy.contains("http"));
         assert_eq!(answer.header("access-control-allow-origin"), None);
     }
+}
+
+/// The file of a stranger. What its frame can do in a real browser is tried in `web/tests/panel`.
+#[tokio::test]
+async fn a_panel_comes_closed_and_only_into_a_frame_of_the_page() {
+    let host = host();
+    let panel = format!("/panels/{PANEL}");
+    // The frame has no key that it could show, and some browsers leave out the cookie too.
+    let mut frame = host.page();
+    frame.retain(|(name, _)| *name != PAGE_KEY && *name != "Origin");
+    let ask = async |path: &str, headers: &[(&'static str, String)]| {
+        host.ask("GET", path, headers, "").await
+    };
+    let dest = |place: &str| with(&frame, "Sec-Fetch-Dest", place);
+    for headers in [frame.clone(), dest("iframe")] {
+        let answer = ask(&panel, &headers).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        assert!(answer.body.starts_with("<!doctype html>") && answer.body.ends_with(A_PANEL));
+        let is = |name, value| assert_eq!(answer.header(name), Some(value), "{}", answer.head);
+        is("content-type", "text/html; charset=utf-8");
+        is("connection-allowlist", "()");
+        is("cache-control", "no-store");
+        is("referrer-policy", "no-referrer");
+        is("x-content-type-options", "nosniff");
+        let policy = answer.header("content-security-policy").unwrap();
+        let walls = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-";
+        assert!(policy.starts_with(walls), "{policy}");
+        // The second one keeps out a script from elsewhere that names the hash of an own one.
+        let end = "frame-ancestors 'self', script-src 'unsafe-inline'";
+        assert!(policy.ends_with(end), "{policy}");
+        // Orchard's own lines and the one script of the file.
+        assert_eq!(policy.matches("'sha256-").count(), 2, "{policy}");
+        assert!(
+            !policy.contains("'self';") && !policy.contains("http"),
+            "{policy}"
+        );
+    }
+    let refused = |answer: host::Answer, status, word: &str| {
+        assert_eq!((answer.status, answer.refusal().as_str()), (status, word));
+        let policy = answer.header("content-security-policy").unwrap();
+        assert!(policy.ends_with("frame-ancestors 'none'"), "{policy}");
+    };
+    refused(ask(&panel, &dest("document")).await, 403, "forbidden");
+    refused(ask(&panel, &dest("empty")).await, 403, "forbidden");
+    let foreign = with(&dest("iframe"), "Sec-Fetch-Site", "cross-site");
+    refused(ask(&panel, &foreign).await, 403, "forbidden");
+    for nowhere in ["/panels/a.b.d", "/panels/", "/panels", "/panels/a.b.c/d"] {
+        refused(ask(nowhere, &dest("iframe")).await, 404, "not_found");
+    }
+    refused(
+        host.ask("POST", &panel, &host.page(), "{}").await,
+        405,
+        "not_found",
+    );
 }
 
 #[tokio::test]
@@ -583,7 +642,8 @@ async fn no_credential_works_on_the_other_side() {
         let place = format!("{method} {path}");
         let path = path
             .replace("{revision}", "1")
-            .replace("{tool}", "get_brief");
+            .replace("{tool}", "get_brief")
+            .replace("{address}", PANEL);
         let path = path.replace("{id}", "x") + "?of=c1&save=2";
         let ask = async |headers: &[(&'static str, String)]| {
             host.ask(method.as_str(), &path, headers, "{}").await
@@ -611,7 +671,7 @@ async fn no_credential_works_on_the_other_side() {
                 Access::Worker | Access::Reader => {
                     refused(ask(&alone).await, 401, "signed_out");
                 }
-                Access::Owner | Access::Anyone => {
+                Access::Owner | Access::Anyone | Access::Panel => {
                     refused(ask(&alone).await, 403, "forbidden");
                 }
             }
@@ -634,7 +694,8 @@ async fn no_credential_works_on_the_other_side() {
                 refused(ask(&host.page()).await, 401, "signed_out");
                 refused(ask(&posing).await, 401, "signed_out");
             }
-            Access::Anyone => {}
+            // Its address is the secret, and it shows nobody's work.
+            Access::Anyone | Access::Panel => {}
         }
     }
     assert!(host.desk.done().is_empty(), "{:?}", host.desk.done());
@@ -665,6 +726,24 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/accounts/:id/take-back",
         "Drew take_back_account x 1",
     ),
+    ("GET /api/kinds", ""),
+    ("POST /api/kinds", "Drew bring_kind 1"),
+    ("POST /api/kinds/:kind/take-out", "Drew take_out_kind x 1"),
+    ("POST /api/kinds/:kind/agree", "Drew agree_to_kind x 1"),
+    ("POST /api/kinds/:kind/take-back", "Drew take_back_kind x 1"),
+    ("POST /api/kinds/:kind/people", "Drew choose_person x 1"),
+    ("GET /api/artifacts", ""),
+    ("GET /api/artifacts/find", "find_artifact c1"),
+    ("POST /api/artifacts", "Drew link_artifact 1"),
+    ("GET /api/artifacts/:id", "artifact x"),
+    ("POST /api/artifacts/:id/seen", "Drew see_news x 1"),
+    ("POST /api/artifacts/:id/look", "Drew look_again x 1"),
+    ("POST /api/artifacts/:id/act", "Drew act x 1"),
+    ("POST /api/links/:id", "Drew change_link x 1"),
+    ("POST /api/links/:id/unlink", "Drew unlink x 1"),
+    ("POST /api/links/:id/news", "Drew handle_news x 1"),
+    ("POST /api/actions/:id/decline", "Drew decline_action x 1"),
+    ("POST /api/actions/:id/settle", "Drew settle_action x 1"),
     ("GET /api/readers", ""),
     ("POST /api/readers", "Drew allow_reader 1"),
     (
@@ -752,6 +831,9 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/projects/:id/accepts/take-back",
         "Drew take_back_accepts x 1",
     ),
+    ("GET /api/projects/:id/rules", "rules x"),
+    ("POST /api/projects/:id/rules", "Drew set_rule x 1"),
+    ("POST /api/projects/:id/rules/end", "Drew end_rules x 1"),
     ("POST /api/phases/:id/result/take", "Drew take_result x 1"),
     ("GET /api/previews", ""),
     ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
@@ -857,7 +939,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
             json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "proposals": [], "threads": [], "drafts": [], "paused": []})
+                "kinds": [], "proposals": [], "threads": [], "drafts": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
@@ -886,6 +968,19 @@ fn sample_of(answer: &str) -> Value {
         "Bundles" => json!(samples::bundles()),
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
+        "Kinds" => json!(samples::kinds()),
+        "Found" => json!(samples::found()),
+        "ArtifactSummary" => {
+            json!(samples::artifact_summary(
+                orchard_host::types::ArtifactState::Known
+            ))
+        }
+        "Artifact" => json!(samples::artifact()),
+        "ArtifactAction" => {
+            json!(samples::artifact_action(
+                orchard_host::types::ActionState::Did
+            ))
+        }
         "Reader" => json!(samples::reader()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
@@ -894,6 +989,7 @@ fn sample_of(answer: &str) -> Value {
         "Downloads" => json!(samples::downloads()),
         "Incoming" => json!(samples::incoming()),
         "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
+        "Rules" => json!(samples::rules()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
@@ -921,6 +1017,7 @@ async fn every_route_does_its_own_work_for_the_owner() {
         }
         let (path, about) = (
             path.replace(":id", "x")
+                .replace(":kind", "x")
                 .replace(":revision", "1")
                 .replace(":pack", "x")
                 .replace(":skill", "x")
@@ -976,6 +1073,22 @@ fn every_tap_says_what_it_is_compared_with() {
             "POST /api/readers/:id/take-back",
             // It starts and decides nothing, and an old page cannot take back what a newer one said.
             "POST /api/threads/:id/seen",
+            // It gives no right, and an update waits beside what is in force.
+            "POST /api/kinds",
+            // The person or the artifact is named by the ID that its source gave it, and a second time
+            // changes nothing.
+            "POST /api/kinds/:kind/people",
+            "POST /api/artifacts",
+            // The same as for a thread, and a look changes nothing outside.
+            "POST /api/artifacts/:id/seen",
+            "POST /api/artifacts/:id/look",
+            // Nobody can change a draft or an unsure action, and the store refuses one that is over.
+            "POST /api/actions/:id/decline",
+            "POST /api/actions/:id/settle",
+            // One piece of news never changes, and one that is not there any more is refused.
+            "POST /api/links/:id/news",
+            // Nobody has to see a right to end it.
+            "POST /api/projects/:id/rules/end",
             // It is about one draft, which nobody can change.
             "POST /api/drafts/:id/opened",
             "POST /api/drafts/:id/throw-away",
@@ -1304,12 +1417,11 @@ impl Events {
 fn task(id: &str) -> Changed {
     Changed {
         tasks: vec![id.into()],
-        projects: vec![],
-        threads: vec![],
+        ..Changed::default()
     }
 }
 
-const EVERYTHING: &str = r#"{"tasks":[],"projects":[],"threads":[]}"#;
+const EVERYTHING: &str = r#"{"tasks":[],"projects":[],"threads":[],"artifacts":[]}"#;
 
 #[tokio::test]
 async fn a_page_follows_changes_and_resumes_where_it_was() {
@@ -1320,7 +1432,10 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     assert_eq!(first, EVERYTHING);
     host.feed.changed(task("a"));
     let (cursor, data) = events.next().await;
-    assert_eq!(data, r#"{"tasks":["a"],"projects":[],"threads":[]}"#);
+    assert_eq!(
+        data,
+        r#"{"tasks":["a"],"projects":[],"threads":[],"artifacts":[]}"#
+    );
     drop(events);
 
     host.feed.changed(task("b"));
@@ -1328,12 +1443,12 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     let mut events = Events::open(&host, &signed, Some(&cursor)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["b","c"],"projects":[],"threads":[]}"#
+        r#"{"tasks":["b","c"],"projects":[],"threads":[],"artifacts":[]}"#
     );
     let mut events = Events::open(&host, &signed, Some(&start)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["a","b","c"],"projects":[],"threads":[]}"#
+        r#"{"tasks":["a","b","c"],"projects":[],"threads":[],"artifacts":[]}"#
     );
     // From before a restart, or made up.
     let other = Running::start(Limits::default());

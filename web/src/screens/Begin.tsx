@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { Account, Continue, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
@@ -180,6 +180,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
   const seen = useSeenEnd(last && logOf(paths.read.log(phase.id), last));
+  const card = useRef<HTMLElement>(null);
   const verb = last ? "Continue" : "Start";
   const whyNot = (a: Account) => tooOpen(a, task.review?.whose) ?? notReady(a);
   const off =
@@ -200,7 +201,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const tone = task.design.publication && !phase.handoffBlocked && (!itself || itself.stuck) && !held ? "needs" : "calm";
 
   return (
-    <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
+    <section ref={card} className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
       <h4 id={`begin-${phase.id}`} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
@@ -244,6 +245,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           <Button variant="outline" onClick={() => view.show("log")}>Open its log</Button>
           <Tick checked={reviewed} disabled={!seen || shown.changed.length > 0} onTick={setReviewed}>I looked at what the last worker did</Tick>
           {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
+          {seen && shown.changed.length > 0 && (
+            <p className="text-sm text-muted-foreground">Something changed while you were here. <button type="button" className="link min-h-6 touch:min-h-touch" onClick={() => card.current?.querySelector<HTMLElement>(".changed")?.focus()}>Read what changed</button> first.</p>
+          )}
         </div>
       )}
       <fieldset>

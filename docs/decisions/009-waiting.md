@@ -12,13 +12,13 @@ Drew accepted the points under Agreed on 2026-12-22, in [issue 12](https://githu
 
 ## What Orchard can know
 
-Orchard approves designs and accepts results. It hears about merges and flags from a source: the project's repository, the owner, and later a connector.
+Orchard approves designs and accepts results. It hears about merges and flags from a source: the project's repository or the owner. A flag has only the owner so far.
 
 - **Git can prove a merge but not its absence.** A squash or a rebase makes another commit, so a missing one means unknown, and the owner confirms by hand. Of a pull request that Orchard opened, GitHub names the new commit ([publishing](014-publishing.md)). A reverted merge still contains the commit, so only the owner can say that it was taken back.
 - **The Host looks once a minute, and again right before each start,** for ten seconds at most. A repository that cannot be read holds the start. If one always takes longer, the next try counts what was read since the last one, or nothing there could ever start. Such a start can miss a merge that was taken back meanwhile.
 - **Every word is about one accepted result.** If another is accepted, the old merge says nothing about it.
 - **Unknown never starts anything.** After a restart everything outside is unknown until somebody looked again.
-- **A no is stronger than a yes.** The owner can overrule a no that was there when they spoke, and none that came later. A source that cannot be read any more loses its yes and keeps its no. Otherwise a flag that was turned off would count as on as soon as its connector fails.
+- **A no is stronger than a yes.** The owner can overrule a no that was there when they spoke, and none that came later. A source that cannot be read any more loses its yes and keeps its no. Otherwise a flag that was turned off would count as on as soon as its source fails.
 - **One tap of the owner is a yes to every point before it.** The alternative asks them three times about a thing that they know.
 - **What was announced is stored and not guessed.** “It was reached and its source failed” and “its source failed and then it was reached” look the same afterwards, but only the second is news.
 
@@ -57,4 +57,11 @@ Each revision of a design remembers which revision of the designs it waits for i
 
 The [first contract](../../contracts/proposal/README.md) only adds tasks. Drew wants to let the Lead clean up many tasks at once. As a proposal: the Lead lists the tasks to add, change, split, move or drop, and the waits that change. One tap accepts exactly that list at that version, after the owner saw the workers that would stop. There is no standing permission.
 
-Look at this again when the first connector reports merges or flags, and when Orchard itself merges.
+## Not built: a step that waits for something outside
+
+A [kind of artifact](018-artifacts.md) can say that a flag is on or that the tests of a build farm passed. An agent can wait for that, and a step of a task cannot. Whoever builds it keeps to this:
+
+- **Only a yes about the accepted commit counts,** and only while the thing outside still stands at it.
+- **The wait names the word and who gives it.** Otherwise anybody who may write there, also an agent, could report "Tests" of their own.
+- **What was skipped or cancelled is no yes and no no.** The step waits, and the owner's tap ends that.
+- **It frees a step and decides nothing.** An approval in another tool never accepts a result here, and never stands for `checks_passed` or `independent_review` of [decision 012](012-who-decides.md), because Orchard saw neither happen.

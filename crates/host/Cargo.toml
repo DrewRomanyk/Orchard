@@ -67,6 +67,26 @@ name = "what-is-told"
 path = "../../journeys/what-is-told.rs"
 
 [[test]]
+name = "act-on-an-artifact"
+path = "../../journeys/act-on-an-artifact.rs"
+
+[[test]]
+name = "bring-in-a-kind"
+path = "../../journeys/bring-in-a-kind.rs"
+
+[[test]]
+name = "name-an-entry"
+path = "../../journeys/name-an-entry.rs"
+
+[[test]]
+name = "act-without-asking"
+path = "../../journeys/act-without-asking.rs"
+
+[[test]]
+name = "kinds-that-come-along"
+path = "../../journeys/kinds-that-come-along.rs"
+
+[[test]]
 name = "plugin-runs"
 path = "../../journeys/plugin-runs.rs"
 

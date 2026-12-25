@@ -1,0 +1,14 @@
+[
+  {
+    "artifactId": "artifact-1",
+    "kindId": "example/switch-file",
+    "link": "https://shop.test/new-menu",
+    "theirs": "/home/kim/shop/new-menu.switch.json",
+    "title": "New menu"
+  },
+  {
+    "kindId": "example/switch-file",
+    "theirs": "/home/kim/shop/new-menu.switch.json",
+    "title": "New menu"
+  }
+]

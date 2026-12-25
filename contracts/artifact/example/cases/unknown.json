@@ -1,0 +1,123 @@
+{
+  "why": "Half a file is unknown, and only a file that is not there is gone",
+  "steps": [
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 10,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "5d0f9289f63d",
+            "fields": {
+              "state": "on",
+              "percent": 10,
+              "owner": "Kim",
+              "test": null
+            },
+            "entries": [],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "files": {
+        "menu.switch.json": "{\"title\":"
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "unknown": "The file cannot be read as JSON."
+        }
+      ],
+      "events": []
+    },
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 10,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "5d0f9289f63d",
+            "fields": {
+              "state": "on",
+              "percent": 10,
+              "owner": "Kim",
+              "test": null
+            },
+            "entries": [],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "files": {
+        "menu.switch.json": null
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "gone": "The file is not there any more."
+        }
+      ],
+      "events": [
+        "gone"
+      ]
+    }
+  ]
+}

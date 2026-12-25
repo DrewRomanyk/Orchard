@@ -34,7 +34,7 @@ At `9fdb5deb`, December 25, 2026. What was decided on the way is in [decided for
 ## Known limits
 
 - **Only for repositories you trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
-- Before any outside connector, names of revisions and connections must be checked more strictly, because a worker sees them ([26](https://github.com/DrewRomanyk/Orchard/issues/26) has this and the other small findings).
+- Names of revisions and connections have to be checked more strictly, because a worker sees them ([26](https://github.com/DrewRomanyk/Orchard/issues/26) has this and the other small findings).
 - The comparison of design sections only informs. It misses reordered sections, so it must be rewritten before a Lead may pass small edits ([10](https://github.com/DrewRomanyk/Orchard/issues/10)).
 - Whoever may write to a run in Omnigent can get past the agent's sandbox ([426](https://github.com/DrewRomanyk/Orchard/issues/426)). It needs an account of its own there.
 - Through T3 Code and Antigravity, builds before `f7ccfa61` can lose the middle of a design above about 10,000 characters.

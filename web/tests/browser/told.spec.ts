@@ -131,6 +131,24 @@ test("a long log opens at its end, goes back on request, and counts as read only
   await looked.check();
 });
 
+test("a confirmation that is off because something changed says so there, and leads to it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-drafts");
+  await readWorkerLog(page);
+  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did" });
+  await expect(looked).toBeEnabled();
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.run!.detail = "It ended for another reason.";
+  orchard.mock.changed(["t-drafts"]);
+  await expect(looked).toBeDisabled();
+  await page.getByRole("button", { name: "Read what changed", exact: true }).click();
+  const box = page.getByRole("region", { name: "Continue Build" }).locator(".changed");
+  await expect(box).toBeFocused();
+  await expect(box).toBeInViewport();
+  await box.getByRole("button", { name: "I read what changed" }).click();
+  await looked.check();
+  await expect(page.getByText("Something changed while you were here.")).toBeHidden();
+});
+
 test("a new worker's log has to be read again", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
   await readWorkerLog(page);

@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ActionRule, ArtifactEntry, ArtifactField, KindAction, KindField, KindInput } from "../../src/api/types.ts";
+import { changesSaid, clean, counting, entriesFor, holds, impossible, possible, ruleSaid, starts, valueSaid, wrong } from "../../src/ui/kinds.ts";
+
+const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
+const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
+
+test("a condition holds, does not hold, or nobody knows", () => {
+  assert.equal(holds(fields, { field: "checks", is: "passed" }), true);
+  assert.equal(holds(fields, { field: "checks", is: "failed" }), false);
+  assert.equal(holds(fields, { field: "percent", atLeast: 10, atMost: 15 }), true);
+  assert.equal(holds(fields, { field: "percent", atMost: 14 }), false);
+  // Not known is never a yes: a value is missing, the field is gone, or it has another type now.
+  assert.equal(holds(fields, { field: "approved", is: "yes" }), undefined);
+  assert.equal(holds(fields, { field: "other", is: "yes" }), undefined);
+  assert.equal(holds(fields, { field: "checks", atLeast: 1 }), undefined);
+});
+
+test("an action is kept from the owner only if it is known that it cannot work", () => {
+  const says = (possibleIf: KindAction["possibleIf"], state: "known" | "unknown" = "known") => impossible({ possibleIf }, { fields, state });
+  assert.equal(says([]), undefined);
+  assert.equal(says([{ field: "checks", is: "passed" }, { field: "checks", is: "failed" }]), "“checks” is “passed” now.");
+  assert.equal(says([{ field: "percent", atMost: 10 }]), "“percent” is 15 now.");
+  // Nobody knows it, or what is known is old.
+  assert.equal(says([{ field: "approved", is: "yes" }]), undefined);
+  assert.equal(says([{ field: "checks", is: "failed" }], "unknown"), undefined);
+});
+
+test("only the choices that the source takes now are there, and all of them if it does not say", () => {
+  const values = (now: string | undefined, valuesFrom: string | undefined = "ways") => possible({ input: [{ name: "how", type: "choice", values: ["squash", "merge", "rebase"], ...(valuesFrom && { valuesFrom }) }] } as unknown as KindAction, [field("ways", now)]).input[0]!.values;
+  assert.deepEqual(values("merge, squash"), ["squash", "merge"]);
+  assert.deepEqual(values("rebase"), ["rebase"]);
+  assert.deepEqual(values(undefined), ["squash", "merge", "rebase"]);
+  assert.deepEqual(values("something new"), ["squash", "merge", "rebase"]);
+  assert.deepEqual(values("rebase", ""), ["squash", "merge", "rebase"]);
+});
+
+const kind = { fields: [{ name: "checks", title: "Checks", type: "choice" }, { name: "percent", title: "New", type: "number" }] as KindField[] };
+const percent = { name: "percent", title: "Percent", type: "number", values: [], optional: false, entries: [], atLeast: 0, atMost: 100 } as unknown as KindInput;
+const action = { title: "Set the share", input: [percent] };
+
+test("a rule is one sentence with its conditions, its limits and where it counts", () => {
+  const rule = { who: "by_itself" as const, conditions: [{ field: "checks", is: "passed" }], input: [{ name: "percent", from: "percent", step: 10, atMost: 50 }], everyHours: 24, scope: "task" as const };
+  assert.equal(ruleSaid(kind, action, rule), "Orchard does “Set the share” by itself for this task, with “Percent” 10 above “New”, at most 50, as soon as “Checks” is “passed”. It does it for exactly the version that it checked, and once for each version, at most every 24 hours.");
+  assert.equal(ruleSaid(kind, action, { ...rule, who: "lead", input: [{ name: "percent", atLeast: 5, atMost: 50 }], scope: "project" }), "The Lead may do “Set the share” without asking you, with “Percent” at least 5 and at most 50, if “Checks” is “passed”, at most every 24 hours. Otherwise it is a draft for you.");
+  // What the owner says nothing about is up to the agent.
+  assert.equal(ruleSaid(kind, action, { who: "worker", conditions: [], input: [], scope: "project" }), "The worker of a linked task may do “Set the share” without asking you, with any “Percent”. Otherwise it is a draft for you.");
+  assert.equal(ruleSaid(kind, action, { ...rule, input: [], everyHours: 1 }), "Orchard does “Set the share” by itself for this task as soon as “Checks” is “passed”. It does it for exactly the version that it checked, and once for each version, at most every hour.");
+  assert.equal(ruleSaid(kind, action, { ...rule, who: "owner" }), "“Set the share” waits for you each time for this task.");
+});
+
+test("the narrowest rule counts, and only for its own kind, action and place", () => {
+  const rule = (number: number, place: Partial<ActionRule>) => ({ number, action: "set", kindId: "k", ...place }) as ActionRule;
+  const rules = [rule(1, {}), rule(2, { taskId: "t" }), rule(3, { artifactId: "a" }), rule(4, { action: "other" }), rule(5, { kindId: "l", artifactId: "b" })];
+  const at = (artifactId: string, taskId?: string) => { const found = counting(rules, { action: "set", kindId: "k", artifactId, taskId }); return [found?.rule.number, found?.scope]; };
+  assert.deepEqual(at("a", "t"), [3, "one"]);
+  assert.deepEqual(at("b", "t"), [2, "task"]);
+  assert.deepEqual(at("b", "u"), [1, "project"]);
+  assert.deepEqual(at("b"), [1, "project"]);
+  assert.equal(counting([], { action: "set", kindId: "k", artifactId: "a", taskId: "t" }), undefined);
+});
+
+test("an input is checked before it is sent, and nothing else goes along", () => {
+  const says = (value?: string | number | boolean) => wrong([percent], value === undefined ? [] : [{ name: "percent", value }]);
+  assert.equal(says(25), undefined);
+  assert.equal(says(), "Fill in “Percent” first.");
+  assert.equal(says("25"), "“Percent” is not a number.");
+  assert.equal(says(Number.NaN), "“Percent” is not a number.");
+  assert.equal(says(-1), "“Percent” is at least 0.");
+  assert.equal(says(101), "“Percent” is at most 100.");
+  assert.deepEqual(clean([percent], [{ name: "hidden", value: "x" }, { name: "percent", value: 5 }, { name: "percent", value: 6 }]), [{ name: "percent", value: 5 }]);
+});
+
+test("an input that names an entry takes only one of its sort that is there", () => {
+  const about = { name: "about", title: "About", type: "text", values: [], optional: false, entries: ["Comment"] } as unknown as KindInput;
+  const there = [{ id: "c1", sort: "Comment" }, { id: "r1", sort: "Review" }] as ArtifactEntry[];
+  const says = (value?: string, of = about) => wrong([of], value === undefined ? [] : [{ name: "about", value }], there);
+  assert.deepEqual(entriesFor(about, there), [there[0]]);
+  assert.equal(says("c1"), undefined);
+  assert.equal(says(), "Choose “About” first.");
+  assert.equal(says(undefined, { ...about, optional: true }), undefined);
+  for (const id of ["c2", "r1"]) assert.equal(says(id), "“About” is not there any more. Choose another one.");
+});
+
+test("a sentence of the kind has the inputs in it, or there is none yet", () => {
+  assert.equal(changesSaid("{percent} % get it", [{ name: "percent", value: 25 }], [percent]), "25 % get it");
+  assert.equal(changesSaid("{percent} % get it", [], [percent]), undefined);
+});
+
+test("a value has the words of its kind, also inside a sentence, and stays the same value", () => {
+  const how = { name: "how", title: "How", type: "choice", values: ["squash", "in_turn", "ci"], valueTitles: { squash: "as one commit", ci: "CI decides" }, optional: false, entries: [] } as KindInput;
+  assert.equal(valueSaid(how, "squash"), "As one commit");
+  assert.equal(valueSaid(how, "in_turn"), "In turn");
+  assert.equal(valueSaid(how, "constructor"), "Constructor");
+  assert.equal(valueSaid({ type: "text" }, "main"), "main");
+  assert.equal(valueSaid({ type: "text" }, undefined), "None given");
+  assert.equal(valueSaid(how, undefined), "Not known");
+  assert.equal(changesSaid("It goes in {how}.", [{ name: "how", value: "squash" }], [how]), "It goes in as one commit.");
+  assert.equal(changesSaid("It goes in: {how}.", [{ name: "how", value: "ci" }], [how]), "It goes in: CI decides.");
+  assert.equal(changesSaid("{how}, then it is gone.", [{ name: "how", value: "squash" }], [how]), "As one commit, then it is gone.");
+  // What somebody named themselves is never changed.
+  assert.equal(changesSaid("It is in {to}.", [{ name: "to", value: "Main" }], [{ ...how, name: "to", type: "text", valueTitles: {} }]), "It is in Main.");
+});
+
+test("a form begins with what the artifact has now, and never with what the input does not take", () => {
+  const to = { name: "to", title: "To", type: "text", values: [], valueTitles: {}, optional: false, entries: [], startsWith: "base" } as KindInput;
+  const has = [{ name: "base", title: "Base", type: "text", value: "main" }, { name: "percent", title: "Share", type: "number", value: 15 }] as ArtifactField[];
+  assert.deepEqual(starts({ input: [to] }, has), [{ name: "to", value: "main" }]);
+  assert.deepEqual(starts({ input: [{ ...to, optional: true }] }, has), [{ name: "to", value: "main" }]);
+  assert.deepEqual(starts({ input: [to] }, has, [{ name: "to", value: "next" }, { name: "other", value: 1 }]), [{ name: "to", value: "next" }]);
+  assert.deepEqual(starts({ input: [to] }, []), []);
+  assert.deepEqual(starts({ input: [{ ...percent, startsWith: "percent" }] }, has), [{ name: "percent", value: 15 }]);
+  assert.deepEqual(starts({ input: [{ ...percent, startsWith: "percent", atMost: 10 }] }, has), []);
+});

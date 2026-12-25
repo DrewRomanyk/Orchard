@@ -63,6 +63,16 @@ impl Folder {
         Ok(self.path.join(inside))
     }
 
+    /// Whether its owner may run this file.
+    pub fn runs(&self, inside: &str) -> Result<bool, Invalid> {
+        let about = self.reach(inside, open::file)?.metadata();
+        let about = about.map_err(|error| self.invalid(inside, error.to_string()))?;
+        #[cfg(unix)]
+        return Ok(std::os::unix::fs::PermissionsExt::mode(&about.permissions()) & 0o100 != 0);
+        #[cfg(not(unix))]
+        Ok(about.is_file())
+    }
+
     pub fn text(&self, inside: &str) -> Result<String, Invalid> {
         let file = self.reach(inside, open::file)?;
         let mut bytes = Vec::new();
@@ -81,6 +91,12 @@ impl Folder {
             ));
         }
         Ok(text)
+    }
+
+    /// Whether something with this name is at the top, whatever it is.
+    pub fn holds(&self, name: &str) -> Result<bool, Invalid> {
+        let names = open::names(&self.root).map_err(|error| self.invalid("", told(&error)))?;
+        Ok(names.iter().any(|one| one == name))
     }
 
     /// Every file with its place in here, in one order, as long as they are not too many or too

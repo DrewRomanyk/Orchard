@@ -6,20 +6,31 @@
 //! `contracts/bundle`, brings such parts from a private folder. Only its packs are used so far.
 
 mod bundle;
+mod check;
+mod copy;
 mod extension;
 mod files;
 mod group;
+mod kind;
 mod open;
+pub mod outside;
 mod pack;
+mod program;
 mod run;
 mod runner;
 
 pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
+pub use check::{Fits, Misfit, check_kind_of_artifact};
 pub use extension::{Extension, Item, Request, load_extensions};
+pub use kind::{
+    Act, Acted, Ask, AtMoment, Find, Finds, Kind, KindAction, KindEvent, MOST_ASKED, Moment, Named,
+    Proposed, Seen, Tone, is_plain, json_of, load_kinds, to_json, value_of,
+};
 pub use pack::{
     Accept, Decides, Design, Need, Pack, Phase, Skill, Snapshot, Workflow, load_packs, load_places,
 };
-pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
+pub use program::{Problem, Why};
+pub use run::{CHECK_CHANGED, Job, Observation, Report};
 pub use runner::{RunnerPlugin, load_runners};
 
 use std::{

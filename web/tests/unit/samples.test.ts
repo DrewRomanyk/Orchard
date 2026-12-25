@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ViteDevServer } from "vite";
 import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
-import type { Task, Thread, ThreadMessage } from "../../src/api/types.ts";
+import type { HelpRequest, Task, Thread, ThreadMessage } from "../../src/api/types.ts";
 import { pageLoader } from "./page.ts";
 import { tab } from "./tab.ts";
 
@@ -77,3 +77,17 @@ for (const thread of sample("host/Thread") as Thread[]) {
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });
 }
+
+test("a question is said to be the worker's own only while the Lead changed no word of it", async () => {
+  const task = sample("task-question") as Task;
+  const original = (sample("host/HelpRequest") as HelpRequest[]).find((one) => one.original)!.original!;
+  const [asked] = task.requests;
+  const says = async (requests: HelpRequest[]) => {
+    const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: asked!.phaseId }) },
+      [paths.read.task(task.id), paths.read.projects, paths.read.accounts], { ...common, [paths.read.task(task.id)]: { ...task, requests } });
+    assert.ok(html.includes(asked!.ask), "the question is there");
+    return /The (Lead|worker) asks/.exec(html)?.[0];
+  };
+  assert.equal(await says([{ ...asked!, original }]), "The Lead asks");
+  assert.equal(await says([asked!]), "The worker asks");
+});

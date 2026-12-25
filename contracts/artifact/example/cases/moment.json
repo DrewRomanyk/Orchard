@@ -1,0 +1,48 @@
+{
+  "why": "An accepted result is a reason to begin with a few people",
+  "steps": [
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 0,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "moment",
+        "moment": {
+          "id": "moment-1",
+          "name": "result_accepted",
+          "at": "2026-12-25T08:00:00Z",
+          "task": {
+            "id": "task-1",
+            "title": "A new menu"
+          },
+          "phase": {
+            "id": "phase-1",
+            "name": "Build"
+          }
+        },
+        "artifact": {
+          "id": "{folder}/menu.switch.json",
+          "version": "bc12e104f52b"
+        }
+      },
+      "answers": [
+        {
+          "proposals": [
+            {
+              "action": "set_percent",
+              "input": {
+                "percent": 10
+              },
+              "why": "The work is accepted, so a few people can get it."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

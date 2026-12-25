@@ -21,6 +21,22 @@ macro_rules! files {
     };
 }
 
+/// A kind as it is in this repository.
+macro_rules! kind {
+    ($name:literal: $($file:literal)*) => {
+        &[$(($file, include_str!(concat!("../../../../kinds/", $name, "/", $file)))),*]
+    };
+}
+
+const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
+/// The real one, but the module that talks to GitHub is the demo's.
+const PULL_REQUEST: &[(&str, &str)] =
+    kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "panel.html");
+/// The only pull request there.
+const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
+const GITHUB: &[(&str, &str)] = files!("github": "github.mjs");
+const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
+
 const PROJECT: &[(&str, &str)] = files!("project":
     "package.json" "README.md" "src/duration.js" "src/timer.js" "tests/tide.test.js"
     "scripts/readme.js");
@@ -64,6 +80,12 @@ impl Demo {
         crate::data::private_folder(&demo.folder)?;
         write(&demo.repository(), PROJECT)?;
         write(&demo.scripts(), SCRIPTS)?;
+        let [pull_request, flag_file] = demo.kinds();
+        write(&flag_file, FLAG_FILE)?;
+        write(&pull_request, PULL_REQUEST)?;
+        write(&pull_request, GITHUB)?;
+        without_sign_in(&pull_request.join("kind.json"))?;
+        write(&demo.folder.join("flags"), FLAGS)?;
         let git = |args: &[&str]| {
             let done = Command::new("git")
                 .args(["-c", "user.name=Tide", "-c", "user.email=tide@example.com"])
@@ -88,6 +110,23 @@ impl Demo {
 
     pub fn data(&self) -> PathBuf {
         self.folder.join("data")
+    }
+
+    /// The only kinds of artifacts in a demo.
+    pub fn own_kinds(&self) -> PathBuf {
+        self.folder.join("kinds")
+    }
+
+    fn kinds(&self) -> [PathBuf; 2] {
+        ["pull-request", "flag-file"].map(|kind| self.own_kinds().join(kind))
+    }
+
+    /// A flag that one can really change, as its kind names it.
+    fn flag(&self) -> String {
+        format!(
+            "{}#long-times",
+            self.folder.join("flags/flags.json").display()
+        )
     }
 
     pub fn repository(&self) -> PathBuf {
@@ -116,6 +155,16 @@ fn write(folder: &Path, files: &[(&str, &str)]) -> io::Result<()> {
     Ok(())
 }
 
+/// Nobody needs a sign-in for a demo, and nobody's real one may go into it.
+fn without_sign_in(manifest: &Path) -> io::Result<()> {
+    let mut kind: serde_json::Value = serde_json::from_slice(&fs::read(manifest)?)?;
+    kind.as_object_mut().map(|kind| kind.remove("token"));
+    kind["reaches"] = serde_json::json!([
+        "In this demo it reads and writes one file of the demo, which stands in for GitHub."
+    ]);
+    fs::write(manifest, kind.to_string())
+}
+
 fn design(outcome: &str, acceptance: &[&str], scope: &str) -> String {
     let cases: Vec<_> = acceptance.iter().map(|case| format!("- {case}")).collect();
     let cases = cases.join("\n");
@@ -129,20 +178,26 @@ struct Visitor {
 }
 
 impl Orchard {
-    /// Does what an owner would have done before. The stand-ins still work when it returns.
+    /// Does what an owner would have done before. The stand-ins still work when it returns. Without the
+    /// things outside, because whoever goes on with the data elsewhere has other files of their kinds.
     pub async fn play(&self, repository: &Path, owner: &str) -> Reply<()> {
         let (orchard, owner) = (self.clone(), owner.to_owned());
-        Visitor { orchard, owner }.play(repository).await
+        Visitor { orchard, owner }.play(repository, &[]).await
     }
 
-    /// The same in the background.
+    /// The same with the things outside, and in the background.
     pub fn play_demo(&self, demo: &Demo, owner: &str) {
         let repository = demo.repository();
+        let things = [
+            (PULL_REQUEST_LINK.into(), "The pull request of this task"),
+            (demo.flag(), "Turns it on for people"),
+        ];
         let owner = owner.to_owned();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
+            let visitor = Visitor { orchard, owner };
             let played = tokio::select! {
-                played = orchard.play(&repository, &owner) => played,
+                played = visitor.play(&repository, &things) => played,
                 _ = closing.wait_for(|closing| *closing) => return,
             };
             if let Err(refusal) = played {
@@ -158,7 +213,7 @@ impl Visitor {
         RequestId::try_from(id).expect("this is a good ID")
     }
 
-    async fn play(&self, repository: &Path) -> Reply<()> {
+    async fn play(&self, repository: &Path, things: &[(String, &str)]) -> Reply<()> {
         let (desk, owner) = (&self.orchard, &*self.owner);
         let check = |name: &str, command: &[&str]| CheckCommand {
             name: name.into(),
@@ -243,7 +298,87 @@ impl Visitor {
             ],
             "How a duration is written, and its tests.",
         );
-        self.start(&hours.await?).await
+        let hours = hours.await?;
+        if !things.is_empty() {
+            self.link(&hours, things).await?;
+        }
+        self.start(&hours).await
+    }
+
+    /// Agrees to the kinds of the demo, and links what stands outside to one of its tasks.
+    async fn link(&self, task: &Task, things: &[(String, &str)]) -> Reply<()> {
+        let (desk, owner) = (&self.orchard, &*self.owner);
+        for kind in OwnerDesk::kinds(desk).await?.attached {
+            let agree = AgreeToKind {
+                request_id: Self::tap(),
+                shown: kind.shown,
+            };
+            desk.agree_to_kind(owner, &kind.id, agree).await?;
+        }
+        for (text, role) in things {
+            let known = desk.find_artifact(text).await?;
+            let Some(one) = known.found.into_iter().next() else {
+                let why = known.problems.join(" ");
+                return Err(Refusal::new(Problem::Failed, why));
+            };
+            let link = LinkArtifact {
+                request_id: Self::tap(),
+                kind_id: one.kind_id,
+                theirs: one.theirs,
+                task_id: task.summary.id.clone(),
+                role: (*role).into(),
+                wants: vec![],
+                phase_id: None,
+            };
+            desk.link_artifact(owner, link).await?;
+        }
+        self.let_a_flag_go_on(&task.summary.project_id).await
+    }
+
+    /// The flag is off, so the owner sees this rule at work once they switch it on.
+    async fn let_a_flag_go_on(&self, project: &str) -> Reply<()> {
+        let (desk, owner) = (&self.orchard, &*self.owner);
+        let kinds = OwnerDesk::kinds(desk).await?.attached;
+        let flags = kinds.iter().find(|kind| kind.id == "orchard/flag-file");
+        let steps = flags.and_then(|kind| {
+            let mut actions = kind.actions.iter();
+            Some((kind, actions.find(|one| one.name == "advance")?))
+        });
+        let (kind, steps) = steps.expect("the demo has this kind");
+        let limit = |name: &str| InputLimit {
+            name: name.into(),
+            is: None,
+            from: None,
+            step: None,
+            at_least: None,
+            at_most: None,
+        };
+        let rule = SetRule {
+            request_id: Self::tap(),
+            kind_id: kind.id.clone(),
+            action: steps.name.clone(),
+            task_id: None,
+            artifact_id: None,
+            who: Some(WhoMay::ByItself),
+            conditions: steps.suggests.clone(),
+            input: vec![
+                InputLimit {
+                    is: Some(Scalar::Text("hours".into())),
+                    ..limit("variant")
+                },
+                InputLimit {
+                    from: Some("percent".into()),
+                    step: Some(Scalar::Number(10.into())),
+                    at_most: Some(Scalar::Number(100.into())),
+                    ..limit("percent")
+                },
+            ],
+            every_hours: Some(24),
+            shown: kind.shown.clone(),
+            number: 0,
+        };
+        desk.set_rule(owner, project, rule).await?;
+        Ok(())
     }
 
     async fn new_task(
@@ -313,5 +448,72 @@ impl Visitor {
             sleep(Duration::from_millis(100)).await;
         }
         Err(Refusal::new(Problem::Failed, "A stand-in took too long."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn ask(folder: &Path, program: &[&str], question: &Value) -> Value {
+        let mut child = Command::new(program[0])
+            .args(&program[1..])
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(question.to_string().as_bytes()).unwrap();
+        drop(input);
+        let said = child.wait_with_output().unwrap().stdout;
+        let first = said.split(|byte| *byte == b'\n').next().unwrap();
+        serde_json::from_slice(first).unwrap()
+    }
+
+    /// The demo has its own part in one of them, so a change of the kind could leave it behind.
+    #[test]
+    fn both_kinds_of_the_demo_answer() {
+        let demo = Demo::new(&std::env::var("PATH").unwrap()).unwrap();
+        let loaded = orchard_packs::load_kinds(&demo.kinds());
+        assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
+        let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
+        let before: Vec<_> = files().collect();
+
+        let [pull, flag] = demo.kinds();
+        let node = &["node", "main.mjs"];
+        let find = json!({ "question": "find", "text": "https://github.com/tide/timer/pull/12" });
+        let id = ask(&pull, node, &find)["found"]["id"].clone();
+        let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+        let reading = ask(&pull, node, &look)["reading"].clone();
+        let fields = &reading["fields"];
+        let now = [&fields["checks"], &fields["review"]];
+        assert_eq!(now, ["waiting", "changes_requested"], "{reading}");
+        let answer = json!({
+            "question": "act", "action": "answer", "operation": "one",
+            "artifact": { "id": id, "version": reading["version"] },
+            "input": { "comment": "line-9001", "text": "It shows 1:00:00." },
+        });
+        let did = ask(&pull, node, &answer);
+        assert_eq!(did["did"]["says"], "The answer is there.", "{did}");
+        let after = ask(&pull, node, &look)["reading"]["fields"].clone();
+        let now = [&after["approvals"], &after["open_conversations"]];
+        assert_eq!(now, [&json!(1), &json!(0)], "{after}");
+
+        let python = &["python3", "-B", "main.py"];
+        let find = json!({ "question": "find", "text": demo.flag() });
+        let id = ask(&flag, python, &find)["found"]["id"].clone();
+        let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+        let reading = ask(&flag, python, &look)["reading"].clone();
+        let fields = &reading["fields"];
+        assert_eq!(fields["variant"], "hours", "{reading}");
+        assert_eq!(fields["percent"], 15.0, "{reading}");
+        assert!(loaded.ready.iter().all(|kind| kind.token.is_none()));
+        // A new file there would take the owner's yes away.
+        assert_eq!(files().collect::<Vec<_>>(), before);
     }
 }

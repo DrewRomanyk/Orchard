@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         room_proxy: None,
         own_pack: own.join("packs/orchard"),
         run_checks: own.join("extensions/run-checks"),
+        own_kinds: demo.own_kinds(),
         path,
         stand_in: Some(demo.scripts()),
         demo: Some(demo.repository()),

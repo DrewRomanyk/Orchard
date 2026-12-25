@@ -36,6 +36,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
 | `POST /api/projects/:id/accepts/take-back` | `numbers` | |
+| `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `input` `everyHours` |
+| `POST /api/projects/:id/rules/end` | | |
 | `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |
@@ -76,6 +78,20 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
 | `POST /api/plugins/:id/take-back` | `at` | `stops`, which has to name every worker that is at work there |
 | `POST /api/accounts/:id/take-back` | `at` | `stops`, the same |
+| `POST /api/kinds` | | `folder` |
+| `POST /api/kinds/:kind/take-out` | `shown` `uses` | |
+| `POST /api/kinds/:kind/agree` | `shown` | |
+| `POST /api/kinds/:kind/take-back` | `at` | |
+| `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
+| `POST /api/artifacts` | | `kindId` `theirs` `taskId` `role` `wants` `phaseId` |
+| `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
+| `POST /api/artifacts/:id/look` | | |
+| `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` | `action` `input` |
+| `POST /api/actions/:id/decline` | | |
+| `POST /api/actions/:id/settle` | | `happened` |
+| `POST /api/links/:id` | `number` | `role` `wants` `phaseId` |
+| `POST /api/links/:id/unlink` | `number` | |
+| `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks` `reviewed`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |

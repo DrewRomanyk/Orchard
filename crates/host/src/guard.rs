@@ -18,6 +18,7 @@ use crate::{
     crowd::Caller,
     desk::{ReaderDesk, WorkerDesk},
     door::Visitor,
+    panel,
     proof::{Asked, CALL, SESSION, is_key},
     reader::plainly,
     room_tools::OneSession,
@@ -28,6 +29,7 @@ use crate::{
 };
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 /// The half of a session that the page keeps. Empty while it has none.
 const PAGE_KEY: HeaderName = HeaderName::from_static("x-orchard-page-key");
 
@@ -50,9 +52,15 @@ const CONTENT_POLICY: &str = "default-src 'none'; script-src 'self'; style-src '
     img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-const ON_EVERY_ANSWER: [(HeaderName, &str); 6] = [
+/// That, and the page may show panels of this Host. Nothing else of it lets itself be framed.
+fn content_policy(port: u16) -> HeaderValue {
+    let panels = format!("{}{}", own_name(port), panel::PLACE);
+    let policy = CONTENT_POLICY.replace("base-uri", &format!("frame-src {panels}; base-uri"));
+    HeaderValue::from_str(&policy).expect("a name and a number")
+}
+
+const ON_EVERY_ANSWER: [(HeaderName, &str); 5] = [
     (header::CACHE_CONTROL, "no-store"),
-    (header::CONTENT_SECURITY_POLICY, CONTENT_POLICY),
     (header::REFERRER_POLICY, "no-referrer"),
     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     (
@@ -86,7 +94,7 @@ fn forbidden(message: &str) -> Refusal {
 }
 
 pub fn is_operation(path: &str) -> bool {
-    is_under(path, "/api") || is_for_programs(path)
+    is_under(path, "/api") || is_under(path, "/panels") || is_for_programs(path)
 }
 
 /// For `orchard mcp`, which uses the plain address and wants a proof with each answer.
@@ -120,6 +128,11 @@ pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Ne
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
     }
+    // Only a panel has its own.
+    let policy = response
+        .headers_mut()
+        .entry(header::CONTENT_SECURITY_POLICY);
+    policy.or_insert_with(|| content_policy(app.port));
     response
 }
 
@@ -278,6 +291,20 @@ pub async fn owner<D>(
     known(&request);
     request.extensions_mut().insert(visitor);
     Ok(run(&app, request, next, ()).await)
+}
+
+/// A frame of the page asks, and nobody else. Its address says which panel, and nobody can guess one.
+pub async fn panel<D>(
+    State(app): State<App<D>>,
+    request: Request,
+    next: Next,
+) -> Result<Response, Refusal> {
+    from_orchard_itself(&request, app.port)?;
+    let place = only(request.headers(), &SEC_FETCH_DEST);
+    if place.is_some_and(|place| place != "iframe") {
+        return Err(forbidden("Orchard shows a panel only in its own page."));
+    }
+    Ok(next.run(request).await)
 }
 
 /// A run's token only. A browser cannot get here, whoever is signed in.

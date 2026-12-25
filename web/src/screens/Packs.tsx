@@ -94,8 +94,8 @@ function Attached({ bundles }: { bundles: Bundle[] }) {
             <Fact name="Folder"><Folder path={bundle.folder} /></Fact>
             <Fact name="Packs">{bundle.packs.length ? <Inert text={bundle.packs.join(", ")} /> : "None"}</Fact>
             {bundle.later.length > 0 && (
-              <Fact name="Comes later">
-                <p>Orchard reads these parts and does nothing with them yet. None of them runs.</p>
+              <Fact name="Not used">
+                <p>Orchard reads these parts and does nothing with them. None of them runs.</p>
                 <ul className="mt-1 grid list-none gap-1">
                   {bundle.later.map((part) => (
                     <li key={`${part.part} ${part.name}`}>

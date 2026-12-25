@@ -6,7 +6,6 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 |---|---|---|---|
 | 1 | [Say what a new visitor should do first](first-run.md) | Build a change | Small and visible. A good first real run. |
 | 2 | [Compare design sections safely](compare-sections.md) | Build a change | Needed before the Lead may pass small edits |
-| 3 | [Bring in pull request comments](pull-request-comments.md) | Decide a design | Your comment rules are built in the store and wait for a connector |
 
 ## Orchard's own checks, inside Orchard
 
@@ -19,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 36 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 36 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test kinds-that-come-along --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -94,6 +93,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - If `next` is broken, that is repaired before anything else merges.
 - If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so.
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` sees only the system it runs on.
+- On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
 - No check runs the contract cases against T3 Code itself. Run them by hand before each new build for the owner, and after a change of `scripts/runner_cases.py` or `runners/t3-code`: `ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases`. That starts a second T3 Code beside the owner's and asks no model.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.

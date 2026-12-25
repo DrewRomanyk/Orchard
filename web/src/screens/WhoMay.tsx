@@ -1,0 +1,237 @@
+import { useId, useState } from "react";
+import * as paths from "../api/paths.ts";
+import type { Artifact, Condition, InputLimit, InputValue, Kind, KindAction, KindField, RuleHere, Rules, SetRule, WhoMay } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Input } from "../components/input.tsx";
+import { Segmented } from "../components/segmented.tsx";
+import { plain } from "../text/inert.ts";
+import { Inert } from "../text/Text.tsx";
+import { conditionSaid, counting, holds, ruleSaid, scopeWord, starts, valueSaid, waitsUntil, whoWord, type Choosing, type Scope } from "../ui/kinds.ts";
+import { Act, Wait } from "../ui/parts.tsx";
+import { same, useShown } from "../ui/shown.ts";
+import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { OneInput, valueOf } from "./KindInputs.tsx";
+
+interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId: string; taskId: string | undefined }
+
+/** Who may trigger one action, and what it waits for now. One line for the usual case, that only the owner may. */
+export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere | undefined; choose: () => void }) {
+  const waits = here ? waitsUntil(here) : [];
+  if (!here || here.who === "owner") {
+    return <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">Only you. <button type="button" className="link min-h-6 touch:min-h-touch" aria-label={`Let somebody else: ${plain(about.action.title)}`} onClick={choose}>Let somebody else</button></p>;
+  }
+  return (
+    <div className="grid justify-items-start gap-1.5 border-l-3 border-primary pl-3 text-sm">
+      <p><Inert text={here.says} /></p>
+      {here.rests ? <p className="text-muted-foreground">It rests: <Inert text={here.rests} /></p>
+        : here.conditions.length > 0 && (
+          <ul aria-label="What it waits for" className="flex list-none flex-wrap gap-x-3 gap-y-0.5">
+            {here.conditions.map(({ says, holds: does }) => <li key={says} className={does ? "text-muted-foreground" : "font-semibold"}><Sign holds={does} /> <Inert text={says} /><span className="sr-only">{does ? ", so it is" : does === undefined ? ", not known" : ", not yet"}</span></li>)}
+          </ul>
+        )}
+      {!here.rests && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{waits.length ? "It acts as soon as that is so." : "All of it is so."}</p>}
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <StopHere here={here} {...about} />
+        <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>
+      </div>
+    </div>
+  );
+}
+
+const Sign = ({ holds: does }: { holds: boolean | undefined }) => <span aria-hidden="true">{does ? "✓" : does === undefined ? "?" : "○"}</span>;
+
+/** Stopping is an exception for this one: only the owner. It always works, and takes nothing from the others. */
+function StopHere({ here, artifact, kind, action, projectId, taskId }: About & { here: RuleHere }) {
+  const change = useChange();
+  const rules = useRead(paths.read.rules(projectId)).value?.rules;
+  const now = rules && counting(rules, { action: action.name, kindId: kind.id, artifactId: artifact.id, taskId });
+  const shown = useShown(now && { says: here.says, number: now.scope === "one" ? now.rule.number : 0, files: kind.shown }, { says: "the rule", number: "the rule", files: "the files of its kind" });
+  return (
+    <Act change={change} shown={shown} onAct={(was) => void change.send<Rules, SetRule>(`${paths.project(projectId)}/rules`, {
+      kindId: kind.id, action: action.name, artifactId: artifact.id, who: "owner", conditions: [], input: [], shown: was.files, number: was.number,
+    }, { say: `Stopped here. “${action.title}” waits for you now.`, shows: paths.read.rules(projectId) })}>Stop it here</Act>
+  );
+}
+
+const whoSays = (who: WhoMay, action: string): string => ({
+  owner: "What anybody else wants is a draft for you.", lead: `The project’s Lead may do “${action}”. If a condition does not hold, it is a draft.`, worker: `The agent of the linked task may do “${action}”. If a condition does not hold, it is a draft.`,
+  by_itself: "Orchard does it as soon as every condition holds.",
+}[who]);
+
+export function ChooseWhoMay({ about, close }: { about: About | undefined; close: () => void }) {
+  const rules = useRead(about && paths.read.rules(about.projectId));
+  return (
+    <Dialog open={about !== undefined} onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent className="max-w-xl">
+        {about && <Wait of={rules} what="the rules">{({ rules: all }) => <Chooser key={about.action.name} {...about} rules={all} close={close} />}</Wait>}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** What a rule changed itself never sets it off again, so without hours a step stays the only one. */
+const HOURS = 24;
+const hours = (input: InputLimit[], now: number | undefined) => (input.some(({ from }) => from !== undefined) ? now ?? HOURS : undefined);
+
+const SCOPES: Scope[] = ["one", "task", "project"];
+
+function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: About & { rules: Rules["rules"]; close: () => void }) {
+  const group = useId();
+  const there = { action: action.name, kindId: kind.id, artifactId: artifact.id, taskId };
+  const now = counting(rules, there);
+  const key = `who ${artifact.id} ${action.name}`;
+  const [kept, keep] = useDraft<Choosing>(key);
+  const others = (all: Condition[]) => all.filter((one) => !action.always.some((fixed) => same(one, fixed)));
+  const usual: Choosing = now ? { who: now.rule.who, conditions: others(now.rule.conditions), input: now.rule.input, everyHours: now.rule.everyHours, scope: now.scope } : { who: "owner", conditions: [], input: [], scope: "one" };
+  const chosen = kept ?? usual;
+  const set = (next: Partial<Choosing>) => keep({ ...chosen, ...next });
+  const pick = (who: WhoMay) => {
+    const input = who === "by_itself" ? startInput(action, artifact, chosen.input) : chosen.input.filter((one) => one.is === undefined && one.from === undefined);
+    set({ who, conditions: who === "owner" ? [] : chosen.conditions.length ? chosen.conditions : others(action.suggests), input, everyHours: hours(input, chosen.everyHours) });
+  };
+  const own = rules.find((rule) => rule.kindId === kind.id && rule.action === action.name && (chosen.scope === "one" ? rule.artifactId === artifact.id : chosen.scope === "task" ? rule.taskId === taskId : rule.taskId === undefined && rule.artifactId === undefined));
+  const change = useChange();
+  const shown = useShown({ number: own?.number ?? 0, files: kind.shown, scope: chosen.scope }, { number: (_, is) => (kept === undefined || is ? "this rule" : undefined), files: "the files of its kind", scope: () => undefined });
+  const place = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
+  const off = whyNot(action, chosen);
+  const send = (body: Omit<SetRule, "requestId" | "kindId" | "action" | "shown" | "number" | "artifactId" | "taskId">, was: { number: number; files: string }, say: string) =>
+    void change.send<Rules, SetRule>(`${paths.project(projectId)}/rules`, { ...place, ...body, shown: was.files, number: was.number }, { say, shows: paths.read.rules(projectId), sent: key, done: () => { keep(undefined); close(); } });
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Who may do “<Inert text={action.title} />”?</DialogTitle>
+        <DialogDescription render={<p />}>This holds for what goes through Orchard. An agent that has a sign-in of its own could act past it.</DialogDescription>
+      </DialogHeader>
+      <Choices>
+        {(Object.keys(whoWord) as WhoMay[]).map((who) => <Choice key={who} group={group} checked={chosen.who === who} onChoose={() => pick(who)} title={whoWord[who]}>{whoSays(who, action.title)}</Choice>)}
+      </Choices>
+      {chosen.who !== "owner" && <Conditions kind={kind} artifact={artifact} action={action} chosen={chosen.conditions} set={(conditions) => set({ conditions })} />}
+      {chosen.who !== "owner" && action.input.length > 0 && <Limits kind={kind} artifact={artifact} action={action} chosen={chosen} set={set} />}
+      <fieldset className="grid justify-items-start gap-1.5">
+        <legend className="mb-1.5 font-semibold">Where does this count?</legend>
+        <Segmented aria-label="Where does this count?" options={Object.fromEntries(SCOPES.filter((one) => one !== "task" || taskId !== undefined).map((one) => [one, scopeWord[one]])) as Record<Scope, string>} value={chosen.scope} onValueChange={(scope) => set({ scope })} />
+        <p className="text-sm text-muted-foreground">{now ? `Now the choice ${now.scope === "project" ? "for the whole project" : now.scope === "task" ? "for this task" : "for this one"} counts.` : "Now nobody chose anything, so only you may."} The narrowest one always counts.</p>
+      </fieldset>
+      <p className="rounded-md bg-muted px-3 py-2.5" role="status" aria-label="The whole rule"><Inert text={ruleSaid(kind, action, { ...chosen, conditions: [...action.always, ...chosen.conditions] })} /></p>
+      <div className="flex flex-wrap items-start gap-2.5">
+        {!same(chosen, usual) && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
+          who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }),
+        }, was, chosen.who === "owner" ? `“${action.title}” waits for you each time` : "The rule counts from now on")}>{chosen.who === "owner" ? "Only I decide" : "Let this happen"}</Act>}
+        {own && chosen.scope !== "project" && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
+      </div>
+    </>
+  );
+}
+
+/** By itself, each input is fixed or a step. What the kind suggests is a start, and the owner sees it. */
+function startInput(action: KindAction, { fields }: Artifact, before: InputLimit[]): InputLimit[] {
+  return action.input.flatMap((one): InputLimit[] => {
+    // What one leaves out is no part of a rule before the owner says so, such as a merge in spite of something.
+    if (one.optional && !before.some(({ name }) => name === one.name)) return [];
+    const kept = before.find(({ name, is, from }) => name === one.name && (is !== undefined || from !== undefined));
+    if (kept) return [kept];
+    if (one.type === "number" && one.startsWith !== undefined) return [{ name: one.name, from: one.startsWith, step: 10, ...(one.atMost !== undefined && { atMost: one.atMost }) }];
+    return starts({ input: [one] }, fields).map(({ name, value }) => ({ name, is: value }));
+  });
+}
+
+function whyNot(action: KindAction, { who, conditions, input }: Choosing): string | undefined {
+  if (who !== "by_itself") return undefined;
+  if (!conditions.length && !action.always.length) return "Choose at least one condition.";
+  const open = action.input.find(({ name, optional }) => !optional && !input.some((one) => one.name === name && (one.is !== undefined || one.from !== undefined)));
+  if (open) return `Say what “${open.title}” is.`;
+  return input.some(({ from, step }) => from !== undefined && !Number(step)) ? "A step cannot be 0." : undefined;
+}
+
+/** To tick, each with how it stands now. Only closed fields are here, because nobody else's words may decide. */
+function Conditions({ kind, artifact, action, chosen, set }: { kind: Kind; artifact: Artifact; action: KindAction; chosen: Condition[]; set: (next: Condition[]) => void }) {
+  const [adding, add] = useState(false);
+  const fixed = (one: Condition) => action.always.some((other) => same(one, other));
+  const all = [...action.always, ...action.suggests.filter((one) => !fixed(one)), ...chosen.filter((one) => !action.suggests.some((other) => same(one, other)))];
+  const of = (name: string) => kind.fields.find((one) => one.name === name);
+  return (
+    <fieldset className="grid grid-cols-[minmax(0,1fr)] gap-1">
+      <legend className="mb-1 font-semibold">Only if all of this is so</legend>
+      {all.length === 0 && <p className="text-muted-foreground">Nothing yet. Without a condition it may happen at any time.</p>}
+      {all.map((one) => {
+        const does = holds(artifact.fields, one);
+        const value = artifact.fields.find(({ name }) => name === one.field)?.value;
+        return (
+          <div key={JSON.stringify(one)} className="flex items-center justify-between gap-3">
+            <Tick checked={fixed(one) || chosen.some((other) => same(one, other))} disabled={fixed(one)} onTick={(yes) => set(yes ? [...chosen, one] : chosen.filter((other) => !same(one, other)))}><Inert text={conditionSaid(kind.fields, one)} />{fixed(one) && <span className="block text-sm font-normal">Always checked</span>}</Tick>
+            <span className="shrink-0 text-right text-sm text-muted-foreground"><Sign holds={does} /> Now: <Inert text={valueSaid(of(one.field), value)} /></span>
+          </div>
+        );
+      })}
+      {adding ? <NewCondition fields={kind.fields.filter(({ closed, type }) => closed && type !== "time")} done={(one) => { add(false); if (one && !fixed(one) && !chosen.some((other) => same(one, other))) set([...chosen, one]); }} />
+        : <Button variant="outline" size="sm" className="justify-self-start" onClick={() => add(true)}>Another condition…</Button>}
+    </fieldset>
+  );
+}
+
+type Half = { field: string; how: "is" | "atLeast" | "atMost"; value: string };
+
+function NewCondition({ fields, done }: { fields: KindField[]; done: (one: Condition | undefined) => void }) {
+  const [half, setHalf] = useDraft<Half>("new condition");
+  const { field, how, value } = half ?? { field: fields[0]?.name ?? "", how: "is", value: "" };
+  const of = fields.find((one) => one.name === field) ?? fields[0];
+  if (!of) return <p>This kind has no field that can decide.</p>;
+  const set = (next: Partial<Half>) => setHalf({ field: of.name, how, value, ...next });
+  const number = of.type === "number";
+  const meant = number ? Number(value) : of.type === "yes_no" ? value === "yes" : value;
+  const ready = value !== "" && (!number || Number.isFinite(meant));
+  const end = (one: Condition | undefined) => { setHalf(undefined); done(one); };
+  return (
+    <div role="group" aria-label="Another condition" className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2.5">
+      <select aria-label="Field" className="w-auto flex-1" value={of.name} onChange={(e) => set({ field: e.target.value, how: "is", value: "" })}>{fields.map((one) => <option key={one.name} value={one.name}>{one.title}</option>)}</select>
+      {number && <select aria-label="Compared how" className="w-auto" value={how} onChange={(e) => set({ how: e.target.value as Half["how"] })}><option value="is">is</option><option value="atLeast">is at least</option><option value="atMost">is at most</option></select>}
+      {number ? <Input aria-label="Value" type="number" className="w-24" value={value} onChange={(e) => set({ value: e.target.value })} />
+        : <select aria-label="Value" className="w-auto" value={value} onChange={(e) => set({ value: e.target.value })}><option value="">is…</option>{(of.type === "yes_no" ? ["yes", "no"] : of.values).map((one) => <option key={one} value={one}>{of.type === "yes_no" ? valueSaid(undefined, one === "yes") : valueSaid(of, one)}</option>)}</select>}
+      <Button variant="outline" disabled={!ready} onClick={() => end({ field: of.name, [number ? how : "is"]: meant })}>Add</Button>
+      <Button variant="ghost" onClick={() => end(undefined)}>Cancel</Button>
+    </div>
+  );
+}
+
+/** What the action gets. By itself that is fixed or a step from now. Others may stay within a limit. */
+function Limits({ kind, artifact, action, chosen, set }: { kind: Kind; artifact: Artifact; action: KindAction; chosen: Choosing; set: (next: Partial<Choosing>) => void }) {
+  const itself = chosen.who === "by_itself";
+  const put = (name: string, next: Omit<InputLimit, "name"> | undefined) => {
+    const input = [...chosen.input.filter((one) => one.name !== name), ...(next ? [{ name, ...next }] : [])];
+    set({ input, everyHours: hours(input, chosen.everyHours) });
+  };
+  const parts = action.input.filter((one) => itself || one.type === "number");
+  if (!parts.length) return null;
+  return (
+    <fieldset className="grid grid-cols-[minmax(0,1fr)] gap-3">
+      <legend className="mb-1 font-semibold">{itself ? "What it does then" : "Within which limits"}</legend>
+      {parts.map((one) => {
+        const now = chosen.input.find(({ name }) => name === one.name);
+        const from = one.type === "number" ? kind.fields.find(({ name }) => name === one.startsWith) ?? kind.fields.find(({ type }) => type === "number") : undefined;
+        if (!itself) return <Most key={one.name} title={one.title} value={now?.atMost} set={(most) => put(one.name, most === undefined ? undefined : { atMost: most })} />;
+        const steps = now?.from !== undefined;
+        const values: InputValue[] = now?.is === undefined ? [] : [{ name: one.name, value: now.is }];
+        return (
+          <div key={one.name} className="grid justify-items-start gap-2">
+            {from && <Segmented aria-label={`${one.title}: how`} options={{ step: "A step further", fixed: "Always the same" }} value={steps ? "step" : "fixed"}
+              onValueChange={(how) => { put(one.name, how === "step" ? { from: from.name, step: 10, ...(one.atMost !== undefined && { atMost: one.atMost }) } : undefined); }} />}
+            {steps ? (
+              <div className="flex flex-wrap items-end gap-3">
+                <Small title="Further by" value={now.step} set={(step) => put(one.name, { ...now, step: step ?? 0 })} />
+                <Most title={one.title} value={now.atMost} set={(most) => { const { atMost: _, name: _n, ...rest } = now; put(one.name, { ...rest, ...(most !== undefined && { atMost: most }) }); }} />
+                <Small title="Hours between two" value={chosen.everyHours} set={(every) => set({ everyHours: every })} />
+              </div>
+            ) : <div className="w-full"><OneInput of={one} value={valueOf(values, one.name)} set={(value) => put(one.name, value === undefined ? undefined : { is: value })} entries={artifact.entries} /></div>}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+const Small = ({ title, value, set }: { title: string; value: InputLimit["atMost"]; set: (value: number | undefined) => void }) => (
+  <label className="grid gap-1 text-sm"><span><Inert text={title} /></span><Input type="number" className="w-28" value={typeof value === "number" ? value : ""} onChange={(e) => set(e.target.value === "" ? undefined : Number(e.target.value))} /></label>
+);
+const Most = ({ title, value, set }: { title: string; value: InputLimit["atMost"]; set: (value: number | undefined) => void }) => <Small title={`${title}, at most`} value={value} set={set} />;

@@ -305,9 +305,9 @@ impl Trial {
     /// The results that this Lead has read by now.
     async fn read(&self, lead: &Worker) -> Result<Vec<String>> {
         let batch = self.desk.store.lease(lead, order().policy).await?;
-        let lines = batch.into_iter().flat_map(|batch| batch.digest);
+        let lines = batch.into_iter().flat_map(|batch| batch.messages);
         let results = lines.filter(|line| line.kind == RESULT);
-        Ok(results.map(|line| line.artifact).collect())
+        Ok(results.map(|line| line.about).collect())
     }
 
     /// A Lead that was started for this result and has read it.
@@ -1118,11 +1118,7 @@ async fn what_the_lead_would_ask_for_stays_with_its_result() -> Result<()> {
     done(trial.decide(&first, &task, Verdict::SendBack).await?);
     let worker = trial.again(&task, 0).await?;
     let batch = store.lease(&worker, order().policy).await?.unwrap();
-    let told: Vec<_> = batch
-        .digest
-        .into_iter()
-        .flat_map(|line| line.values)
-        .collect();
+    let told: Vec<_> = batch.messages.into_iter().map(|line| line.value).collect();
     assert_eq!(
         told,
         ["pass", "Because"],

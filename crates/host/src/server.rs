@@ -36,7 +36,7 @@ use crate::{
     Door, Feed, Files, HostKey, Limits, RoomTools,
     crowd::{Caller, Crowd},
     desk::{DraftDesk, OwnerDesk, ReaderDesk, WorkerDesk},
-    guard, owner, reader,
+    guard, owner, panel, reader,
     turns::Turns,
     types::{Problem, Refusal},
     worker,
@@ -51,6 +51,8 @@ pub enum Access {
     Worker,
     /// A connected tool, which the owner lets read.
     Reader,
+    /// A closed frame in Orchard's page, which cannot show who signed in. Its address is the secret.
+    Panel,
 }
 
 pub(crate) struct Route<D> {
@@ -71,6 +73,7 @@ impl<D: Send + Sync + 'static> Route<D> {
             Access::Anyone | Access::Owner => "/api/",
             Access::Worker => "/worker/",
             Access::Reader => "/reader/",
+            Access::Panel => panel::PLACE,
         };
         assert!(path.starts_with(prefix), "{path} has the wrong prefix");
         Self {
@@ -160,6 +163,9 @@ fn guarded<D: OwnerDesk + WorkerDesk + ReaderDesk + DraftDesk>(
             Access::Reader => route
                 .handler
                 .route_layer(from_fn_with_state(app, guard::reader)),
+            Access::Panel => route
+                .handler
+                .route_layer(from_fn_with_state(app, guard::panel)),
         };
         router = router.route(route.path, guarded);
     }

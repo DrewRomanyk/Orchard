@@ -1,0 +1,192 @@
+//! The kinds that come with Orchard, each through the real Host: what it finds, its reading, its news
+//! and an action with one tap. Everything outside is a file or an answer that was recorded.
+
+mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod switch;
+
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Instant};
+
+use orchard_packs::outside::{Exchange, Outside as Recorded};
+use program::*;
+use serde_json::{Value, json};
+use switch::{at, events, field, look, until};
+
+fn of_orchard(what: &str) -> String {
+    format!("{}/../../kinds/{what}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Agrees to the files that the page shows. Gives what the page knows of the kind.
+fn agree(host: &Orchard, kind: &str) -> Value {
+    let all = host.get("/api/kinds");
+    let mut all = all["attached"].as_array().unwrap().iter();
+    let shown = all.find(|one| one["id"] == kind).expect("it is there");
+    let to = format!("/api/kinds/{}/agree", kind.replace('/', "%2F"));
+    host.tap(&to, &json!({ "shown": shown["shown"] }));
+    shown.clone()
+}
+
+fn link(host: &Orchard, kind: &str, text_of: &str, task: &str) -> Value {
+    let found = host.get(&format!("/api/artifacts/find?text={text_of}"));
+    let one = &found["found"][0];
+    assert_eq!(one["kindId"], kind, "{found}");
+    host.tap(
+        "/api/artifacts",
+        &json!({"kindId": kind, "theirs": one["theirs"], "taskId": task, "role": "Its result",
+            "wants": []}),
+    )
+}
+
+/// The answers of GitHub in one step of a case of the kind.
+fn answers(case: &str, step: usize) -> Vec<Exchange> {
+    let case = fs::read(of_orchard(&format!("pull-request/cases/{case}.json"))).unwrap();
+    let case: Value = serde_json::from_slice(&case).unwrap();
+    serde_json::from_value(case["steps"][step]["outside"].clone()).unwrap()
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for one in fs::read_dir(from).unwrap() {
+        let one = one.unwrap();
+        let to = to.join(one.file_name());
+        if one.file_type().unwrap().is_dir() {
+            copy(&one.path(), &to);
+        } else {
+            fs::copy(one.path(), to).unwrap();
+        }
+    }
+}
+
+/// Orchard tells a program nothing of a stand-in. So this copy of the kind asks a file where it is,
+/// and has a name of its own beside the one that comes along.
+#[test]
+fn a_pull_request_from_its_link_to_the_merge() {
+    const KIND: &str = "cafe/pull-request";
+    let place = Place::new();
+    let kinds = place.data().join("kinds");
+    copy(
+        of_orchard("pull-request").as_ref(),
+        &kinds.join("pull-request"),
+    );
+    for folder in [&place.data(), &kinds] {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let told = place.path("where-github-is");
+    let rewrite = |file: &str, from: &str, to: &str| {
+        let file = kinds.join("pull-request").join(file);
+        let before = fs::read_to_string(&file).unwrap();
+        assert_eq!(before.split(from).count(), 2, "{from}");
+        fs::write(file, before.replace(from, to)).unwrap();
+    };
+    rewrite(
+        "kind.json",
+        "\"orchard/pull-request\"",
+        &json!(KIND).to_string(),
+    );
+    let reads = format!(
+        "process.getBuiltinModule(\"node:fs\").readFileSync({}, \"utf8\")",
+        json!(told)
+    );
+    rewrite("github.mjs", "process.env.ORCHARD_OUTSIDE", &reads);
+    let gh = "#!/bin/sh\ncase \"$*\" in 'auth token --hostname github.com') echo a-made-up-token ;; *) exit 1 ;; esac";
+    // The folder that is first in the `PATH` of Orchard.
+    fs::create_dir_all(place.path("tools")).unwrap();
+    fs::write(place.path("tools/gh"), gh).unwrap();
+    fs::set_permissions(place.path("tools/gh"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "New menu");
+    // Exactly these requests, and each once.
+    let while_github = |says: Vec<Exchange>, does: &dyn Fn() -> Value| {
+        let github = Recorded::open(says).unwrap();
+        fs::write(&told, github.address()).unwrap();
+        let answer = does();
+        assert_eq!(github.close(), [""; 0], "{answer}");
+        answer
+    };
+
+    agree(&host, KIND);
+    let both = [answers("find", 0), answers("life", 0)].concat();
+    let url = "https://github.com/cafe/shop/pull/12";
+    let artifact = while_github(both, &|| link(&host, KIND, url, &task));
+    assert_eq!(artifact["title"], "New menu", "{artifact}");
+    assert_eq!(artifact["link"], url);
+    assert_eq!(*field(&artifact, "checks"), "waiting");
+    let panel = &artifact["panel"]["address"];
+    assert!(panel.is_string(), "{artifact}");
+
+    let artifact = while_github(answers("life", 2), &|| look(&host, &artifact));
+    assert_eq!(*field(&artifact, "checks"), "failed");
+    assert!(events(&artifact).contains(&"checks_failed"), "{artifact}");
+    let waiting = host.task(&task)["artifacts"][0]["waiting"].clone();
+    assert!(!waiting.as_array().unwrap().is_empty());
+
+    let kinds = host.get("/api/kinds");
+    let mut kinds = kinds["attached"].as_array().unwrap().iter();
+    let shown = &kinds.find(|one| one["id"] == KIND).unwrap()["shown"];
+    let merge = json!({"action": "merge", "version": artifact["version"],
+        "reading": artifact["reading"], "shown": shown,
+        "input": [{"name": "method", "value": "squash"}, {"name": "base", "value": "main"}]});
+    let both = [answers("merge", 0), answers("life", 11)].concat();
+    let done = while_github(both, &|| host.tap(&at(&artifact, "/act"), &merge));
+    assert_eq!(done["state"], "did", "{done}");
+    assert_eq!(
+        done["says"],
+        "It is merged into main, as commit cccccccccc."
+    );
+    let artifact = host.get(&at(&artifact, ""));
+    assert_eq!(*field(&artifact, "state"), "merged");
+    host.stop();
+}
+
+/// The same with a source that needs no account, exactly as it comes along.
+#[test]
+fn a_flag_in_a_file_from_its_name_to_a_new_share() {
+    const KIND: &str = "orchard/flag-file";
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "New menu");
+    let folder = place.path("").canonicalize().unwrap();
+    let flags = folder.join("flags.json");
+    fs::copy(of_orchard("flag-file/example.json"), &flags).unwrap();
+
+    let kind = agree(&host, KIND);
+    let artifact = link(&host, KIND, &format!("{}%23menu", flags.display()), &task);
+    assert_eq!(*field(&artifact, "percent"), 15, "{artifact}");
+    assert_eq!(*field(&artifact, "state"), "on");
+
+    let written = fs::read_to_string(&flags).unwrap();
+    let off = written.replacen("\"ENABLED\"", "\"DISABLED\"", 1);
+    fs::write(&flags, off).unwrap();
+    let artifact = look(&host, &artifact);
+    assert!(events(&artifact).contains(&"switched"), "{artifact}");
+
+    let share = json!({"action": "set_share", "version": artifact["version"],
+        "reading": artifact["reading"], "shown": kind["shown"],
+        "input": [{"name": "variant", "value": "new"}, {"name": "percent", "value": 40}]});
+    let done = host.tap(&at(&artifact, "/act"), &share);
+    assert_eq!(done["state"], "did", "{done}");
+    let now: Value = serde_json::from_slice(&fs::read(&flags).unwrap()).unwrap();
+    let rule = &now["flags"]["menu"]["targeting"]["fractional"];
+    assert_eq!(rule[1], json!(["new", 40]), "{now}");
+    let artifact = host.get(&at(&artifact, ""));
+    assert_eq!(*field(&artifact, "percent"), 40);
+
+    // What a rule waits for is what the owner does now, so nobody waits for the next regular look.
+    let rule = json!({"kindId": KIND, "action": "advance", "who": "by_itself",
+        "conditions": [{"field": "state", "is": "on"}], "number": 0, "shown": kind["shown"],
+        "input": [{"name": "variant", "is": "new"}, {"name": "percent", "is": 60}]});
+    host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let on = json!({"action": "switch", "version": artifact["version"], "shown": kind["shown"],
+        "reading": artifact["reading"], "input": [{"name": "state", "value": "on"}]});
+    assert_eq!(host.tap(&at(&artifact, "/act"), &on)["state"], "did");
+    let began = Instant::now();
+    until("advanced", || {
+        let now = host.get(&at(&artifact, ""));
+        (*field(&now, "percent") == 60).then_some(())
+    });
+    assert!(began.elapsed().as_secs() < 20, "only a regular look did it");
+    host.stop();
+}

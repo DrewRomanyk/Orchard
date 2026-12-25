@@ -329,7 +329,7 @@ test("the owner says that a result is merged, which frees what waits for it", as
   const warning = merged.getByText("Agents may start right after this.").locator("../..");
   await expect(warning.getByRole("listitem")).toHaveText(/^Keep long logs readable\. .*Orchard cannot see whether “List every journey in one index” is merged\./);
   await expect(warning.getByRole("link")).toHaveAttribute("href", "#/tasks/t-logs");
-  await expect(merged).toContainText("It holds until you, the base branch or a connector says no after this.");
+  await expect(merged).toContainText("It holds until you or the base branch says no after this.");
   await merged.getByLabel("Note (optional)").fill("Squashed as 4711");
   await audit(page);
   await say.click();
@@ -383,7 +383,7 @@ test("before the tap the page says what one word sets and which no it overrules"
   await expect(merged.getByRole("group", { name: "What changed" })).toHaveCount(0);
   await expect(merged.getByRole("button", { name: "Say so" })).toHaveAccessibleDescription("Choose what is so.");
   await merged.getByRole("radio", { name: "It is not on for everyone" }).check();
-  await expect(merged).toContainText("It holds until you say yes here, also if the base branch or a connector says yes.");
+  await expect(merged).toContainText("It holds until you say yes here, also if the base branch says yes.");
   await merged.getByRole("button", { name: "Say so" }).click();
   await expect(page.locator("#main header p").first()).not.toHaveText(/^Done/);
 });

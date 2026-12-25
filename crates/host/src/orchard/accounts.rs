@@ -1865,6 +1865,7 @@ mod tests {
             room_proxy: None,
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
+            own_kinds: PathBuf::new(),
             path: String::new(),
             stand_in: None,
             demo: None,

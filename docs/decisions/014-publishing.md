@@ -4,7 +4,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 ## Decision
 
-**Publishing is a tap of the owner, one for each pull request.** Accepting never does it, and there is no standing permission. No worker, Lead or connector has a word for it.
+**Publishing is a tap of the owner, one for each pull request.** Accepting never does it, and there is no standing permission. No worker, no Lead and no kind of artifact has a word for it.
 
 **A project first gets a place:** GitHub, `owner/name`, branch. From then on Orchard also reads that branch, and nothing else changes.
 
@@ -65,15 +65,17 @@ Accepted by the project lead on 2026-12-24, as [issue 252](https://github.com/Dr
 - **After it, another one waits** until a worker handed in a result, because it would hide what the first one left to solve.
 - **Only the phase where the work begins can get it.** Later phases build on its accepted result, and a reviewer cannot solve a conflict. [Issue 100](https://github.com/DrewRomanyk/Orchard/issues/100) has what stays open.
 
-## A part of Orchard, or a connector?
+## A part of Orchard, or a kind of artifact?
 
-**A part of Orchard, behind a border of four calls:** look at the place, send the commit, open the pull request, say how it stands. [Connectors](010-private-extensions.md) do not run yet, and publishing would be the riskiest action to begin with. Another place for work is later a second kind here, or an action of a connector with the same record. GitHub Enterprise already works, because `gh` knows its host.
+**A part of Orchard, behind a border of four calls:** look at the place, send the commit, open the pull request, say how it stands. A [kind](018-artifacts.md) acts on something that is there already and gets no code. Publishing sends the accepted commit out of Orchard's own copy, and only then there is a pull request to follow. Another place for work is later a second one behind the same border. GitHub Enterprise already works, because `gh` knows its host.
 
 **A case that has to fail.** The owner's own `next` has three commits that they never pushed, and the task started from them. Orchard refuses: "Your next has 3 commits that are not on GitHub. They would be sent too. Push them first."
 
 ## Left out
 
-Merging and auto-merge. Drafts, reviewers and labels. Comments and check results from GitHub. Several pull requests for one task, and stacks. Forks. Moving the owner's own branches. Signed commits: if a repository demands them, GitHub refuses the merge.
+Drafts, reviewers and labels. Several pull requests for one task, and stacks. Forks. Moving the owner's own branches. Signed commits: if a repository demands them, GitHub refuses the merge.
+
+What happens at the pull request afterwards, such as checks, comments and the merge, belongs to [its kind](../../kinds/pull-request/kind.json).
 
 ## Questions for Drew
 

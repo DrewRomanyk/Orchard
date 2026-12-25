@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
+import { framed } from "./panel.ts";
 import { Mock } from "./server.ts";
 
 export const DIST = fileURLToPath(new URL("../dist", import.meta.url));
@@ -20,9 +21,13 @@ export async function serve(mock: Mock, dist = DIST): Promise<{ url: string; ser
     if (!mock.up) return void req.socket.destroy();
     if (mock.silent) return;
     const path = new URL(req.url ?? "/", "http://orchard").pathname;
+    if (path.startsWith("/panels/")) {
+      const panel = mock.artifacts.panel(path);
+      return void (panel ? res.writeHead(200, panel.headers).end(panel.body) : res.writeHead(404).end());
+    }
     const answer = path.startsWith("/api") ? mock.handle(req, res) : file(dist, path).then(([type, body]) => {
       if (type.startsWith("text/html")) body = Buffer.from(mock.build(body.toString()));
-      res.writeHead(200, { "content-type": type, "content-security-policy": POLICY, "x-content-type-options": "nosniff" }).end(body);
+      res.writeHead(200, { "content-type": type, "content-security-policy": `${POLICY}; ${framed(req.headers.host ?? "")}`, "x-content-type-options": "nosniff" }).end(body);
     });
     answer.catch(() => res.headersSent ? res.destroy() : res.writeHead(404).end());
   });

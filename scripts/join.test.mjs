@@ -156,6 +156,9 @@ beforeEach(() => {
 [ "$CARGO_TARGET_DIR" = "$PWD/target" ] || { echo "It shares a build folder"; exit 9; }
 case "$*" in
   *"cargo test"*) . "${root}/types" ;;
+  *"playwright install"*) mkdir -p "$PLAYWRIGHT_BROWSERS_PATH/chromium" ;;
+  *--browser*) [ -d "${home}/.cache/ms-playwright/chromium" ] || { echo "No browser"; exit 9; }
+    . "${root}/check" ;;
   *check.mjs*) . "${root}/check" ;;
 esac
 `);
@@ -165,7 +168,7 @@ esac
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function run(...args) {
-  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
+  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PLAYWRIGHT_BROWSERS_PATH: undefined, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/join.mjs", ...args], { cwd: repo, env, encoding: "utf8" });
   return { code: status, out: stdout, error: stderr };
 }

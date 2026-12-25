@@ -1,0 +1,58 @@
+{
+  "why": "A link that only looks like GitHub gets no question and no sign-in",
+  "steps": [
+    {
+      "ask": { "question": "find", "text": "https://github.com@thief.example/cafe/shop/pull/12" },
+      "answers": [{ "not_mine": "This is no link to a pull request." }]
+    },
+    { "ask": { "question": "find", "text": "https://kim:pw@github.com/cafe/shop/pull/12" }, "answers": [{ "not_mine": "This is no link to a pull request." }] },
+    { "ask": { "question": "find", "text": "https://github.com:8443/cafe/shop/pull/12" }, "answers": [{ "not_mine": "This is no link to a pull request." }] },
+    { "ask": { "question": "find", "text": "https://gіthub.com/cafe/shop/pull/12" }, "answers": [{ "not_mine": "This is no link to a pull request." }] },
+    { "ask": { "question": "find", "text": "https://github。com/cafe/shop/pull/12" }, "answers": [{ "not_mine": "This is no link to a pull request." }] },
+    {
+      "ask": { "question": "find", "text": "https://github.com\\@thief.example/cafe/shop/pull/12" },
+      "answers": [{ "not_mine": "This is no link to a pull request." }]
+    },
+    { "ask": { "question": "find", "text": "http://github.com/cafe/shop/pull/12" }, "answers": [{ "not_mine": "This is no link to a pull request." }] },
+    {
+      "ask": { "question": "find", "text": "https://github.com.example.org/cafe/shop/pull/12" },
+      "answers": [
+        {
+          "not_mine": "This program finds no sign-in for github.com.example.org. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname github.com.example.org --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    },
+    {
+      "ask": { "question": "find", "text": "https://xn--gthub-n4a.com/cafe/shop/pull/12" },
+      "answers": [
+        {
+          "not_mine": "This program finds no sign-in for xn--gthub-n4a.com. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname xn--gthub-n4a.com --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    },
+    {
+      "ask": { "question": "find", "text": "https://thief.github.com/cafe/shop/pull/12" },
+      "answers": [
+        {
+          "not_mine": "This program finds no sign-in for thief.github.com. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname thief.github.com --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    },
+    {
+      "ask": { "question": "find", "text": "https://github.com./cafe/shop/pull/12" },
+      "answers": [
+        {
+          "not_mine": "This program finds no sign-in for github.com.. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname github.com. --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    },
+    {
+      "ask": { "question": "find", "text": "https://constructor/cafe/shop/pull/12" },
+      "answers": [
+        {
+          "not_mine": "This program finds no sign-in for constructor. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname constructor --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    }
+  ]
+}

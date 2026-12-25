@@ -4,20 +4,25 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
+    artifact::Values,
     handoff::{Asker, Blocked},
     initiative::Standing,
     phase::Status,
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
-    LeadStarted, Moved, NewSending, NewsView, PauseShown, Plan, Planned, Receiver, Refusal,
-    Replaced, Report, Rest, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
+    About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
+    Ending, InitiativeView, LeadShown, LeadStarted, Linked, Moved, NewSending, NewsView, NotNow,
+    PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Store,
+    TakingUp, Tap, Tapped, ToActFor, Told, Undoes, Waiting, WaitsFor, Wanted, WantedAction,
+    WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -920,6 +925,7 @@ impl Desk {
     async fn work(&self) -> Result<Rows> {
         let mut rows = self.rows().await?;
         for own in [
+            "artifact_moments",
             "changes",
             "clock",
             "commands",
@@ -997,14 +1003,11 @@ const STILL: &[(&str, &str)] = &[
     ("opened_draft", "a text for the owner, and no task"),
     ("throw_away_draft", "a text for the owner, and no task"),
     ("end_old_drafts", "a text for the owner, and no task"),
-    ("choose", "about people"),
-    ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),
     ("news_for_lead", "about the Lead's own run"),
     ("talk_for_lead", "about the Lead's own run"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
-    ("act", "needs a worker that is not cut off"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),
     ("finish_review", "needs a worker that is not cut off"),
@@ -1017,7 +1020,6 @@ const STILL: &[(&str, &str)] = &[
     ("record_process", "needs a worker that is not cut off"),
     ("record_plugin", "needs a worker that is not cut off"),
     ("record_go", "needs a worker that is not cut off"),
-    ("settle", "how an action of the last worker ended"),
     ("end_run", "how the last worker ended"),
     ("fence", "how the last worker ended"),
     ("confirm_stopped", "how the last worker ended"),
@@ -1034,12 +1036,35 @@ const STILL: &[(&str, &str)] = &[
     ("start_check", "a check that began before"),
     ("end_check", "a check that began before"),
     ("record_given", "a branch that was on its way"),
-    ("record", "somebody else wrote it, and nobody gets it yet"),
+    ("agree_to_kind", "about a kind of artifact"),
+    ("take_back_kind", "about a kind of artifact"),
+    ("choose_person", "about people"),
+    ("begin_look", "about a thing outside, which has no task"),
+    ("keep_look", "what is new there waits, and nobody gets it"),
+    ("see_news", "about a thing outside, which has no task"),
+    ("begin_action", "the owner's own tap about a thing outside"),
     (
-        "save_head",
-        "somebody else wrote it, and nobody gets it yet",
+        "set_rule",
+        "the owner says who may, and nothing happens by it",
     ),
-    ("watch", "somebody else wrote it, and nobody gets it yet"),
+    ("end_rules", "only takes a right away"),
+    ("end_action", "how an action from before went"),
+    ("cut_off_actions", "how an action from before went"),
+    ("forget_moments", "about what a kind wants to hear"),
+    (
+        "begin_moment",
+        "a kind hears that its task was dropped, and nothing older, see below",
+    ),
+    ("moment_failed", "about a program outside"),
+    ("moment_was_not_told", "about the Host"),
+    (
+        "keep_proposals",
+        "that it was dropped is a reason too, and the owner answers",
+    ),
+    ("settle_action", "how an action from before went"),
+    ("decline_action", "only says no"),
+    ("wait_for", "needs a worker that is not cut off"),
+    ("end_waits", "how a wait ended, and nobody starts for it"),
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
@@ -1055,9 +1080,9 @@ fn writers() -> BTreeSet<String> {
             let body = method.split("\n    }\n").next().unwrap();
             let writes = ["INSERT", "UPDATE", "DELETE", ".commit()"];
             let code: String = body.split_whitespace().collect();
-            let locks = code.contains("self.write()") || code.contains("self.change(");
-            let taps = body.contains("tap: Tap<'_>");
-            if taps || (locks && writes.iter().any(|word| body.contains(word))) {
+            let locks =
+                code.contains("self.write()") && writes.iter().any(|word| body.contains(word));
+            if locks || code.contains("self.change(") || body.contains("tap: Tap<'_>") {
                 names.insert(body.split(['(', '<']).next().unwrap().to_owned());
             }
         }
@@ -1090,25 +1115,46 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let asks = desk.ready("Asks").await?;
     let question = desk.ask(&asks).await?;
     let half = desk.ready("Half").await?;
+    let letter = outside::link(store, "home", outside::letter("one", &half)).await?;
     let accepted = desk.accept(&half, 0).await?;
     let run = done(desk.start(&half, 1).await?).worker;
-    store.fence(&run).await?;
-    store.confirm_stopped(&run).await?;
+    // Its worker waits for a letter, and what it waited for came.
+    let see = |now, one| outside::see(store, "home", &letter.artifact, now, one);
+    let unsigned = outside::Letter::default();
+    let words = unsigned.clone().remark("r1", "ana", "Softer");
+    let signed = outside::Letter {
+        signed: true,
+        ..words.clone()
+    };
+    see(1, &unsigned).await?;
+    see(2, &words).await?;
+    let saving = Saving {
+        after: 0,
+        files: "waits",
+        note: "",
+        handled: &[],
+    };
+    let on = [WaitsFor {
+        artifact: letter.artifact.clone(),
+        reading: 2,
+        events: vec!["signed".into()],
+    }];
+    let waited = store.wait_for(&run, saving, &on, 7, 2).await?;
+    assert_eq!(waited, Waiting::Began);
+    see(3, &signed).await?;
+    let kinds = BTreeSet::from(["letter".to_owned()]);
+    assert_eq!(store.end_waits("home", &kinds, 60_000).await?.len(), 1);
+    assert_eq!(store.to_continue("home").await?.len(), 1);
+    let held = store.news_of_task("home", &half).await?.remove(0).held;
+    let held = [held[0].id];
     let phase = async |task: &str, position: usize| -> Result<String> {
         Ok(desk.phases(task).await?.remove(position).0)
     };
     let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
     let of_half = phase(&half, 1).await?;
-    // Somebody commented, and nobody sent it on yet.
-    let comment = "INSERT INTO events(space,artifact,kind,revision,key,value,required,author)
-        VALUES ('home','pr','comment','c1','k','Softer',0,'ana')";
-    let comment = sqlx::query(comment).execute(&desk.raw).await?;
-    let held = "INSERT INTO deliveries(space,phase,seq,state) VALUES ('home',?,?,'held')";
-    let held = sqlx::query(held)
-        .bind(&of_half)
-        .bind(comment.last_insert_rowid());
-    let held = held.execute(&desk.raw).await?.last_insert_rowid();
     let before = desk.work().await?;
+    let moments = store.moments("home", i64::MAX).await?;
+    assert!(moments.iter().any(|one| one.name == "result_accepted"));
     for task in [&undecided, &asks, &half] {
         desk.drop(task).await?;
     }
@@ -1230,10 +1276,63 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("resume", said == Tapped::Refused(NO)).await?;
     let said = store.replace(&run, Asker::Host, order).await?;
     check("replace", said == Replaced::Refused(NO)).await?;
-    let said = store.grant(tap(), &of_half, "push").await?;
-    check("grant", said == Tapped::Refused(NO)).await?;
-    let said = store.revoke(tap(), &of_half, "push").await?;
-    check("revoke", said == Tapped::Refused(NO)).await?;
+    assert_eq!(store.to_continue("home").await?, []);
+    assert_eq!(store.to_look("home", 0).await?, []);
+    let said = store.continue_awaited(&run, order).await?;
+    check("continue_awaited", said.unwrap_err() == NO).await?;
+    let about = About {
+        role: "Another",
+        wants: &[],
+        phase: None,
+    };
+    let new = outside::letter("two", &half);
+    let said = store.link_artifact(tap(), new, 4).await?;
+    check("link_artifact", said == Tapped::Refused(NO)).await?;
+    let said = store.link_for_agent(&lead, new, 4).await?;
+    check("link_for_agent", said == Linked::Refused(NO)).await?;
+    let input = Values::new();
+    let words = ActionWords {
+        title: "Send it".into(),
+        changes: "It is sent.".into(),
+        protects: String::new(),
+        risk: None,
+        acts_as: None,
+        seen_by_others: true,
+        can_be_undone: false,
+    };
+    let wanted = WantedAction {
+        artifact: &letter.artifact,
+        action: "send",
+        input: &input,
+        reading: 1,
+        digest: "",
+        words: &words,
+        why: "It is ready.",
+        call: "1",
+    };
+    let said = store.propose_action(&lead, wanted, 4).await?;
+    check("propose_action", said == Wanted::Refused(NO)).await?;
+    let by_itself = ByRule {
+        look: 1,
+        what: ToActFor {
+            artifact: &letter.artifact,
+            action: "send",
+            task: &half,
+            draft: None,
+        },
+        kind: &outside::letters("one"),
+        operation: "o",
+        words: &|_| Ok(words.clone()),
+    };
+    let said = store.begin_by_rule("home", by_itself, 4).await?;
+    let over = Allowed::No(NotNow::TaskIsOver);
+    check("begin_by_rule", said == over).await?;
+    let said = store.change_link(tap(), &letter.link, 1, about).await?;
+    check("change_link", said == Tapped::Refused(NO)).await?;
+    let said = store.unlink(tap(), &letter.link, 1, 4).await?;
+    check("unlink", said == Tapped::Refused(NO)).await?;
+    let said = store.handle_news(tap(), &letter.link, &held, true);
+    check("handle_news", said.await? == Tapped::Refused(NO)).await?;
     let said = store.move_task(tap(), &half, None, None).await?;
     check("move_task", said == Tapped::Refused(NO)).await?;
     let twice = Dropping {
@@ -1251,10 +1350,6 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("set_plan", said == Ok(Tapped::Refused(NO))).await?;
     let said = store.plan(&lead, &half, plan).await?;
     check("plan", said == Planned::Refused(NO)).await?;
-    let sent = store
-        .send_shown("home", &of_half, &[held], order.policy)
-        .await?;
-    check("send_shown", sent == 0).await?;
 
     // The question is with the Lead, and neither it nor the owner can do anything with it.
     let asked = store.request("home", &question).await?.unwrap();
@@ -1293,10 +1388,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let batch = store.lease(&lead, order.policy).await?.unwrap();
     check(
         "lease",
-        !batch
-            .digest
-            .iter()
-            .any(|line| line.key.as_ref() == Some(&question)),
+        !batch.messages.iter().any(|line| line.about == question),
     )
     .await?;
     let said = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
@@ -1306,6 +1398,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         store.next_check("home", &desk.project).await?.is_none(),
     )
     .await?;
+
+    // What a kind did not hear before the drop is over.
+    for one in moments {
+        let begun = store.begin_moment("home", one.number, i64::MAX / 2).await?;
+        check("begin_moment", !begun).await?;
+    }
 
     // It does not move to the owner either, however long that takes.
     let overdue = "UPDATE requests SET lead_deadline=1 WHERE id=?";
@@ -1321,8 +1419,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let back = sqlx::query(back).bind(deadline).bind(&question);
     back.execute(&desk.raw).await?;
 
+    // A kind still hears of the drop.
+    let moments = store.moments("home", i64::MAX).await?;
+    let names: Vec<_> = moments.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["task_dropped"]);
+    assert!(store.begin_moment("home", moments[0].number, 9).await?);
+
     let still: BTreeSet<_> = STILL.iter().map(|(name, _)| (*name).to_owned()).collect();
     tried.remove("lease");
+    tried.remove("begin_moment");
     let both: Vec<_> = tried.intersection(&still).collect();
     assert!(both.is_empty(), "{both:?}");
     let known: BTreeSet<_> = tried.union(&still).cloned().collect();

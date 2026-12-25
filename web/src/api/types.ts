@@ -116,6 +116,27 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
  * GET    /api/plugins/:id/at-work          RunsNow[]   On any of its accounts: who ends with the next one
  * POST   /api/plugins/:id/take-back TakeBackYes → Plugin   With all of its accounts. Orchard still runs it to end those
+ * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
+ * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
+ * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
+ * POST   /api/kinds/:kind/agree AgreeToKind → Kinds   Orchard may run its program from now on
+ * POST   /api/kinds/:kind/take-back TakeBackKind → Kinds   It never runs again before the next yes. Its artifacts stay as they were read last
+ * POST   /api/kinds/:kind/people ChoosePerson → Kinds   What this person writes goes to agents without a tap, or not any more
+ * GET    /api/artifacts                    ArtifactSummary[]   The one that changed last comes first
+ * GET    /api/artifacts/find?text=x        Found       Asks the kinds about a pasted link or path, which can take a minute. Keeps nothing
+ * POST   /api/artifacts          LinkArtifact → Artifact   Links it to a task, and reads it for the first time
+ * GET    /api/artifacts/:id                Artifact
+ * POST   /api/artifacts/:id/seen SeeNews → Artifact   The page showed its news up to this one
+ * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
+ * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
+ * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
+ * POST   /api/links/:id/unlink   Unlink → Artifact
+ * POST   /api/links/:id/news     HandleNews → Artifact   Held news goes to the next agent, or to nobody
+ * POST   /api/actions/:id/decline DeclineAction → ArtifactAction   No to a proposal
+ * POST   /api/actions/:id/settle SettleAction → ArtifactAction   Whether an unsure one happened
+ * GET    /api/projects/:id/rules           Rules       Who may trigger which action. Without a rule only the owner
+ * POST   /api/projects/:id/rules SetRule → Rules   For the project, or an exception for one task or one artifact
+ * POST   /api/projects/:id/rules/end EndRules → Rules   Only the owner may again, for all actions
  * GET    /api/threads                      Thread[]    Talks that belong to no project. The one with the newest message comes first
  * POST   /api/threads            StartThread → Thread  Also starts its agent
  * GET    /api/threads/:id                  Thread

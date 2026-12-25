@@ -396,7 +396,7 @@ fn a_task_can_say_which_check_of_another_one_it_waits_for() {
     let told_all = |line: String| {
         let line = line.strip_prefix("data: ").unwrap_or_default();
         let told: Value = serde_json::from_str(line).unwrap_or_default();
-        told == json!({ "tasks": [], "projects": [project], "threads": [] })
+        told == json!({ "tasks": [], "projects": [project], "threads": [], "artifacts": [] })
     };
     wait_for("all are told", || told.try_iter().any(told_all));
     stop(&second);

@@ -158,6 +158,7 @@ impl Story {
             room_proxy: None,
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
+            own_kinds: PathBuf::new(),
             path: path(),
             stand_in: None,
             demo: None,

@@ -3,6 +3,8 @@
 
 mod github;
 mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod switch;
 mod taps;
 
 use std::{
@@ -247,6 +249,32 @@ fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
     let (path, tap) = resume(&orchard.task(&task), BUILD);
     let (_, why) = orchard.refused(&path, &tap);
     assert!(why.contains("not confirmed"), "{why}");
+    orchard.stop();
+}
+
+/// A save holds no repository inside the folder, so the folder stays, and the owner has to hear where.
+#[test]
+fn a_folder_with_something_that_no_save_can_hold_is_kept_and_named() {
+    let (place, orchard, _, task) = a_task(
+        "call get_brief {}\nrun git init --quiet inner\nwrite inner/only-here.txt Valuable.\nfinish",
+    );
+    orchard.start_phase(&task, BUILD);
+    let view = orchard.until_status(&task, BUILD, "stopped");
+    let id = text(&phase(&view, BUILD)["id"]).to_owned();
+    let kept = place.data().join(format!("kept/{id}-1"));
+    let began = Instant::now();
+    let implement = loop {
+        let view = orchard.task(&task);
+        let implement = phase(&view, BUILD);
+        if implement["run"]["kept"] == json!(kept) {
+            break implement.clone();
+        }
+        assert!(began.elapsed().as_secs() < 20, "{implement}");
+        sleep(Duration::from_millis(40));
+    };
+    assert!(kept.join("inner/only-here.txt").is_file());
+    let log = orchard.log_text(&implement);
+    assert_eq!(log.matches(kept.to_str().unwrap()).count(), 1, "{log}");
     orchard.stop();
 }
 
@@ -1564,6 +1592,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
         "phaseIds" => json!("p99"),
+        "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
@@ -1586,6 +1615,11 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         Value::Bool(yes) => vec![json!(!yes)],
         // Leaving it out says that the page showed none.
         Value::String(text) if text == "not_set" => vec![json!("left")],
+        // Without the draft the owner does it on their own, and the draft goes on waiting. Without the
+        // unsure one they do not try it again, and are told that nobody knows.
+        Value::String(text) if ["proposal", "againOf"].contains(&field) => {
+            vec![json!(format!("{text}0"))]
+        }
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
         // The settings of a project are one field with several in it.
         Value::Object(settings) if settings.contains_key("base") => {
@@ -1782,6 +1816,140 @@ fn paid_by_use(orchard: &Orchard) -> Value {
     let known = orchard.get("/api/accounts");
     let mut known = known.as_array().unwrap().iter();
     known.find(|one| one["name"] == "Work").unwrap().clone()
+}
+
+/// Kinds, artifacts and rules, with a program that sometimes does not know what it did.
+fn tap_things_outside(left: &mut Vec<taps::Tap>) {
+    let outside = switch::Outside::new();
+    outside.rewrite("kind.json", |text| text.replace("\"didIt\": true,", ""));
+    outside.rewrite("main.mjs", |text| {
+        let begins = "function act({ artifact, input, operation }) {";
+        let hangs = "\n  if (input.percent === 66) return { unsure: \"It hung up.\" };";
+        text.replace(begins, &format!("{begins}{hangs}"))
+    });
+    outside.switch("other", 1, "Kim");
+    let propose = |percent: u32| {
+        json!({"artifact": "$artifact", "action": "set_percent", "reading": "$reading",
+            "input": [{"name": "percent", "value": percent.to_string()}], "why": "It went well."})
+    };
+    let new = json!({"names": outside.file("new-menu"), "role": "The switch"});
+    let script = format!(
+        "call link_artifact {new}\ncall propose_action {}\n\
+         call link_artifact {new}\ncall propose_action {}\nhang\n",
+        propose(20),
+        propose(30)
+    );
+    outside.place.script("implement", &script);
+    let orchard = Orchard::start(&outside.place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+    };
+    let project = orchard.add_project(&outside.place);
+    let task = orchard.add_task(&project, "New menu");
+    let files = switch::shown(&orchard)["shown"].clone();
+    let path = format!("{}/agree", switch::KIND);
+    taps.tap(
+        "POST /api/kinds/:kind/agree",
+        &path,
+        &json!({"shown": files}),
+    );
+    let kim = json!({"person": "kim", "name": "Kim", "choose": true});
+    let path = format!("{}/people", switch::KIND);
+    taps.tap("POST /api/kinds/:kind/people", &path, &kim);
+    let new = switch::to_link(&outside, "other", &task);
+    let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
+    let path = switch::at(&other, "/look");
+    taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
+    let path = switch::at(&other, "/seen");
+    taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
+
+    // An agent linked the other one, and left two drafts there.
+    orchard.start_phase(&task, BUILD);
+    let menu = switch::until("two drafts", || {
+        let all = orchard.get("/api/artifacts");
+        let mut all = all.as_array().unwrap().iter();
+        let menu = all.find(|one| one["title"] == "new-menu")?;
+        let menu = orchard.get(&switch::at(menu, ""));
+        (menu["actions"].as_array()?.len() == 2).then_some(menu)
+    });
+    let action = |id: &Value, what: &str| format!("/api/actions/{}/{what}", text(id));
+    let path = action(&menu["actions"][0]["id"], "decline");
+    taps.tap("POST /api/actions/:id/decline", &path, &json!({}));
+    let act = switch::at(&menu, "/act");
+    let mut yes = switch::to(&orchard, &menu, 66);
+    let unsure = orchard.tap(&act, &yes);
+    assert_eq!(unsure["state"], "unsure", "{unsure}");
+    yes["againOf"] = unsure["id"].clone();
+    yes["proposal"] = menu["actions"][1]["id"].clone();
+    let again = taps.tap("POST /api/artifacts/:id/act", &act, &yes);
+    assert_eq!(again["state"], "unsure", "{again}");
+    let path = action(&again["id"], "settle");
+    taps.tap(
+        "POST /api/actions/:id/settle",
+        &path,
+        &json!({"happened": false}),
+    );
+
+    let link = |artifact: &Value| {
+        let link = orchard.get(&switch::at(artifact, ""))["links"][0].clone();
+        (
+            format!("/api/links/{}", text(&link["id"])),
+            link["number"].clone(),
+        )
+    };
+    let (path, number) = link(&menu);
+    let seen = json!({"number": number, "role": "The switch of the menu", "wants": []});
+    taps.tap("POST /api/links/:id", &path, &seen);
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    switch::look(&orchard, &menu);
+    let news = orchard.task(&task)["artifacts"].clone();
+    let mut news = news.as_array().unwrap().iter();
+    let news = news.find(|one| one["waiting"][0].is_object()).unwrap();
+    let news: Vec<_> = news["waiting"].as_array().unwrap().iter().collect();
+    let news: Vec<_> = news.iter().map(|one| &one["id"]).collect();
+    let news = json!({"news": news, "send": false});
+    taps.tap("POST /api/links/:id/news", &format!("{path}/news"), &news);
+    let (path, number) = link(&menu);
+    let path = format!("{path}/unlink");
+    taps.tap(
+        "POST /api/links/:id/unlink",
+        &path,
+        &json!({"number": number}),
+    );
+
+    let path = format!("/api/projects/{project}/rules");
+    let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "worker",
+        "conditions": [], "input": [], "shown": files, "number": 0});
+    taps.tap("POST /api/projects/:id/rules", &path, &rule);
+    let path = format!("{path}/end");
+    let ended = taps.tap("POST /api/projects/:id/rules/end", &path, &json!({}));
+    assert_eq!(ended["rules"], json!([]));
+    let at = switch::shown(&orchard)["yesAt"].clone();
+    let path = format!("{}/take-back", switch::KIND);
+    taps.tap("POST /api/kinds/:kind/take-back", &path, &json!({"at": at}));
+
+    // Orchard replaces only its own copies, so this one has another name.
+    let mine = outside.place.path("mine");
+    fs::create_dir(&mine).unwrap();
+    for file in ["kind.json", "main.mjs"] {
+        let text = fs::read_to_string(outside.kind(file)).unwrap();
+        fs::write(
+            mine.join(file),
+            text.replace("example/switch-file", "kim/switch"),
+        )
+        .unwrap();
+    }
+    let all = taps.tap("POST /api/kinds", "/api/kinds", &json!({ "folder": mine }));
+    let mut all = all["attached"].as_array().unwrap().iter();
+    let kind = all.find(|kind| kind["id"] == "kim/switch").unwrap();
+    taps.tap(
+        "POST /api/kinds/:kind/take-out",
+        "/api/kinds/kim%2Fswitch/take-out",
+        &json!({"shown": kind["shown"], "uses": []}),
+    );
+    *left = taps.left;
+    orchard.stop();
 }
 
 /// The owner lets the Lead accept, takes a result over from it, and takes the right back.
@@ -2325,6 +2493,7 @@ finish
     tap_a_pull_request(&mut taps, &place, &project, &upstream);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
+    tap_things_outside(&mut taps.left);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();
     assert!(left.is_empty(), "nobody tapped {left:?}");

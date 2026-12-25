@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -25,7 +25,7 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
 let compared;
 const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
-const need = whatToCheck(flags.changed ? changedFiles(positionals[0]) : ["everything"], uses);
+const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses);
 const long = need.killed || need.rust.length === packages.length;
 if (flags.changed) {
   const { unknown } = need;
@@ -37,7 +37,7 @@ if (flags.changed) {
   console.log(compared);
 }
 
-function changedFiles(given) {
+function filesSince(given) {
   const refuse = (why) => {
     console.error(why);
     process.exit(2);
@@ -57,11 +57,7 @@ function changedFiles(given) {
   } catch {
     refuse(`This copy knows no commit that it shares with ${base}. Fetch more of its history, or name another one after --changed.`);
   }
-  const files = [
-    // Without renames, a file that moved counts at both places.
-    ask("git", "diff", "--name-only", "--no-renames", "-z", since),
-    ask("git", "ls-files", "--others", "--exclude-standard", "-z"),
-  ].flatMap(list => list.split("\0").filter(Boolean));
+  const files = changedFiles(cwd, since);
   if (files.length === 0) refuse(`Nothing differs from ${base}, so there is nothing to check. Name what to compare with after --changed.`);
   compared = `${files.length} files differ from ${since.slice(0, 7)}, where this left ${base}.`;
   return files;
@@ -112,6 +108,9 @@ if (need.rust.length > 0) {
   step("Rust: in the documentation", cargo("test", "--doc"), { after });
   step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
 }
+if (need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
+  step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);
+}
 if (need.rust.includes("orchard-host") && !need.killed) {
   leftOut.push("A Host that dies at any moment. If the change can matter there:",
     "  mise exec -- cargo test --locked -p orchard-host --test killed-host");
@@ -122,19 +121,23 @@ if (quiet.length > 0) leftOut.push(`Rust lint and tests of ${quiet.join(", ")}`)
 if (need.web) step("Web", [process.execPath, "web/scripts/check.mjs"]);
 else leftOut.push("Web");
 
-const specs = need.browser.filter(name => name !== "host");
+const specs = need.browser.filter(name => name !== "host" && name !== "panel");
 const browser = [
   ...(specs.length > 0 ? [`pnpm --dir web test:browser ${specs.join(" ")}`] : []),
   ...(need.browser.includes("host") ? ["pnpm --dir web test:host"] : []),
+  ...(need.browser.includes("panel") ? ["pnpm --dir web test:panel"] : []),
 ];
-if (flags.browser) {
-  for (const line of browser) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
-} else {
-  leftOut.push("Browser tests" + (browser.length > 0 ? ". These fit, or add --browser:" : ""));
-  leftOut.push(...browser.map(line => `  mise exec -- ${line}`));
+// Other computers can lack what Safari's engine needs, so without this nobody would try it before a merge.
+const always = process.platform === "darwin" ? browser.filter(line => line.endsWith(" test:panel")) : [];
+for (const line of flags.browser ? browser : always) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
+if (!flags.browser) {
+  const others = browser.filter(line => !always.includes(line));
+  if (always.length > 0) console.log("On a Mac this also runs the tests of a panel's closed frame, because Safari's engine may be missing elsewhere.");
+  leftOut.push((always.length > 0 ? "The other browser tests" : "Browser tests") + (others.length > 0 ? ". These fit, or add --browser:" : ""));
+  leftOut.push(...others.map(line => `  mise exec -- ${line}`));
 }
 
-if ((need.web || flags.browser) && !existsSync(cwd + "web/node_modules/.modules.yaml")) {
+if ((need.web || flags.browser || always.length > 0) && !existsSync(cwd + "web/node_modules/.modules.yaml")) {
   console.error("The web packages are not installed. Run this once, then check again:\n\n  mise exec -- pnpm --dir web install --frozen-lockfile\n");
   process.exit(1);
 }
@@ -169,7 +172,7 @@ function run(one) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
       // The name of the test can stand before it in the same line.
       const at = line.indexOf("Not tried: ");
-      if (at >= 0) leftOut.push(`${one.name}, ${test}. ${line.slice(at)}`);
+      if (at >= 0) leftOut.push(`${[one.name, test].filter(Boolean).join(", ")}. ${line.slice(at)}`);
     }
     console.log(`${one.is} ${one.took}  ${one.name}`);
     next();

@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard wait_for input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "note",
+    "on"
+  ],
+  "properties": {
+    "note": {
+      "$ref": "#/$defs/text",
+      "description": "What works, what does not and what the next run does with each thing that you wait for."
+    },
+    "on": {
+      "description": "What you wait for. One of these events is enough.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "reading",
+          "events"
+        ],
+        "properties": {
+          "artifact": {
+            "$ref": "#/$defs/ref",
+            "description": "Its ID. It has to be linked to your task."
+          },
+          "reading": {
+            "description": "`reading` of the answer of read_artifact or link_artifact that you decided on.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "events": {
+            "description": "Their names in `events`. They wake this phase from now on.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 40,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "maxLength": 64
+            }
+          }
+        }
+      }
+    },
+    "days": {
+      "description": "After so many days the wait ends without news. 7 if you leave it out.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 7
+    },
+    "handled": {
+      "description": "IDs of the messages from take_messages that this work dealt with.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ref"
+      },
+      "maxItems": 200,
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 1200
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    }
+  }
+}

@@ -23,6 +23,9 @@ run node --test
 call save_progress {"note": "Hours are shown and tested."}
 call attach_evidence {"claim": "An hour and more shows hours", "method": "node --test", "observed": "The new case with 3725 seconds gives 1:02:05"}
 call attach_evidence {"claim": "Shorter times look as before", "method": "node --test", "observed": "3599 seconds still gives 59:59"}
+say Somebody asked about exactly one hour in the pull request. I prepare an answer, and the owner sends it or not.
+call link_artifact {"names": "https://github.com/tide/timer/pull/12", "role": "The pull request of this task"}
+call propose_action {"artifact": "$artifact", "reading": "$reading", "action": "answer", "input": [{"name": "comment", "value": "line-9001"}, {"name": "text", "value": "It shows 1:00:00. Hours begin at 3600 seconds, and 3599 still shows 59:59."}], "why": "mira asked what happens at exactly one hour, and the function answers it."}
 call finish_phase {"summary": "Times from one hour on show hours, such as 1:02:05. Shorter ones look as before.", "gaps": ["The README does not mention the new helper twoDigits."]}
 say The result is proposed. I stop here.
 finish

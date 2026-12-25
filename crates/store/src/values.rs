@@ -117,7 +117,7 @@ pub(crate) struct PhaseFacts {
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
 pub(crate) const FACTS: &str = "f.task, f.position, f.publication, f.base, f.generation,
-    f.redo_after, f.active, f.open_question, f.has_message, f.accepted, f.left_out,
+    f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
 
 impl PhaseFacts {
@@ -146,6 +146,7 @@ impl PhaseFacts {
         let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, position));
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Earlier work was reopened and accepted again since the last worker here.
+        let news_wait: Option<&str> = row.try_get("news_wait")?;
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         Ok(Facts {
             approved: row.try_get::<i64, _>("publication")? > 0,
@@ -161,7 +162,8 @@ impl PhaseFacts {
                 Worker::Ended
             },
             open_question: row.try_get("open_question")?,
-            news: new_base || row.try_get("has_message")?,
+            news: new_base || row.try_get("has_message")? || news_wait == Some("over"),
+            waits: news_wait == Some("goes_on"),
             outcome: if row.try_get("accepted")? {
                 Outcome::Accepted
             } else if row.try_get("left_out")? {

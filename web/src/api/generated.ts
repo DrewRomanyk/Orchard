@@ -131,12 +131,78 @@ export type Account = {
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
 
+/** The owner's yes, from Orchard's own question and never from a panel. It is for exactly this. */
+export type ActOnArtifact = {
+  requestId: string,
+  action: string,
+  input: Array<InputValue>,
+  /** `ArtifactSummary.version` on screen. */
+  version: string,
+  /** `ArtifactSummary.reading` on screen. If the same action was done since, this one is refused. */
+  reading: number,
+  /** `Kind.shown` on screen, so it is a yes to exactly these files. */
+  shown: string,
+  /** The proposal that it answers, with the state `asks`. The input can be another one. */
+  proposal?: string,
+  /** An unsure one that is tried again. The question has to name the risk of doing it twice. */
+  againOf?: string,
+};
+
+/** Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result. */
+export type ActionBy = "owner" | "agent" | "lead" | "kind" | "rule";
+
+export type ActionRule = {
+  kindId: string,
+  action: string,
+  title: string,
+  who: WhoMay,
+  /** Those of `KindAction.always` are among them. `SetRule` can send them back or leave them out. */
+  conditions: Array<Condition>,
+  input: Array<InputLimit>,
+  /** The whole rule in words of Orchard's. Each action that it allows keeps them. */
+  says: string,
+  by: string,
+  at: string,
+  /** Goes up with each change in the project. `SetRule` sends it back. */
+  number: number,
+  /**
+   * An exception for this task or this artifact. The one for an artifact counts first, then the
+   * one for a task, then the one for the project.
+   */
+  taskId?: string,
+  artifactId?: string,
+  /** It acts again on what its own action made, but not before so many hours are over. */
+  everyHours?: number,
+  /**
+   * Why it does nothing now, such as that the files of its kind changed. Saving it again is the
+   * yes that it needs.
+   */
+  rests?: string,
+};
+
+/**
+ * - `asks`: the owner has to answer.
+ * - `declined`: the owner said no.
+ * - `outdated`: it was not answered in time. `why` says what changed.
+ * - `running`: the kind's program was asked. Nobody can take that back.
+ * - `did`, `refused`: what the program said.
+ * - `unsure`: nobody knows whether it happened. The owner has to settle it.
+ * - `did_not`: it was unsure, and there is proof that it did not happen.
+ */
+export type ActionState = "asks" | "declined" | "outdated" | "running" | "did" | "refused" | "unsure" | "did_not";
+
 /** Adds one accepted result to the owner's repository. */
 export type AddBranch = {
   requestId: string,
   resultId: string,
   /** The name on the button: `branch` or `otherName` of the `Delivery` on screen. */
   branch: string,
+};
+
+export type AgreeToKind = {
+  requestId: string,
+  /** `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`. */
+  shown: string,
 };
 
 export type AgreeToPlugin = {
@@ -209,6 +275,201 @@ export type Approval = {
   startsItself?: ByItself,
 };
 
+export type Artifact = {
+  /** The newest 200, the newest one first. */
+  entries: Array<ArtifactEntry>,
+  /** There are older entries that Orchard did not read. */
+  more: boolean,
+  /** The newest 100, the newest one first. */
+  news: Array<ArtifactNews>,
+  /** The newest 50, the newest one first. */
+  actions: Array<ArtifactAction>,
+  /** What counts for it now, for each action where the owner did not keep the choice. */
+  rules: Array<RuleHere>,
+  /** What the kind's own panel gets besides the rest, as JSON. */
+  data: string,
+  /** Absent if the kind has none, or if its files changed. */
+  panel?: PanelAt,
+  /**
+   * Since when Orchard compares anew, because the files of its kind changed. What happened right
+   * before is not in the news.
+   */
+  beganAgainAt?: string,
+  id: string,
+  kindId: string,
+  /** The title of its kind. */
+  kind: string,
+  title: string,
+  state: ArtifactState,
+  /**
+   * The number of its last reading, which goes up when something in it is different, and when
+   * an action was done here. 0 if there is none.
+   */
+  reading: number,
+  fields: Array<ArtifactField>,
+  links: Array<ArtifactLink>,
+  /** How many of its actions wait for the owner. */
+  asks: number,
+  /** How much of the news came since the owner had it open. */
+  unseen: number,
+  icon?: string,
+  link?: string,
+  version?: string,
+  /** The account under which an action appears there. Say it in each question. */
+  actsAs?: string,
+  /** When Orchard could read it last. */
+  readAt?: string,
+  why?: string,
+  /** Since when nobody can read it. */
+  whySince?: string,
+};
+
+export type ArtifactAction = {
+  id: string,
+  artifactId: string,
+  artifact: string,
+  /** Its name in `Kind.actions`. */
+  action: string,
+  title: string,
+  input: Array<InputValue>,
+  /** What is different afterwards, with the inputs in it. */
+  changes: string,
+  protects: string,
+  version: string,
+  state: ActionState,
+  by: ActionBy,
+  at: string,
+  seenByOthers: boolean,
+  canBeUndone: boolean,
+  actsAs?: string,
+  risk?: string,
+  taskId?: string,
+  /** Why somebody proposed it, or why it is not to be answered any more. */
+  why?: string,
+  /** Who said yes or no. */
+  decidedBy?: string,
+  /** The words of the rule that allowed it. */
+  rule?: string,
+  decidedAt?: string,
+  endedAt?: string,
+  /** The program's words about how it ended. */
+  says?: string,
+  /** Another artifact that came of it. */
+  made?: string,
+  /** It is another try of this one, of which nobody knows whether it happened. */
+  againOf?: string,
+};
+
+/** What somebody wrote or did there. Never show it as words of Orchard. */
+export type ArtifactEntry = {
+  id: string,
+  /** The title of its sort, such as "Comment". */
+  sort: string,
+  text: string,
+  edited: boolean,
+  /** An action through Orchard wrote it. */
+  ours: boolean,
+  by?: string,
+  /** The account, as its source knows it. Only then the owner can choose this person. */
+  byId?: string,
+  at?: string,
+  link?: string,
+  /** It is about this version, which is not the present one. */
+  olderVersion?: string,
+  /** Where it stands in the artifact, such as `src/menu.ts:12`. */
+  place?: string,
+  /** The entry that it answers. It may be one that is not here. */
+  replyTo?: string,
+};
+
+/** Its value is absent if nobody knows it now. */
+export type ArtifactField = {
+  name: string,
+  title: string,
+  type: FieldType,
+  value?: string | number | boolean,
+  /** What to show for the value, if the kind has its own words for it. */
+  valueTitle?: string,
+  tone?: Tone,
+};
+
+/** An artifact at one task. */
+export type ArtifactLink = {
+  id: string,
+  taskId: string,
+  /** What it is for the task, in the words of who linked it. */
+  role: string,
+  wants: Array<Wanted>,
+  by: ActionBy,
+  /**
+   * The owner linked it or confirmed it, or it came of an action in this task. Rules count only
+   * then. `ChangeLink` confirms it.
+   */
+  confirmed: boolean,
+  /** Goes up with each change. `ChangeLink` and `Unlink` send it back. */
+  number: number,
+  /** The news goes only to this phase. */
+  phaseId?: string,
+};
+
+export type ArtifactNews = {
+  /** Goes up. `HandleNews` sends it back. */
+  id: number,
+  /** Its name in `Kind.events`. `gone` and `gap` are Orchard's own. */
+  event: string,
+  /** The kind's words, such as "A check failed". */
+  says: string,
+  at: string,
+  /** The reading that it came with. */
+  reading: number,
+  version?: string,
+  /** The values of the field in the words of the kind, if it is about one. */
+  was?: string | number | boolean,
+  is?: string | number | boolean,
+  /** As it was in that reading. */
+  entry?: ArtifactEntry,
+  /** The action through Orchard that it came of. Then nobody else did it, and it asks nothing. */
+  actionId?: string,
+};
+
+/**
+ * - `new`: nobody looked at it yet.
+ * - `known`: the last look could read it.
+ * - `unknown`: the last look could not. `why` says why, and the reading is an older one.
+ * - `gone`: its source says that it is no more.
+ */
+export type ArtifactState = "new" | "known" | "unknown" | "gone";
+
+export type ArtifactSummary = {
+  id: string,
+  kindId: string,
+  /** The title of its kind. */
+  kind: string,
+  title: string,
+  state: ArtifactState,
+  /**
+   * The number of its last reading, which goes up when something in it is different, and when
+   * an action was done here. 0 if there is none.
+   */
+  reading: number,
+  fields: Array<ArtifactField>,
+  links: Array<ArtifactLink>,
+  /** How many of its actions wait for the owner. */
+  asks: number,
+  /** How much of the news came since the owner had it open. */
+  unseen: number,
+  icon?: string,
+  link?: string,
+  version?: string,
+  /** The account under which an action appears there. Say it in each question. */
+  actsAs?: string,
+  /** When Orchard could read it last. */
+  readAt?: string,
+  why?: string,
+  /** Since when nobody can read it. */
+  whySince?: string,
+};
+
 /** Nothing of the task starts by itself any more. */
 export type AskFirst = {
   requestId: string,
@@ -269,6 +530,13 @@ export type BringBack = {
   leftOut: string,
 };
 
+/** Orchard copies this folder. The same kind again is an update. */
+export type BringKind = {
+  requestId: string,
+  /** The full path on the computer where Orchard runs. */
+  folder: string,
+};
+
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
 
 /** The two amounts an owner can choose in the MVP. */
@@ -326,6 +594,15 @@ export type ChangeInitiative = {
   wantedBy?: string,
 };
 
+/** Also confirms a link that an agent made. */
+export type ChangeLink = {
+  requestId: string,
+  number: number,
+  role: string,
+  wants: Array<Wanted>,
+  phaseId?: string,
+};
+
 export type ChangeProject = {
   requestId: string,
   name: string,
@@ -337,10 +614,11 @@ export type ChangeProject = {
 };
 
 export type Changed = {
-  /** Load these again. If all three are empty, load everything again. */
+  /** Load these again. If all four are empty, load everything again. */
   tasks: Array<string>,
   projects: Array<string>,
   threads: Array<string>,
+  artifacts: Array<string>,
 };
 
 /** The same as in a `FileChange`. */
@@ -396,9 +674,22 @@ export type CheckThen = {
   attempt: number,
 };
 
+export type ChoosePerson = {
+  requestId: string,
+  /** `ArtifactEntry.by_id`. Absent for everybody. */
+  person?: string,
+  name?: string,
+  choose: boolean,
+};
+
 export type ChosenBefore = {
   accountId: string,
   asks: Asks,
+};
+
+export type ChosenPerson = {
+  id: string,
+  name: string,
 };
 
 /** What Orchard puts around an agent that works through a plugin, and all that is in there. */
@@ -436,6 +727,21 @@ export type CompletionWarning = {
   unchecked: Array<WarnedTask>,
   /** The tasks elsewhere that wait for one of the open ones. */
   waitedForBy: Array<string>,
+};
+
+/** One comparison of a closed field. Exactly one of the others is there. */
+export type Condition = {
+  field: string,
+  is?: string | number | boolean,
+  atLeast?: string | number | boolean,
+  atMost?: string | number | boolean,
+};
+
+export type ConditionHere = {
+  /** In words of Orchard's, such as “Test” is “passed”. */
+  says: string,
+  /** Absent if nobody knows it now. Then it does not hold. */
+  holds?: boolean,
 };
 
 export type ConfirmAccount = {
@@ -500,6 +806,10 @@ export type Decided = {
   setting?: number,
   /** What the reviews of exactly this commit had said by then, oldest first. Absent as `checks`. */
   reviews?: Array<ReviewThen>,
+};
+
+export type DeclineAction = {
+  requestId: string,
 };
 
 export type DeclineProposal = {
@@ -611,6 +921,10 @@ export type EarlierReview = {
   version: string,
 };
 
+export type EndRules = {
+  requestId: string,
+};
+
 export type Ending = "finished" | "asked" | "stopped" | "failed" | "lost";
 
 export type Evidence = {
@@ -642,6 +956,9 @@ export type Feedback = {
   phaseId?: string,
   phaseName?: string,
 };
+
+/** `long_text` can have several lines, and only an input is one. */
+export type FieldType = "number" | "choice" | "time" | "yes_no" | "text" | "long_text" | "link";
 
 export type FileChange = {
   path: string,
@@ -676,13 +993,35 @@ export type FinishPullRequest = {
   shown: SendingShown,
 };
 
-export type FolderKind = "bundle" | "pack" | "runner";
+export type FolderKind = "bundle" | "pack" | "runner" | "kind";
 
 /** A folder of the owner's, and the commit of it that the newest run got a copy of. */
 export type FolderRead = {
   /** Absolute real path. */
   folder: string,
   at: ReadAt,
+};
+
+/** What the kinds say about a text that the owner pasted. */
+export type Found = {
+  found: Array<FoundArtifact>,
+  /**
+   * What a kind said that is about this text and could not find it, one sentence each. Also if a
+   * kind waits for the owner's yes.
+   */
+  problems: Array<string>,
+  /** If nothing was found, why the kinds that were asked do not know this text. */
+  hints: Array<string>,
+};
+
+export type FoundArtifact = {
+  kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
+  title: string,
+  link?: string,
+  /** If Orchard has it already. */
+  artifactId?: string,
 };
 
 export type FoundAt = {
@@ -708,6 +1047,13 @@ export type HandedTo = {
   projectId: string,
   newest: number,
   at: string,
+};
+
+export type HandleNews = {
+  requestId: string,
+  news: Array<number>,
+  /** The next agent gets it. False if nobody needs it. */
+  send: boolean,
 };
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
@@ -772,6 +1118,13 @@ export type HelpRequest = {
 export type HelpState = "open" | "answered" | "closed";
 
 /**
+ * - `observe`: it is on the page and goes to nobody.
+ * - `batch`: it goes along with the next messages of the task's agent.
+ * - `wake`: it also ends a wait.
+ */
+export type How = "observe" | "batch" | "wake";
+
+/**
  * How the owner tries a result of the project themselves, in a browser. It is no check and proves
  * nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
  */
@@ -802,6 +1155,11 @@ export type Inbox = {
   asks: Array<string>,
   /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
   plugins: number,
+  /**
+   * The kinds of artifacts whose files changed since the owner agreed, while something of them is
+   * linked. `GET /api/kinds` has them.
+   */
+  kinds: Array<string>,
   /**
    * The projects in which a message to the Lead waits for a tap of the owner, because
    * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
@@ -837,13 +1195,20 @@ export type InboxItem = {
   at: string,
   phaseId?: string,
   requestId?: string,
+  artifactId?: string,
+  actionId?: string,
+  /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
+  why?: string,
 };
 
 /**
  * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
  * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+ * `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
+ * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
+ * it.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news";
 
 /**
  * An open pull request at the project's place. All texts and names in it are
@@ -940,11 +1305,183 @@ export type InitiativeSummary = {
   confirmedBy?: string,
 };
 
+/**
+ * What a rule lets one input be: `is` alone, or `from` with `step`, or limits. `at_least` and
+ * `at_most` can stand with `from` too.
+ */
+export type InputLimit = {
+  name: string,
+  is?: string | number | boolean,
+  /** The field with a number that it starts from. */
+  from?: string,
+  /** How far from there. It can be below 0. */
+  step?: string | number | boolean,
+  atLeast?: string | number | boolean,
+  atMost?: string | number | boolean,
+};
+
+export type InputValue = {
+  name: string,
+  value: string | number | boolean,
+};
+
 export type KeptAnswer = {
   /** When the tool said last that it can be used. */
   at: string,
   /** What went wrong since then. */
   why: string,
+};
+
+/** What Orchard knows about one sort of artifacts, from one folder. All of it is the maker's words. */
+export type Kind = {
+  /** Its name, such as `example/switch-file`. In an address, escape its slash. */
+  id: string,
+  version: string,
+  title: string,
+  description: string,
+  /** Absolute real path. */
+  folder: string,
+  /** It came with Orchard. Its program needs a yes all the same. */
+  own: boolean,
+  /**
+   * What Orchard runs for each question. It has the rights of the owner, also when it only
+   * looks.
+   */
+  command: string,
+  reaches: Array<string>,
+  /** Stands for all of its files. `AgreeToKind` sends it back. */
+  shown: string,
+  finds: Array<KindFinds>,
+  fields: Array<KindField>,
+  entries: Array<KindEntry>,
+  events: Array<KindEvent>,
+  actions: Array<KindAction>,
+  moments: Array<string>,
+  hasPanel: boolean,
+  /** What is different from what the owner agreed to before, by its place in the folder. */
+  changed: Array<string>,
+  /** Those whose entries go to an agent without a tap. */
+  people: Array<ChosenPerson>,
+  /** The same for everybody. */
+  everyone: boolean,
+  /**
+   * What stands still without it. Only for a kind that can be taken out, which is one with
+   * `copiedFrom`.
+   */
+  uses: Array<KindUse>,
+  /** The folder that the owner named. Orchard runs a copy of its own, in `folder`. */
+  copiedFrom?: string,
+  /**
+   * A newer copy, which runs only once the owner agrees to it. Until then this one stays in
+   * force. Its `changed` says which files are other ones.
+   */
+  newer?: Kind,
+  icon?: string,
+  /** The command whose output it gets as a token. */
+  token?: string,
+  /** When the owner agreed to it as it is now. */
+  agreedAt?: string,
+  /**
+   * When the owner agreed to it last, also if its files have changed since and it does not run.
+   * `TakeBackKind` sends this back.
+   */
+  yesAt?: string,
+  /** Why it could not look at anything the last time. */
+  why?: string,
+};
+
+export type KindAction = {
+  name: string,
+  title: string,
+  says: string,
+  input: Array<KindInput>,
+  /** What is different afterwards. `{percent}` stands for that input. */
+  changes: string,
+  /** What cannot have changed since the version that was seen. */
+  protects: string,
+  /** Conditions for a rule. They count only once the owner saved them. */
+  suggests: Array<Condition>,
+  /** Orchard adds these to each rule. Show them as fixed. The owner's own tap does not need them. */
+  always: Array<Condition>,
+  /** If one of these is known not to hold, the action cannot work now, so do not offer it. */
+  possibleIf: Array<Condition>,
+  /** Other people see what it does. */
+  seenByOthers: boolean,
+  canBeUndone: boolean,
+  /** What it cannot protect. Show it with each question and each rule. */
+  risk?: string,
+};
+
+export type KindEntry = {
+  name: string,
+  title: string,
+};
+
+export type KindEvent = {
+  name: string,
+  says: string,
+  suggests: How,
+};
+
+export type KindField = {
+  name: string,
+  title: string,
+  type: FieldType,
+  /** It can hold no words of others. Only such a field can be in a condition. */
+  closed: boolean,
+  values: Array<string>,
+  /** What to show for a value. One that is not here stands for itself. */
+  valueTitles: {
+  [key in string]: string },
+};
+
+export type KindFinds = {
+  says: string,
+  example: string,
+};
+
+export type KindInput = {
+  name: string,
+  title: string,
+  type: FieldType,
+  values: Array<string>,
+  valueTitles: {
+  [key in string]: string },
+  /**
+   * If there are any, the value is the `id` of an entry with one of these as its `sort`, which
+   * has to be there now.
+   */
+  entries: Array<string>,
+  optional: boolean,
+  /** The field whose present value the form begins with. Only what is sent counts. */
+  startsWith?: string,
+  /** The field that names those of `values` that can work now, with commas. */
+  valuesFrom?: string,
+  atLeast?: string | number | boolean,
+  atMost?: string | number | boolean,
+};
+
+/** An artifact that is linked, or a rule of the owner. */
+export type KindUse = {
+  id: string,
+  says: string,
+  artifactId?: string,
+};
+
+export type Kinds = {
+  /** These come first, because something is to be done about them. */
+  refused: Array<Refused>,
+  /**
+   * Kinds that are not there any more, while artifacts of them are linked. They stay as they
+   * were read last.
+   */
+  missing: Array<string>,
+  attached: Array<Kind>,
+  /**
+   * A folder with a `kind.json` in here is attached as well when the page asks again. Its program
+   * does not run before the owner agrees.
+   */
+  folder: string,
 };
 
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */
@@ -1070,6 +1607,17 @@ export type LineStart = {
   asks?: Asks,
 };
 
+export type LinkArtifact = {
+  requestId: string,
+  kindId: string,
+  theirs: string,
+  taskId: string,
+  role: string,
+  /** The events that are not here come as the kind suggests. */
+  wants: Array<Wanted>,
+  phaseId?: string,
+};
+
 /**
  * `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
  * helps to find a fault, so it is no problem by itself.
@@ -1081,6 +1629,10 @@ export type LogLine = {
   at: string,
   kind: LogKind,
   text: string,
+};
+
+export type LookAgain = {
+  requestId: string,
 };
 
 /**
@@ -1110,7 +1662,8 @@ export type Message = {
   at: string,
 };
 
-export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question";
+/** `artifact` is news of a linked artifact, in the words of its kind and of others. */
+export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question" | "artifact";
 
 /** A plugin that the owner attached before. */
 export type MissingPlugin = {
@@ -1208,6 +1761,15 @@ export type NewsLine = {
   tasks: Array<string>,
 };
 
+/**
+ * - `held`: words of others. The owner has to send it, or to choose who wrote it.
+ * - `waiting`: the next agent of the task gets it.
+ * - `given`: an agent got it and did not say yet that it dealt with it.
+ * - `settled`: an agent dealt with it.
+ * - `dismissed`: the owner said that nobody needs it.
+ */
+export type NewsState = "held" | "waiting" | "given" | "settled" | "dismissed";
+
 export type NotPassed = {
   name: string,
   state: CheckState,
@@ -1299,6 +1861,13 @@ export type PaidByUse = {
   mark: string,
   /** Goes up with each change of `starts` or `mark`, so a tap that comes late changes nothing. */
   number: number,
+};
+
+/** Where the frame of a panel gets its file. It has an origin of its own and no network. */
+export type PanelAt = {
+  address: string,
+  /** Another one after its files changed. */
+  version: string,
 };
 
 export type PartKind = "extension" | "kind" | "connector" | "runner";
@@ -1418,6 +1987,7 @@ export type Phase = {
   delivery?: Delivery,
   /** Set while a new worker cannot start, in plain words. */
   handoffBlocked?: string,
+  waitsFor?: PhaseWait,
 };
 
 export type PhaseLine = {
@@ -1463,8 +2033,23 @@ export type PhaseResult = {
  * - `continue`: an answer, a note or a new design waits for the next worker.
  * - `result`: a result waits for the owner.
  * - `left_out`: the owner went on without it. See `Task.leftOut`.
+ * - `waits`: its agent ended its run to wait for news of an artifact. See `Phase.waitsFor`.
  */
-export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done" | "left_out";
+export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done" | "left_out" | "waits";
+
+/** An agent ended its run to wait for news. Absent once another run began. */
+export type PhaseWait = {
+  on: Array<WaitsOn>,
+  since: string,
+  /** It ends then in any case. */
+  until: string,
+  /** News came, and the wait ends then if no more comes. */
+  endsAt?: string,
+  /** The wait has ended. One sentence of Orchard's why, such as that the artifact is gone. */
+  ended?: string,
+  /** Why no agent starts by itself now. Then the owner continues the phase. */
+  needsTap?: string,
+};
 
 /**
  * A program that starts agents, which the owner attached when they started Orchard. It runs only
@@ -2029,6 +2614,27 @@ export type RoomServer = {
   place: string,
 };
 
+export type RuleHere = {
+  projectId: string,
+  /** `ActionRule.number` */
+  number: number,
+  action: string,
+  who: WhoMay,
+  says: string,
+  conditions: Array<ConditionHere>,
+  /** Why it does nothing here now, although its conditions may hold. */
+  rests?: string,
+};
+
+/**
+ * Who may trigger the actions of a kind in a project. Where there is no rule, only the owner may.
+ * It holds for what goes through Orchard. Say so beside it: an agent with a sign-in of its own can
+ * act past it.
+ */
+export type Rules = {
+  rules: Array<ActionRule>,
+};
+
 export type Run = {
   /** Goes up with every worker of the phase. Send it back with Start, Continue and Stop. */
   generation: number,
@@ -2126,6 +2732,12 @@ export type SayPoint = {
 
 /** `paused` would need the owner, but its project is paused. So it waits there and asks nobody. */
 export type Section = "needs_you" | "working" | "waiting" | "settled" | "paused";
+
+/** The page showed the news up to this one. */
+export type SeeNews = {
+  requestId: string,
+  newest: number,
+};
 
 /** The page showed the thread. It starts nothing and approves nothing. */
 export type SeeThread = {
@@ -2367,6 +2979,24 @@ export type SetPlan = {
   waits: Array<NewWait>,
 };
 
+export type SetRule = {
+  requestId: string,
+  kindId: string,
+  action: string,
+  /** For an exception. At most one of them. */
+  taskId?: string,
+  artifactId?: string,
+  /** Absent takes this choice away. Then the next wider one counts. */
+  who?: WhoMay,
+  conditions: Array<Condition>,
+  input: Array<InputLimit>,
+  everyHours?: number,
+  /** `Kind.shown` on screen. */
+  shown: string,
+  /** `ActionRule.number` on screen, and 0 if there was none. */
+  number: number,
+};
+
 /**
  * Whether an account that is paid by use may start by itself. A Lead also needs
  * `SetLead.starts_itself`, and both need a budget.
@@ -2391,6 +3021,12 @@ export type SettingsShown = {
   name: string,
   base: string,
   checks: Array<CheckCommand>,
+};
+
+/** The owner found out whether an unsure one happened. */
+export type SettleAction = {
+  requestId: string,
+  happened: boolean,
 };
 
 /** Not a tap, so it has no `requestId`. */
@@ -2637,6 +3273,12 @@ export type TakeBackAccepts = {
   numbers: Array<number>,
 };
 
+export type TakeBackKind = {
+  requestId: string,
+  /** `Kind.yes_at` on screen. */
+  at: string,
+};
+
 export type TakeBackReader = {
   requestId: string,
 };
@@ -2651,6 +3293,15 @@ export type TakeBackYes = {
   at: string,
   /** The workers on screen. All of them end. If another one began since, the tap is outdated. */
   stops: Array<SeenWorker>,
+};
+
+/** It also takes back the yes. */
+export type TakeOutKind = {
+  requestId: string,
+  /** `Kind.shown` on screen. If it is the one of `newer`, only that copy goes, and the yes stays. */
+  shown: string,
+  /** The `id` of each of `Kind.uses` on screen. Nothing else of it is compared. */
+  uses: Array<string>,
 };
 
 /** The owner decides a result themselves that is with the Lead. */
@@ -2678,6 +3329,7 @@ export type Task = {
   design: Design,
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
+  artifacts: Array<TaskArtifact>,
   plan: TaskPlan,
   /**
    * Goes up whenever the owner lets the task go on in a paused project or holds it again,
@@ -2716,6 +3368,18 @@ export type Task = {
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
   initiativeId?: string,
+};
+
+/** The same, for the page of the task. */
+export type TaskArtifact = {
+  linkId: string,
+  artifact: ArtifactSummary,
+  /** What the owner has to look at, oldest first. After the last phase that is all news. */
+  held: Array<ArtifactNews>,
+  /** What the next agent gets. */
+  waiting: Array<ArtifactNews>,
+  /** After ten batches in a row that went by themselves, the owner is asked again. */
+  asksAgain: boolean,
 };
 
 /** What the plan says beside the design, and what is known about the task's own points. */
@@ -2849,6 +3513,8 @@ export type ThrowAwayDraft = {
   requestId: string,
 };
 
+export type Tone = "good" | "warn" | "bad";
+
 /** What came of asking a tool now. */
 export type ToolAnswer = {
   account: Account,
@@ -2876,6 +3542,11 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+export type Unlink = {
+  requestId: string,
+  number: number,
 };
 
 /**
@@ -2982,12 +3653,24 @@ export type WaitLine = {
   says: string,
 };
 
+export type WaitsOn = {
+  artifactId: string,
+  title: string,
+  events: Array<string>,
+};
+
 export type WaitsThere = {
   projectId: string,
   /** The questions of workers. */
   questions: number,
   /** Everything else. */
   others: number,
+};
+
+/** How a task wants one event. `event` is one of `Kind.events`. */
+export type Wanted = {
+  event: string,
+  how: How,
 };
 
 export type WarnedTask = {
@@ -3037,6 +3720,9 @@ export type WhoAccepts = {
    */
   onlyByTap?: OnlyByTap,
 };
+
+/** Who may trigger an action without asking the owner. An agent that may not leaves a draft. */
+export type WhoMay = "owner" | "lead" | "worker" | "by_itself";
 
 /**
  * Whose repository the branch of a pull request is in. In the project's `place` only people
@@ -3195,15 +3881,27 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptWho: ["owner", "lead_when_sure"],
   Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
+  ActOnArtifact: { input: "InputValue" },
+  ActionBy: ["owner", "agent", "lead", "kind", "rule"],
+  ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit" },
+  ActionState: ["asks", "declined", "outdated", "running", "did", "refused", "unsure", "did_not"],
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", actions: "ArtifactAction", rules: "RuleHere", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy" },
+  ArtifactField: { type: "FieldType", tone: "Tone" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy" },
+  ArtifactNews: { entry: "ArtifactEntry" },
+  ArtifactState: ["new", "known", "unknown", "gone"],
+  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   Budget: ["not_set", "no_limit", "left", "spent"],
   BudgetChoice: ["not_set", "no_limit"],
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { before: "StartsShown", asks: "Asks" },
+  ChangeLink: { wants: "Wanted" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -3223,25 +3921,34 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
   Ending: ["finished", "asked", "stopped", "failed", "lost"],
+  FieldType: ["number", "choice", "time", "yes_no", "text", "long_text", "link"],
   FileChange: { becomes: "FileKind" },
   FileHolds: ["ordinary", "program", "link", "submodule"],
   FileKind: ["program", "ordinary", "link"],
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
   FinishPullRequest: { shown: "SendingShown" },
-  FolderKind: ["bundle", "pack", "runner"],
+  FolderKind: ["bundle", "pack", "runner", "kind"],
   FolderRead: { at: "ReadAt" },
+  Found: { found: "FoundArtifact" },
   GoOn: { starts: "SeenStart" },
   HelpKind: ["clarification", "decision", "permission", "dependency", "environment", "failure"],
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
   HelpState: ["open", "answered", "closed"],
+  How: ["observe", "batch", "wake"],
   Inbox: { items: "InboxItem", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news"],
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
+  Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", newer: "Kind" },
+  KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition" },
+  KindEvent: { suggests: "How" },
+  KindField: { type: "FieldType" },
+  KindInput: { type: "FieldType" },
+  Kinds: { refused: "Refused", attached: "Kind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
   LeadOffer: { with: "With" },
@@ -3250,13 +3957,15 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
+  LinkArtifact: { wants: "Wanted" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind" },
   Message: { kind: "MessageKind" },
-  MessageKind: ["decision", "interpretation", "note", "check", "design", "question"],
+  MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
   NewProject: { checks: "CheckCommand" },
   NewWait: { step: "StepKind", until: "Point" },
+  NewsState: ["held", "waiting", "given", "settled", "dismissed"],
   NotPassed: { state: "CheckState" },
   OlderChecks: { checks: "CheckCommand" },
   OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
@@ -3266,10 +3975,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
-  PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out"],
+  PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
+  PhaseWait: { on: "WaitsOn" },
   Plugin: { accounts: "PluginAccount" },
   PluginAccount: { room: "ClosedRoom" },
   Plugins: { refused: "Refused", missing: "MissingPlugin", attached: "Plugin" },
@@ -3295,6 +4005,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
   Reviewed: { word: "ReviewWord" },
+  RuleHere: { who: "WhoMay", conditions: "ConditionHere" },
+  Rules: { rules: "ActionRule" },
   Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", models: "Model" },
   RunChecks: { checks: "SeenCheck" },
   SaidBy: ["repository", "connector", "owner"],
@@ -3310,6 +4022,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetLead: { was: "LeadShown", asks: "Asks" },
   SetPlan: { waits: "NewWait" },
+  SetRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit" },
   SetStarts: { starts: "Starts", byUse: "PaidByUse" },
   SetUpstream: { upstream: "UpstreamAt", was: "UpstreamAt" },
   SettingsShown: { checks: "CheckCommand" },
@@ -3331,22 +4044,26 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
   Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
   ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
+  Tone: ["good", "warn", "bad"],
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },
   TryCheck: { check: "CheckCommand" },
   Verdict: ["accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },
   WaitLine: { until: "Point" },
+  Wanted: { how: "How" },
   Weight: ["blocks", "matters", "small"],
   WhatIsLeft: { limits: "LeftOf" },
   WhoAccepts: { settings: "AcceptSetting", onlyByTap: "OnlyByTap" },
+  WhoMay: ["owner", "lead", "worker", "by_itself"],
   Whose: ["place", "own_copy", "others_copy"],
   With: ["lead", "owner"],
   Word: { by: "SaidBy", point: "Point" },

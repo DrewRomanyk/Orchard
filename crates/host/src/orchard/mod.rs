@@ -6,6 +6,9 @@
 
 mod accepts;
 mod accounts;
+mod acting;
+mod agents_outside;
+mod artifacts;
 mod asks;
 mod attached;
 mod before_upgrade;
@@ -23,9 +26,13 @@ mod follow;
 pub mod go_back;
 mod held_room;
 mod incoming;
+mod kinds;
+mod kinds_copied;
 mod lead;
 mod lists;
 mod merges;
+mod moments;
+mod named_entries;
 mod newer;
 mod owner;
 mod places;
@@ -48,6 +55,7 @@ mod through;
 mod tool_logs;
 mod trials;
 mod upstream;
+mod who_may;
 mod worker;
 
 use std::{
@@ -74,6 +82,7 @@ use crate::{
     Feed, Host, HostKey, RoomTools,
     by_use::{All, BY_USE, Is, Kept, Tokens},
     desk::Reply,
+    panel::Panels,
     types::{Changed, Problem, Refusal},
 };
 use accounts::{Ask, Tools};
@@ -107,6 +116,8 @@ pub struct Options {
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
     pub run_checks: PathBuf,
+    /// The kinds of artifacts that come with Orchard, one in each folder. It can be missing.
+    pub own_kinds: PathBuf,
     /// `PATH` for agents and checks.
     pub path: String,
     /// Offers the stand-in, which follows the scripts in this folder.
@@ -140,6 +151,13 @@ pub struct Parts {
     /// Why a run could not be finished, as its log says already.
     said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
+    /// Where the panels of the kinds are, as long as this Host runs.
+    panels: Panels,
+    artifacts: artifacts::Looks,
+    /// Something can be read now that could not be read before.
+    look_soon: Notify,
+    /// Something happened that a kind may want to hear.
+    moments_soon: Notify,
     /// The projects whose new results Orchard looks at for the Lead.
     offering: checks::OneEach,
     trials: trials::Trials,
@@ -342,6 +360,10 @@ impl Orchard {
             live: runs::Live::default(),
             tokens: Tokens::default(),
             said: Mutex::default(),
+            panels: Panels::default(),
+            artifacts: artifacts::Looks::default(),
+            look_soon: Notify::new(),
+            moments_soon: Notify::new(),
             checks: checks::Checks::default(),
             offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
@@ -390,10 +412,17 @@ impl Orchard {
         self.tools.listens_at(host.port());
         self.tell_readers().await?;
         self.store.end_old_drafts().await?;
+        self.drop_unfinished_copies().await;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
+        self.spawn(|orchard| async move {
+            if let Err(refusal) = orchard.settle_cut_off().await {
+                eprintln!("What came of an action is not known: {}", refusal.message);
+            }
+        });
         self.spawn(Self::look_after);
         self.spawn(Self::start_what_is_approved);
+        self.spawn(Self::tell_the_kinds);
         self.ask_tools(Ask::Often);
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
@@ -419,6 +448,7 @@ impl Orchard {
         self.news.notify_waiters();
         self.stop_all();
         self.tokens.stop();
+        self.artifacts.stop();
         tokio::time::timeout(limit, self.work.closed())
             .await
             .is_ok()
@@ -464,7 +494,13 @@ impl Orchard {
             }
             cursor = changes.cursor;
             self.maybe_free.notify_one();
-            let lists = [&changes.tasks, &changes.projects, &changes.threads];
+            self.moments_soon.notify_one();
+            let lists = [
+                &changes.tasks,
+                &changes.projects,
+                &changes.threads,
+                &changes.artifacts,
+            ];
             let nothing = lists.iter().all(|list| list.is_empty());
             // Empty lists only mean everything, so an empty change must not be sent.
             if changes.everything {
@@ -474,6 +510,7 @@ impl Orchard {
                     tasks: changes.tasks,
                     projects: changes.projects,
                     threads: changes.threads,
+                    artifacts: changes.artifacts,
                 });
             }
             // Agents can write many lines in a moment.
@@ -485,20 +522,15 @@ impl Orchard {
     fn tell_project(&self, project: &str) {
         if let Some(outside) = self.outside.get() {
             outside.feed.changed(Changed {
-                tasks: vec![],
                 projects: vec![project.into()],
-                threads: vec![],
+                ..Changed::default()
             });
         }
     }
 
     fn everything_changed(&self) {
         if let Some(outside) = self.outside.get() {
-            outside.feed.changed(Changed {
-                tasks: vec![],
-                projects: vec![],
-                threads: vec![],
-            });
+            outside.feed.changed(Changed::default());
         }
     }
 
@@ -512,6 +544,9 @@ impl Orchard {
             self.stop_overdue_leads().await;
             self.throw_away_old_drafts().await;
             self.ask_tools(Ask::Due);
+            if let Err(refusal) = self.look_outside().await {
+                eprintln!("What is outside could not be read: {}", refusal.message);
+            }
             if round.is_multiple_of(12) {
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
@@ -532,6 +567,7 @@ impl Orchard {
             round = round.wrapping_add(1);
             tokio::select! {
                 () = tokio::time::sleep(TICK) => {}
+                () = self.look_soon.notified() => {}
                 _ = closing.wait_for(|closing| *closing) => return,
             }
         }

@@ -789,3 +789,52 @@ impl Store {
         tx.commit().await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Host looks before a tap, but only this counts when something arrives in between.
+    #[test]
+    fn a_half_one_is_replaced_only_if_it_certainly_has_no_pull_request() {
+        let new = NewSending {
+            result: "result".into(),
+            host: "github.com".into(),
+            repository: "tide/timer".into(),
+            public: false,
+            internal: false,
+            base: "main".into(),
+            branch: "orchard/t1-alarms".into(),
+            parent: "parent".into(),
+            files: "files".into(),
+            author: "Kim <kim@example.com>".into(),
+            title: "Alarms".into(),
+            text: String::new(),
+            credit: String::new(),
+            at: 1_700_000_000,
+            commit: "commit".into(),
+            onto: None,
+            joined: None,
+        };
+        for (request, may) in [(Some(false), true), (None, false), (Some(true), false)] {
+            let old = SendingView {
+                id: "sending".into(),
+                what: new.clone(),
+                state: SendingState::Half {
+                    why: "No answer".into(),
+                    seen: String::new(),
+                },
+                there: There {
+                    branch: Some(true),
+                    request,
+                },
+                unsure_since: None,
+                tries: 1,
+                let_be: false,
+                left: Vec::new(),
+                before: None,
+            };
+            assert_eq!(may_follow(&old, &new), may, "{request:?}");
+        }
+    }
+}
