@@ -145,4 +145,4 @@ A folder with a [runner.json](plugin.schema.json) names the program, as [the fak
 ORCHARD_RUNNER_BENCH=path/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases
 ```
 
-A runner is ready when each skipped case has a written reason. The cases do not cover that the agent can use the tools and works in its folder, or that the sandbox and a clean setup hold.
+A bench with nothing real behind it can say with `at_once` how many cases run beside each other. A runner is ready when each skipped case has a written reason. The cases do not cover that the agent can use the tools and works in its folder, or that the sandbox and a clean setup hold.

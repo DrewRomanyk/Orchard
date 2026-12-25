@@ -19,6 +19,7 @@ from fake import PLUGIN, Computer, Server
 
 sys.path.insert(0, str(PLUGIN.parents[1] / "scripts"))
 from runner_rules import ANSWER, check_disk, check_room  # noqa: E402
+from runner_tests import side_by_side  # noqa: E402
 
 # Word for word what a real one stored.
 REFUSED = "Orchard does not let commands with ! run here.\n\n[exit code: 77]"
@@ -445,6 +446,14 @@ class Accounts(Case):
             self.assertEqual(self.ask("stop", **run)["left"], left)
             self.server.is_away = False
             self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
+
+    def test_an_agent_at_work_goes_on_after_a_lost_connection(self):
+        run = self.begin()
+        self.server.restart()
+        self.assertEqual(self.look(run)["is"], "unseen")
+        self.server.restless, self.server.hosts = set(), {self.host}
+        self.assertEqual(self.look(run)["state"]["is"], "working")
+        self.assertEqual((self.session["halted"], self.server.running()), (False, 1))
 
     def test_a_session_that_somebody_deleted_does_not_say_that_its_agent_ended(self):
         run = self.begin()
@@ -1598,4 +1607,7 @@ class SignIn(Case):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # With names of tests, or -v, it runs them one after another.
+    if len(sys.argv) > 1:
+        unittest.main()
+    sys.exit(side_by_side(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]), 8))

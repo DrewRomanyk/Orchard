@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -25,7 +25,7 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
 let compared;
 const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
-const need = whatToCheck(flags.changed ? changedFiles(positionals[0]) : ["everything"], uses);
+const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses);
 const long = need.killed || need.rust.length === packages.length;
 if (flags.changed) {
   const { unknown } = need;
@@ -37,7 +37,7 @@ if (flags.changed) {
   console.log(compared);
 }
 
-function changedFiles(given) {
+function filesSince(given) {
   const refuse = (why) => {
     console.error(why);
     process.exit(2);
@@ -57,11 +57,7 @@ function changedFiles(given) {
   } catch {
     refuse(`This copy knows no commit that it shares with ${base}. Fetch more of its history, or name another one after --changed.`);
   }
-  const files = [
-    // Without renames, a file that moved counts at both places.
-    ask("git", "diff", "--name-only", "--no-renames", "-z", since),
-    ask("git", "ls-files", "--others", "--exclude-standard", "-z"),
-  ].flatMap(list => list.split("\0").filter(Boolean));
+  const files = changedFiles(cwd, since);
   if (files.length === 0) refuse(`Nothing differs from ${base}, so there is nothing to check. Name what to compare with after --changed.`);
   compared = `${files.length} files differ from ${since.slice(0, 7)}, where this left ${base}.`;
   return files;
@@ -111,6 +107,9 @@ if (need.rust.length > 0) {
   step("Rust: inside the crates", cargo("test", "--lib", "--bins", ...show), { after });
   step("Rust: in the documentation", cargo("test", "--doc"), { after });
   step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
+}
+if (need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
+  step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);
 }
 if (need.rust.includes("orchard-host") && !need.killed) {
   leftOut.push("A Host that dies at any moment. If the change can matter there:",

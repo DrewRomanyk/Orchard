@@ -196,15 +196,15 @@ function read(log) {
   return { steps, passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
 
-/** The tests in the output of cargo, node, playwright, unittest and the T3 Code plugin's own runner. */
+/** The tests in the output of cargo, node, playwright and unittest. */
 function count(said) {
   const sum = (...patterns) => patterns.flatMap(pattern => [...said.matchAll(pattern)]).reduce((all, [, number]) => all + Number(number), 0);
   const failed = sum(/^test result: .*; (\d+) failed;/gm, /^(?:# )?fail (\d+)$/gm, /^ +(\d+) failed$/gm);
   const skipped = sum(/^test result: .*; (\d+) ignored;/gm, /^(?:# )?skipped (\d+)$/gm, /^ +(\d+) skipped$/gm);
   const passed = sum(/^test result: \w+\. (\d+) passed;/gm, /^(?:# )?pass (\d+)$/gm, /^ +(\d+) passed \(/gm);
   const python = {
-    ran: sum(/^Ran (\d+) tests? in /gm, /^(\d+) tests, \d+ failures$/gm),
-    failed: sum(/^FAILED \(.*\bfailures=(\d+)/gm, /^FAILED \(.*\berrors=(\d+)/gm, /^\d+ tests, (\d+) failures$/gm),
+    ran: sum(/^Ran (\d+) tests? in /gm),
+    failed: sum(/^FAILED \(.*\bfailures=(\d+)/gm, /^FAILED \(.*\berrors=(\d+)/gm),
     skipped: sum(/^(?:OK|FAILED) \(.*\bskipped=(\d+)/gm),
   };
   // It counts a skipped part of a test too, so this can be too few and never too many.
