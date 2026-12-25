@@ -15,6 +15,7 @@ use crate::{
     read::{JoinedView, SaveView},
     sessions::{Admitted, Role, admitted},
     values::{is_for, json, new_id},
+    who_accepts::end_with_account,
     workers::{Asks, Worker},
 };
 
@@ -192,7 +193,8 @@ async fn made(tx: &mut SqliteConnection, worker: &Worker, call: &str) -> Result<
 impl Store {
     /// Make a tool known. `balanced` holds only for a new one, because later the owner decides.
     /// `by_use` is a mark of all settings of an account that is paid by use, and `None` for every
-    /// other. With another mark the account asks the owner first again.
+    /// other. With another mark the account asks the owner first again, and a Lead on it accepts nothing
+    /// until they allow it again.
     pub async fn know_account(
         &self,
         space: &str,
@@ -202,23 +204,34 @@ impl Store {
         balanced: bool,
         by_use: Option<&str>,
     ) -> Result<()> {
-        self.change(
-            sqlx::query(
-                "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
+        let mut tx = self.write().await?;
+        let is_another: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=? AND by_use IS NOT ?)",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(by_use)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_another {
+            end_with_account(&mut tx, space, id).await?;
+        }
+        sqlx::query(
+            "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
             ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
                 balanced=balanced AND by_use IS excluded.by_use, by_use=excluded.by_use,
                 choice=choice+(by_use IS NOT excluded.by_use)
             WHERE name<>excluded.name OR kind<>excluded.kind OR by_use IS NOT excluded.by_use",
-            )
-            .bind(space)
-            .bind(id)
-            .bind(name)
-            .bind(kind_name(kind))
-            .bind(balanced)
-            .bind(by_use),
         )
+        .bind(space)
+        .bind(id)
+        .bind(name)
+        .bind(kind_name(kind))
+        .bind(balanced)
+        .bind(by_use)
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await
     }
 
     /// The accounts that are paid by use are `known` now. The owner took away every other, so what
@@ -227,6 +240,19 @@ impl Store {
     pub async fn forget_by_use(&self, space: &str, prefix: &str, known: &[&str]) -> Result<()> {
         let known = json(&known);
         let mut tx = self.write().await?;
+        let gone: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE space=?1
+            AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
+            AND id NOT IN (SELECT value FROM json_each(?3))",
+        )
+        .bind(space)
+        .bind(prefix)
+        .bind(&known)
+        .fetch_all(&mut *tx)
+        .await?;
+        for account in &gone {
+            end_with_account(&mut tx, space, account).await?;
+        }
         for forget in [
             "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account IN
                 (SELECT id FROM accounts WHERE space=?1

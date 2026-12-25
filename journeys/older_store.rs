@@ -102,7 +102,7 @@ impl Host {
             snapshot: "{}",
             phases: &[only],
         };
-        let task = done(self.create_task(tap(3), task).await?);
+        let task = done(self.create_task(tap(3), task, None).await?);
         let approve = Approve {
             revision: 1,
             newest: 1,

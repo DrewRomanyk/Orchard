@@ -94,7 +94,7 @@ function Create({ project }: { project: Project }) {
     <Page to={href(["projects", project.id])} back={project.name} name="New initiative" title="New initiative">
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={change} unsure={unsure}><AimFields aim={aim} set={set} half={setHalf} /></Fields>
-      {unsure && <Unsure path={path} what="initiative" where="the project" />}
+      {unsure && <Unsure at={path} what="initiative" where="the project" />}
       <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} onAct={() => void change.send<Initiative, NewInitiative>(path, sent(trimmed(aim)), {
         say: "Initiative created. Nothing has started.", sent: key, next: ({ id }) => go(href(["initiatives", id])),
       })}>Create initiative</Act>

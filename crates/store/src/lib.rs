@@ -4,6 +4,7 @@ mod board;
 mod checks;
 mod commands;
 mod comments;
+mod drafts;
 mod drops;
 mod events;
 mod host;
@@ -38,6 +39,7 @@ pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
+pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use host::{
@@ -71,7 +73,9 @@ pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
-pub use who_accepts::{Accepts, InForce, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView};
+pub use who_accepts::{
+    Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
+};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
@@ -129,7 +133,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = REVIEWS;
+const VERSION: i64 = DRAFTS;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -139,6 +143,9 @@ const OFFERED: i64 = 27;
 
 /// The version that brought reviews of pull requests.
 const REVIEWS: i64 = 28;
+
+/// The version that brought the drafts of connected tools. 24 brought those tools.
+const DRAFTS: i64 = 29;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -409,6 +416,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
         ),
         ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "readers",
+            "may_draft",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (may_draft IN (0, 1))",
+        ),
+        ("readers", "choice", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)

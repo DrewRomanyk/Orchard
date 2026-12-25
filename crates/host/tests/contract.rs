@@ -199,6 +199,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             plugins: 1,
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
+            drafts: vec![7],
             paused: vec![waits_there()],
         })],
     );
@@ -284,6 +285,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..reader()
     };
     add("Reader", vec![json(&reader()), json(&unused)]);
+    let short = Draft {
+        design: None,
+        ..draft()
+    };
+    add("Draft", vec![json(&draft()), json(&short)]);
+    add("Mentions", vec![json(&draft().mentions)]);
     add("Plugin", vec![json(&plugin()), json(&silent)]);
     add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
@@ -547,12 +554,16 @@ fn the_host_reads_what_the_client_sends() {
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "AllowReader" => reads::<AllowReader>(name, &body, required),
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
+            "LetDraft" => reads::<LetDraft>(name, &body, required),
+            "OpenedDraft" => reads::<OpenedDraft>(name, &body, required),
+            "ThrowAwayDraft" => reads::<ThrowAwayDraft>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
+            "SeenSetting" => reads::<SeenSetting>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),
             "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),

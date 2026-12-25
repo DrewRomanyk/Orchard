@@ -333,19 +333,21 @@ export class Host {
 
   /**
    * Sends one change. A second tap while the first is on its way is ignored. `shows` is the read
-   * that has the same shape as the answer, so the screen can use the answer at once.
+   * that has the same shape as the answer, so the screen can use the answer at once. `at` is what a
+   * repeat is known by. Where several forms send to one address, each has its own.
    */
   async change<T, B extends Command>(
     path: string,
     body: Omit<B, "requestId">,
     shows?: Read<T>,
+    at: string = path,
   ): Promise<Outcome<T>> {
-    if (!this.#status.online || this.#busy.has(path)) return { kind: "ignored" };
+    if (!this.#status.online || this.#busy.has(at)) return { kind: "ignored" };
     const life = this.#life;
     const text = JSON.stringify(body);
-    const unsure = this.#unsure.get(path);
+    const unsure = this.#unsure.get(at);
     const requestId = unsure?.body === text ? unsure.requestId : this.#newId();
-    this.#busy.add(path);
+    this.#busy.add(at);
     this.#tell();
     const patience = new AbortController();
     const outside = asksOutside(path);
@@ -355,34 +357,34 @@ export class Host {
       if (!answer.ok) {
         const refusal = await refusalOf(answer);
         if (life !== this.#life) return { kind: "ignored" };
-        this.#unsure.delete(path);
+        this.#unsure.delete(at);
         if (refusal.error === "signed_out") this.#end("itself");
         else void this.#reload(true);
         return { kind: "refused", refusal };
       }
       const value = (await answer.json()) as T;
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.delete(path);
+      this.#unsure.delete(at);
       void this.#reload(true);
       if (shows !== undefined) this.#entry(shows).loaded = { value };
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.set(path, { body: text, requestId });
+      this.#unsure.set(at, { body: text, requestId });
       // It can be GitHub that took so long, and that says nothing about the Host.
       if (outside && patience.signal.aborted) void this.#reload(true);
       else this.#lost();
       return { kind: "unknown" };
     } finally {
       clearTimeout(timer);
-      if (life === this.#life) this.#busy.delete(path);
+      if (life === this.#life) this.#busy.delete(at);
       this.#tell();
     }
   }
 
-  /** True while nobody knows whether the last change at this address happened. */
-  isUnsure(path: string): boolean {
-    return this.#unsure.has(path);
+  /** True while nobody knows whether the last change at this address, or of this form, happened. */
+  isUnsure(at: string): boolean {
+    return this.#unsure.has(at);
   }
 
   /** What became of the newest look at this path. Undefined once it has an answer. */
@@ -413,13 +415,13 @@ export class Host {
     return now + this.#ahead;
   }
 
-  /** The owner moved on, so the next tap at this address is a new one. */
-  forget(path: string): void {
-    if (this.#unsure.delete(path)) this.#tell();
+  /** The owner moved on, so the next tap here is a new one. */
+  forget(at: string): void {
+    if (this.#unsure.delete(at)) this.#tell();
   }
 
-  isBusy(path: string): boolean {
-    return this.#busy.has(path);
+  isBusy(at: string): boolean {
+    return this.#busy.has(at);
   }
 
   async #ask(method: string, path: string, body?: unknown, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Response> {

@@ -1,5 +1,6 @@
-//! How a Lead reads a result before it may accept it. Agent tools cut a long answer without a word
-//! to Orchard, so it comes in parts that none of them cuts, and a yes needs every one of them.
+//! How an agent reads what is too long for one answer. Agent tools cut a long one without a word to
+//! Orchard, so it comes in parts that none of them cuts. A Lead's yes to a result needs every part
+//! of it, and a phase ends only after every part of the brief.
 
 use std::{collections::BTreeSet, mem::take};
 
@@ -14,7 +15,7 @@ use crate::desk::{About, ResultPiece, ResultToRead};
 const PATCHES: usize = 60_000;
 /// How many bytes the finished answer with one part has at most. Codex cuts one at about 10,000
 /// tokens, and Claude Code moves one of more than 50,000 characters to a file.
-const PART: usize = 20_000;
+pub const PART: usize = 20_000;
 /// What the pieces of a part have of that. The rest is for what stands around them.
 const ROOM: usize = PART - 1_000;
 /// What stands around the text of one piece, beside its name.
@@ -24,9 +25,10 @@ const NAME: usize = 4_000;
 /// With less room than this, a text starts in the next part.
 const ENOUGH: usize = 1_000;
 
-/// What one run of a Lead has read of a result. Only in memory: after a restart it reads again.
-pub struct Reading {
-    parts: Vec<Vec<ResultPiece>>,
+/// What one run has read of something long, by its parts. Only in memory: after a restart it reads
+/// again.
+pub struct Reading<P = Vec<ResultPiece>> {
+    parts: Vec<P>,
     given: BTreeSet<usize>,
 }
 
@@ -37,13 +39,36 @@ impl Reading {
             given: BTreeSet::new(),
         }
     }
+}
 
+impl Reading<String> {
+    /// In one part if it has at most `longest` bytes.
+    pub fn of_text(text: &str, longest: usize) -> Self {
+        let (mut parts, mut rest) = (vec![], text);
+        while text.len() > longest && rest.len() > ROOM {
+            let (here, after) = rest.split_at(fitting(rest, ROOM, char::len_utf8).0);
+            parts.push(here.into());
+            rest = after;
+        }
+        parts.push(rest.into());
+        Self {
+            parts,
+            given: BTreeSet::new(),
+        }
+    }
+
+    pub fn is_of(&self, text: &str) -> bool {
+        self.parts.concat() == text
+    }
+}
+
+impl<P: Clone> Reading<P> {
     pub fn parts(&self) -> usize {
         self.parts.len()
     }
 
     /// Counted from 1. It counts as read from now on.
-    pub fn give(&mut self, part: usize) -> Option<Vec<ResultPiece>> {
+    pub fn give(&mut self, part: usize) -> Option<P> {
         let pieces = self.parts.get(part.checked_sub(1)?)?.clone();
         self.given.insert(part);
         Some(pieces)
@@ -69,7 +94,7 @@ fn costs(text: &str) -> usize {
 }
 
 /// How much of this text has room, with its cost. At the end of a line if one is near.
-fn fitting(text: &str, room: usize) -> (usize, usize) {
+fn fitting(text: &str, room: usize, cost: impl Fn(char) -> usize) -> (usize, usize) {
     let (mut end, mut spent) = (0, 0);
     let mut line = (0, 0);
     for c in text.chars() {
@@ -92,7 +117,7 @@ fn cut(pieces: Vec<ResultPiece>) -> Vec<Vec<ResultPiece>> {
         let around = AROUND + costs(name);
         let (mut text, mut continued) = (&*piece.text, false);
         loop {
-            let (end, spent) = fitting(text, room.saturating_sub(around));
+            let (end, spent) = fitting(text, room.saturating_sub(around), cost);
             let is_tight = around + spent > room || (end < text.len() && end < ENOUGH);
             if is_tight && !now.is_empty() {
                 parts.push(take(&mut now));
@@ -396,6 +421,30 @@ mod tests {
         let whole: Vec<_> = texts.map(|(n, text)| (name(n), text)).collect();
         assert!(read == whole, "something is missing or twice");
         assert!(reading.missing().is_empty());
+    }
+
+    #[test]
+    fn a_long_text_comes_whole_in_parts_that_no_tool_cuts() {
+        let texts = [
+            "a line\n".repeat(9_000),
+            "漢字".repeat(9_000),
+            "x😀".repeat(9_000),
+            "x".repeat(PART + 1),
+        ];
+        for text in texts {
+            let mut reading = Reading::of_text(&text, PART);
+            let of = reading.parts();
+            assert!(of > 1);
+            let parts: Vec<_> = (1..=of).map(|part| reading.give(part).unwrap()).collect();
+            assert!(
+                parts
+                    .iter()
+                    .all(|part| !part.is_empty() && part.len() <= ROOM)
+            );
+            assert!(parts.concat() == text && reading.is_of(&text));
+            assert_eq!(Reading::of_text(&text, text.len()).parts(), 1);
+        }
+        assert_eq!(Reading::of_text("", PART).parts(), 1);
     }
 
     #[test]

@@ -4,6 +4,8 @@ export interface Trouble {
   places: string[];
   /** The owner is still where they tapped, so the message may take the focus. */
   focus: boolean;
+  /** What a repeat of that tap is known by, see `Then.at`. */
+  at: string;
 }
 
 /** Always there, for when the nearer places have gone. */
@@ -33,6 +35,11 @@ export class Troubles {
     if (!trouble && !this.#trouble) return;
     this.#trouble = trouble;
     this.#tell();
+  }
+
+  /** Something else says it better now. What went wrong with any other tap stays. */
+  drop(at: string): void {
+    if (this.#trouble?.at === at) this.set(undefined);
   }
 
   add(place: string): () => void {

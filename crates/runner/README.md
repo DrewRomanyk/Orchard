@@ -116,7 +116,7 @@ A tool can shorten the answer of an MCP tool before the model reads it, and Orch
 |---|---|---|
 | Codex 0.179.0 and 0.180.0 | Tested: it cuts the middle out of more than some 40,000 bytes and leaves the start and the end. | Tested: 390 KB arrive whole. It takes two settings, one without the other changes nothing. |
 | Claude Code | Read: more than 50,000 characters or 25,000 tokens go into a file, and the model gets its path. | Read: up to 500,000 characters arrive whole, because Orchard's list of tools asks for it with [`_meta`](https://code.claude.com/docs/en/mcp). No run has shown it. |
-| Antigravity, and tools behind a plugin | Not known | Nothing is set. [Issue 346](https://github.com/DrewRomanyk/Orchard/issues/346) is about that. |
+| Antigravity, and tools behind a plugin | Not known | Nothing is set there. The Host gives them [parts of less than 20,000 bytes](../../contracts/worker-tools/README.md#a-long-answer). |
 
 - For the first setting, Codex offers Orchard's tools beside its own `exec` instead of inside it. Nothing else in what the model is told or offered changed, and no approval was asked.
 - If a later Codex drops or renames one of the settings, `--strict-config` refuses it, no run starts, and the log names it. If it only calls Orchard's tools by another name, it says nothing, and [`tests/long_answers.rs`](tests/long_answers.rs) fails.
