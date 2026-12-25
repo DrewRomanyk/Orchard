@@ -754,12 +754,16 @@ impl Orchard {
     }
 
     pub fn add_task_with(&self, project: &str, title: &str, workflow: &str) -> String {
+        self.add_task_of(project, title, workflow, DESIGN)
+    }
+
+    pub fn add_task_of(&self, project: &str, title: &str, workflow: &str, design: &str) -> String {
         let task = json!({
             "title": title,
             "outcome": "At night nothing rings.",
             "workflow": workflow,
             "fingerprint": self.fingerprint(workflow),
-            "design": DESIGN,
+            "design": design,
         });
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
         let id = task["id"].as_str().unwrap();
@@ -1060,6 +1064,12 @@ pub fn answer(task: &Value, question: &Value) -> (String, Value) {
 
 /// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
 pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
+    let told = told(place, phase, tool, given)?;
+    Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap())
+}
+
+/// The same with the words that the agent reads.
+pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<String, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
     let run = format!("private/runs/{id}-{generation}/secret/token");
     let path = place.data().join(run);
@@ -1085,7 +1095,7 @@ pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<V
     let (_, answer) = answer.split_once("\r\n\r\n").unwrap();
     let answer: Value = serde_json::from_str(answer).unwrap();
     match answer["text"].as_str() {
-        Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
+        Some(told) => Ok(told.into()),
         None => Err(text(&answer["message"]).into()),
     }
 }

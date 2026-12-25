@@ -5,7 +5,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{by_use::Token, types::*};
+use crate::{by_use::Token, tools::Tool, types::*};
 
 pub type Reply<T> = Result<T, Refusal>;
 
@@ -226,6 +226,9 @@ desk! {
         reach(worker: &Worker) -> ();
         /// Runs the command of an account that is paid by use. The answer is written nowhere.
         fresh_token(worker: &Worker) -> Token;
+        /// One part of what a tool answers that only reads. `text` is the whole answer, or nothing
+        /// if the run goes on with the one that it began.
+        part_of(worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> AnswerPart;
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;
         save_progress(worker: &Worker, call: &str, save: SaveProgress) -> Saved;
@@ -502,6 +505,13 @@ told! {
         /// How many there are.
         of: usize,
         pieces: Vec<ResultPiece>,
+    }
+
+    /// Only what is in `text` goes to the agent.
+    struct AnswerPart {
+        text: String,
+        part: usize,
+        of: usize,
     }
 
     struct ResultPiece {
@@ -811,6 +821,8 @@ taken! {
         note: Option<String>,
         reworded: Option<Reworded>,
     }
+
+    struct ReadPart { part: Option<usize>, }
 
     struct ReadResult { result_id: Id, part: usize, }
 
