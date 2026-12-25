@@ -47,7 +47,7 @@ Open the link it prints. The link works once. A made-up project fills with work 
 
 Chrome offers to install the page at the right end of the address bar. Orchard then has an icon and a window of its own, without tabs, and the icon counts what needs you. Orchard itself still has to run. To be rid of the app, choose Uninstall in its window's menu.
 
-Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again or you quit the browser. A last notification then asks you to sign in. If the test there does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
+Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. A last notification then asks you to sign in. It also ends when you quit the browser. If the test there does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
 
 It works the same if you reach Orchard [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). Each port is an app of its own.
 

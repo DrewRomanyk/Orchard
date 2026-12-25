@@ -1,6 +1,6 @@
 # Start on Linux
 
-The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. On 2026-12-24 somebody followed steps 2 to 6 word by word on a computer with an AMD or Intel processor and Ubuntu 24.04 under WSL, with an empty home folder, a script as the agent, the page opened on the same computer, and a build from the day before that was brought up to date.
+The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. On 2026-12-24 an agent followed steps 2 to 6 word by word, on a computer with an AMD or Intel processor and Ubuntu 24.04 under WSL. It had an empty home folder and a script as the worker, opened the page on the same computer, and brought an older build up to date. It left out `ssh`, `loginctl enable-linger` and a restart of the machine.
 
 You need a normal user who may use `sudo`, about 3 GB of space, and `ssh` from the laptop to the machine. If you sit at the machine itself, you need no `ssh` and leave out [step 4](#4-open-it-on-your-laptop): open the link there.
 
