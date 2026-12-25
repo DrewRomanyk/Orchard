@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::future;
 use orchard_runner::{
     AgentRoom, GuardCommand, LeadsTo, Reach, Route,
     contract::{self, Limit, Planned, RoomFor, RoomPlan, Runner},
@@ -51,11 +52,11 @@ const ASK: Duration = Duration::from_secs(10);
 const FIND: Duration = Duration::from_secs(10);
 /// And both together for all rooms of a plugin. An owner waits 30 seconds for all that it says.
 const ALL: Duration = Duration::from_secs(15);
-/// How many servers are looked for at a time, whoever asks. Nobody can end such a search, and one
-/// without an answer goes on for long after nobody waits for it.
-const SEARCHES: usize = 16;
-/// And for one plugin, so that it leaves places for the others.
-const FOR_ONE: usize = 4;
+/// How many servers are looked for at a time for one plugin: as many as a room can have. Nobody can
+/// end such a search, and one without an answer goes on for long after nobody waits for it.
+const FOR_ONE: usize = 20;
+/// And for all of them, so that no plugin takes the places of the others.
+const SEARCHES: usize = 4 * FOR_ONE;
 /// How long this computer is not tried again after it could not build a room. The owner may repair
 /// that meanwhile.
 const UNFIT: Duration = Duration::from_secs(60);
@@ -122,14 +123,18 @@ impl Looked {
 }
 
 impl Searches {
-    /// Where a server of this plugin's room is now. Without a plugin it is the owner's proxy, which
-    /// is one for all, so it takes no place from anybody. An address stands for itself.
+    /// Where a server of this plugin's room is now. Without a plugin it waits for no place: the
+    /// owner's proxy is one for all, and of the servers that they confirmed as near there are never
+    /// more than they said yes to. An address stands for itself.
     async fn find(&self, plugin: Option<&str>, server: &str, end: Instant) -> Looked {
         if super::fault::is_lost(server) {
             return Looked::Nowhere;
         }
         let name = server.to_owned();
-        let search = move || Looked::now(&name);
+        let search = move || {
+            super::fault::hangs(&name);
+            Looked::now(&name)
+        };
         if server.parse::<SocketAddr>().is_ok() {
             return blocking(search).await.unwrap_or(Looked::Unclear);
         }
@@ -485,17 +490,19 @@ fn way(
         (Looked::Nowhere, Some(near)) => {
             return Err(format!(
                 "Orchard cannot find {shown} now. You confirmed that it is {}, so Orchard does not \
-                 look for it elsewhere. It tries again by itself.",
+                 look for it elsewhere. It tries again by itself. If it is gone from there for \
+                 good, take back your yes to this account. Then Orchard looks for it anew.",
                 place(near)
             ));
         }
-        (Looked::NotYet, _) if near.is_some() || proxy.is_none() => {
+        // Also behind a proxy: it may be near, and then it must not go there.
+        (Looked::NotYet, _) => {
             return Err(format!(
                 "Orchard could not look for {shown} yet, because it still waits for the answers to \
                  other searches. It tries again by itself."
             ));
         }
-        (Looked::Nowhere | Looked::NotYet, _) => None,
+        (Looked::Nowhere, _) => None,
     };
     let reach = match &found {
         Some(found) => Some(
@@ -534,26 +541,49 @@ impl Orchard {
         id: &str,
         accounts: impl Iterator<Item = &contract::Account>,
     ) -> Option<HashMap<String, Found>> {
-        let mut rooms = HashMap::new();
-        let confirmed = self.confirmed();
-        let mut end = None;
-        for account in accounts.filter(|one| needs_one(one)) {
-            let found = match self.try_a_room().await {
-                Err(why) => Err(why),
-                Ok(_) => {
-                    let end = *end.get_or_insert_with(|| Instant::now() + ALL);
-                    // What they took back says nothing any more about where a server has to be.
-                    let is_it = |known: &&PluginAccount| {
-                        known.holds && known.plugin == id && known.theirs == *account.id
-                    };
-                    let known = confirmed.iter().find(is_it);
-                    let known = known.and_then(super::attached::confirmed_room);
-                    self.ask_for_room(id, account, known.as_ref(), end).await?
-                }
-            };
-            rooms.insert(account.id.to_string(), found);
+        let accounts: Vec<_> = accounts.filter(|one| needs_one(one)).collect();
+        if accounts.is_empty() {
+            return Some(HashMap::new());
         }
-        Some(rooms)
+        if let Err(why) = self.try_a_room().await {
+            let none = |one: &&contract::Account| (one.id.to_string(), Err(why.clone()));
+            return Some(accounts.iter().map(none).collect());
+        }
+        let confirmed = self.confirmed();
+        let end = Instant::now() + ALL;
+        let turn = tokio::sync::Mutex::new(());
+        let mut rooms = vec![];
+        for account in accounts {
+            // What they took back says nothing any more about where a server has to be.
+            let is_it = |known: &&PluginAccount| {
+                known.holds && known.plugin == id && known.theirs == *account.id
+            };
+            let known = confirmed.iter().find(is_it);
+            let known = known.and_then(super::attached::confirmed_room);
+            rooms.push(self.room_in_turn(id, account, known, end, &turn));
+        }
+        future::join_all(rooms).await.into_iter().collect()
+    }
+
+    /// The plugin is asked for one after the other. Meanwhile the servers of all of them are looked
+    /// for, so none has to wait for the names of another one. `None` if Orchard closes.
+    async fn room_in_turn(
+        &self,
+        id: &str,
+        account: &contract::Account,
+        confirmed: Option<Facts>,
+        end: Instant,
+        turn: &tokio::sync::Mutex<()>,
+    ) -> Option<(String, Found)> {
+        let plan = {
+            let _turn = turn.lock().await;
+            self.ask_for_room(id, account, end).await?
+        };
+        let found = match plan {
+            Ok(plan) => self.look_at_room(id, plan, confirmed.as_ref(), end).await,
+            Err(why) => Err(why),
+        };
+        Some((account.id.to_string(), found))
     }
 
     /// The room of this one account as it is now, and what builds it. `None` if Orchard closes.
@@ -567,8 +597,11 @@ impl Orchard {
             Err(why) => return Some(Err(why)),
             Ok(room) => room,
         };
-        let found = self.ask_for_room(id, account, Some(confirmed), Instant::now() + ALL);
-        let found = found.await?;
+        let end = Instant::now() + ALL;
+        let found = match self.ask_for_room(id, account, end).await? {
+            Ok(plan) => self.look_at_room(id, plan, Some(confirmed), end).await,
+            Err(why) => Err(why),
+        };
         Some(found.map(|facts| (room, facts)))
     }
 
@@ -603,13 +636,13 @@ impl Orchard {
         built
     }
 
+    /// What the plugin says belongs in it. `None` if Orchard closes.
     async fn ask_for_room(
         &self,
         id: &str,
         account: &contract::Account,
-        confirmed: Option<&Facts>,
         end: Instant,
-    ) -> Option<Found> {
+    ) -> Option<Result<RoomPlan, String>> {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             let why = "took too long over the closed rooms of its other accounts.";
@@ -621,9 +654,7 @@ impl Orchard {
         };
         let room = move |limit: &Limit| plugin.room(&ask, limit);
         let why = match self.call(ASK.min(left), room).await.ok()? {
-            Ok(Planned::Room(plan)) => {
-                return Some(self.look_at_room(id, *plan, confirmed, end).await);
-            }
+            Ok(Planned::Room(plan)) => return Some(Ok(*plan)),
             Ok(Planned::Refused { why }) => its_words(&why),
             Err(fault) => fault_in_words(&fault),
         };
@@ -680,17 +711,15 @@ impl Orchard {
             Ok::<_, String>(Some((Proxy { server, place }, found)))
         };
         let was = |server: &str| *confirmed?.servers.get(server)?;
-        let mut servers: Vec<_> = plan.servers.iter().map(|one| one.to_string()).collect();
-        // These get the places first, because without an answer about one of them nothing starts.
-        servers.sort_by_key(|server| !is_near(was(server)));
-        let looked = servers.iter();
-        let looked = looked.map(|server| searches.find(Some(id), server, end));
-        let looked = futures_util::future::join_all(looked);
-        let (proxy, looked) = futures_util::future::join(proxy, looked).await;
+        let looked = plan.servers.iter().map(|server| {
+            let by = Some(id).filter(|_| !is_near(was(server)));
+            searches.find(by, server, end)
+        });
+        let (proxy, looked) = future::join(proxy, future::join_all(looked)).await;
         let proxy = proxy?;
-        let servers = servers.into_iter().zip(looked).map(|(server, looked)| {
-            let way = way(&server, looked, was(&server), proxy.as_ref(), own)?;
-            Ok((server, way))
+        let servers = plan.servers.iter().zip(looked).map(|(server, looked)| {
+            let way = way(server, looked, was(server), proxy.as_ref(), own)?;
+            Ok((server.to_string(), way))
         });
         let servers = servers.collect::<Result<BTreeMap<_, _>, String>>()?;
         // If nothing goes through it, the owner has nothing to confirm about it.
@@ -848,27 +877,30 @@ mod tests {
         let searches = Rooms::default().searches;
         let mut held = vec![];
         let mut hang = async |id: &str| {
-            let (goes, search) = hangs();
-            held.push(goes);
-            let server = format!("{}.example:443", held.len());
-            searches.run(Some(id), &server, soon(), search).await
+            let each = (0..FOR_ONE).map(|n| {
+                let (goes, search) = hangs();
+                held.push(goes);
+                let server = format!("{id}-{n}.example:443");
+                let searches = &searches;
+                async move { searches.run(Some(id), &server, soon(), search).await }
+            });
+            let found = future::join_all(each.collect::<Vec<_>>()).await;
+            assert!(found.iter().all(|one| *one == Looked::Nowhere), "{found:?}");
         };
         let done = || Looked::Unclear;
-        for _ in 0..FOR_ONE {
-            assert_eq!(hang("a").await, Looked::Nowhere);
-        }
-        assert_eq!(hang("a").await, Looked::NotYet);
+        // As many as one room can have.
+        hang("a").await;
+        let more = searches.run(Some("a"), "a:1", soon(), done).await;
+        assert_eq!(more, Looked::NotYet);
         assert_eq!(searches.run(Some("b"), "b:1", soon(), done).await, done());
         for id in ["b", "c", "d"] {
-            for _ in 0..FOR_ONE {
-                assert_eq!(hang(id).await, Looked::Nowhere);
-            }
+            hang(id).await;
         }
-        // Now all are taken. That says nothing about the server. The owner's proxy needs no place, and
-        // neither does an address.
+        // Now all are taken. That says nothing about the server. The owner's proxy and what they
+        // confirmed as near need no place, and neither does an address.
         let found = searches.find(Some("e"), "agents.example.com:443", soon());
         assert_eq!(found.await, Looked::NotYet);
-        assert_eq!(searches.run(None, "proxy:1", soon(), done).await, done());
+        assert_eq!(searches.run(None, "near:1", soon(), done).await, done());
         for (address, reach) in [
             ("192.0.2.7:443", Reach::Outside),
             ("[::1]:4000", Reach::ThisComputer),
@@ -903,7 +935,7 @@ mod tests {
         let later = Instant::now() + Duration::from_secs(20);
         let waits = searches.run(Some("a"), name, later, never);
         let ends = async { drop(goes) };
-        let (found, ()) = futures_util::future::join(waits, ends).await;
+        let (found, ()) = future::join(waits, ends).await;
         assert_eq!(found, Looked::Unclear);
         // What it said does not count for the next one.
         let new = || Looked::NotYet;
@@ -1090,8 +1122,10 @@ mod tests {
             let words = "Orchard cannot find agents.example.com:443 now. You confirmed that it is \
                          in your own network,";
             assert!(said.starts_with(words), "{said}");
-            let said = way(Looked::NotYet).unwrap_err();
-            assert!(said.contains("It tries again by itself."), "{said}");
+            assert!(
+                said.contains("take back your yes to this account."),
+                "{said}"
+            );
             assert_eq!(way(Looked::Unclear), Err(not_found(name)));
             // Somewhere else is another room, and the owner is asked.
             let here = found(Some(Reach::ThisComputer), "127.0.0.1:443");
@@ -1102,13 +1136,17 @@ mod tests {
         assert_eq!(way(name, far(), near, Some(&by), 4777), Ok(None));
         // Behind a proxy, one that was never confirmed as near can be known to nobody here.
         for was in [None, Some(Reach::Outside)] {
-            for looked in [Looked::Nowhere, Looked::NotYet] {
-                let through = way(name, looked, was, Some(&by), 4777);
-                assert_eq!(through, Ok(None), "{was:?}");
+            let through = way(name, Looked::Nowhere, was, Some(&by), 4777);
+            assert_eq!(through, Ok(None), "{was:?}");
+        }
+        // But if nobody looked, it can be near all the same, and the owner would confirm the wrong way.
+        for was in [None, near, Some(Reach::Outside)] {
+            for proxy in ways {
+                let said = way(name, Looked::NotYet, was, proxy, 4777).unwrap_err();
+                assert!(said.contains("could not look for"), "{said}");
+                assert!(said.contains("It tries again by itself."), "{said}");
             }
         }
-        let said = way(name, Looked::NotYet, None, None, 4777).unwrap_err();
-        assert!(said.contains("It tries again by itself."), "{said}");
     }
 
     #[test]

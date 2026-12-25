@@ -153,6 +153,21 @@ pub fn is_lost(_: &str) -> bool {
     false
 }
 
+/// The search for a server gets no answer while the file that `ORCHARD_HANGS` names has it in a line.
+#[cfg(debug_assertions)]
+pub fn hangs(server: &str) {
+    let Some(file) = std::env::var_os("ORCHARD_HANGS") else {
+        return;
+    };
+    let is_there = |names: String| names.lines().any(|one| one == server);
+    while std::fs::read_to_string(&file).is_ok_and(is_there) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub fn hangs(_: &str) {}
+
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]
 pub fn answers_age() -> bool {

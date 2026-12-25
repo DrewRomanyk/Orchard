@@ -82,18 +82,20 @@ def describe():
     can = dict.fromkeys(
         ("ownTools", "cleanSetup", "ownerSetup", "seesSent", "confirmStop"), "yes")
     can |= dict.fromkeys(("goesOn", "sandbox", "model", "effort"), "no")
+    names = ["somebody", *product.get("others", {})]
     return {"format": 1, "name": "Workshop", "version": "1", "accounts": [{
-        "id": "somebody", "name": "Agent", "version": "1", "pays": "nobody",
+        "id": name, "name": "Agent", "version": "1", "pays": "nobody",
         "reach": "orchard_only", "about": "It follows a script.", "ready": {"is": "yes"},
         "can": can, "calls": ["room"],
-    }]}
+    } for name in names]}
 
 
 def room():
     return {
         "is": "room", "program": os.path.realpath("/usr/bin/python3"),
         "args": ["-I", str(AGENT / "host.py"), *product.get("args", [])],
-        "readable": [str(AGENT)], "servers": product.get("servers", []),
+        "readable": [str(AGENT)],
+        "servers": product.get("others", {}).get(ask["account"], product.get("servers", [])),
     }
 
 
@@ -1044,6 +1046,52 @@ fn a_near_server_that_nobody_finds_for_a_moment_holds_back_the_start_and_nothing
         account["why"] == says && account["account"].is_null()
     });
     assert_eq!(asked.lock().unwrap().len(), 0);
+    shop.host.stop();
+}
+
+/// As behind a proxy whose name service drops the names of the internet. The names of one account
+/// take no time from another one, and never keep a near server from being found.
+#[test]
+fn names_that_get_no_answer_hold_back_no_other_account() {
+    let (port, _) = proxy();
+    let proxy = format!("http://localhost:{port}");
+    let mut product = json!({ "servers": ["localhost:4000"], "proxy": proxy });
+    let mut shop = Workshop::with(&product, "", WORKS);
+    shop.host.stop();
+    let hangs = shop.place.path("hangs");
+    // Together they are as many as Orchard looks for at a time.
+    let names = |account: &str, many| -> Vec<_> {
+        let each = 0..many;
+        each.map(|n| format!("{account}-{n}.example.com:443"))
+            .collect()
+    };
+    let others = [names("b", 9), names("c", 9), names("d", 2)];
+    fs::write(&hangs, others.concat().join("\n")).unwrap();
+    product["others"] = json!({ "b": others[0], "c": others[1], "d": others[2] });
+    behaves(&shop.place, &product);
+    shop.host = start_host(&shop.place, &[("ORCHARD_HANGS", hangs.to_str().unwrap())]);
+
+    let all_have_rooms = |many: usize| {
+        let is_there = |plugin: &Value| plugin["accounts"].as_array().map(Vec::len) == Some(many);
+        let plugin = plugin_when(&shop.host, "described", is_there);
+        let accounts = plugin["accounts"].as_array().unwrap();
+        for account in accounts {
+            assert!(account["room"].is_object(), "{plugin:#}");
+        }
+        assert!(accounts[0]["account"].is_string(), "{plugin:#}");
+        assert_eq!(accounts[0]["why"], Value::Null, "{plugin:#}");
+    };
+    all_have_rooms(4);
+    // Those searches still go on when Orchard looks the next time.
+    product["others"]["e"] = json!([]);
+    behaves(&shop.place, &product);
+    all_have_rooms(5);
+    let task = shop.host.add_task(&shop.project, "Quiet hours");
+    let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+    shop.host.tap(&path, &body);
+    shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
+    fs::remove_file(&hangs).unwrap();
     shop.host.stop();
 }
 
