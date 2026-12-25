@@ -17,7 +17,7 @@ use std::{
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
-    process::{Pid, Signal, getpgid},
+    process::{Pid, Signal, test_kill_process_group},
 };
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +64,7 @@ pub struct Launch {
 }
 
 /// How to run [`crate::guard::main`], such as `orchard guard`. The path of its record is added.
+/// It must soon lead a group of its own, as that one does.
 #[derive(Debug, Clone)]
 pub struct GuardCommand {
     pub program: PathBuf,
@@ -95,7 +96,8 @@ fn leads(child: u32) -> bool {
     let end = Instant::now() + LEADS;
     let id = Pid::from_raw(child.cast_signed());
     loop {
-        if id.is_some() && getpgid(id).ok() == id {
+        // Its number is still its own, so nobody else can lead a group with it.
+        if id.is_some_and(|id| test_kill_process_group(id).is_ok()) {
             return true;
         }
         if has_ended(child).unwrap_or(true) || Instant::now() >= end {
