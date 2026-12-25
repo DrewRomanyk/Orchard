@@ -1,0 +1,16 @@
+{
+  "why": "Apply advance exactly and refuse the stale version",
+  "steps": [
+    {
+      "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
+      "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",35],[\"b\",65]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"variant": "a", "percent": 35}, "action": "advance", "operation": "op-1"},
+      "answers": [{"did": {"says": "The file has the requested setting.", "version": "0ea387b6ea351e3b31ab30a240098e8cca0a205db4dab1bb0d2c230a37aa9635"}}]
+    },
+    {
+      "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",35],[\"b\",65]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"variant": "a", "percent": 35}, "action": "advance", "operation": "op-2"},
+      "answers": [{"refused": "The file has changed. Look again."}]
+    }
+  ]
+}

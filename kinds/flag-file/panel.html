@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flag rollout</title>
+<style>
+:root { color-scheme:light; --ink:#182820; --muted:#52655c; --paper:#f4f7f3; --card:white; --line:#d3dfd6; --accent:#126044; --on:#fff }
+:root[data-theme=dark] { color-scheme:dark; --ink:#edf6f0; --muted:#afc5bb; --paper:#101b18; --card:#182722; --line:#385147; --accent:#8ae3b9; --on:#0a3024 }
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.5 system-ui,sans-serif; overflow-wrap:anywhere; accent-color:var(--accent) }
+main { max-width:46rem; margin:auto; padding:clamp(12px,4vw,26px) }
+header, .row, .bucket { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px }
+header>div,.bucket>div { flex:1; min-width:8rem }
+h1,h2,p { margin:0 }
+h1 { font-size:1.5rem; letter-spacing:-.03em }
+h2,small { font-size:.76rem; font-weight:700; text-transform:uppercase; letter-spacing:.09em; color:var(--muted) }
+section { margin:14px 0; padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--card) }
+button,select { max-width:100%; font:inherit; font-weight:600; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:9px 13px; min-height:44px; border-radius:10px }
+button { cursor:pointer }
+button:hover:enabled { border-color:var(--accent) }
+button:disabled { opacity:.55; cursor:default }
+:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+.primary { color:var(--on); background:var(--accent); border-color:transparent }
+#summary,#history,#status,code { color:var(--muted); margin-top:8px }
+.bucket { padding:12px 0; border-bottom:1px solid var(--line) }
+.bucket:last-child { border:0; padding-bottom:0 }
+code { display:block; white-space:pre-wrap; font-size:.85rem; max-height:9rem; overflow:auto }
+output { font-size:2rem; font-weight:650; color:var(--accent); font-variant-numeric:tabular-nums }
+input { width:100%; min-height:44px; margin:12px 0; cursor:pointer }
+#editor { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
+#status { min-height:1.5em }
+</style>
+<main>
+<header><div><small id="state">Flagd</small><h1 id="title">Waiting for a reading</h1></div>
+<button id="refresh">Refresh</button><button id="toggle" hidden></button></header>
+<section id="config" hidden>
+<h2 id="mode"></h2><p id="summary"></p>
+<details id="details"><summary>See the rule in the file</summary><code id="rule" tabindex="0"></code></details>
+<div id="editor" hidden>
+<div class="row"><label for="variant">Share that gets</label><select id="variant"></select></div>
+<div class="row"><label for="share">Proposed share</label><output id="value" for="share"></output></div>
+<input type="range" id="share" min="0" max="100" step="any">
+<div class="row"><span>Other variants share the rest</span><button class="primary" id="apply">Ask to set share</button></div>
+</div>
+</section>
+<section><h2>Variants</h2><div id="buckets"></div></section>
+<h2>Changes while open</h2><p id="history" aria-live="polite">Waiting for a reading</p>
+<p id="status" role="status">Orchard will ask before making any change.</p>
+</main>
+<script>
+const el = id => document.getElementById(id)
+const host = (() => {
+  let serial = 0
+  const send = message => parent.postMessage(message, '*')
+  const look = () => send({look:true})
+  window.addEventListener('message', ({source,data}) => {
+    if (source !== parent || !data) return
+    if (['dark','light'].includes(data.theme)) document.documentElement.dataset.theme = data.theme
+    if (data.artifact) render(data.artifact)
+    if (data.answer && data.answer.id === String(serial)) {
+      el('status').textContent = [data.answer.state,data.answer.says].filter(Boolean).join(' · ')
+      if (data.answer.state === 'did') look()
+    }
+  })
+  new ResizeObserver(([entry]) => send({height:Math.min(2000,Math.ceil(entry.contentRect.height))}))
+    .observe(document.body)
+  return {
+    ready: () => send({ready:true}), look,
+    ask(action,input) {
+      send({ask:{id:String(++serial),action,input}})
+      el('status').textContent = 'Waiting for Orchard’s question…'
+    }
+  }
+})()
+
+let current
+const percent = n => Number(n.toFixed(6)) + '%'
+const selected = () => current.data.shares.find(([key]) => key === el('variant').value)[1]
+function preview() {
+  const n = el('share').valueAsNumber
+  el('share').setAttribute('aria-label','Share that gets '+el('variant').value)
+  el('value').textContent = percent(n)
+  el('share').setAttribute('aria-valuetext',percent(n))
+  el('apply').disabled = n === selected()
+}
+function choose() {
+  el('share').value = selected()
+  preview()
+}
+function render(next) {
+  if (current?.version === next.version) return
+  const {fields:f,data:d} = next
+  const previous = current
+  current = next
+  const changes = []
+  if (previous) {
+    for (const [key,label] of [['state','Switch'],['default_variant','Default'],['targeting','Rule']]) {
+      const old = previous.fields[key]
+      if (old !== f[key]) changes.push(label+' '+(old ?? 'app default')+' → '+(f[key] ?? 'app default'))
+    }
+    if (JSON.stringify(previous.data.shares) !== JSON.stringify(d.shares)) {
+      const summary = shares => shares.map(([key,n]) => key+' '+percent(n)).join(', ') || 'no split'
+      changes.push(summary(previous.data.shares)+' → '+summary(d.shares))
+    }
+    if (JSON.stringify(previous.data.variants) !== JSON.stringify(d.variants)) changes.push('Variant values changed')
+    if (!changes.length && JSON.stringify(previous.data.targeting) !== JSON.stringify(d.targeting)) changes.push('Rule changed')
+  }
+  el('history').textContent = changes.join(' · ') || (previous ? 'File changed elsewhere or was reformatted' : 'No changes yet')
+  el('title').textContent = next.title
+  el('state').textContent = 'Flag · '+f.state
+  el('toggle').hidden = el('config').hidden = false
+  const state = f.state === 'on' ? 'off' : 'on'
+  el('toggle').textContent = 'Ask to turn '+state
+  el('toggle').onclick = () => host.ask('switch',{state})
+  el('mode').textContent = {fractional:'Who gets what',static:'One choice for everyone',more_complex:'More complex'}[f.targeting]
+  const fallback = f.default_variant == null ? 'the app’s default' : '“'+f.default_variant+'”'
+  el('summary').textContent = f.state === 'off' ? 'Off. Everyone gets the app’s default. Settings below are inactive.'
+    : f.targeting === 'static' ? 'Everyone gets '+fallback+'.'
+    : (d.shares.length ? d.shares.map(([name,n]) => 'About '+percent(n)+' get “'+name+'”. ').join('') : 'The rule is too complex to describe with one percentage. ')+'If the rule makes no choice, people get '+fallback+'.'
+  el('details').hidden = f.targeting === 'static'
+  el('rule').textContent = JSON.stringify(d.targeting,null,2)
+  el('editor').hidden = d.shares.length < 2
+  if (d.shares.length >= 2) {
+    el('variant').replaceChildren(...d.shares.map(([key]) => new Option(key,key)))
+    choose()
+  }
+  const weights = new Map(d.shares)
+  el('buckets').replaceChildren()
+  for (const [key,value] of Object.entries(d.variants)) {
+    const row = document.createElement('div')
+    row.className = 'bucket'
+    const label = document.createElement('div')
+    label.textContent = key+(weights.has(key) ? ' · '+percent(weights.get(key)) : '')
+    const code = document.createElement('code')
+    code.textContent = JSON.stringify(value)
+    label.append(code)
+    const button = document.createElement('button')
+    button.disabled = key === f.default_variant
+    button.textContent = button.disabled ? 'Default' : 'Ask to use as default'
+    button.setAttribute('aria-label',button.textContent+' · '+key)
+    button.onclick = () => host.ask('set_default',{variant:key})
+    row.append(label,button)
+    el('buckets').append(row)
+  }
+}
+el('refresh').onclick = host.look
+el('variant').onchange = choose
+el('share').oninput = () => {
+  el('share').value = Math.round(el('share').valueAsNumber * 100) / 100
+  preview()
+}
+el('apply').onclick = () => host.ask('set_share',{variant:el('variant').value,percent:el('share').valueAsNumber})
+host.ready()
+</script>
+</html>

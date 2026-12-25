@@ -1,0 +1,244 @@
+import hashlib
+import json
+import math
+import os
+import sys
+from pathlib import Path
+import unicodedata
+from fractions import Fraction
+from urllib.parse import quote, unquote
+
+from file import REMOVE, Refusal, directory, install, parse, patch, snapshot
+
+
+def clean(name):
+    return (isinstance(name, str) and 0 < len(name) <= 2000 and name == name.strip()
+            and all(unicodedata.category(c) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+                    and c not in "\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0" for c in name))
+
+
+def identify(path, key):
+    return path + "#" + quote(key, safe="")
+
+
+def split(identity):
+    path, _, encoded = identity.rpartition("#")
+    key = unquote(encoded, errors="strict")
+    if (not path.startswith("/") or ".." in path.split("/") or not clean(identity)
+            or not clean(key) or len(identity) > 500 or identity != identify(path, key)):
+        raise Refusal("Use an absolute path and a percent-encoded flag key after #.")
+    return path, key
+
+
+def variable(expr):
+    return isinstance(expr, dict) and list(expr) == ["var"] and isinstance(expr["var"], str)
+
+
+def distribution(rule, variants):
+    if not isinstance(rule, dict) or list(rule) != ["fractional"]:
+        return []
+    parts = rule["fractional"]
+    if not isinstance(parts, list) or not parts:
+        return []
+    if isinstance(parts[0], dict):
+        seed = parts[0]
+        if not variable(seed):
+            if list(seed) != ["cat"] or not isinstance(seed["cat"], list) or not seed["cat"]:
+                return []
+            if not all(isinstance(item, str) or variable(item) for item in seed["cat"]):
+                return []
+        parts = parts[1:]
+    weights = {}
+    for pair in parts:
+        if not isinstance(pair, list) or len(pair) not in (1, 2):
+            return []
+        name, weight = pair[0], pair[1] if len(pair) == 2 else 1
+        if (not isinstance(name, str) or name not in variants or name in weights
+                or type(weight) is not int or weight < 0):
+            return []
+        weights[name] = weight
+    total = sum(weights.values())
+    if not 0 < total <= 2147483647:
+        return []
+    return [[name, 100 * weight / total] for name, weight in weights.items()]
+
+
+class Gone(Exception):
+    pass
+
+
+def read(text, key):
+    root = parse(text)
+    flags = root["flags"]
+    if isinstance(flags, list):
+        if any(not clean(item["key"]) for item in flags) or len({f["key"] for f in flags}) != len(flags):
+            raise ValueError()
+        index = next((i for i, f in enumerate(flags) if f["key"] == key), None)
+        if index is None:
+            raise Gone()
+    elif isinstance(flags, dict):
+        if key not in flags:
+            raise Gone()
+        index = key
+    else:
+        raise ValueError()
+    flag = flags[index]
+    state = {"ENABLED": "on", "DISABLED": "off"}[flag["state"]]
+    variants = flag["variants"]
+    default = flag.get("defaultVariant")
+    if (not isinstance(variants, dict) or not variants or not all(map(clean, variants))
+            or default is not None and default not in variants):
+        raise ValueError()
+    kinds = {"number" if type(v) in (int, float) else type(v) for v in variants.values()}
+    if len(kinds) != 1 or type(None) in kinds:
+        raise ValueError()
+    rule = flag.get("targeting")
+    shares = distribution(rule, variants)
+    mode = "fractional" if shares else "static" if "targeting" not in flag or rule == {} else "more_complex"
+    fields = dict(state=state, default_variant=default, targeting=mode,
+                  variant=shares[0][0] if shares else None, percent=shares[0][1] if shares else None)
+    data = dict(variants=variants, shares=shares, targeting=rule)
+    if len(json.dumps(data, allow_nan=False)) > 240000:
+        raise Refusal("This flag exceeds the panel data limit.")
+    version = hashlib.sha256(text.encode()).hexdigest()
+    return ("flags", index), flag, dict(title=key[:300], version=version, fields=fields, entries=[], data=data)
+
+
+def winner(reading):
+    if reading["fields"]["state"] == "on":
+        return next((name for name, share in reading["data"]["shares"] if share == 100), None)
+
+
+def weights_for(pairs, variant, percent):
+    if type(percent) not in (int, float) or not 0 <= percent <= 100:
+        raise Refusal("Use a percentage from 0 to 100.")
+    weights = {p[0]: p[1] if len(p) == 2 else 1 for p in pairs}
+    if variant not in weights or len(weights) < 2:
+        raise Refusal("Choose a variant from a rule that divides people between two or more variants.")
+    weights[variant] = 0
+    if not sum(weights.values()) and percent != 100:
+        if len(weights) != 2:
+            raise Refusal("The rule does not say how to divide the rest between the other variants.")
+        for name in weights:
+            weights[name] = int(name != variant)
+    share = Fraction(str(percent)) / 100
+    remaining = sum(weights.values()) or 1
+    ratios = [share if name == variant else (1 - share) * w / remaining for name, w in weights.items()]
+    total = math.lcm(*(r.denominator for r in ratios))
+    if total > 2147483647:
+        raise Refusal("Use fewer decimal places for this share.")
+    if 100 % total == 0:
+        total = 100
+    return [int(r * total) for r in ratios]
+
+
+def change(path, flag, reading, action, inputs):
+    if action == "switch" and inputs in ({"state": "on"}, {"state": "off"}):
+        return {(*path, "state"): "ENABLED" if inputs["state"] == "on" else "DISABLED"}
+    variant = inputs.get("variant")
+    if variant not in flag["variants"]:
+        raise Refusal("Choose an existing variant.")
+    edits = {}
+    if action in ("advance", "set_share") and inputs.keys() == {"variant", "percent"}:
+        shares = reading["data"]["shares"]
+        if not shares:
+            raise Refusal("This rule is too complex to change with a percentage.")
+        if action == "advance" and (reading["fields"]["state"] != "on"
+                                    or variant != shares[0][0] or inputs["percent"] <= shares[0][1]):
+            raise Refusal("Turn the flag on and choose a larger share for the first variant in the rule.")
+        parts = flag["targeting"]["fractional"]
+        offset = len(parts) - len(shares)
+        weights = weights_for(parts[offset:], variant, inputs["percent"])
+        for i, weight in enumerate(weights, offset):
+            pair = (*path, "targeting", "fractional", i)
+            if len(parts[i]) == 1:
+                edits[pair] = lambda _, w=weight: f", {w}"
+            else:
+                edits[(*pair, 1)] = weight
+        return edits
+    if inputs.keys() != {"variant"} or action not in ("set_default", "finish_rollout"):
+        raise Refusal("Unknown action or unexpected input.")
+    if action == "finish_rollout":
+        if winner(reading) != variant:
+            raise Refusal("The flag must be on with this variant at 100%.")
+        edits[(*path, "targeting")] = REMOVE
+    if "defaultVariant" in flag:
+        edits[(*path, "defaultVariant")] = variant
+    else:
+        edits[path] = lambda _: ', "defaultVariant": ' + json.dumps(variant)
+    return edits
+
+
+def act(q):
+    path, key = split(q["artifact"]["id"])
+    name = os.path.basename(path)
+    with directory(path, writing=True) as fd:
+        text, info = snapshot(fd, name)
+        location, flag, reading = read(text, key)
+        if reading["version"] != q["artifact"]["version"]:
+            return {"refused": "The file has changed. Look again."}
+        after = patch(text, change(location, flag, reading, q["action"], q["input"]))
+        version = read(after, key)[2]["version"]
+        if after != text:
+            problem = install(fd, name, text, info, after)
+            if problem:
+                return problem
+        return {"did": {"says": "The file has the requested setting.", "version": version}}
+
+
+def look(identity):
+    try:
+        path, key = split(identity)
+        with directory(path) as fd:
+            text, _ = snapshot(fd, os.path.basename(path))
+        return dict(id=identity, reading=read(text, key)[2])
+    except Gone:
+        return dict(id=identity, gone="The flag is absent.")
+    except FileNotFoundError:
+        return dict(id=identity, gone="The file is absent at this path.")
+    except Refusal as error:
+        return dict(id=identity, unknown=str(error))
+    except errors:
+        return dict(id=identity, unknown="Cannot read a flagd definition here.")
+
+
+errors = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError)
+
+
+def answer(q):
+    if q["question"] == "find":
+        path, _, key = q["text"].rpartition("#")
+        if not path.startswith("/") or not key:
+            return [{"not_mine": "Use /absolute/path#key."}]
+        try:
+            identity = identify(str(Path(path).resolve(strict=True)), unquote(key, errors="strict"))
+            result = look(identity)
+            if "reading" in result:
+                return [{"found": {"id": identity, "title": result["reading"]["title"]}}]
+        except (RuntimeError, *errors):
+            pass
+        return [{"failed": "Cannot find a readable flag at this path and key."}]
+    if q["question"] == "look":
+        return [look(a["id"]) for a in q["artifacts"]]
+    if q["question"] == "act":
+        try:
+            return [act(q)]
+        except Refusal as error:
+            return [{"refused": str(error)}]
+        except (Gone, *errors):
+            return [{"refused": "Cannot safely read or replace this flag file."}]
+    if q["question"] == "did_it":
+        return [{"unsure": "Flag files have no operation log."}]
+    if q["question"] == "moment":
+        a = q["artifact"]
+        reading = look(a["id"]).get("reading")
+        if (q["moment"]["name"] == "task_done" and reading
+                and reading["version"] == a["version"] and winner(reading)):
+            return [{"proposals": [dict(action="finish_rollout", input=dict(variant=winner(reading)),
+                                       why="The task is done and everyone already gets this variant. Make it the default and remove the rule.")]}]
+        return [{"proposals": []}]
+
+
+if __name__ == "__main__":
+    for line in answer(json.loads(sys.stdin.readline())) + [{"done": True}]:
+        print(json.dumps(line, allow_nan=False))

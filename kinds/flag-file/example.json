@@ -1,0 +1,22 @@
+{
+  "$schema": "https://flagd.dev/schema/v0/flags.json",
+  "flags": {
+    "menu": {
+      "state": "ENABLED",
+      "variants": { "new": true, "classic": false },
+      "defaultVariant": "classic",
+      "targeting": {
+        "fractional": [
+          { "var": "targetingKey" },
+          ["new", 15],
+          ["classic", 85]
+        ]
+      }
+    },
+    "banner": {
+      "state": "DISABLED",
+      "variants": { "spring": "Mint", "winter": "Ice" },
+      "defaultVariant": "winter"
+    }
+  }
+}
