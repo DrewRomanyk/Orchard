@@ -22,7 +22,7 @@
     { "name": "last_by", "title": "Who wrote last", "type": "text" },
     { "name": "last_at", "title": "Last message", "type": "time" },
     { "name": "private", "title": "The channel is private", "type": "yes_no" },
-    { "name": "shared", "title": "People of other companies are in the channel", "type": "yes_no" },
+    { "name": "shared", "title": "The channel is shared with another company", "type": "yes_no" },
     { "name": "closed", "title": "The channel is closed for new messages", "type": "yes_no" },
     { "name": "as_app", "title": "Orchard writes as an app, not as a person", "type": "yes_no" },
     { "name": "calls_without_you", "title": "Everybody may be called without you", "type": "yes_no" }
@@ -36,8 +36,8 @@
     { "name": "start_edited", "says": "The first message was edited", "when": { "entry": "start" }, "suggests": "wake" },
     { "name": "start_deleted", "says": "The first message was deleted", "when": { "field": "start", "becomes": "deleted" }, "suggests": "wake" },
     { "name": "channel_closed", "says": "The channel was closed for new messages", "when": { "field": "closed", "becomes": true }, "suggests": "batch" },
-    { "name": "channel_shared", "says": "People of other companies can be in the channel now", "when": { "field": "shared", "becomes": true }, "suggests": "batch" },
-    { "name": "changed", "says": "A message was written, edited or deleted", "when": { "field": "version", "changes": true }, "suggests": "observe" }
+    { "name": "channel_shared", "says": "The channel was shared with another company, or one was invited", "when": { "field": "shared", "becomes": true }, "suggests": "batch" },
+    { "name": "changed", "says": "A message, the channel or the account that writes is different", "when": { "field": "version", "changes": true }, "suggests": "observe" }
   ],
   "actions": [
     {
@@ -48,7 +48,7 @@
         { "name": "text", "title": "Text", "type": "long_text" }
       ],
       "changes": "This answer stands in the thread: {text}",
-      "protects": "The program checks right before that no message of the thread was written, edited or deleted since you looked. It refuses a text with @here, @channel or @everyone.",
+      "protects": "The program checks right before that the messages, the channel and the account that writes are what you saw. It refuses a text with @here, @channel or @everyone.",
       "risk": "If somebody writes in the same second, your answer is written all the same. Its notices cannot be taken back.",
       "possibleIf": [{ "field": "start", "is": "there" }, { "field": "closed", "is": false }],
       "always": [{ "field": "as_app", "is": true }, { "field": "shared", "is": false }],
@@ -66,7 +66,7 @@
         { "name": "text", "title": "Text with @here, @channel or @everyone", "type": "long_text" }
       ],
       "changes": "Everybody there gets a notice, and this answer stands in the thread: {text}",
-      "protects": "The program checks right before that no message of the thread was written, edited or deleted since you looked. No rule can allow this, so an agent can only prepare it for you.",
+      "protects": "The program checks right before that the messages, the channel and the account that writes are what you saw. No rule can allow this, so an agent can only prepare it for you.",
       "risk": "The notices go to everybody at once, on their phones too, and nobody can take them back.",
       "possibleIf": [{ "field": "start", "is": "there" }, { "field": "closed", "is": false }],
       "always": [{ "field": "calls_without_you", "is": true }],
@@ -85,7 +85,7 @@
         { "name": "emoji", "title": "Emoji, or its name in Slack such as :eyes:", "type": "text" }
       ],
       "changes": "Below the message {message} stands this reaction: {emoji}",
-      "protects": "The program checks right before that no message of the thread was written, edited or deleted since you looked.",
+      "protects": "The program checks right before that the messages, the channel and the account that writes are what you saw.",
       "risk": "If somebody edits the message in the same second, your reaction stands below the new words.",
       "possibleIf": [{ "field": "closed", "is": false }],
       "always": [{ "field": "as_app", "is": true }],

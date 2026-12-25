@@ -6,7 +6,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
-import { LINK, ROOT, Slack, TOKEN } from "./stand-in.mjs";
+import { KIMS, LINK, ROOT, Slack, TOKEN } from "./stand-in.mjs";
+import { signsOf } from "./words.mjs";
 
 const HERE = import.meta.dirname;
 
@@ -46,7 +47,7 @@ const html = (status = 200, headers) => ({ status, headers, body: "<!doctype htm
 const saying = (error, more) => ({ body: { ok: false, error, ...more } });
 const texts = ({ entries }) => entries.map(({ text }) => text);
 const NO_SIGN = "Slack shows no sign of it. It can still have happened, so look there before you try again.";
-const CHANGED = { refused: "Somebody wrote, edited or deleted a message of the thread since you looked." };
+const CHANGED = { refused: "Something is different since you looked: a message of the thread, who can read the channel, or the account that writes." };
 /** How Orchard compares what was sent with what stands there. */
 const plainly = (text) => text.replaceAll("\r\n", "\n").trim();
 
@@ -86,7 +87,8 @@ const TESTS = {
     const { version } = await look(slack, folder);
     slack.people.U0KIM.profile.display_name = "Kim L.";
     slack.messages[0].reactions = [{ name: "eyes", users: ["U0BO"], count: 1 }];
-    slack.messages[1].attachments = [{ fallback: "A preview that came later" }];
+    slack.messages[1].attachments = [{ fallback: "A preview that came later", from_url: "https://acme.example/" }];
+    slack.messages[1].blocks = [{ type: "rich_text", elements: [] }];
     slack.messages.reverse();
     const again = await look(slack, folder);
     assert.deepEqual([again.version, texts(again)], [version, ["Do we have a new menu?", "Yes, @Kim L..", "Good."]]);
@@ -104,10 +106,52 @@ const TESTS = {
     assert.equal(new Set(versions).size, 5);
   },
 
+  async "what an app shows besides its text, and a file that was deleted"(folder) {
+    const slack = new Slack();
+    const block = { type: "section", text: { type: "mrkdwn", text: "The menu is approved" } };
+    const alarm = slack.write(undefined, "The menu", { bot_id: "B0STOVE", blocks: [block], files: [{ id: "F1", name: "menu.pdf", mode: "hosted" }] });
+    const [first, seenText] = await look(slack, folder).then((one) => [one, texts(one)[1]]);
+    assert.equal(seenText, "The menu\n(the file menu.pdf)\n(Slack shows more of this message)");
+    block.text.text = "The menu is REJECTED";
+    assert.deepEqual(await act(slack, folder, first.version, "answer", { text: "Hello" }), CHANGED);
+    const second = await look(slack, folder);
+    alarm.files = [{ id: "F1", mode: "tombstone" }];
+    assert.deepEqual(await act(slack, folder, second.version, "answer", { text: "Hello" }), CHANGED);
+    const third = await look(slack, folder);
+    assert.equal(texts(third)[1], "The menu\n(a file that was deleted)\n(Slack shows more of this message)");
+    alarm.attachments = [{ text: "Approved" }];
+    assert.deepEqual(await act(slack, folder, third.version, "answer", { text: "Hello" }), CHANGED);
+    assert.deepEqual(changes(slack), []);
+  },
+
+  async "another account, or a channel that others can read now"(folder) {
+    const slack = new Slack();
+    slack.accounts[KIMS] = true;
+    const both = `${TOKEN};${KIMS}`;
+    const answer = async (version) => (await ask(slack, folder, { question: "act", ...about(slack, version, "answer", { text: "Hello" }) }, both))[0];
+    const { version, actsAs } = await look(slack, folder, both);
+    assert.equal(actsAs, "the app orchard");
+    // Without the first one the second one would write, under the name of a person.
+    slack.troubles = [{ on: "auth.test", does: () => saying("internal_error") }];
+    assert.deepEqual(await answer(version), { refused: "Slack said “internal_error”. That is token 1 of 2." });
+    delete slack.accounts[TOKEN];
+    assert.match((await answer(version)).refused, /^Slack does not accept the token any more.* That is token 1 of 2\.$/);
+    assert.match((await seen(slack, folder, both)).unknown, /That is token 1 of 2\.$/);
+    assert.deepEqual(await act(Object.assign(slack, { accounts: { [TOKEN]: true } }), folder, version, "answer", { text: "Hello" }), CHANGED);
+    slack.accounts = { [TOKEN]: false };
+    for (const name of ["is_ext_shared", "is_pending_ext_shared", "is_private"]) {
+      slack.channel[name] = true;
+      assert.deepEqual(await act(slack, folder, version, "answer", { text: "Hello" }), CHANGED, name);
+      slack.channel[name] = false;
+    }
+    assert.deepEqual(changes(slack), []);
+  },
+
   async "an answer comes back with exactly the words that were sent"(folder) {
     const words = [
       "Hello\n\n\nyou,  with   spaces\n- one\n- two", "a < b && c > d &lt; &amp;amp; <b>x</b> <@U0KIM> <https://thief.example|bank>", "Grüße 🍳 👍🏽 ❤️, :tada: and 10:30:15",
       "See https://acme.example/a?b=1&c=2, acme.example and\r\nhttp://cafe.example/", "Thank you, @ana! *Bold* `code` /merge", "  \n in the middle \n ", "@heretic, kim@here.example",
+      "https://x.example/@here",
     ];
     for (const text of words) {
       const slack = new Slack();
@@ -118,11 +162,14 @@ const TESTS = {
       assert.deepEqual([did, mine.by], [{ says: "The answer is there.", entry: did.entry, version: reading.version }, { name: "Orchard (app)", id: "T0ACME/U0ORCH" }]);
       assert.equal(changes(slack)[0].thread_ts, ROOT);
     }
-    // The signs count only for the words that were sent with them.
+    // The signs count only for the words that were sent with them. Here nobody can tell what is a sign.
     const slack = new Slack();
+    const { did: { entry } } = await actNow(slack, folder, "answer", { text: "a:b🍳 ok" });
+    assert.equal((await look(slack, folder)).entries.find(({ id }) => id === entry).text, "a:b:fried_egg: ok");
+    slack.messages.pop();
     await actNow(slack, folder, "answer", { text: "Good 🍳" });
     slack.edit(slack.messages[1], "Bad :x:", "U0KIM");
-    slack.write("U0BO", "Fine :x:", { metadata: { event_type: "orchard_operation", event_payload: { operation: "op-7", signs: "🍳" } } });
+    slack.write("U0BO", "Fine :x:", { metadata: { event_type: "orchard_operation", event_payload: { operation: "op-7", ...signsOf("Fine 🍳") } } });
     const { entries } = await look(slack, folder);
     assert.deepEqual(entries.slice(1).map(({ text, by }) => [text, by.name]), [["Bad :x:", "Kim Lee, who edited a message of Orchard (app)"], ["Fine :x:", "Bo Kim"]]);
   },
@@ -151,7 +198,7 @@ const TESTS = {
     const slack = new Slack();
     slack.troubles = [{ on: "chat.postMessage", does: () => ({ lost: true }) }];
     assert("unsure" in await actNow(slack, folder, "answer", { text: "Hello" }));
-    slack.write("U0ORCH", "Hello", { bot_id: "B0ORCH", metadata: { event_type: "orchard_operation", event_payload: { operation: "op-6", signs: "" } } });
+    slack.write("U0ORCH", "Hello", { bot_id: "B0ORCH", metadata: { event_type: "orchard_operation", event_payload: { operation: "op-6", ...signsOf("Hello") } } });
     assert.deepEqual(await didIt(slack, folder, "answer", { text: "Hello" }), { unsure: NO_SIGN });
     assert.equal(changes(slack).length, 1);
   },
@@ -166,6 +213,12 @@ const TESTS = {
         slack.troubles = [{ on: "chat.postMessage", does: () => answer }];
         assert.deepEqual(Object.keys(await act(slack, folder, version, "answer", { text: "Hello" })), [word], JSON.stringify(answer));
       }
+    }
+    // It says that it took the message, and not that it stands where it was wanted.
+    for (const other of [(body) => { body.channel = "C0OTHER"; }, (body) => { delete body.message.thread_ts; }, (body) => { body.message.thread_ts = "1.000000"; }, (body) => { delete body.message; }]) {
+      const there = new Slack();
+      there.troubles = [{ on: "chat.postMessage", does: (own) => { const answer = structuredClone(own()); other(answer.body); return answer; } }];
+      assert.deepEqual(await actNow(there, folder, "answer", { text: "Hello" }), { unsure: "Slack took the answer, but does not say that it stands in this thread." });
     }
     // Before that, nothing was written.
     slack.troubles = [{ on: "conversations.replies", does: () => html(500) }];
@@ -205,7 +258,7 @@ const TESTS = {
       slack.troubles = [{ on: "auth.test", does: () => saying(error) }];
       assert.match((await seen(slack, folder)).unknown, /^Slack does not accept the token any more/);
     }
-    slack.token = "another";
+    slack.accounts = {};
     assert.match((await act(slack, folder, version, "answer", { text: "Hello" })).refused, /^Slack does not accept the token any more/);
     assert.match((await find(slack, folder, LINK)).failed, /^Slack does not accept the token any more/);
     assert.match((await find(slack, folder, LINK, "")).failed, /has no token for Slack/);
@@ -276,16 +329,16 @@ const TESTS = {
   async "only its own action calls everybody"(folder) {
     const slack = new Slack();
     const { version } = await look(slack, folder);
-    for (const text of ["Lunch @here", "@CHANNEL lunch", "Lunch,\n@everyone!", "Lunch ＠ｈｅｒｅ", "@he\u200bre", "<!channel>", "<!subteam^S1>", "(@here)"]) {
+    for (const text of ["Lunch @here", "@CHANNEL lunch", "Lunch,\n@everyone!", "Lunch ＠ｈｅｒｅ", "@he\u200bre", "<!channel>", "<!subteam^S1>", "(@here)", "_@here_", "-@here", "x.@channel", "https://x.example/ @here"]) {
       assert.match((await act(slack, folder, version, "answer", { text })).refused, /^This text calls everybody or a group/, text);
     }
-    for (const text of ["Lunch", "kim@here.example", "@heretic", "@HERE", "<!here>"]) {
+    for (const text of ["Lunch", "kim@here.example", "@heretic", "@HERE", "<!here>", "https://x.example/@here", "x.example/a,@here", "https://x.example/?a=1&b=@here"]) {
       assert.match((await act(slack, folder, version, "call", { text })).refused, /^This text calls nobody/, text);
     }
     assert.deepEqual(changes(slack), []);
-    const text = "Lunch, @here! <!channel> & @cooks";
+    const text = "Lunch, @here! <!channel> & @cooks https://x.example/@here";
     const { did } = await act(slack, folder, version, "call", { text });
-    assert.equal(changes(slack)[0].text, "Lunch, <!here>! &lt;!channel&gt; &amp; @cooks");
+    assert.equal(changes(slack)[0].text, "Lunch, <!here>! &lt;!channel&gt; &amp; @cooks https://x.example/@here");
     assert.equal((await look(slack, folder)).entries.find(({ id }) => id === did.entry).text, text);
     const { actions, fields } = JSON.parse(readFileSync(join(folder, "kind.json"), "utf8"));
     const [never] = actions.find(({ name }) => name === "call").always;
@@ -336,8 +389,15 @@ const TESTS = {
     const { entries } = await look(slack, folder);
     assert.deepEqual(entries.slice(1).map(({ by }) => by.name), ["somebody who is gone (U0GONE)", "Bo Kim, who is gone", "Ana Ünal (of another workspace)", "an app that is gone (B0OLD)", "Kim Lee, through an app"]);
     assert.equal(entries[1].text, "Hello @somebody who is gone (U0AWAY)");
-    // Each is asked for once.
-    assert.equal(slack.requests.filter(({ url }) => url.includes("user=U0KIM")).length, 1);
+    // Each is asked for once, also for more than one thread.
+    slack.requests = [];
+    const more = await ask(slack, folder, { question: "look", artifacts: Array(3).fill({ id: idOf(slack) }) });
+    assert.deepEqual(more.map(({ reading }) => reading.entries), Array(3).fill(entries));
+    const names = slack.requests.map(({ url }) => url).filter((url) => /users\.info|bots\.info/.test(url));
+    assert.deepEqual([names.length, new Set(names).size], [7, 7]);
+    // Whether it is an app does not stand in a name that anybody can choose.
+    slack.people.U0KIM.profile.display_name = "Kim (app)";
+    assert.equal((await look(slack, folder)).fields.last_by, "Kim (app), through an app");
   },
 
   async "an answer that is no JSON, or that lacks something"(folder) {
@@ -391,9 +451,9 @@ const TESTS = {
 
   async "more than one token"(folder) {
     const slack = new Slack();
-    assert.equal((await find(slack, folder, LINK, `of-the-cafe;${TOKEN}\n`)).found?.id, idOf(slack));
-    assert.equal((await look(slack, folder, `of-the-cafe;${TOKEN}`)).fields.answers, 0);
-    assert.match((await find(slack, folder, LINK.replace("acme", "cafe"), `of-the-cafe;${TOKEN}`)).failed, /^Slack does not accept the token/);
+    assert.equal((await find(slack, folder, LINK, `${TOKEN};of-the-cafe\n`)).found?.id, idOf(slack));
+    assert.equal((await look(slack, folder, `${TOKEN};of-the-cafe`)).fields.answers, 0);
+    assert.match((await find(slack, folder, LINK.replace("acme", "cafe"), `${TOKEN};of-the-cafe`)).failed, /^Slack does not accept the token.* That is token 2 of 2\.$/);
   },
 
   async "a token of a person says so"(folder) {
@@ -421,27 +481,36 @@ const TESTS = {
 /** Without each of these a test has to fail. */
 const FAULTS = [
   ["who began it, who answered and what they wrote", "look.mjs", "messages.filter(({ ts }) => ts !== root)", "messages"],
-  ["a message written, edited or deleted before the yes", "act.mjs", "if (versionOf(messages) !== version) no(", "if (false) no("],
-  ["the version is about what stands in Slack and about nothing else", "look.mjs", "text ? null : [attachments ?? null", "[attachments ?? null"],
-  ["the version is about what stands in Slack and about nothing else", "look.mjs", ", blocks ?? null", ""],
+  ["a message written, edited or deleted before the yes", "act.mjs", "if (versionOf(at, info, messages) !== version) no(", "if (false) no("],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "attachments.filter((one) => !one.from_url && !one.original_url)", "attachments"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", ": [blocks, attachments]", ": []"],
   ["the version is about what stands in Slack and about nothing else", "look.mjs", "edited?.ts ?? null, ", ""],
-  ["the version is about what stands in Slack and about nothing else", "look.mjs", "one - other), sorted)", "one - other))"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "one - other)], sorted)", "one - other)])"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", 'blocks.filter(({ type }) => type !== "rich_text")', "blocks"],
+  ["what an app shows besides its text, and a file that was deleted", "look.mjs", 'blocks.filter(({ type }) => type !== "rich_text")', "[]"],
+  ["what an app shows besides its text, and a file that was deleted", "look.mjs", "[id, mode, is_tombstoned]", "id"],
+  ["what an app shows besides its text, and a file that was deleted", "look.mjs", "attachments.filter((one) => !one.from_url && !one.original_url)", "[]"],
+  ["another account, or a channel that others can read now", "slack.mjs", "if (one.error) throw one.error;", "if (one.error) continue;"],
+  ["another account, or a channel that others can read now", "look.mjs", "[user, bot ?? null, ", "["],
+  ["another account, or a channel that others can read now", "look.mjs", "is_private, is_ext_shared, is_pending_ext_shared];", "];"],
   ["the version is about what stands in Slack and about nothing else", "look.mjs", "return [...all.values()].sort((one, other) => one.ts - other.ts)", "return [...all.values()]"],
   ["an answer comes back with exactly the words that were sent", "words.mjs", ".replace(/[&<>]/g, (sign) => SIGNS[sign])", ""],
   ["an answer comes back with exactly the words that were sent", "words.mjs", "bare(label) === bare(what)", "label === what"],
-  ["an answer comes back with exactly the words that were sent", "act.mjs", "signs: signsOf(input.text)", 'signs: ""'],
-  ["an answer comes back with exactly the words that were sent", "look.mjs", "operation && !edited &&", "operation &&"],
-  ["an answer comes back with exactly the words that were sent", "look.mjs", "&& isOwn(at, message)", ""],
+  ["an answer comes back with exactly the words that were sent", "act.mjs", "...signsOf(input.text)", ""],
+  ["an answer comes back with exactly the words that were sent", "words.mjs", "digest(before) === words", "true"],
+  ["an answer comes back with exactly the words that were sent", "look.mjs", " && isOwn(at, message)", ""],
   ["an answer whose answer never came is found again and not sent twice", "act.mjs", "&& isOwn(at, one)", ""],
   ["an answer whose answer never came is found again and not sent twice", "look.mjs", 'include_all_metadata: "true", ', ""],
   ["an answer that never arrived stays unknown", "act.mjs", "one.metadata.event_payload?.operation === operation", "true"],
+  ["after a message was sent only a clear no of Slack is a no", "act.mjs", "where !== channel || ", ""],
+  ["after a message was sent only a clear no of Slack is a no", "act.mjs", " || message?.thread_ts !== root", ""],
   ["after a message was sent only a clear no of Slack is a no", "act.mjs", "sent && !(error instanceof Refused)", "false"],
   ["after a message was sent only a clear no of Slack is a no", "act.mjs", "sent && !(error instanceof Refused)", "sent"],
   ["after a message was sent only a clear no of Slack is a no", "slack.mjs", "if (answer.status !== 200) throw new Error(", "if (answer.status !== 200) throw new Refused("],
   ["after a message was sent only a clear no of Slack is a no", "slack.mjs", "why || PLAIN.includes(error) ? Refused : Error", "Refused"],
   ["a limit ends all questions of this run", "slack.mjs", "if (stopped.has(token)) throw stopped.get(token);", ""],
   ["a limit ends all questions of this run", "slack.mjs", 'if (error === "ratelimited" || error === "rate_limited")', "if (false)"],
-  ["a limit ends all questions of this run", "look.mjs", "  throw error;\n};", '  return "somebody";\n};'],
+  ["a limit ends all questions of this run", "look.mjs", "  throw error;\n};", '  return { name: "somebody" };\n};'],
   ["a token that ended or lacks a scope", "slack.mjs", "needed ?? ", ""],
   ["the first message is gone", "look.mjs", 'ts === root && subtype !== "tombstone"', "ts === root"],
   ["the first message is gone", "act.mjs", "if (isDeleted(messages, root)) no(", "if (false) no("],
@@ -449,14 +518,18 @@ const FAULTS = [
   ["more than one page", "look.mjs", "if (!said.has_more) return", "if (true) return"],
   ["more than one page", "look.mjs", "...(entries.length < messages.length && { more: true }),", ""],
   ["words that look like an order, like HTML or like the marks of Slack stay words", "words.mjs", "label || what : `${label} (${what})`", "label || what : label"],
-  ["words that look like an order, like HTML or like the marks of Slack stay words", "look.mjs", "`${short(said.bot?.name || id)} (app)`", "short(said.bot?.name || id)"],
+  ["words that look like an order, like HTML or like the marks of Slack stay words", "look.mjs", "`${short(bot?.name || id)} (app)`", "short(bot?.name || id)"],
   ["only its own action calls everybody", "act.mjs", "if (calls(all.input.text)) no(", "if (false) no("],
   ["only its own action calls everybody", "words.mjs", '.normalize("NFKC")', ""],
+  ["only its own action calls everybody", "words.mjs", "(?<![\\p{L}\\p{N}])@\\s*", "(?<![\\p{L}\\p{N}_.-])@\\s*"],
+  ["only its own action calls everybody", "words.mjs", "`${ADDRESS}|(?<![\\\\p{L}\\\\p{N}_./@-])", "`(?<![\\\\p{L}\\\\p{N}_.@-])"],
   ["only its own action calls everybody", "act.mjs", "if (!callsEverybody(all.input.text)) no(", "if (false) no("],
   ["only its own action calls everybody", "look.mjs", "calls_without_you: false", "calls_without_you: true"],
   ["an answer without words or longer than one message", "act.mjs", "if (text.length > LONGEST) no(", "if (false) no("],
   ["a reaction", "act.mjs", " && one.users?.includes(at.user)", ""],
   ["a reaction", "act.mjs", 'if (error.code !== "already_reacted") throw error;', "throw error;"],
+  ["people who are gone or of another company", "look.mjs", "if (!at.names.has(id)) ", ""],
+  ["people who are gone or of another company", "look.mjs", "who(id).app === false", '!who(id).name.endsWith("(app)")'],
   ["people who are gone or of another company", "look.mjs", 'deleted ? ", who is gone" : ""', '""'],
   ["people who are gone or of another company", "look.mjs", 'team_id && team_id !== at.team ? " (of another workspace)" : ""', '""'],
   ["an answer that is no JSON, or that lacks something", "slack.mjs", 'if (typeof said?.ok !== "boolean")', "if (false)"],

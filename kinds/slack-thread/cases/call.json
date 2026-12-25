@@ -4,7 +4,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -38,7 +38,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -67,6 +67,33 @@
           "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
         },
         {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
           "method": "POST",
           "url": "https://slack.com/api/chat.postMessage",
           "sends": {
@@ -76,7 +103,10 @@
             "reply_broadcast": false,
             "unfurl_links": false,
             "unfurl_media": false,
-            "metadata": {"event_type":"orchard_operation","event_payload":{"operation":"op-7","signs":""}}
+            "metadata": {
+              "event_type": "orchard_operation",
+              "event_payload": {"operation":"op-7","signs":"","words":"ab696c5444a1d9258f99958815e9f46d17148e1cbaef2606fe0f3be83434e339"}
+            }
           },
           "status": 200,
           "body": {
@@ -102,7 +132,7 @@
           "did": {
             "says": "The answer is there, and Slack was asked to tell everybody.",
             "entry": "message-1782000060.000200",
-            "version": "af8daf04c7fe45748472ee3a95d860cc74626698"
+            "version": "926e6afd3e2bb2b2213441ae1e325626d2b185d6"
           }
         }
       ]
@@ -110,7 +140,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -150,7 +180,10 @@
                 "app_id": "A0ORCH",
                 "bot_id": "B0ORCH",
                 "bot_profile": {"id":"B0ORCH","name":"Orchard"},
-                "metadata": {"event_type":"orchard_operation","event_payload":{"operation":"op-7","signs":""}}
+                "metadata": {
+                  "event_type": "orchard_operation",
+                  "event_payload": {"operation":"op-7","signs":"","words":"ab696c5444a1d9258f99958815e9f46d17148e1cbaef2606fe0f3be83434e339"}
+                }
               }
             ],
             "has_more": false
@@ -162,7 +195,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -202,14 +235,44 @@
                 "app_id": "A0ORCH",
                 "bot_id": "B0ORCH",
                 "bot_profile": {"id":"B0ORCH","name":"Orchard"},
-                "metadata": {"event_type":"orchard_operation","event_payload":{"operation":"op-7","signs":""}}
+                "metadata": {
+                  "event_type": "orchard_operation",
+                  "event_payload": {"operation":"op-7","signs":"","words":"ab696c5444a1d9258f99958815e9f46d17148e1cbaef2606fe0f3be83434e339"}
+                }
               }
             ],
             "has_more": false
           }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
         }
       ],
-      "answers": [{"refused":"Somebody wrote, edited or deleted a message of the thread since you looked."}]
+      "answers": [{"refused":"Something is different since you looked: a message of the thread, who can read the channel, or the account that writes."}]
     }
   ]
 }

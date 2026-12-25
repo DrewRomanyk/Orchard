@@ -78,7 +78,7 @@
             "title": "Ana Ünal in #kitchen: Do we have a new menu?",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "192fd3f1b80e597b7bfa2e039ee6f8eada09aee9",
+            "version": "d139865ac89788abe17d94558b121f517bab3b92",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": "Ana Ünal",
@@ -122,7 +122,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "react",
         "input": {"message":"message-1782000000.000100","emoji":"👍"},
         "operation": "op-7"
@@ -156,7 +156,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "react",
         "input": {"message":"message-1782000000.000100","emoji":"👍"},
         "operation": "op-7"
@@ -185,6 +185,33 @@
           "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
         },
         {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
           "method": "POST",
           "url": "https://slack.com/api/reactions.add",
           "sends": {"channel":"C0KITCHEN","timestamp":"1782000000.000100","name":"+1"},
@@ -197,7 +224,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "react",
         "input": {"message":"message-1782000000.000100","emoji":"👍"},
         "operation": "op-7"
@@ -235,7 +262,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "react",
         "input": {"message":"message-1782000000.000100","emoji":"👍"},
         "operation": "op-7"
@@ -265,6 +292,33 @@
             "ok": true,
             "messages": [{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","reactions":[{"name":"+1","users":["U0ORCH"],"count":1}]}],
             "has_more": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
           }
         },
         {
@@ -358,7 +412,7 @@
             "title": "Ana Ünal in #kitchen: Do we have a new menu?",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "192fd3f1b80e597b7bfa2e039ee6f8eada09aee9",
+            "version": "d139865ac89788abe17d94558b121f517bab3b92",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": "Ana Ünal",
@@ -402,7 +456,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"d139865ac89788abe17d94558b121f517bab3b92"},
         "action": "react",
         "input": {"message":"message-1782000000.000100","emoji":"👍"},
         "operation": "op-7"
@@ -443,9 +497,36 @@
             ],
             "has_more": false
           }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
         }
       ],
-      "answers": [{"refused":"Somebody wrote, edited or deleted a message of the thread since you looked."}]
+      "answers": [{"refused":"Something is different since you looked: a message of the thread, who can read the channel, or the account that writes."}]
     }
   ]
 }

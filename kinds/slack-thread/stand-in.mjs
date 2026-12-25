@@ -5,6 +5,8 @@ import { createServer } from "node:http";
 
 export const NOW = "Fri, 25 Dec 2026 09:00:00 GMT";
 export const TOKEN = "a-recorded-token";
+/** Of a person in the same workspace, if a test adds it to `accounts`. */
+export const KIMS = "the-token-of-kim";
 export const ROOT = "1782000000.000100";
 export const LINK = `https://acme.slack.com/archives/C0KITCHEN/p${ROOT.replace(".", "")}`;
 
@@ -28,7 +30,7 @@ export class Slack {
   scopes = ["channels:history", "channels:read", "users:read", "chat:write", "reactions:write"];
 
   constructor({ person = false, team = "T0ACME", host = "acme.slack.com", token = TOKEN, org } = {}) {
-    Object.assign(this, { person, team, host, token, org, me: person ? "U0KIM" : "U0ORCH" });
+    Object.assign(this, { team, host, org, accounts: { [token]: person } });
     this.channel = {
       id: "C0KITCHEN", name: "kitchen", is_channel: true, is_group: false, is_im: false, is_mpim: false, is_private: false, created: 1781000000, creator: "U0KIM",
       is_archived: false, is_frozen: false, is_general: false, is_member: true, is_shared: false, is_ext_shared: false, is_org_shared: false, is_pending_ext_shared: false,
@@ -93,7 +95,9 @@ export class Slack {
 
   own(method, name, args, says) {
     const no = (error, more) => ({ ok: false, error, ...more });
-    if (says !== `Bearer ${this.token}`) return no("invalid_auth");
+    this.person = this.accounts[says?.replace("Bearer ", "")];
+    if (this.person === undefined) return no("invalid_auth");
+    this.me = this.person ? "U0KIM" : "U0ORCH";
     const [does, names, scope] = {
       "auth.test": ["POST", []],
       "conversations.info": ["GET", ["channel"], "channels:read"],

@@ -86,6 +86,8 @@ async function account(token) {
   const { url, team_id: team, team: workspace, user_id: user, user: name, bot_id: bot, enterprise_id: org } = await send(token, "POST", "auth.test", {});
   if (!URL.canParse(url) || !team || !user) throw new Error(ODD);
   return {
+    // What people are called there, for the whole run.
+    names: new Map(),
     host: new URL(url).host, team, workspace, user, name, bot, org,
     get: (method, args) => send(token, "GET", method, args),
     post: (method, args) => send(token, "POST", method, args),
@@ -93,17 +95,21 @@ async function account(token) {
 }
 
 let accounts;
-/** Every workspace that has a token, and why some tokens say nothing. */
-const allAccounts = () => accounts ??= Promise.all(tokens.map((token) => account(token).catch((error) => ({ error })))).then((all) => ({
-  known: all.filter(({ error }) => !error), errors: all.map(({ error }) => error).filter(Boolean),
-}));
+/** Whose each token is, in their order, or why Slack does not say it. */
+const allAccounts = () => accounts ??= Promise.all(tokens.map((token, at) => account(token).catch((error) => {
+  if (tokens.length > 1) error.message += ` That is token ${at + 1} of ${tokens.length}.`;
+  return { error };
+})));
 
-/** The first one that `fits`. Without one, a token that Slack does not take could have been it. */
+/** The first one that `fits`. One that says nothing could be it, and the next one could write under another name. So it ends the search. */
 export async function accountFor(fits, none) {
   if (!tokens.length) throw new Refused(NO_SIGN_IN);
-  const { known, errors } = await allAccounts();
-  for (const one of known) if (await fits(one)) return one;
-  throw errors[0] ?? new Refused(none(known.map(({ host }) => host).join(", ")));
+  const all = await allAccounts();
+  for (const one of all) {
+    if (one.error) throw one.error;
+    if (await fits(one)) return one;
+  }
+  throw new Refused(none([...new Set(all.map(({ host }) => host))].join(", ")));
 }
 
 /** Whether this account wrote it. An app has a number as a user and another one as an app. */

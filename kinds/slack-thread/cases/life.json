@@ -78,7 +78,7 @@
             "title": "Ana Ünal in #kitchen: Do we have a new menu?",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "192fd3f1b80e597b7bfa2e039ee6f8eada09aee9",
+            "version": "d139865ac89788abe17d94558b121f517bab3b92",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": "Ana Ünal",
@@ -259,7 +259,7 @@
             "title": "Ana Ünal in #kitchen: Do we have a new menu?",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "fa5937932933682a392604fb436b7864698f0d05",
+            "version": "4fc4e459cba02ee670ff0b2733e373c70cc5c9c1",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": "Ana Ünal",
@@ -448,7 +448,7 @@
             "title": "Ana Ünal in #kitchen: Do we have a new menu for winter?",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "774336e8e3b7d8b3ab482f8f0a66d5d8b7dcb68a",
+            "version": "19a552ff2c33012f7200e3b65b40510c2ea49880",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": "Ana Ünal",
@@ -611,7 +611,7 @@
             "title": "Ana Ünal in #kitchen: Do we have a new menu for winter?",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "12b917be7c0049affd4cd381f5d2d05d81d3e938",
+            "version": "478d36e154ed18c2f42a6d46eaa6871aa52248ac",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": "Ana Ünal",
@@ -766,7 +766,7 @@
             "title": "Ana Ünal in #kitchen: Do we have a new menu for winter?",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "12b917be7c0049affd4cd381f5d2d05d81d3e938",
+            "version": "1a6eba24dc22b956583ed7789b4b561957d04569",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": "Ana Ünal",
@@ -814,7 +814,7 @@
           }
         }
       ],
-      "events": ["channel_shared"]
+      "events": ["channel_shared","changed"]
     },
     {
       "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
@@ -906,7 +906,7 @@
             "title": "A thread in #kitchen whose first message was deleted",
             "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
             "place": "acme.slack.com/kitchen",
-            "version": "241e45ca6ffee84fc381c8bae0528037d1cc0c6e",
+            "version": "46de770236a8b57b9c378213a73226c4b4e31423",
             "actsAs": "the app orchard",
             "fields": {
               "began_by": null,

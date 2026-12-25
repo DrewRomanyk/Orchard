@@ -51,7 +51,7 @@ const CASES = {
     slack.remove(one);
     steps.push(await look(slack, ["changed"]));
     Object.assign(slack.channel, { is_ext_shared: true, is_shared: true });
-    steps.push(await look(slack, ["channel_shared"]));
+    steps.push(await look(slack, ["channel_shared", "changed"]));
     slack.remove(slack.messages[0]);
     slack.channel.is_archived = true;
     steps.push(await look(slack, ["start_deleted", "channel_closed", "changed"]));
@@ -71,7 +71,7 @@ const CASES = {
     slack.messages = [];
     steps.push(await look(slack));
     slack.messages = all;
-    slack.token = "another-token";
+    slack.accounts = {};
     steps.push(await look(slack));
     return ["Without the app in the channel, after a limit, with a page instead of an answer, with a thread that Slack does not find and with an old token the last reading stays", steps];
   },

@@ -100,7 +100,7 @@ function top({ fields, drafts }) {
   return h("section", { id: "top" },
     h("p", { class: "verdict" }, answers ? count(answers, "answer") : "Nobody answered yet", answers > 0 && h("span", { class: "quiet" }, `the last from ${last_by ?? "somebody"}, ${day(last_at)}`)),
     h("p", {}, start === "deleted" ? "The first message was deleted" : `${began_by ?? "Somebody"} began it`, ` in ${channel ?? "a channel"}`,
-      h("span", { class: "quiet" }, [hidden && "private", shared && "with people of other companies", closed && "closed for new messages"].filter(Boolean).map((one) => ` · ${one}`).join(""))),
+      h("span", { class: "quiet" }, [hidden && "private", shared && "shared with another company", closed && "closed for new messages"].filter(Boolean).map((one) => ` · ${one}`).join(""))),
     answers > 0 && h("p", { class: "quiet" }, `Answers from: ${answered_by}`),
     h("div", { class: "row" },
       drafts.map(({ id, action, input }) => button(`draft-${id}`, `Look at the prepared ${WHAT[action] ?? "action"}…`, () => orchard.suggest(action, input, id))),

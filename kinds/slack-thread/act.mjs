@@ -1,6 +1,6 @@
 // Writes into one thread. Slack compares no version, so each action reads the thread right before.
 import { isOwn, Refused } from "./slack.mjs";
-import { accountOf, isDeleted, MARK, read, versionOf } from "./look.mjs";
+import { accountOf, channelOf, isDeleted, MARK, read, versionOf } from "./look.mjs";
 import { calling, calls, callsEverybody, emojiName, short, signsOf, written } from "./words.mjs";
 
 /** Slack can make several messages of a longer one. */
@@ -16,17 +16,17 @@ function no(why) {
   throw new Refused(why);
 }
 
-async function answer({ at, channel, root, messages, operation, input }, text) {
+async function answer({ at, info, channel, root, messages, operation, input }, text) {
   if (!input.text.trim()) no("The answer has no words.");
   if (text.length > LONGEST) no(`The answer is too long. Slack takes ${LONGEST} characters in one message, and this one has ${text.length} there.`);
   if (isDeleted(messages, root)) no("The first message of the thread was deleted, so nobody would find an answer.");
-  const { ts, message } = await write(at, "chat.postMessage", {
+  const { ts, message, channel: where } = await write(at, "chat.postMessage", {
     channel, thread_ts: root, text, reply_broadcast: false, unfurl_links: false, unfurl_media: false,
-    metadata: { event_type: MARK, event_payload: { operation, signs: signsOf(input.text) } },
+    metadata: { event_type: MARK, event_payload: { operation, ...signsOf(input.text) } },
   });
-  if (!ts) throw new Error("Slack took the answer, but does not say which message it is.");
+  if (!ts || where !== channel || message?.thread_ts !== root) throw new Error("Slack took the answer, but does not say that it stands in this thread.");
   // If somebody else wrote as well, the next look has another version than this one.
-  return { entry: `message-${ts}`, ...(message?.text && { version: versionOf([...messages, { ...message, ts }]) }) };
+  return { entry: `message-${ts}`, ...(message.text && { version: versionOf(at, info, [...messages, { ...message, ts }]) }) };
 }
 
 const actions = {
@@ -36,7 +36,7 @@ const actions = {
   },
 
   async call(all) {
-    if (!callsEverybody(all.input.text)) no("This text calls nobody. Write @here, @channel or @everyone in it, in small letters, or choose “Answer”.");
+    if (!callsEverybody(all.input.text)) no("This text calls nobody. Write @here, @channel or @everyone in it, in small letters and as a word of its own, or choose “Answer”.");
     return { says: "The answer is there, and Slack was asked to tell everybody.", ...await answer(all, calling(all.input.text)) };
   },
 
@@ -57,8 +57,10 @@ export async function act(team, channel, root, { artifact: { version }, action, 
   try {
     const at = await accountOf(team);
     const messages = await read(at, channel, root);
-    if (versionOf(messages) !== version) no("Somebody wrote, edited or deleted a message of the thread since you looked.");
-    return { did: await actions[action]({ at, channel, root, messages, operation, input }) };
+    // As late as possible, because the answer goes to whoever is there now.
+    const info = await channelOf(at, channel);
+    if (versionOf(at, info, messages) !== version) no("Something is different since you looked: a message of the thread, who can read the channel, or the account that writes.");
+    return { did: await actions[action]({ at, info, channel, root, messages, operation, input }) };
   } catch (error) {
     return sent && !(error instanceof Refused) ? { unsure: error.message } : { refused: error.message };
   }

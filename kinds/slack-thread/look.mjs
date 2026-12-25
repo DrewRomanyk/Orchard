@@ -48,11 +48,14 @@ export async function find(text) {
 }
 
 async function linkFrom(at, channel, ts) {
-  const { permalink } = await at.get("chat.getPermalink", { channel, message_ts: ts }).catch(() => ({}));
+  const { permalink } = await at.get("chat.getPermalink", { channel, message_ts: ts }).catch((error) => {
+    if (error.code === "channel_not_found" || error.code === "message_not_found") return {};
+    throw error;
+  });
   return URL.canParse(permalink) && new URL(permalink).host;
 }
 
-async function channelOf(at, id) {
+export async function channelOf(at, id) {
   const { channel } = await at.get("conversations.info", { channel: id });
   if (!channel) throw new Error(ODD);
   if (channel.is_im || channel.is_mpim) throw new Refused(DIRECT);
@@ -80,72 +83,78 @@ export async function read(at, channel, root) {
 /** The order of keys means nothing in JSON, and Slack does not promise one. */
 const sorted = (_, value) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([one], [other]) => (one < other ? -1 : 1))) : value);
 
-/** What a yes is about: every message as Slack keeps it, and not the names or reactions. Slack has no such number. */
-export function versionOf(messages) {
-  const all = messages.map(({ ts, user, bot_id, subtype, text, edited, attachments, blocks, files }) => (
-    // A preview of a link comes later than its message and changes no word. So beside a text the rest counts only by the time of an edit.
-    [ts, user ?? bot_id ?? null, subtype === "tombstone", text ?? "", edited?.ts ?? null, text ? null : [attachments ?? null, blocks ?? null], (files ?? []).map(({ id }) => id)]));
-  return createHash("sha256").update(JSON.stringify(all.sort(([one], [other]) => one - other), sorted)).digest("hex").slice(0, 40);
+/** What an app shows besides the text. What people write is in `rich_text` once more, and a preview of a link comes later than its message. */
+const besides = ({ text, blocks = [], attachments = [] }) => (text
+  ? [blocks.filter(({ type }) => type !== "rich_text"), attachments.filter((one) => !one.from_url && !one.original_url)]
+  : [blocks, attachments]);
+
+/** What a yes is about: who writes, who can read it, and every message as Slack keeps it, but not the names or reactions. Slack has no such number. */
+export function versionOf({ user, bot }, { is_private, is_ext_shared, is_pending_ext_shared }, messages) {
+  const all = messages.map((message) => {
+    const { ts, user: author, bot_id, subtype, text, edited, files = [] } = message;
+    return [ts, author ?? bot_id ?? null, subtype === "tombstone", text ?? "", edited?.ts ?? null, besides(message), files.map(({ id, mode, is_tombstoned }) => [id, mode, is_tombstoned])];
+  });
+  const place = [user, bot ?? null, is_private, is_ext_shared, is_pending_ext_shared];
+  return createHash("sha256").update(JSON.stringify([place, all.sort(([one], [other]) => one - other)], sorted)).digest("hex").slice(0, 40);
 }
 
-/** Who has which name. Slack's messages only have numbers. */
+/** Who has which name, and who is an app. Slack's messages only have numbers. */
 async function peopleOf(at, messages) {
   const wanted = messages.flatMap(({ user, bot_id, edited, text }) => [user ?? bot_id, edited?.user, ...mentioned(text ?? "")]).filter(Boolean);
-  const names = new Map();
-  for (const id of new Set(wanted)) {
-    if (names.size === MOST_PEOPLE) break;
-    names.set(id, id[0] === "B" ? await appCalled(at, id) : await personCalled(at, id));
-  }
-  return (id) => names.get(id) ?? id;
+  const here = new Set([...new Set(wanted)].slice(0, MOST_PEOPLE));
+  // The same people are in many threads, and each question counts.
+  for (const id of here) if (!at.names.has(id)) at.names.set(id, await (id[0] === "B" ? appCalled : personCalled)(at, id));
+  const who = (id) => (here.has(id) ? at.names.get(id) : { name: id });
+  return { nameOf: (id) => who(id).name, isPerson: (id) => who(id).app === false };
 }
 
-const missing = (code, says) => (error) => {
-  if (error.code === code || error.code === "user_not_visible") return says;
+const missing = (code, name) => (error) => {
+  if (error.code === code || error.code === "user_not_visible") return { name };
   // Any other trouble with one name would look as if somebody had edited their words.
   throw error;
 };
 
 async function personCalled(at, id) {
-  const said = await at.get("users.info", { user: id }).catch(missing("user_not_found", `somebody who is gone (${id})`));
-  if (typeof said === "string") return said;
-  const { name, real_name, deleted, is_bot, team_id, profile = {} } = said.user ?? {};
+  const { user = {}, name: gone } = await at.get("users.info", { user: id }).catch(missing("user_not_found", `somebody who is gone (${id})`));
+  if (gone) return { name: gone };
+  const { name, real_name, deleted, is_bot, team_id, profile = {} } = user;
   const called = short(profile.display_name || real_name || name || id);
-  if (is_bot) return `${called} (app)`;
+  if (is_bot) return { name: `${called} (app)`, app: true };
   // Anybody can take the name of a colleague in a workspace of their own.
-  return `${called}${team_id && team_id !== at.team ? " (of another workspace)" : ""}${deleted ? ", who is gone" : ""}`;
+  return { name: `${called}${team_id && team_id !== at.team ? " (of another workspace)" : ""}${deleted ? ", who is gone" : ""}`, app: false };
 }
 
 async function appCalled(at, id) {
-  const said = await at.get("bots.info", { bot: id }).catch(missing("bot_not_found", `an app that is gone (${id})`));
-  return typeof said === "string" ? said : `${short(said.bot?.name || id)} (app)`;
+  const { bot, name: gone } = await at.get("bots.info", { bot: id }).catch(missing("bot_not_found", `an app that is gone (${id})`));
+  return { name: gone ?? `${short(bot?.name || id)} (app)`, app: true };
 }
 
 const cut = (text) => (text.length > 16_000 ? `${text.slice(0, 15_999)}…` : text);
 const iso = (ts) => new Date(ts * 1000).toISOString();
 const size = (value) => Buffer.byteLength(JSON.stringify(value));
 
-function wordsOf(at, message, nameOf) {
-  const { text, attachments = [], files = [], metadata, edited } = message;
-  const words = plain(text || attachments.map((one) => one.fallback || one.text || one.title || "").filter(Boolean).join("\n"), nameOf);
-  const { operation, signs } = (metadata?.event_type === MARK && metadata.event_payload) || {};
-  const own = operation && !edited && typeof signs === "string" && isOwn(at, message) ? withSigns(words, signs) : words;
-  const all = [own, ...files.map(({ name, title }) => `(the file ${short(name || title || "without a name")})`)].filter(Boolean);
-  return cut(all.join("\n")) || "(something that only Slack can show)";
+const fileCalled = ({ name, title, mode, is_tombstoned }) => (mode === "tombstone" || is_tombstoned ? "(a file that was deleted)" : `(the file ${short(name || title || "without a name")})`);
+
+function wordsOf(at, message, { nameOf }) {
+  const { text, attachments = [], files = [], metadata } = message;
+  const said = plain(text || attachments.map((one) => one.fallback || one.text || one.title || "").filter(Boolean).join("\n"), nameOf);
+  const words = metadata?.event_type === MARK && isOwn(at, message) ? withSigns(said, metadata.event_payload) : said;
+  const more = text && besides(message).some(({ length }) => length) && "(Slack shows more of this message)";
+  return cut([words, ...files.map(fileCalled), more].filter(Boolean).join("\n")) || "(something that only Slack can show)";
 }
 
 /** Who began it, and the title that follows from it. */
 async function about(at, info, messages, root) {
-  const nameOf = await peopleOf(at, messages);
-  if (isDeleted(messages, root)) return { nameOf, title: `A thread in #${info.name} whose first message was deleted` };
+  const people = await peopleOf(at, messages);
+  if (isDeleted(messages, root)) return { people, title: `A thread in #${info.name} whose first message was deleted` };
   const first = messages.find(({ ts }) => ts === root);
-  return { nameOf, first, title: `${authorOf(first, nameOf)} in #${info.name}: ${short(wordsOf(at, first, nameOf), 80)}` };
+  return { people, first, title: `${authorOf(first, people)} in #${info.name}: ${short(wordsOf(at, first, people), 80)}` };
 }
 
 /** Slack lets an app write under any name, and its messages say it in `username`. So that is never shown. */
-function authorOf({ user, bot_id }, nameOf) {
+function authorOf({ user, bot_id }, { nameOf, isPerson }) {
   if (!user) return bot_id ? nameOf(bot_id) : "somebody who is not shown";
-  const name = nameOf(user);
-  return bot_id && !name.endsWith("(app)") ? `${name}, through an app` : name;
+  return bot_id && isPerson(user) ? `${nameOf(user)}, through an app` : nameOf(user);
 }
 
 /** `room` is how many bytes Orchard takes for this one. */
@@ -153,24 +162,24 @@ export async function look(team, channel, root, room) {
   const at = await accountOf(team);
   const info = await channelOf(at, channel);
   const all = await read(at, channel, root);
-  const { nameOf, first, title } = await about(at, info, all, root);
+  const { people, first, title } = await about(at, info, all, root);
   const messages = all.filter(({ subtype }) => subtype !== "tombstone");
 
   const entryOf = (message) => {
     const { ts, user, bot_id, edited } = message;
     const other = edited?.user && user && edited.user !== user;
     const id = other ? edited.user : user ?? bot_id;
-    const name = authorOf(message, nameOf);
+    const name = authorOf(message, people);
     return {
       id: `message-${ts}`, type: ts === root ? "start" : "answer",
       // Whoever edited it wrote these words.
-      by: { name: other ? `${nameOf(edited.user)}, who edited a message of ${name}` : name, ...(id && { id: `${team}/${id}` }) },
-      text: wordsOf(at, message, nameOf), at: iso(ts), link: linkTo(at, channel, root, ts),
+      by: { name: other ? `${people.nameOf(edited.user)}, who edited a message of ${name}` : name, ...(id && { id: `${team}/${id}` }) },
+      text: wordsOf(at, message, people), at: iso(ts), link: linkTo(at, channel, root, ts),
     };
   };
   const answers = messages.filter(({ ts }) => ts !== root);
   const wrote = new Map();
-  for (const message of answers) wrote.set(authorOf(message, nameOf), (wrote.get(authorOf(message, nameOf)) ?? 0) + 1);
+  for (const message of answers) wrote.set(authorOf(message, people), (wrote.get(authorOf(message, people)) ?? 0) + 1);
   const last = messages.at(-1);
 
   const data = {
@@ -186,15 +195,15 @@ export async function look(team, channel, root, room) {
     title,
     link: linkTo(at, channel, root),
     place: `${at.host}/${info.name}`,
-    version: versionOf(all),
+    version: versionOf(at, info, all),
     actsAs: at.bot ? `the app ${short(at.name)}` : `${short(at.name)} (a person, not an app)`,
     fields: {
-      began_by: first ? authorOf(first, nameOf) : null,
+      began_by: first ? authorOf(first, people) : null,
       channel: `#${info.name}`,
       start: first ? "there" : "deleted",
       answers: answers.length,
       answered_by: short([...wrote].map(([name, times]) => (times > 1 ? `${name} (${times})` : name)).join(", ") || "nobody", 2000),
-      last_by: last ? authorOf(last, nameOf) : null,
+      last_by: last ? authorOf(last, people) : null,
       last_at: last ? iso(last.ts) : null,
       private: info.is_private ?? null,
       // Unknown is no `false` here, because a rule may answer where nobody else reads.

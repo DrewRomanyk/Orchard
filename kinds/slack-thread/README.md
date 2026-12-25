@@ -8,7 +8,7 @@ It does not read whole channels, search, or read or write direct messages.
 
 ## The sign-in
 
-The kind asks for a token by running `orchard-slack-sign-in`. **You write this small program yourself,** because only you know where your token is. It prints the token in one line. For more than one workspace, put `;` between the tokens. Slack itself says which workspace a token is for.
+The kind asks for a token by running `orchard-slack-sign-in`. **You write this small program yourself,** because only you know where your token is. It prints the token in one line. For more than one workspace, put `;` between the tokens. Slack itself says which workspace a token is for. The first token of a workspace counts. **If Slack does not accept one, those behind it are not tried,** because the next one could write under another name. The kind then says which one it is.
 
 1. [Make an app](https://api.slack.com/apps) for your workspace, from this manifest. The two scopes with `groups` are only for private channels, so leave them out if you do not need them.
 
@@ -46,7 +46,7 @@ The kind asks for a token by running `orchard-slack-sign-in`. **You write this s
 
 **A token of a person (`xoxp-`) works too, and then everything is written in the name of that person.** Each question says so, such as “appears as kim (a person, not an app)”, and no rule allows an answer or a reaction that way. An app is the better choice.
 
-**Make your own app, and do not take one that somebody offers to others.** Since 29 May 2025 Slack gives apps that are offered outside of its Marketplace 15 messages at once and one such question in a minute. An app of your own workspace keeps 50 and more. With the low limit a thread of more than 15 messages cannot be read, and the kind says why.
+**Make your own app, and do not take one that somebody offers to others.** Since 29 May 2025 Slack gives apps that are offered outside of its Marketplace 15 messages at once and one such question in a minute. An app of your own workspace keeps 50 and more. With the low limit a thread of more than 15 messages cannot be read, and the kind says why. **Shorter ones can be read, but hardly acted on:** Orchard looks right before an action and the program reads once more, and only one of them gets an answer in that minute.
 
 ## What the words mean at Slack
 
@@ -55,28 +55,28 @@ The kind asks for a token by running `orchard-slack-sign-in`. **You write this s
 | The ID | The team, the channel and the `ts` of the first message. The link of an answer finds the same thread. |
 | `start` | `deleted` if the answers are there and the first message is not. |
 | `answers`, `answered_by` | The messages after the first one. Deleted ones are not there any more. |
-| `shared` | `is_ext_shared` or `is_pending_ext_shared`: people of other companies are in the channel or were invited. |
+| `shared` | `is_ext_shared` or `is_pending_ext_shared`: the channel is shared with another company, or one was invited. **It does not see guests.** A guest of your workspace can be from anywhere and read the channel, also if this says no. |
 | `closed` | `is_archived` or `is_frozen`. |
 | `as_app` | `auth.test` names a `bot_id` for the token. |
 | `calls_without_you` | Always no. `call` wants a yes in each rule, so no rule can ever allow it. |
-| `version` | No number of Slack's, because it has none. It is a digest of all messages as Slack keeps them: time, author, text, files and the time of an edit. Names and reactions are not in it. |
+| `version` | No number of Slack's, because it has none. It is a digest of the account that writes, of whether the channel is private or shared, and of all messages as Slack keeps them: time, author, text, files, the time of an edit, and what an app shows besides its text. Names and reactions are not in it. |
 
 ## What is surprising
 
-- **`answer` refuses `@here`, `@channel`, `@everyone` and groups,** whoever sends it. `call` is an action of its own for them, and its question says that everybody there gets a notice. An agent can only prepare it as a draft for the owner.
+- **`answer` refuses `@here`, `@channel`, `@everyone` and marks of groups,** whoever sends it. In a link or an e-mail address they are no call, for `call` neither. `call` is an action of its own for them, and its question says that everybody there gets a notice. An agent can only prepare it as a draft for the owner.
 - **`@kim`, `@cooks` and links stay signs.** The kind escapes `&`, `<` and `>`, so a text cannot mention anybody. Slack still reads its own simple marks, such as `*bold*`.
 - **Slack says no with 200 and `ok: false`.** After a message was sent only a word that surely means no counts as one. After `internal_error`, `fatal_error`, a word that this program does not know, or any other number than 200 and 429, nobody knows.
 - **An answer is never sent twice.** It carries the number of the operation as metadata, and only that proves after a lost answer that it was written. The mark counts only at a message of this account, because **other apps in the workspace can read it** and could copy it.
-- **Slack gives 🍳 back as `:fried_egg:`.** Then Orchard would not know its own words. So the metadata also has the emoji of the text, one after the other, and they are put back into an answer of this account that nobody edited.
+- **Slack gives 🍳 back as `:fried_egg:`.** Then Orchard would not know its own words. So the metadata also has the emoji of the text, one after the other, and a digest of the text. They are put back only if that gives exactly the words that were sent. In a text such as `a:b🍳` nobody can tell them apart, and then Slack's text stands there.
 - **For a reaction the proof is that yours is there.** The list of people at a reaction can be incomplete, and if you are missing in it, nobody knows.
-- **Slack compares no version.** The kind reads the thread right before it writes, and what somebody writes in the second between is not noticed.
+- **Slack compares no version.** The kind reads the thread and the channel right before it writes, and what somebody changes in the second between is not noticed.
 - **A thread is never `gone`.** Slack has one word for a thread that was deleted and for one that it does not show.
 - **The name of an app is that of its registration.** Slack lets an app write under any name, such as that of a colleague. The kind does not show that one.
 - **“(of another workspace)” stands behind a name** if the person is not from this one. There anybody can call themselves like a colleague of yours.
 - **Whoever edited a message is its author here,** because the words are theirs then.
 - **If one name cannot be read now, the whole reading is unknown.** Otherwise each text with that name would look edited. A new name of a person still does that to the texts that mention them. After 60 people the rest have only their numbers.
 - **A thread of more than 200 messages has only the newest 200 as entries.** The first one still stands in the panel. With more than 4,000 the kind reads nothing and says so.
-- **What only Slack can draw is named, and not shown:** files by their name, and blocks without a text as “(something that only Slack can show)”. Attachments count only if a message has no text, because a preview of a link comes later and is no edit.
+- **What only Slack can draw is named, and not shown:** files by their name, and blocks without a text as “(something that only Slack can show)”. If an app shows more than the text of its message, the entry says “(Slack shows more of this message)”. A change of that is another version, but its words stand only in Slack. A preview of a link does not count, because it comes later.
 
 ## `data` for a panel
 
@@ -93,7 +93,9 @@ The documentation leaves this open:
 - Whether the `ts` of an answer gives the whole thread or only that answer. The kind takes both.
 - That metadata comes back with these scopes alone, and exactly as it was sent. If not, a lost answer stays unknown, and an answer with an emoji looks like somebody else's.
 - What else Slack changes in a text: spaces, long lists or addresses without `https://`. If a word is different, Orchard shows its own answer as somebody else's.
-- That the answer to `chat.postMessage` has the text as a later look has it. If not, the version that the kind names does not fit, and Orchard again takes its own answer for somebody else's.
+- That a preview of a link has `from_url` or `original_url`, and that a deleted file has the `mode` `tombstone` or `is_tombstoned`. If not, a preview is another version, and a deleted file is not noticed.
+- That the answer to `chat.postMessage` names the thread. The example in the documentation is no answer in a thread. If it does not, each answer is unknown at first and then found by its mark.
+- That it has the text as a later look has it. If not, the version that the kind names does not fit, and Orchard again takes its own answer for somebody else's.
 - The address of links in an Enterprise organization, such as `acme.enterprise.slack.com`. The kind then asks Slack for its own link of that message and compares the address.
 - A channel that is shared with another company has the same number there. That a private one can get a new number when it is shared is documented, and then the link has to be added again.
 - Whether an app sees people of another company with their names.
