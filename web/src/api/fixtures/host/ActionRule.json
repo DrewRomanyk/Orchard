@@ -1,0 +1,54 @@
+[
+  {
+    "action": "set_percent",
+    "artifactId": "artifact-1",
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "conditions": [
+      {
+        "field": "test",
+        "is": "passed"
+      }
+    ],
+    "everyHours": 24,
+    "input": [
+      {
+        "atMost": 50,
+        "from": "percent",
+        "name": "percent",
+        "step": 10
+      }
+    ],
+    "kindId": "example/switch-file",
+    "number": 1,
+    "rests": "The files of its kind have changed.",
+    "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+    "taskId": "t-1",
+    "title": "Change how many people get it",
+    "who": "by_itself"
+  },
+  {
+    "action": "set_percent",
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "conditions": [
+      {
+        "field": "test",
+        "is": "passed"
+      }
+    ],
+    "input": [
+      {
+        "atMost": 50,
+        "from": "percent",
+        "name": "percent",
+        "step": 10
+      }
+    ],
+    "kindId": "example/switch-file",
+    "number": 1,
+    "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+    "title": "Change how many people get it",
+    "who": "by_itself"
+  }
+]

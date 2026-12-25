@@ -21,6 +21,7 @@ class Bench(Computer, Base):
     agents = {name: name for name in ("works", "finishes", "crashes", "limited", "detaches", "talks", "asks")}
     lives_in_a_room = True
     patience = 10
+    at_once = 8
 
     def __init__(self, folder):
         if sys.platform != "linux" or not os.path.exists("/usr/bin/tmux"):

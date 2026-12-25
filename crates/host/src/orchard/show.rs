@@ -57,6 +57,12 @@ pub struct Around {
     pub unseen: BTreeMap<(String, i64), OutOfSight>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
+    /// The wait of the last run of a phase for something outside, by phase.
+    pub news_waits: BTreeMap<String, store::NewsWaitView>,
+    /// News of artifacts that the owner has to look at.
+    pub news: Vec<store::ForOwner>,
+    /// Actions on artifacts that wait for the owner.
+    pub actions: Vec<store::ActionView>,
     /// What a phase would start without, by phase.
     pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
@@ -140,6 +146,7 @@ pub fn status(status: Status) -> PhaseStatus {
         Status::Asks => PhaseStatus::Asks,
         Status::Stopped => PhaseStatus::Stopped,
         Status::Continue => PhaseStatus::Continue,
+        Status::Waits => PhaseStatus::Waits,
         Status::Result => PhaseStatus::Result,
         Status::Done => PhaseStatus::Done,
         Status::LeftOut => PhaseStatus::LeftOut,
@@ -437,6 +444,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .filter(|_| view.review.is_none())
                 .and_then(|snapshot| untouched(&snapshot.workflow, &view.text)),
         },
+        artifacts: vec![],
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
             .collect(),
@@ -660,6 +668,7 @@ fn phase(
         })
         .collect();
     Phase {
+        waits_for: None,
         id: line.id.clone(),
         task_id: view.summary.id.clone(),
         name: line.name.clone(),
@@ -1430,7 +1439,6 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
 pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",
-        Blocked::UnknownOutcome => "Something the last worker did may or may not have happened.",
         Blocked::NotStopped => {
             "Orchard has not confirmed yet that the last worker stopped. If this takes longer than \
              a minute, the end of its log says what may still run. End that, or restart your \
@@ -1516,12 +1524,14 @@ pub fn other_name(branch: &str, result: &str) -> String {
 /// Everything that waits for the owner or goes on without them, newest first. Nothing about a
 /// task that was dropped.
 pub fn inbox(
-    tasks: &[store::TaskSummary],
+    all: &[store::TaskSummary],
     around: &Around,
     half_sent: &[(String, store::SendingView)],
 ) -> Vec<InboxItem> {
-    let tasks = tasks.iter().filter(|task| task.plan.dropped.is_none());
-    let mut items: Vec<_> = tasks.clone().flat_map(|task| about(task, around)).collect();
+    let tasks = all.iter().filter(|task| task.plan.dropped.is_none());
+    let mut items: Vec<_> = (tasks.clone())
+        .flat_map(|task| about(task, all, around))
+        .collect();
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
         let Some(task) = tasks.clone().find(|task| task.id == given.task) else {
             continue;
@@ -1532,7 +1542,11 @@ pub fn inbox(
             kind: InboxKind::Branch,
             detail: given.problem.clone(),
             phase_id: Some(given.phase.clone()),
-            at: task.updated_at.clone(),
+            at: (task.phases.iter())
+                .find(|phase| phase.id == given.phase)
+                .and_then(accepted_at)
+                .unwrap_or(&task.updated_at)
+                .into(),
             ..item(task)
         });
     }
@@ -1580,6 +1594,8 @@ pub struct More {
     pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
     pub threads: Vec<Id>,
+    /// The kinds of artifacts that stand still until the owner agreed again.
+    pub kinds: Vec<Id>,
 }
 
 /// Everything that needs the owner. What a paused project would ask is only counted.
@@ -1624,6 +1640,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         items,
         asks,
         plugins: count(more.plugins),
+        kinds: more.kinds,
         leads: more.leads,
         proposals: more.proposals,
         threads: more.threads,
@@ -1653,10 +1670,13 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         at: task.updated_at.clone(),
         phase_id: None,
         request_id: None,
+        artifact_id: None,
+        action_id: None,
+        why: None,
     }
 }
 
-fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
+fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
     if approved != Some(task.revision) {
@@ -1674,11 +1694,58 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
                     task.revision
                 ),
             },
+            at: task.revised_at.clone(),
             ..item(task)
         });
     }
-    for phase in &task.phases {
-        items.extend(phase_item(task, phase, around));
+    for position in 0..task.phases.len() {
+        items.extend(phase_item(task, position, all, around));
+    }
+    let mine = |one: &&store::ActionView| one.for_task.as_ref() == Some(&task.id);
+    for one in around.actions.iter().filter(mine) {
+        // The row names the task too, and often both are called the same.
+        let same = one.of == task.title;
+        let title = &one.words.title;
+        items.push(InboxItem {
+            id: format!("{}:action:{}", task.id, one.id),
+            section: Section::NeedsYou,
+            kind: InboxKind::Action,
+            title: if same { title } else { &one.of }.clone(),
+            detail: match one.state {
+                store::ActionState::Unsure if same => "Nobody knows whether this happened.".into(),
+                store::ActionState::Unsure => {
+                    format!("Nobody knows whether this happened: {title}")
+                }
+                _ if same => "This waits for your yes.".into(),
+                _ => format!("{title}?"),
+            },
+            why: one
+                .why
+                .clone()
+                .filter(|_| one.state == store::ActionState::Asks),
+            artifact_id: Some(one.artifact.clone()),
+            action_id: Some(one.id.clone()),
+            at: moment(one.ended_at.unwrap_or(one.at)),
+            ..item(task)
+        });
+    }
+    for news in around.news.iter().filter(|news| news.task == task.id) {
+        items.push(InboxItem {
+            id: format!("{}:news:{}", task.id, news.artifact),
+            section: Section::NeedsYou,
+            kind: InboxKind::News,
+            title: match news.title == task.title {
+                true => "News from outside".into(),
+                false => news.title.clone(),
+            },
+            detail: match news.many {
+                1 => "One piece of news waits for you.".into(),
+                many => format!("{many} pieces of news wait for you."),
+            },
+            artifact_id: Some(news.artifact.clone()),
+            at: moment(news.since),
+            ..item(task)
+        });
     }
     let lead = task
         .requests
@@ -1714,11 +1781,51 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
     items
 }
 
+fn accepted_at(phase: &store::PhaseSummary) -> Option<&str> {
+    let decision = phase.result.as_ref()?.decision.as_ref()?;
+    decision.accepted.then_some(&*decision.at)
+}
+
+/// When a task came to this point, as far as something says that.
+fn reached_at(task: &store::TaskSummary, point: Reached) -> Option<String> {
+    let approved = task.publication.as_ref().map(|one| one.at.clone());
+    let accepted = task.phases.iter().rev().find_map(accepted_at);
+    let words = task.plan.words.iter();
+    let words = words.filter(|word| word.reached && word.point <= point);
+    [
+        approved,
+        accepted
+            .filter(|_| point >= Reached::Accepted)
+            .map(Into::into),
+        words.map(|word| moment(word.at)).max(),
+    ]
+    .into_iter()
+    .max()
+    .flatten()
+}
+
+/// Since when it can start: the last of what it waited for. The task itself changes more often.
+fn ready_since(
+    task: &store::TaskSummary,
+    position: usize,
+    all: &[store::TaskSummary],
+) -> Option<String> {
+    let before = task.phases[..position].iter().rev().find_map(accepted_at);
+    let waits = task.plan.waits.iter().filter_map(|one| {
+        let other = all.iter().find(|other| other.id == one.wait.on)?;
+        reached_at(other, one.wait.until)
+    });
+    let approved = task.publication.as_ref().map(|one| one.at.clone());
+    waits.chain(approved).chain(before.map(Into::into)).max()
+}
+
 fn phase_item(
     task: &store::TaskSummary,
-    phase: &store::PhaseSummary,
+    position: usize,
+    all: &[store::TaskSummary],
     around: &Around,
 ) -> Option<InboxItem> {
+    let phase = &task.phases[position];
     let run = phase.run.as_ref();
     let base = InboxItem {
         id: phase.id.clone(),
@@ -1767,9 +1874,27 @@ fn phase_item(
             at: run.and_then(|r| r.ended_at.clone()).unwrap_or(base.at),
             ..base
         },
-        Status::Continue => InboxItem {
-            kind: InboxKind::Continue,
-            detail: "Something waits for the next worker.".into(),
+        Status::Continue => {
+            let over = around.news_waits.get(&phase.id);
+            let why = over.and_then(|wait| wait.why.clone());
+            InboxItem {
+                kind: InboxKind::Continue,
+                detail: why
+                    .or_else(|| around.stuck(&phase.id))
+                    .unwrap_or_else(|| "Something waits for the next worker.".into()),
+                // What came while the last worker was there waits only since it ended.
+                at: (phase.told_at.clone())
+                    .or_else(|| over.and_then(|wait| wait.ended).map(moment))
+                    .max(run.and_then(|run| run.ended_at.clone()))
+                    .unwrap_or(base.at),
+                ..base
+            }
+        }
+        Status::Waits => InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: "Its agent waits for news of something outside.".into(),
+            at: (around.news_waits.get(&phase.id)).map_or(base.at, |wait| moment(wait.since)),
             ..base
         },
         Status::Ready => {
@@ -1783,6 +1908,7 @@ fn phase_item(
             InboxItem {
                 kind: InboxKind::Start,
                 detail,
+                at: ready_since(task, position, all).unwrap_or(base.at),
                 ..base
             }
         }

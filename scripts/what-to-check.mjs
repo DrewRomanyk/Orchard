@@ -1,17 +1,23 @@
 // Says which checks a list of changed files needs. Whatever it does not know needs all of them.
 // The rows are tried in order, and the first that fits a file counts.
 
+import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 
-/** Each file with browser tests, by its name, and the tests against a real Host. */
+/** Each file with browser tests, by its name, the tests against a real Host, and those of a panel's closed frame. */
 export const EVERY_SPEC = [
   ...readdirSync(new URL("../web/tests/browser", import.meta.url))
     .filter(name => name.endsWith(".spec.ts")).map(name => name.slice(0, -".spec.ts".length)),
   "host",
+  "panel",
 ];
+
+/** The Rust tests that read files of the page. Nothing else in Rust can break when only those change. */
+export const READS_THE_PAGE = ["-p", "orchard-host", "-p", "orchard-packs", "--lib", "--test", "contract", "--test", "sign-in"];
 
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
+ * `page` is for `READS_THE_PAGE`, unless `rust` has all of it.
  * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host
  * needs that comes back after its death.
  */
@@ -27,6 +33,11 @@ const TABLE = [
   // `check-repo.mjs` looks at every page, and it always runs.
   [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/[^/]+\.md$/, {}],
 
+  // The page's mock reads the kinds as they are.
+  [/^kinds\//, { contracts: true, web: true, rust: ["orchard-packs"], browser: ["artifacts"] }],
+
+  // The policy of the frame and Orchard's own lines in it, which the mock sends too.
+  [/^crates\/host\/src\/panel/, { killed: true, rust: ["orchard-host"], browser: ["host", "panel", "artifacts"] }],
   [/^crates\/host\//, { killed: true, rust: ["orchard-host"], browser: ["host"] }],
   [/^crates\/runner\//, { killed: true, rust: ["orchard-runner"] }],
   [/^crates\/store\/src\/((schema|host)\.sql|(read|runs|workers)\.rs)$/, { killed: true, rust: ["orchard-store"] }],
@@ -44,18 +55,24 @@ const TABLE = [
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
+  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|scripts\/try-panel\.ts$|mock\/panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
   [/^web\/tests\/unit\//, { web: true }],
   [/^web\/src\/screens\//, { web: true, browser: EVERY_SPEC.filter(name => !["components", "search", "sidebar"].includes(name)) }],
-  // The Host's tests compare these with its own types and answers.
-  [/^web\/src\/api\//, { web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],
-  // So does a test of the packs with the list of hidden characters.
-  [/^web\/src\/text\//, { web: true, rust: ["orchard-packs"], browser: EVERY_SPEC }],
+  // The Host's types and answers, and the packs' list of hidden characters.
+  [/^web\/src\/(api|text)\//, { web: true, page: true, browser: EVERY_SPEC }],
   [/^web\/(components|mock|public|src|tests)\//, { web: true, browser: EVERY_SPEC }],
 ];
 
+/** What differs in `folder` from the commit `since`, also what nobody committed yet. A file that moved counts at both
+ * places, because what its old one needed can be broken too. */
+export const changedFiles = (folder, since) => [
+  ["diff", "--name-only", "--no-renames", "-z", since],
+  ["ls-files", "--others", "--exclude-standard", "-z"],
+].flatMap(args => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean));
+
 /** `uses` maps each crate to the crates of the workspace that it depends on. */
 export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, killed: false, rust: new Set(), browser: new Set() };
+  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, rust: new Set(), browser: new Set() };
   for (const file of files) {
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
@@ -68,7 +85,7 @@ export function whatToCheck(files, uses) {
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
-    need.contracts = need.runners = need.pack = need.callers = need.join = need.web = need.killed = true;
+    need.contracts = need.runners = need.pack = need.callers = need.join = need.web = need.page = need.killed = true;
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
   }

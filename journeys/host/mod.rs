@@ -27,6 +27,9 @@ use tokio::{
 pub const WORKER: &str = "worker-token";
 pub const LEAD: &str = "lead-token";
 pub const READER: &str = "reader-token";
+/// Where the only panel is.
+pub const PANEL: &str = "a.b.c";
+pub const A_PANEL: &str = "<p>10 %</p><script>one</script>";
 
 /// Remembers what reached it, and keeps what a real one keeps in its database.
 #[derive(Default)]
@@ -156,6 +159,26 @@ macro_rules! samples {
 }
 
 impl OwnerDesk for Desk {
+    async fn panel(&self, address: &str) -> Reply<String> {
+        match address {
+            PANEL => Ok(A_PANEL.into()),
+            _ => Err(Refusal::new(
+                Problem::NotFound,
+                "This panel is not there any more.",
+            )),
+        }
+    }
+
+    async fn bring_kind(&self, owner: &str, new: BringKind) -> Reply<Kinds> {
+        self.note(format!("{owner} bring_kind {}", new.request_id.as_str()));
+        Ok(samples::kinds())
+    }
+
+    async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
+        self.note(format!("{owner} link_artifact {}", new.request_id.as_str()));
+        Ok(samples::artifact())
+    }
+
     async fn phase_log(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.note(format!("phase_log {phase} {part:?}"));
         Ok(samples::log())
@@ -188,7 +211,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], threads: vec![], drafts: vec![], paused: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, kinds: vec![], leads: vec![], proposals: vec![], threads: vec![], drafts: vec![], paused: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -199,9 +222,13 @@ impl OwnerDesk for Desk {
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
         show drafts() -> Vec<Draft> = vec![samples::draft()];
+        show kinds() -> Kinds = samples::kinds();
+        show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
+        read find_artifact(text: &str) -> Found = samples::found();
+        read artifact(artifact: &str) -> Artifact = samples::artifact();
         read models(account: &str) -> Models = samples::models();
         read what_is_left(account: &str) -> WhatIsLeft = samples::what_is_left();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -218,6 +245,7 @@ impl OwnerDesk for Desk {
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read downloads(project: &str) -> Downloads = samples::downloads();
         read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        read rules(project: &str) -> Rules = samples::rules();
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -225,6 +253,18 @@ impl OwnerDesk for Desk {
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
+        tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
+        tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
+        tap take_back_kind(TakeBackKind) -> Kinds = samples::kinds();
+        tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
+        tap see_news(SeeNews) -> Artifact = samples::artifact();
+        tap look_again(LookAgain) -> Artifact = samples::artifact();
+        tap act(ActOnArtifact) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap decline_action(DeclineAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap settle_action(SettleAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap change_link(ChangeLink) -> Artifact = samples::artifact();
+        tap unlink(Unlink) -> Artifact = samples::artifact();
+        tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
@@ -248,6 +288,8 @@ impl OwnerDesk for Desk {
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap set_rule(SetRule) -> Rules = samples::rules();
+        tap end_rules(EndRules) -> Rules = samples::rules();
         tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
@@ -462,6 +504,7 @@ impl WorkerDesk for Desk {
             commands: None,
             project_files: None,
             skills: vec![],
+            artifacts: vec![],
         })
     }
 
@@ -474,6 +517,7 @@ impl WorkerDesk for Desk {
                 })
                 .collect(),
             questions: vec![],
+            artifacts: vec![],
             results: vec![],
             news: vec![],
             news_left_out: 0,
@@ -646,6 +690,45 @@ impl WorkerDesk for Desk {
         .await
     }
 
+    async fn read_artifact(&self, _: &Worker, read: ReadArtifact) -> Reply<ArtifactToRead> {
+        self.note(format!("read_artifact {} {:?}", read.artifact, read.look));
+        Ok(outside())
+    }
+
+    async fn link_outside(&self, _: &Worker, link: LinkOutside) -> Reply<ArtifactToRead> {
+        self.note(format!("link_outside {} {}", link.names, link.role));
+        Ok(outside())
+    }
+
+    async fn propose_action(
+        &self,
+        by: &Worker,
+        call: &str,
+        _: ProposeAction,
+    ) -> Reply<ActionProposed> {
+        let one = samples::artifact_action(ActionState::Asks);
+        let made = ActionProposed {
+            id: one.id,
+            action: one.action,
+            changes: one.changes,
+            state: one.state,
+            at: one.at,
+            program_said: None,
+        };
+        self.change(by, call, Tool::ProposeAction, |_| Ok(made))
+            .await
+    }
+
+    async fn wait_for(&self, by: &Worker, call: &str, wait: WaitFor) -> Reply<Waits> {
+        let work = |kept: &mut Kept| {
+            let Saved {
+                commit, left_out, ..
+            } = self.save(kept, &wait.note, &wait.handled);
+            Ok(Waits { commit, left_out })
+        };
+        self.change(by, call, Tool::WaitFor, work).await
+    }
+
     async fn finish(&self, by: &Worker, call: &str, finish: Finish) -> Reply<Saved> {
         self.change(by, call, Tool::Finish, |kept| {
             Ok(self.save(kept, &finish.note, &finish.handled))
@@ -661,6 +744,32 @@ fn role_of(token_hash: &str) -> Option<Role> {
 }
 
 /// A running Host. It stops when this is dropped, with every connection it had.
+fn outside() -> ArtifactToRead {
+    let one = samples::artifact_summary(ArtifactState::Known);
+    ArtifactToRead {
+        artifact: one.id,
+        kind: one.kind,
+        reading: one.reading,
+        state: one.state,
+        read_at: one.read_at,
+        facts: vec![],
+        linked: vec![],
+        events: vec![],
+        actions: vec![],
+        earlier: vec![],
+        said_by_others: SaidByOthers {
+            title: one.title,
+            link: one.link,
+            version: "9c1d".into(),
+            why: None,
+            fields: vec![],
+            entries: vec![],
+            entries_left_out: 0,
+            older_were_not_read: false,
+        },
+    }
+}
+
 pub struct Running {
     pub port: u16,
     pub desk: Arc<Desk>,

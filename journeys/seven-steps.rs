@@ -425,6 +425,90 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
+/// A pull request and a flag, with the real programs of both kinds. Only GitHub is a stand-in.
+#[test]
+fn the_demo_has_things_outside_that_really_change() {
+    let orchard = Orchard::demo();
+    let id = demo_task(&orchard, "Show hours in long durations");
+    let began = Instant::now();
+    let artifacts = loop {
+        let task = orchard.task(&id);
+        let artifacts = task["artifacts"].as_array().unwrap();
+        let read = |one: &&Value| one["artifact"]["version"].is_string();
+        if artifacts.iter().filter(read).count() == 2 {
+            break artifacts.clone();
+        }
+        assert!(began.elapsed().as_secs() < 60, "{artifacts:?}");
+        sleep(Duration::from_millis(100));
+    };
+    let of = |kind: &str| {
+        let mut all = artifacts.iter().map(|one| &one["artifact"]);
+        let one = all.find(|one| one["kindId"] == kind).unwrap();
+        format!("/api/artifacts/{}", text(&one["id"]))
+    };
+    let field = |artifact: &Value, name: &str| {
+        let mut fields = artifact["fields"].as_array().unwrap().iter();
+        fields.find(|one| one["name"] == name).unwrap()["value"].clone()
+    };
+    let act = |at: &str, action: &str, input: Value, proposal: Option<&Value>| {
+        let (artifact, kinds) = (orchard.get(at), orchard.get("/api/kinds"));
+        let mut kinds = kinds["attached"].as_array().unwrap().iter();
+        let kind = kinds.find(|kind| kind["id"] == artifact["kindId"]).unwrap();
+        let tap = json!({
+            "action": action, "input": input, "proposal": proposal,
+            "version": artifact["version"], "reading": artifact["reading"], "shown": kind["shown"],
+        });
+        let done = orchard.tap(&format!("{at}/act"), &tap);
+        assert_eq!(done["state"], "did", "{done}");
+        orchard.get(at)
+    };
+
+    // The owner switches the flag on, and their rule takes the next step by itself.
+    let flag = of("orchard/flag-file");
+    act(
+        &flag,
+        "switch",
+        json!([{ "name": "state", "value": "on" }]),
+        None,
+    );
+    loop {
+        let artifact = orchard.get(&flag);
+        if field(&artifact, "percent") == 25.0 {
+            let mut actions = artifact["actions"].as_array().unwrap().iter();
+            assert!(actions.any(|one| one["by"] == "rule" && one["state"] == "did"));
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 90, "{artifact}");
+        sleep(Duration::from_millis(100));
+    }
+    let share =
+        json!([{ "name": "variant", "value": "hours" }, { "name": "percent", "value": 40 }]);
+    let after = act(&flag, "set_share", share, None);
+    assert_eq!(field(&after, "percent"), 40.0, "{after}");
+    let repo = orchard.get("/api/projects")[0]["repo"].clone();
+    let file = Path::new(text(&repo)).with_file_name("flags/flags.json");
+    let flags: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let rule = flags["flags"]["long-times"]["targeting"].to_string();
+    assert!(rule.contains(r#"["hours",40]"#), "{rule}");
+
+    // The worker leaves an answer as a draft. Sent, it settles the only open conversation, and the
+    // approval comes with it.
+    let pull = of("orchard/pull-request");
+    let draft = loop {
+        let artifact = orchard.get(&pull);
+        let mut actions = artifact["actions"].as_array().unwrap().iter();
+        if let Some(draft) = actions.find(|one| one["state"] == "asks") {
+            break draft.clone();
+        }
+        assert!(began.elapsed().as_secs() < 90, "{artifact}");
+        sleep(Duration::from_millis(100));
+    };
+    let after = act(&pull, "answer", draft["input"].clone(), Some(&draft["id"]));
+    assert_eq!(field(&after, "open_conversations"), 0, "{after}");
+    assert_eq!(field(&after, "review"), "approved", "{after}");
+    assert!(orchard.stop().success());
+}
+
 /// Runs share its open files, and the usual limit is low. A tool that it asks tells which limit it got.
 #[test]
 fn orchard_may_open_more_files_where_the_system_allows_it() {

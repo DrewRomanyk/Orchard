@@ -22,7 +22,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - Refused: a repository that borrows objects (`alternates`), keeps its branches as a reftable, or has links among its branches, objects and worktrees. Each could show or change another repository.
 - `LeftOut` names what a save does not hold, such as files over 50 MB or `.CLAUDE/settings.json`, which a Mac takes for the owner's own settings. Show it. `clean` moves a folder with such files away and deletes nothing.
 - A save may add 200 MB and 20,000 files, and there may be 200 in an hour. `.gitattributes` has no effect, and LFS files stay pointers.
-- **Git 2.43 or newer.** Before 2.41 git passes over `GIT_ATTR_SOURCE` without a word, and stack-watch needs `show-ref --exists`. Debian 12 and Ubuntu 22.04 are too old.
+- **Git 2.43 or newer.** Before 2.41 git passes over `GIT_ATTR_SOURCE` without a word. Debian 12 and Ubuntu 22.04 are too old.
 - On a Mac some locks on files cannot be undone. Such a folder stays under one name and is reported at each start.
 
 ## Processes

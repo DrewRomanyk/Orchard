@@ -1,6 +1,7 @@
 use std::{
     env, fmt,
     io::{self, BufRead, IsTerminal, Write},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
@@ -20,6 +21,7 @@ use orchard_host::{
     own_name, own_parts,
     types::Refusal,
 };
+use orchard_packs::{Misfit, check_kind_of_artifact};
 use orchard_runner::OnlyGateway;
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
@@ -66,6 +68,10 @@ Usage:
   orchard check-bundle <folder>
       Say whether a private bundle fits this Orchard. Changes and starts nothing.
 
+  orchard check-kind <folder>
+      Say whether a kind of artifact fits this Orchard, and play its recorded cases. Starts its
+      program, but needs no running Orchard, no account and no network.
+
   orchard mcp --run <file>
       Offer the tools of one run to a model over MCP. Orchard starts this itself.
 
@@ -94,7 +100,16 @@ fn main() -> ExitCode {
     // Only for the commands that people type. The others pass on what follows as it is.
     let help = matches!(
         command.as_deref(),
-        Some("serve" | "link" | "go-back" | "account" | "check-bundle" | "mcp" | "token")
+        Some(
+            "serve"
+                | "link"
+                | "go-back"
+                | "account"
+                | "check-bundle"
+                | "check-kind"
+                | "mcp"
+                | "token"
+        )
     ) && args.peek().is_some_and(|word| asks_for_help(word));
     let outcome = match command.as_deref() {
         _ if help => {
@@ -106,6 +121,7 @@ fn main() -> ExitCode {
         Some("go-back") => go_back(args),
         Some("account") => account(args),
         Some("check-bundle") => check_bundle(args),
+        Some("check-kind") => check_kind(args),
         Some("mcp") => mcp(args),
         Some("token") => token(args),
         // Orchard starts these itself.
@@ -147,6 +163,8 @@ enum Stop {
     HalfBack(String, String),
     /// About a bundle alone. Orchard itself can run.
     Misfit(String),
+    /// About a kind alone.
+    KindMisfit(Vec<Misfit>),
 }
 
 impl fmt::Display for Stop {
@@ -163,6 +181,11 @@ impl fmt::Display for Stop {
                  again: {again}"
             ),
             Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
+            Self::KindMisfit(all) => {
+                f.write_str("The kind does not fit.")?;
+                let mut each = all.iter();
+                each.try_for_each(|one| write!(f, "\n\n{}: {}", one.place, one.why))
+            }
         }
     }
 }
@@ -339,6 +362,7 @@ async fn host(
         room_proxy: serve.room_proxy.clone(),
         own_pack: own.join("packs/orchard"),
         run_checks: own.join("extensions/run-checks"),
+        own_kinds: demo.map_or_else(|| own.join("kinds"), Demo::own_kinds),
         path,
         stand_in: serve.stand_in.clone(),
         demo: demo.map(Demo::repository),
@@ -672,6 +696,34 @@ fn check_bundle(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     let bundle =
         orchard_packs::load_bundle(folder.as_ref()).map_err(|refused| Stop::Misfit(refused.why))?;
     println!("{} {} fits this Orchard.", bundle.name, bundle.version);
+    Ok(())
+}
+
+fn check_kind(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let (Some(folder), None) = (args.next(), args.next()) else {
+        let why = "`orchard check-kind` needs the folder of one kind.";
+        return Err(Stop::Usage(why.into()));
+    };
+    let mut number = [0; 8];
+    getrandom::fill(&mut number).map_err(|error| Stop::Failed(error.to_string()))?;
+    let name = format!("orchard-kind-{:016x}", u64::from_ne_bytes(number));
+    let work = env::temp_dir().join(name);
+    let mut private = std::fs::DirBuilder::new();
+    private.mode(0o700).create(&work)?;
+    let path = env::var("PATH").unwrap_or_default();
+    let checked = check_kind_of_artifact(folder.as_ref(), &work, &path);
+    std::fs::remove_dir_all(&work)?;
+    let fits = checked.map_err(Stop::KindMisfit)?;
+    let (kind, cases, steps) = (fits.kind, fits.cases, fits.steps);
+    println!(
+        "{} {} fits this Orchard. Its {steps} recorded steps in {cases} cases say the same as its \
+         program.",
+        kind.name, kind.version
+    );
+    println!("It says that it reaches this, and Orchard cannot see more than that:");
+    for one in &kind.reaches {
+        println!("- {one}");
+    }
     Ok(())
 }
 

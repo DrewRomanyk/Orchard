@@ -132,7 +132,7 @@ A folder with a [runner.json](plugin.schema.json) names the program, as [the fak
 - **One process for each call.** It gets one request on standard input, writes one line on standard output and ends with exit code 0. Any other end is no answer, also after a line that reads well. Orchard then ends its process group. A plugin that needs something to go on asks its product to do it.
 - **Nothing is inherited.** It gets `PATH`, `ORCHARD_PLUGIN_DATA` and the variables that `environment` names. The owner agrees to these names before the first run, and after each change of the plugin. It works in its own folder, not in the project's.
 - **`ORCHARD_PLUGIN_DATA` is its one folder for good,** open to the owner's account only and kept by updates. Here belong a sign-in and a list of what the plugin made in its product. `signIn` names the plugin's own sign-in program, and Orchard shows the owner the command to run by hand. Nothing from a sign-in may appear in an answer, a log or the notes of a run.
-- **No worker may write to the folder with the plugin's program.** Orchard looks before each start that its files are the ones that the owner agreed to, and that none is a link. So it holds at most 1,000 files with 10 MB, and a usual `node_modules` is refused. A plugin writes nothing into it either. Python needs `-B` for that.
+- **No worker may write to the folder with the plugin's program.** Orchard looks before each start that its files are the ones that the owner agreed to, and that none is a link. That is [a look and no lock](../../docs/decisions/008-runner-contract.md#what-the-owner-agrees-to): a call that was just compared can still run what changes right then. So the folder does not belong in a temporary one such as `/tmp`, where some agents can write. It holds at most 1,000 files with 10 MB, and a usual `node_modules` is refused. A plugin writes nothing into it either. Python needs `-B` for that.
 - **Standard error is for people.** When a call fails, its end goes to `last-error.txt` in the plugin's own folder, and nowhere else. What the owner should read goes into a `why` or a line of the log.
 
 ## Examples and cases
@@ -145,4 +145,4 @@ A folder with a [runner.json](plugin.schema.json) names the program, as [the fak
 ORCHARD_RUNNER_BENCH=path/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases
 ```
 
-A runner is ready when each skipped case has a written reason. The cases do not cover that the agent can use the tools and works in its folder, or that the sandbox and a clean setup hold.
+A bench with nothing real behind it can say with `at_once` how many cases run beside each other. A runner is ready when each skipped case has a written reason. The cases do not cover that the agent can use the tools and works in its folder, or that the sandbox and a clean setup hold.

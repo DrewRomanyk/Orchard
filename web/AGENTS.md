@@ -2,7 +2,7 @@
 
 The page shows what the Host says and asks the Host to change things. It has no authority.
 
-Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up story and prints the code, with every component at `/components/`. `node scripts/check.mjs` runs types, unit tests and the build. `pnpm test:browser` runs against the mock, `pnpm test:host` against the real Host.
+Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up story and prints the code, with every component at `/components/`. `node scripts/check.mjs` runs types, unit tests and the build. `pnpm test:browser` runs against the mock, `pnpm test:host` against the real Host. `pnpm test:panel` tries every way out of a panel's frame, in Chrome and in Safari's engine. On Linux that engine needs libraries of the system. Without them it is named as not tried, and a check on a Mac always tries it.
 
 ## The Host's words
 
@@ -29,6 +29,14 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - An address is a promise. Never take one away from [`routes.tsx`](src/routes.tsx). Change the page only with `href` and `go`.
 - [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.
 - [`sw.js`](public/sw.js) must never keep a page or an answer, or a later version could not replace it.
+
+## The panel of a kind
+
+A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the contract](../contracts/artifact/README.md#the-panel)). It only asks. Every question it leads to is the page's own.
+
+- Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
+- The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides the settings, nothing else is kept in the browser.
 
 ## Tests against the real Host
 

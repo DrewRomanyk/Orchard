@@ -1,0 +1,1375 @@
+//! Reads the folder of a kind of artifact and puts questions to its program. The format is in
+//! `contracts/artifact`. Everything that the program says is text of others.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+    time::Duration,
+};
+
+use orchard_core::artifact::{
+    Condition, Entry, Event, Field, How, Input, Look, OWN_EVENTS, Reading, Signed, Test, Titled,
+    Type, VERSION, Value, ValueTitles, Values, When, check_input,
+};
+use serde::Deserialize;
+use serde_json::{Map, Value as Json, json};
+
+use crate::{
+    Checked, FORMAT, Invalid, Loaded, check_format, check_line, check_list, check_name,
+    check_version, ensure,
+    extension::{check_command, check_kind, command},
+    files::{FINDER, Folder, GIT},
+    is_unsafe, load_all, object_of_this_format,
+    program::{Call, Log, Problem, Why, inert},
+    runner::names_left_out,
+};
+
+const FILE: &str = "kind.json";
+const PANEL: &str = "panel.html";
+const FILES: usize = 500;
+const BYTES: usize = 8_000_000;
+const LARGEST_PANEL: usize = 1_000_000;
+const LARGEST_DATA: usize = 256 * 1024;
+const MOST_ENTRIES: usize = 200;
+/// The page and SQLite hold whole numbers exactly up to this one.
+const EXACT: f64 = 9_007_199_254_740_991.0;
+/// How many artifacts one question is about at most.
+pub const MOST_ASKED: usize = 16;
+/// How long to wait for a program that was asked to end.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// How many characters Orchard keeps.
+const TITLE: usize = 300;
+const NAME: usize = 200;
+const SAYS: usize = 500;
+const TEXT: usize = 16_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Good,
+    Warn,
+    Bad,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Moment {
+    Linked,
+    Unlinked,
+    PhaseStarted,
+    ResultReady,
+    ResultAccepted,
+    TaskDone,
+    TaskDropped,
+}
+
+impl Moment {
+    pub const ALL: [Self; 7] = [
+        Self::Linked,
+        Self::Unlinked,
+        Self::PhaseStarted,
+        Self::ResultReady,
+        Self::ResultAccepted,
+        Self::TaskDone,
+        Self::TaskDropped,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Linked => "linked",
+            Self::Unlinked => "unlinked",
+            Self::PhaseStarted => "phase_started",
+            Self::ResultReady => "result_ready",
+            Self::ResultAccepted => "result_accepted",
+            Self::TaskDone => "task_done",
+            Self::TaskDropped => "task_dropped",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Kind {
+    pub name: String,
+    pub version: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub description: String,
+    /// As written. A part that starts with `./` is a file in its own folder.
+    pub command: Vec<String>,
+    pub time_limit: Duration,
+    /// Between two looks.
+    pub every: Duration,
+    pub finds: Vec<Finds>,
+    pub fields: Vec<Titled>,
+    pub tones: BTreeMap<(String, String), Tone>,
+    /// Name and title of each sort.
+    pub entries: Vec<(String, String)>,
+    pub events: Vec<KindEvent>,
+    pub actions: Vec<KindAction>,
+    pub moments: BTreeSet<Moment>,
+    pub reaches: Vec<String>,
+    pub token: Option<Vec<String>>,
+    pub has_panel: bool,
+    folder: Folder,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finds {
+    pub says: String,
+    pub example: String,
+    pub starts: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct KindEvent {
+    pub event: Event,
+    pub says: String,
+    pub suggests: How,
+}
+
+#[derive(Clone, Debug)]
+pub struct KindAction {
+    pub name: String,
+    pub title: String,
+    pub says: String,
+    pub inputs: Vec<Input>,
+    pub changes: String,
+    pub protects: String,
+    pub risk: Option<String>,
+    pub did_it: bool,
+    pub seen_by_others: bool,
+    pub can_be_undone: bool,
+    pub suggests: Vec<Condition>,
+    /// They stand in every rule, whatever the owner chooses.
+    pub always: Vec<Condition>,
+    /// If one of them is known not to hold, the action cannot work. They allow nothing.
+    pub possible_if: Vec<Condition>,
+    /// The fields that it changes itself.
+    pub sets: Vec<String>,
+}
+
+pub fn load_kinds(folders: &[PathBuf]) -> Loaded<Kind> {
+    load_all(folders, Kind::load, |kind| &kind.name)
+}
+
+/// Everything about one question that the kind does not choose.
+#[derive(Clone, Copy)]
+pub struct Ask<'a> {
+    /// The whole environment. It needs a `PATH`.
+    pub env: &'a [(String, String)],
+    pub stop: &'a AtomicBool,
+    /// Whether the program may still run, or why not. One question can start it several times, and
+    /// this is called right before each.
+    pub may_start: &'a (dyn Fn() -> Result<(), String> + Sync),
+    /// Every text of the program goes through this first, so that no secret gets any further.
+    pub hide: &'a (dyn Fn(&str) -> String + Sync),
+}
+
+fn without_secrets(line: Line, hide: &(dyn Fn(&str) -> String + Sync)) -> Line {
+    fn clean(value: Json, hide: &(dyn Fn(&str) -> String + Sync)) -> Json {
+        match value {
+            Json::String(text) => Json::String(hide(&text)),
+            Json::Array(all) => all.into_iter().map(|one| clean(one, hide)).collect(),
+            Json::Object(all) => Json::Object(without_secrets(all, hide)),
+            other => other,
+        }
+    }
+    let line = line.into_iter();
+    line.map(|(name, value)| (hide(&name), clean(value, hide)))
+        .collect()
+}
+
+/// What names one artifact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub id: String,
+    pub title: String,
+    pub link: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Find {
+    Found(Named),
+    /// Why, for an owner whose text no kind knows.
+    NotMine(String),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seen {
+    Reading(Box<Look>),
+    /// Nobody could read it. That says nothing about it. It can name a time before which nobody
+    /// should ask again.
+    Unknown(String, Option<String>),
+    Gone(String),
+}
+
+/// One action on one artifact, as somebody allowed it.
+#[derive(Clone, Debug)]
+pub struct Act<'a> {
+    pub artifact: &'a str,
+    pub version: &'a str,
+    pub action: &'a str,
+    pub input: &'a Values,
+    pub operation: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Acted {
+    Did {
+        says: String,
+        version: Option<String>,
+        made: Option<Named>,
+        entry: Option<String>,
+    },
+    Refused(String),
+    Unsure(String),
+    /// Proof that it did not happen and cannot happen any more.
+    DidNot(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct AtMoment<'a> {
+    pub id: &'a str,
+    pub moment: Moment,
+    pub at: &'a str,
+    /// ID and title.
+    pub task: (&'a str, &'a str),
+    pub phase: Option<(&'a str, &'a str)>,
+    pub commit: Option<&'a str>,
+    pub artifact: &'a str,
+    pub version: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proposed {
+    pub action: String,
+    pub input: Values,
+    pub why: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KindFile {
+    format: u32,
+    name: String,
+    version: String,
+    title: String,
+    icon: Option<String>,
+    description: String,
+    command: Vec<String>,
+    time_limit_seconds: Option<u64>,
+    every: Option<u64>,
+    finds: Vec<Finds>,
+    fields: Vec<FieldFile>,
+    #[serde(default)]
+    entries: Vec<EntryFile>,
+    #[serde(default)]
+    events: Vec<EventFile>,
+    #[serde(default)]
+    actions: Vec<ActionFile>,
+    #[serde(default)]
+    moments: Vec<Moment>,
+    reaches: Vec<String>,
+    token: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TypeFile {
+    Number,
+    Choice,
+    Time,
+    YesNo,
+    Text,
+    LongText,
+    Link,
+}
+
+impl From<TypeFile> for Type {
+    fn from(of: TypeFile) -> Self {
+        match of {
+            TypeFile::Number => Self::Number,
+            TypeFile::Choice => Self::Choice,
+            TypeFile::Time => Self::Time,
+            TypeFile::YesNo => Self::YesNo,
+            TypeFile::Text => Self::Text,
+            TypeFile::LongText => Self::LongText,
+            TypeFile::Link => Self::Link,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FieldFile {
+    name: String,
+    title: String,
+    #[serde(rename = "type")]
+    of: TypeFile,
+    #[serde(default)]
+    values: Vec<String>,
+    #[serde(default)]
+    value_titles: ValueTitles,
+    #[serde(default)]
+    per_version: bool,
+    #[serde(default)]
+    tones: BTreeMap<String, Tone>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntryFile {
+    name: String,
+    title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventFile {
+    name: String,
+    says: String,
+    when: WhenFile,
+    suggests: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WhenFile {
+    field: Option<String>,
+    changes: Option<bool>,
+    becomes: Option<Json>,
+    rises_to: Option<f64>,
+    falls_to: Option<f64>,
+    entry: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ActionFile {
+    name: String,
+    title: String,
+    says: String,
+    input: Vec<InputFile>,
+    changes: String,
+    protects: String,
+    risk: Option<String>,
+    #[serde(default)]
+    did_it: bool,
+    seen_by_others: bool,
+    can_be_undone: bool,
+    #[serde(default)]
+    suggests: Vec<ConditionFile>,
+    #[serde(default)]
+    always: Vec<ConditionFile>,
+    #[serde(default)]
+    possible_if: Vec<ConditionFile>,
+    #[serde(default)]
+    sets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InputFile {
+    name: String,
+    title: String,
+    #[serde(rename = "type")]
+    of: TypeFile,
+    #[serde(default)]
+    values: Vec<String>,
+    #[serde(default)]
+    value_titles: ValueTitles,
+    at_least: Option<f64>,
+    at_most: Option<f64>,
+    #[serde(default)]
+    optional: bool,
+    starts_with: Option<String>,
+    values_from: Option<String>,
+    #[serde(default)]
+    entries: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConditionFile {
+    field: String,
+    is: Option<Json>,
+    at_least: Option<f64>,
+    at_most: Option<f64>,
+}
+
+impl Kind {
+    pub fn load(folder: &Path) -> Result<Self, Invalid> {
+        let kind = Self::to_copy(folder)?;
+        kind.has_no_git()?;
+        Ok(kind)
+    }
+
+    /// The same for a folder that nothing runs in. A copy has only what the list of files shows.
+    pub(crate) fn to_copy(folder: &Path) -> Result<Self, Invalid> {
+        let folder = Folder::open(folder)?;
+        let file: KindFile =
+            object_of_this_format(&folder.text(FILE)?).map_err(|why| folder.invalid(FILE, why))?;
+        let kind = Self::of(file, folder.clone()).map_err(|why| folder.invalid(FILE, why))?;
+        kind.program()?;
+        Ok(kind)
+    }
+
+    fn of(file: KindFile, folder: Folder) -> Result<Self, String> {
+        check_format(file.format)?;
+        let (who, what) = file.name.split_once('/').unwrap_or(("", &file.name));
+        check_name("name", who).and_then(|()| check_name("name", what)).map_err(|_| {
+            "name must be who made it, a slash and what it is, in lowercase letters, digits and hyphens"
+                .to_owned()
+        })?;
+        check_version(&file.version)?;
+        check_line("title", &file.title, 60)?;
+        file.icon
+            .as_deref()
+            .map_or(Ok(()), |icon| check_kind("icon", icon))?;
+        check_line("description", &file.description, 1024)?;
+        check_command(&file.command)?;
+        ensure(
+            !file.command.iter().any(|part| names_left_out(part)),
+            || format!("command may not name {GIT} or {FINDER}"),
+        )?;
+        let limit = file.time_limit_seconds.unwrap_or(60);
+        ensure((1..=300).contains(&limit), || {
+            "timeLimitSeconds must be 1 to 300".into()
+        })?;
+        let every = file.every.unwrap_or(60);
+        ensure((15..=86_400).contains(&every), || {
+            "every must be 15 to 86400".into()
+        })?;
+        count("finds", file.finds.len(), 1, 8)?;
+        for one in &file.finds {
+            check_line("says", &one.says, 200)?;
+            check_line("example", &one.example, 500)?;
+            count("starts", one.starts.len(), 1, 16)?;
+            for start in &one.starts {
+                check_line("starts", start, 200)?;
+            }
+        }
+        count("reaches", file.reaches.len(), 1, 16)?;
+        for one in &file.reaches {
+            check_line("reaches", one, 200)?;
+        }
+        if let Some(token) = &file.token {
+            count("token", token.len(), 1, 16)?;
+            for part in token {
+                check_line("token", part, 200)?;
+            }
+        }
+        count("fields", file.fields.len(), 1, 40)?;
+        check_names("fields", file.fields.iter().map(|one| &one.name))?;
+        let mut tones = BTreeMap::new();
+        let mut fields = vec![];
+        for one in file.fields {
+            check_kind("fields", &one.name)?;
+            ensure(one.name != VERSION, || {
+                "version is in each kind already, so no field can have this name".into()
+            })?;
+            check_line("title", &one.title, 60)?;
+            check_values(one.of, &one.values, &one.value_titles)?;
+            ensure(!matches!(one.of, TypeFile::LongText), || {
+                "only an input can be a long_text, because a long text in a reading is an entry"
+                    .into()
+            })?;
+            for (value, tone) in one.tones {
+                ensure(one.values.contains(&value), || {
+                    "tones names something that is not one of the values".into()
+                })?;
+                tones.insert((one.name.clone(), value), tone);
+            }
+            fields.push(Titled {
+                field: Field {
+                    name: one.name,
+                    of: one.of.into(),
+                    per_version: one.per_version,
+                },
+                title: one.title,
+                values: one.values,
+                value_titles: one.value_titles,
+            });
+        }
+        count("entries", file.entries.len(), 0, 16)?;
+        check_names("entries", file.entries.iter().map(|one| &one.name))?;
+        for one in &file.entries {
+            check_kind("entries", &one.name)?;
+            check_line("title", &one.title, 60)?;
+        }
+        let entries: Vec<_> = file
+            .entries
+            .into_iter()
+            .map(|one| (one.name, one.title))
+            .collect();
+        count("events", file.events.len(), 0, 40)?;
+        check_names("events", file.events.iter().map(|one| &one.name))?;
+        let events = file
+            .events
+            .into_iter()
+            .map(|one| event(one, &fields, &entries));
+        let events = events.collect::<Result<_, _>>()?;
+        count("actions", file.actions.len(), 0, 16)?;
+        check_names("actions", file.actions.iter().map(|one| &one.name))?;
+        let actions = file
+            .actions
+            .into_iter()
+            .map(|one| action(one, &fields, &entries));
+        let actions = actions.collect::<Result<_, _>>()?;
+        let moments: BTreeSet<_> = file.moments.iter().copied().collect();
+        ensure(moments.len() == file.moments.len(), || {
+            "moments has one twice".into()
+        })?;
+        Ok(Self {
+            name: file.name,
+            version: file.version,
+            title: file.title,
+            icon: file.icon,
+            description: file.description,
+            command: file.command,
+            time_limit: Duration::from_secs(limit),
+            every: Duration::from_secs(every),
+            finds: file.finds,
+            fields,
+            tones,
+            entries,
+            events,
+            actions,
+            moments,
+            reaches: file.reaches,
+            token: file.token,
+            has_panel: folder.file(PANEL).is_ok(),
+            folder,
+        })
+    }
+
+    pub fn folder(&self) -> &Path {
+        self.folder.path()
+    }
+
+    /// Everything in its folder, to tell whether that is still what the owner agreed to.
+    pub fn files(&self) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
+        self.has_no_git()?;
+        self.files_to_copy()
+    }
+
+    pub(crate) fn files_to_copy(&self) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
+        self.folder.all(FILES, BYTES)
+    }
+
+    /// What Git keeps is in no list of files, so nobody would see a change of it.
+    fn has_no_git(&self) -> Result<(), Invalid> {
+        match self.folder.holds(GIT)? {
+            false => Ok(()),
+            true => Err(self.folder.invalid(
+                "",
+                format!(
+                    "has {GIT} at its top. Copy the files of the kind into a folder without it"
+                ),
+            )),
+        }
+    }
+
+    /// Out of [`files`](Self::files), so it is the panel that was looked at with the rest.
+    pub fn panel(files: &[(PathBuf, Vec<u8>)]) -> Option<&[u8]> {
+        let panel = files.iter().find(|(place, _)| place == Path::new(PANEL));
+        panel
+            .map(|(_, bytes)| &**bytes)
+            .filter(|bytes| bytes.len() <= LARGEST_PANEL)
+    }
+
+    pub fn action(&self, name: &str) -> Option<&KindAction> {
+        self.actions.iter().find(|action| action.name == name)
+    }
+
+    pub fn event(&self, name: &str) -> Option<&KindEvent> {
+        self.events.iter().find(|event| event.event.name == name)
+    }
+
+    /// The field that an event is about.
+    pub fn field_of_event(&self, name: &str) -> Option<&Titled> {
+        let (When::Changes(field)
+        | When::Becomes(field, _)
+        | When::RisesTo(field, _)
+        | When::FallsTo(field, _)) = &self.event(name)?.event.when
+        else {
+            return None;
+        };
+        self.fields.iter().find(|one| one.field.name == *field)
+    }
+
+    /// Whether it wants to be asked about such a text.
+    pub fn may_know(&self, text: &str) -> bool {
+        let mut starts = self.finds.iter().flat_map(|one| &one.starts);
+        starts.any(|start| text.starts_with(start.as_str()))
+    }
+
+    fn program(&self) -> Result<Vec<OsString>, Invalid> {
+        command(&self.folder, &self.command)
+    }
+
+    pub fn find(&self, ask: Ask<'_>, text: &str) -> Result<Find, Problem> {
+        let said = self.ask(ask, &json!({"question": "find", "text": text}))?;
+        said.read(found)
+    }
+
+    /// Exactly one answer for each of these. One that does not fit makes only that one unknown.
+    pub fn look(&self, ask: Ask<'_>, ids: &[String]) -> Result<BTreeMap<String, Seen>, Problem> {
+        let asked: Vec<_> = ids.iter().map(|id| json!({"id": id})).collect();
+        let said = self.ask(ask, &json!({"question": "look", "artifacts": asked}))?;
+        said.read(|lines| self.looked(ids, lines))
+    }
+
+    pub(crate) fn looked(
+        &self,
+        ids: &[String],
+        lines: Vec<Line>,
+    ) -> Result<BTreeMap<String, Seen>, String> {
+        let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        for mut line in lines {
+            let id = line
+                .remove("id")
+                .and_then(|id| Some(id.as_str()?.to_owned()));
+            let id = id.filter(|id| ids.contains(id));
+            let id = id.ok_or("it answered about something that nobody asked for")?;
+            let one = match seen.contains_key(&id) {
+                true => unknown("The program answered twice about it."),
+                false => self
+                    .seen(line)
+                    .unwrap_or_else(|why| unknown(&refused(&why))),
+            };
+            seen.insert(id, one);
+        }
+        for id in ids {
+            let missing = || unknown("The program said nothing about it.");
+            seen.entry(id.clone()).or_insert_with(missing);
+        }
+        Ok(seen)
+    }
+
+    /// Everything that is no clear answer is unsure. Only a program that never started did nothing.
+    pub fn act(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
+        self.acted(ask, act, "act")
+    }
+
+    /// Asks whether that operation happened. It changes nothing.
+    pub fn did_it(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
+        self.acted(ask, act, "did_it")
+    }
+
+    fn acted(&self, ask: Ask<'_>, act: &Act<'_>, question: &str) -> (Acted, String) {
+        let body = json!({
+            "question": question,
+            "artifact": {"id": act.artifact, "version": act.version},
+            "action": act.action,
+            "input": to_json(act.input),
+            "operation": act.operation,
+        });
+        let answered = self.ask(ask, &body).and_then(|said| {
+            let log = said.log.clone();
+            Ok((said.read(|lines| acted(question, lines))?, log))
+        });
+        answered.unwrap_or_else(|problem| {
+            let why = problem.why.to_string();
+            let acted = match problem.why {
+                Why::NotStarted(_) if question == "act" => Acted::Refused(why),
+                _ => Acted::Unsure(why),
+            };
+            (acted, problem.log)
+        })
+    }
+
+    pub fn at_moment(&self, ask: Ask<'_>, at: &AtMoment<'_>) -> Result<Vec<Proposed>, Problem> {
+        let mut moment = json!({
+            "id": at.id,
+            "name": at.moment.name(),
+            "at": at.at,
+            "task": {"id": at.task.0, "title": at.task.1},
+        });
+        if let Some((id, name)) = at.phase {
+            moment["phase"] = json!({"id": id, "name": name});
+        }
+        if let Some(commit) = at.commit {
+            moment["commit"] = json!(commit);
+        }
+        let artifact = json!({"id": at.artifact, "version": at.version});
+        let body = json!({"question": "moment", "moment": moment, "artifact": artifact});
+        let said = self.ask(ask, &body)?;
+        said.read(|lines| self.proposals(lines))
+    }
+
+    pub(crate) fn proposals(&self, lines: Vec<Line>) -> Result<Vec<Proposed>, String> {
+        let (answer, body) = one_answer(lines)?;
+        ensure(answer == "proposals", || other(&answer))?;
+        let all = body.as_array().filter(|all| all.len() <= 4);
+        let all = all.ok_or("proposals must be a list of 4 at most")?;
+        all.iter().map(|one| self.proposed(one)).collect()
+    }
+
+    fn proposed(&self, one: &Json) -> Result<Proposed, String> {
+        let fields = fields_of(one, &["action", "input", "why"])?;
+        let name = text_of(fields.get("action"), "action")?;
+        let action = self
+            .action(name)
+            .ok_or("a proposal has an action that this kind does not have")?;
+        let input = values_of(fields.get("input").unwrap_or(&Json::Null))?;
+        check_input(&action.inputs, &input)?;
+        let why = says(fields.get("why").unwrap_or(&Json::Null))?;
+        Ok(Proposed {
+            action: name.into(),
+            input,
+            why,
+        })
+    }
+
+    /// Everything that it said before `done`, one object for each line.
+    pub(crate) fn ask(&self, ask: Ask<'_>, question: &Json) -> Result<Answers, Problem> {
+        let mut log = Log::default();
+        let mut lines = vec![];
+        let mut done = false;
+        let ran = self
+            .program()
+            .map_err(|why| Why::NotStarted(why.to_string()));
+        let ran = ran.and_then(|program| {
+            let mut whole = question.clone();
+            whole["format"] = json!(FORMAT);
+            let call = Call {
+                program,
+                folder: self.folder.path(),
+                input: whole.to_string() + "\n",
+                env: ask.env,
+                stop: ask.stop,
+                limit: self.time_limit,
+                patience: PATIENCE,
+            };
+            (ask.may_start)().map_err(Why::NotStarted)?;
+            call.run(&mut log, &mut |line| {
+                ensure(!done, || "it wrote a line after done".into())?;
+                let line: Map<String, Json> = serde_json::from_str(line)
+                    .map_err(|_| "a line is no JSON object".to_owned())?;
+                match line.get("done") {
+                    Some(Json::Bool(true)) if line.len() == 1 => done = true,
+                    Some(_) => return Err("done has to stand alone and be true".into()),
+                    None => lines.push(without_secrets(line, ask.hide)),
+                }
+                Ok(())
+            })
+        });
+        let ran = ran.and_then(|()| {
+            ensure(done, || "it never said it was done".into()).map_err(Why::Unfinished)
+        });
+        let log = (ask.hide)(&log.into_text());
+        match ran {
+            Ok(()) => Ok(Answers { lines, log }),
+            Err(why) => Err(Problem { why, log }),
+        }
+    }
+
+    fn seen(&self, mut line: Line) -> Result<Seen, String> {
+        let not_before = match line.contains_key("unknown") {
+            true => line.remove("notBefore").as_ref().map(time_of).transpose()?,
+            false => None,
+        };
+        let mut line = line.into_iter();
+        let (Some((answer, body)), None) = (line.next(), line.next()) else {
+            return Err("an answer needs exactly one of reading, unknown and gone".into());
+        };
+        match &*answer {
+            "reading" => Ok(Seen::Reading(Box::new(self.reading(&body)?))),
+            "unknown" => Ok(Seen::Unknown(says(&body)?, not_before)),
+            "gone" => Ok(Seen::Gone(says(&body)?)),
+            _ => Err(other(&answer)),
+        }
+    }
+
+    fn reading(&self, body: &Json) -> Result<Look, String> {
+        const KNOWN: [&str; 8] = [
+            "title", "link", "version", "fields", "entries", "more", "data", "actsAs",
+        ];
+        let body = fields_of(body, &KNOWN)?;
+        let version = line_of(body.get("version"), "version", 200)?;
+        let given = body
+            .get("fields")
+            .and_then(Json::as_object)
+            .ok_or("fields must be an object")?;
+        let mut fields = Values::new();
+        for (name, value) in given {
+            let known = self.fields.iter().find(|one| one.field.name == *name);
+            let known = known.ok_or_else(|| {
+                format!(
+                    "fields has{}, which kind.json does not have",
+                    crate::named(name, "")
+                )
+            })?;
+            if !value.is_null() {
+                fields.insert(name.clone(), field_value(known, value)?);
+            }
+        }
+        let listed = body
+            .get("entries")
+            .map(|all| all.as_array().ok_or("entries must be a list"));
+        let listed = listed.transpose()?.map_or(&[][..], |all| all);
+        ensure(listed.len() <= MOST_ENTRIES, || {
+            format!("entries has more than {MOST_ENTRIES}, so say only the newest ones and `more`")
+        })?;
+        let (mut entries, mut signed) = (vec![], vec![]);
+        let mut ids = BTreeSet::new();
+        for one in listed {
+            let (entry, by) = self.entry(one)?;
+            ensure(ids.insert(entry.id.clone()), || {
+                "two entries have the same ID".into()
+            })?;
+            entries.push(entry);
+            signed.push(by);
+        }
+        let more = body
+            .get("more")
+            .map_or(Some(false), Json::as_bool)
+            .ok_or("more must be true or false")?;
+        let data = body.get("data").cloned().unwrap_or_else(|| json!({}));
+        ensure(data.is_object(), || "data must be an object".into())?;
+        let data = data.to_string();
+        ensure(data.len() <= LARGEST_DATA, || {
+            "data is larger than 256 KB".into()
+        })?;
+        let acts_as = body
+            .get("actsAs")
+            .map(|name| prose(name, "actsAs", NAME))
+            .transpose()?;
+        Ok(Look {
+            title: one_line(&prose(
+                body.get("title").unwrap_or(&Json::Null),
+                "title",
+                TITLE,
+            )?),
+            link: link_of(body.get("link"))?,
+            acts_as: acts_as.map(|name| one_line(&name)),
+            reading: Reading {
+                version,
+                fields,
+                entries,
+                more,
+            },
+            signed,
+            data,
+        })
+    }
+
+    fn entry(&self, one: &Json) -> Result<(Entry, Signed), String> {
+        let one = fields_of(
+            one,
+            &[
+                "id", "type", "by", "text", "at", "link", "about", "where", "replyTo",
+            ],
+        )?;
+        let sort = text_of(one.get("type"), "type")?;
+        ensure(self.entries.iter().any(|(name, _)| name == sort), || {
+            "an entry has a type that kind.json does not have".into()
+        })?;
+        let by = one
+            .get("by")
+            .map(|by| fields_of(by, &["id", "name"]))
+            .transpose()?;
+        let by_id = by.and_then(|by| by.get("id"));
+        let name = by
+            .map(|by| prose(by.get("name").unwrap_or(&Json::Null), "name", NAME))
+            .transpose()?;
+        let entry = Entry {
+            id: line_of(one.get("id"), "id", 200)?,
+            sort: sort.into(),
+            text: prose(one.get("text").unwrap_or(&Json::Null), "text", TEXT)?,
+            about: one
+                .get("about")
+                .map(|_| line_of(one.get("about"), "about", 200))
+                .transpose()?,
+        };
+        let signed = Signed {
+            by_id: by_id.map(|_| line_of(by_id, "by", 200)).transpose()?,
+            by: name.map(|name| one_line(&name)),
+            at: one.get("at").map(time_of).transpose()?,
+            link: link_of(one.get("link"))?,
+            place: one
+                .get("where")
+                .map(|_| line_of(one.get("where"), "where", 300))
+                .transpose()?,
+            reply_to: one
+                .get("replyTo")
+                .map(|_| line_of(one.get("replyTo"), "replyTo", 200))
+                .transpose()?,
+        };
+        Ok((entry, signed))
+    }
+}
+
+pub(crate) type Line = Map<String, Json>;
+
+pub(crate) struct Answers {
+    pub lines: Vec<Line>,
+    pub log: String,
+}
+
+impl Answers {
+    fn read<T>(self, read: impl FnOnce(Vec<Line>) -> Result<T, String>) -> Result<T, Problem> {
+        read(self.lines).map_err(|why| Problem {
+            why: Why::BadReport(why),
+            log: self.log,
+        })
+    }
+}
+
+/// For a question with one answer, which is an object with one field.
+fn one_answer(lines: Vec<Line>) -> Result<(String, Json), String> {
+    let mut all = lines.into_iter().flatten();
+    match (all.next(), all.next()) {
+        (Some(answer), None) => Ok(answer),
+        (None, _) => Err("it gave no answer".into()),
+        _ => Err("it gave more than one answer".into()),
+    }
+}
+
+pub(crate) fn found(lines: Vec<Line>) -> Result<Find, String> {
+    let (answer, body) = one_answer(lines)?;
+    match &*answer {
+        "found" => Ok(Find::Found(named(&body)?)),
+        "not_mine" => Ok(Find::NotMine(says(&body)?)),
+        "failed" => Ok(Find::Failed(says(&body)?)),
+        _ => Err(other(&answer)),
+    }
+}
+
+/// `question` is `act` or `did_it`.
+pub(crate) fn acted(question: &str, lines: Vec<Line>) -> Result<Acted, String> {
+    let (answer, body) = one_answer(lines)?;
+    match (&*answer, question) {
+        ("did", _) => did(&body),
+        ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
+        ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
+        ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
+        _ => Err(other(&answer)),
+    }
+}
+
+fn unknown(why: &str) -> Seen {
+    Seen::Unknown(why.into(), None)
+}
+
+fn refused(why: &str) -> String {
+    format!("The program said something about it that Orchard refuses: {why}.")
+}
+
+fn other(answer: &str) -> String {
+    format!(
+        "an answer{} does not fit this question",
+        crate::named(answer, "")
+    )
+}
+
+fn did(body: &Json) -> Result<Acted, String> {
+    let body = fields_of(body, &["says", "version", "made", "entry"])?;
+    let optional = |name: &str| {
+        body.get(name)
+            .map(|_| line_of(body.get(name), name, 200))
+            .transpose()
+    };
+    Ok(Acted::Did {
+        says: says(body.get("says").unwrap_or(&Json::Null))?,
+        version: optional("version")?,
+        made: body.get("made").map(named).transpose()?,
+        entry: optional("entry")?,
+    })
+}
+
+fn named(body: &Json) -> Result<Named, String> {
+    let body = fields_of(body, &["id", "title", "link"])?;
+    Ok(Named {
+        id: line_of(body.get("id"), "id", 500)?,
+        title: one_line(&prose(
+            body.get("title").unwrap_or(&Json::Null),
+            "title",
+            TITLE,
+        )?),
+        link: link_of(body.get("link"))?,
+    })
+}
+
+fn fields_of<'a>(value: &'a Json, known: &[&str]) -> Result<&'a Map<String, Json>, String> {
+    let fields = value
+        .as_object()
+        .ok_or("a part of the answer must be an object")?;
+    match fields.keys().find(|name| !known.contains(&name.as_str())) {
+        Some(name) => Err(format!(
+            "it has{}, which is not in the contract",
+            match crate::named(name, "") {
+                unnamed if unnamed.is_empty() => " a field".into(),
+                named => named,
+            }
+        )),
+        None => Ok(fields),
+    }
+}
+
+fn text_of<'a>(value: Option<&'a Json>, field: &str) -> Result<&'a str, String> {
+    value
+        .and_then(Json::as_str)
+        .ok_or_else(|| format!("{field} must be a text"))
+}
+
+/// Orchard compares these, so they stay exactly what they are.
+fn line_of(value: Option<&Json>, field: &str, longest: usize) -> Result<String, String> {
+    let text = text_of(value, field)?;
+    check_line(field, text, longest)?;
+    Ok(text.into())
+}
+
+/// Words of others, without what could hide in them, and cut if they are too long.
+fn prose(value: &Json, field: &str, longest: usize) -> Result<String, String> {
+    let text = inert(text_of(Some(value), field)?);
+    Ok(match text.char_indices().nth(longest) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
+    })
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn says(value: &Json) -> Result<String, String> {
+    let said = one_line(&prose(value, "the answer", SAYS)?);
+    ensure(!said.is_empty(), || "an answer needs a sentence".into())?;
+    Ok(said)
+}
+
+fn link_of(value: Option<&Json>) -> Result<Option<String>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let link = text_of(Some(value), "link")?;
+    let place = link
+        .strip_prefix("https://")
+        .or_else(|| link.strip_prefix("http://"));
+    let fits = place.is_some_and(|place| {
+        !place.is_empty() && place.bytes().all(|b| (b'!'..=b'~').contains(&b))
+    });
+    ensure(fits && link.len() <= 2000, || {
+        "link must start with http:// or https://".into()
+    })?;
+    Ok(Some(link.into()))
+}
+
+fn time_of(value: &Json) -> Result<String, String> {
+    let time = text_of(Some(value), "a time")?;
+    let shape = |(at, b): (usize, u8)| match at {
+        4 | 7 => b == b'-',
+        10 => b == b'T',
+        13 | 16 => b == b':',
+        _ => b.is_ascii_digit(),
+    };
+    let rest = time.get(19..).and_then(|rest| rest.strip_suffix('Z'));
+    let rest = rest.is_some_and(|rest| {
+        let digits = rest.strip_prefix('.');
+        rest.is_empty()
+            || digits.is_some_and(|d| {
+                (1..=9).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit())
+            })
+    });
+    ensure(rest && time.bytes().take(19).enumerate().all(shape), || {
+        "a time must look like 2026-12-25T08:00:00Z".into()
+    })?;
+    Ok(time.into())
+}
+
+fn field_value(field: &Titled, value: &Json) -> Result<Value, String> {
+    let name = &field.field.name;
+    let wrong = |what: &str| format!("{name} must be {what}");
+    match field.field.of {
+        Type::Number => number(value)
+            .map(Value::Number)
+            .ok_or_else(|| wrong("a number")),
+        Type::YesNo => value
+            .as_bool()
+            .map(Value::YesNo)
+            .ok_or_else(|| wrong("true or false")),
+        Type::Time => time_of(value).map(Value::Text),
+        Type::Link => Ok(Value::Text(link_of(Some(value))?.unwrap_or_default())),
+        Type::Text | Type::LongText => Ok(Value::Text(one_line(&prose(value, name, SAYS)?))),
+        Type::Choice => {
+            let one = value
+                .as_str()
+                .filter(|one| field.values.iter().any(|value| value == one));
+            one.map(|one| Value::Text(one.into()))
+                .ok_or_else(|| wrong("one of its values"))
+        }
+    }
+}
+
+fn number(value: &Json) -> Option<f64> {
+    value.as_f64().filter(|n| n.abs() <= EXACT)
+}
+
+/// A plain value, as it is in an input or a rule.
+pub fn value_of(value: &Json) -> Option<Value> {
+    match value {
+        Json::Bool(yes) => Some(Value::YesNo(*yes)),
+        Json::Number(_) => number(value).map(Value::Number),
+        Json::String(text) => Some(Value::Text(text.clone())),
+        _ => None,
+    }
+}
+
+pub(crate) fn values_of(value: &Json) -> Result<Values, String> {
+    let all = value.as_object().ok_or("input must be an object")?;
+    let all = all
+        .iter()
+        .map(|(name, value)| Some((name.clone(), value_of(value)?)));
+    all.collect::<Option<_>>()
+        .ok_or_else(|| "an input must be a text, a number, true or false".into())
+}
+
+/// A whole number stays one, because a program in some languages tells 25 from 25.0.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "only for whole numbers that it holds exactly"
+)]
+pub fn json_of(value: &Value) -> Json {
+    match value {
+        Value::YesNo(yes) => json!(yes),
+        Value::Number(n) if n.fract() == 0.0 && n.abs() <= EXACT => json!(*n as i64),
+        Value::Number(n) => json!(n),
+        Value::Text(text) => json!(text),
+    }
+}
+
+pub fn to_json(values: &Values) -> Json {
+    let all = values
+        .iter()
+        .map(|(name, value)| (name.clone(), json_of(value)));
+    Json::Object(all.collect())
+}
+
+fn count(field: &str, is: usize, least: usize, most: usize) -> Checked {
+    ensure((least..=most).contains(&is), || {
+        format!("{field} needs {least} to {most} entries")
+    })
+}
+
+fn check_names<'a>(field: &str, names: impl Iterator<Item = &'a String>) -> Checked {
+    check_list(field, &names.cloned().collect::<Vec<_>>(), usize::MAX)
+}
+
+fn check_values(of: TypeFile, values: &[String], titles: &ValueTitles) -> Checked {
+    for (value, title) in titles {
+        ensure(values.contains(value), || {
+            "valueTitles names something that is not one of the values".into()
+        })?;
+        check_line("valueTitles", title, 60)?;
+    }
+    if !matches!(of, TypeFile::Choice) {
+        return ensure(values.is_empty(), || "only a choice has values".into());
+    }
+    count("values", values.len(), 2, 32)?;
+    check_list("values", values, 32)?;
+    values
+        .iter()
+        .try_for_each(|value| check_kind("values", value))
+}
+
+fn event(
+    file: EventFile,
+    fields: &[Titled],
+    entries: &[(String, String)],
+) -> Result<KindEvent, String> {
+    check_kind("events", &file.name)?;
+    ensure(!OWN_EVENTS.contains(&&*file.name), || {
+        format!(
+            "the event{} is one of Orchard's own",
+            crate::named(&file.name, "")
+        )
+    })?;
+    check_line("says", &file.says, 120)?;
+    let of = |name: &str| fields.iter().find(|one| one.field.name == name);
+    let is_number = |name: &str| of(name).is_some_and(|one| one.field.of == Type::Number);
+    let when = match file.when {
+        WhenFile {
+            entry: Some(entry),
+            field: None,
+            changes: None,
+            becomes: None,
+            rises_to: None,
+            falls_to: None,
+        } => {
+            ensure(entries.iter().any(|(name, _)| *name == entry), || {
+                "an event names an entry that is not in entries".into()
+            })?;
+            When::Entry(entry)
+        }
+        WhenFile {
+            field: Some(field),
+            changes,
+            becomes,
+            rises_to,
+            falls_to,
+            entry: None,
+        } => {
+            ensure(field == VERSION || of(&field).is_some(), || {
+                "an event names a field that is not in fields".into()
+            })?;
+            match (changes, becomes, rises_to, falls_to) {
+                (Some(true), None, None, None) => When::Changes(field),
+                (None, Some(value), None, None) => {
+                    let known = of(&field).ok_or("version can only change")?;
+                    let value = field_value(known, &value)?;
+                    When::Becomes(field, value)
+                }
+                (None, None, Some(n), None) if is_number(&field) => When::RisesTo(field, n),
+                (None, None, None, Some(n)) if is_number(&field) => When::FallsTo(field, n),
+                _ => return Err(
+                    "when needs one of changes, becomes, risesTo and fallsTo that fits its field"
+                        .into(),
+                ),
+            }
+        }
+        _ => return Err("when needs a field or an entry".into()),
+    };
+    Ok(KindEvent {
+        event: Event {
+            name: file.name,
+            when,
+        },
+        says: file.says,
+        suggests: How::named(&file.suggests).ok_or("suggests has to be observe, batch or wake")?,
+    })
+}
+
+fn action(
+    file: ActionFile,
+    fields: &[Titled],
+    entries: &[(String, String)],
+) -> Result<KindAction, String> {
+    check_kind("actions", &file.name)?;
+    check_line("title", &file.title, 60)?;
+    for (field, text) in [
+        ("says", &file.says),
+        ("changes", &file.changes),
+        ("protects", &file.protects),
+    ] {
+        check_line(field, text, 300)?;
+    }
+    file.risk
+        .as_deref()
+        .map_or(Ok(()), |risk| check_line("risk", risk, 300))?;
+    count("input", file.input.len(), 0, 12)?;
+    check_names("input", file.input.iter().map(|one| &one.name))?;
+    let mut inputs = vec![];
+    for one in file.input {
+        check_kind("input", &one.name)?;
+        check_line("title", &one.title, 60)?;
+        check_values(one.of, &one.values, &one.value_titles)?;
+        let bounds = one.at_least.or(one.at_most).is_some();
+        ensure(!bounds || matches!(one.of, TypeFile::Number), || {
+            "only a number has atLeast and atMost".into()
+        })?;
+        if let Some(from) = &one.starts_with {
+            let from = fields.iter().find(|field| field.field.name == *from);
+            ensure(
+                from.is_some_and(|from| from.field.of == one.of.into()),
+                || "startsWith needs a field of the same type".into(),
+            )?;
+        }
+        if let Some(from) = &one.values_from {
+            let from = fields.iter().find(|field| field.field.name == *from);
+            let is_text = from.is_some_and(|from| from.field.of == Type::Text);
+            ensure(is_text && matches!(one.of, TypeFile::Choice), || {
+                "valuesFrom needs an input of the type choice and a field of the type text".into()
+            })?;
+        }
+        if !one.entries.is_empty() {
+            let is_there = |sort: &String| entries.iter().any(|(name, _)| name == sort);
+            let is_text = matches!(one.of, TypeFile::Text) && one.starts_with.is_none();
+            ensure(is_text && one.entries.iter().all(is_there), || {
+                "entries of an input needs the type text, no startsWith, and sorts of the kind's entries"
+                    .into()
+            })?;
+            check_names("entries", one.entries.iter())?;
+        }
+        inputs.push(Input {
+            name: one.name,
+            title: one.title,
+            of: one.of.into(),
+            values: one.values,
+            value_titles: one.value_titles,
+            at_least: one.at_least,
+            at_most: one.at_most,
+            optional: one.optional,
+            starts_with: one.starts_with,
+            values_from: one.values_from,
+            entries: one.entries,
+        });
+    }
+    let suggests = conditions("suggests", file.suggests, fields)?;
+    let always = conditions("always", file.always, fields)?;
+    let possible_if = conditions("possibleIf", file.possible_if, fields)?;
+    check_names("sets", file.sets.iter())?;
+    let is_field = |name: &String| fields.iter().any(|field| field.field.name == *name);
+    ensure(file.sets.iter().all(is_field), || {
+        "sets names a field that is not in fields".into()
+    })?;
+    Ok(KindAction {
+        name: file.name,
+        title: file.title,
+        says: file.says,
+        inputs,
+        changes: file.changes,
+        protects: file.protects,
+        risk: file.risk,
+        did_it: file.did_it,
+        seen_by_others: file.seen_by_others,
+        can_be_undone: file.can_be_undone,
+        suggests,
+        always,
+        possible_if,
+        sets: file.sets,
+    })
+}
+
+fn conditions(
+    what: &str,
+    given: Vec<ConditionFile>,
+    fields: &[Titled],
+) -> Result<Vec<Condition>, String> {
+    count(what, given.len(), 0, 12)?;
+    let one = |one: ConditionFile| {
+        let known = fields.iter().find(|field| field.field.name == one.field);
+        let known = known.filter(|field| field.field.of.is_closed());
+        let known = known.ok_or_else(|| {
+            format!("{what} names a field that is not there, or that can hold words of others")
+        })?;
+        let test = match (one.is, one.at_least, one.at_most) {
+            (Some(value), None, None) if known.field.of != Type::Time => {
+                Test::Is(field_value(known, &value)?)
+            }
+            (None, Some(n), None) if known.field.of == Type::Number => Test::AtLeast(n),
+            (None, None, Some(n)) if known.field.of == Type::Number => Test::AtMost(n),
+            _ => {
+                return Err(format!(
+                    "{what} needs one of is, atLeast and atMost that fits its field"
+                ));
+            }
+        };
+        Ok(Condition {
+            field: one.field,
+            test,
+        })
+    };
+    given.into_iter().map(one).collect()
+}
+
+/// A text that an agent or the owner wrote as an input. Nothing in it may hide.
+pub fn is_plain(text: &str) -> bool {
+    !text.contains(|c: char| is_unsafe(c) && c != '\n' && c != '\t')
+}

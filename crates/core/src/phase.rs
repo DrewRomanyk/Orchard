@@ -30,6 +30,8 @@ pub struct Facts {
     pub open_question: bool,
     /// An answer, a note, a new design or a new starting commit waits for the next worker.
     pub news: bool,
+    /// Its last worker ended its run to wait for news of an artifact, and that wait goes on.
+    pub waits: bool,
     pub outcome: Outcome,
 }
 
@@ -50,6 +52,8 @@ pub enum Status {
     /// The worker ended and left nothing to act on.
     Stopped,
     Continue,
+    /// Its worker waits for news of an artifact. The owner can continue it all the same.
+    Waits,
     Result,
     Done,
     LeftOut,
@@ -84,6 +88,7 @@ pub fn status(facts: Facts) -> Status {
             }
             Worker::Never => Status::Ready,
             Worker::Ended if facts.news => Status::Continue,
+            Worker::Ended if facts.waits => Status::Waits,
             Worker::Ended => Status::Stopped,
         }
     }
@@ -104,7 +109,7 @@ mod tests {
 
     fn all() -> Vec<Facts> {
         let mut all = Vec::new();
-        for flags in 0..64 {
+        for flags in 0..128 {
             let yes = |bit: u8| flags >> bit & 1 == 1;
             for worker in [Worker::Never, Worker::Active, Worker::Ended] {
                 for outcome in [
@@ -121,6 +126,7 @@ mod tests {
                         worker,
                         open_question: yes(3),
                         news: yes(4),
+                        waits: yes(6),
                         outcome,
                     });
                 }
@@ -132,7 +138,7 @@ mod tests {
     /// Written without the order `status` uses.
     #[test]
     fn every_combination_of_facts_has_the_status_it_promises() {
-        assert_eq!(all().len(), 768);
+        assert_eq!(all().len(), 1536);
         for facts in all() {
             let accepted = facts.outcome == Outcome::Accepted;
             let left_out = facts.outcome == Outcome::LeftOut;
@@ -159,7 +165,8 @@ mod tests {
                 (Status::Ready, never),
                 (Status::Working, quiet && facts.worker == Worker::Active),
                 (Status::Continue, ended && facts.news),
-                (Status::Stopped, ended && !facts.news),
+                (Status::Waits, ended && !facts.news && facts.waits),
+                (Status::Stopped, ended && !facts.news && !facts.waits),
             ];
             let kept: Vec<_> = promises.iter().filter(|(_, holds)| *holds).collect();
             assert_eq!(kept.len(), 1, "{facts:?}");
@@ -176,7 +183,13 @@ mod tests {
                 read_again: false,
                 ..facts
             });
-            let starts = [Status::Ready, Status::Continue, Status::Stopped].contains(&free);
+            let starts = [
+                Status::Ready,
+                Status::Continue,
+                Status::Waits,
+                Status::Stopped,
+            ]
+            .contains(&free);
             let expected = if starts {
                 Status::Blocked(if facts.held {
                     Blocker::OtherTask

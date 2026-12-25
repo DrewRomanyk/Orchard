@@ -104,7 +104,7 @@ function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefO
   const press = () => { pressed.current = shown.round; };
   const release = () => { setTimeout(() => (pressed.current = undefined), 300); };
   return (
-    <div ref={box} className="changed" role="group" aria-labelledby={`${id} ${about}`}>
+    <div ref={box} tabIndex={-1} className="changed" role="group" aria-labelledby={`${id} ${about}`}>
       <span id={id} hidden>What changed, for:</span>
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
       {/* After a lost connection the news comes in parts. Only all of it can be read. */}
@@ -199,7 +199,7 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
 }
 
 /** A page about one thing. If that cannot be shown, the page says so in its heading and has a way back. */
-export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread"; children: (value: T) => ReactNode }) {
+export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread" | "artifact"; children: (value: T) => ReactNode }) {
   if (of.value === undefined && of.refusal) {
     const { error, message } = of.refusal;
     return error === "not_found" ? <Missing title={`This ${name} does not exist`} /> : <Missing title={`This ${name} cannot be shown`} why={message} />;

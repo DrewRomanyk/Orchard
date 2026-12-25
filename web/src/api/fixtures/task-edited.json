@@ -1,4 +1,5 @@
 {
+  "artifacts": [],
   "id": "t-replay",
   "projectId": "prj-orchard",
   "title": "Replay an approval after a restart",

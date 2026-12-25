@@ -1,0 +1,215 @@
+[
+  {
+    "actsAs": "kim",
+    "asks": 1,
+    "fields": [
+      {
+        "name": "test",
+        "title": "Test",
+        "tone": "good",
+        "type": "choice",
+        "value": "passed",
+        "valueTitle": "went well"
+      }
+    ],
+    "icon": "switch",
+    "id": "artifact-1",
+    "kind": "Switch in a file",
+    "kindId": "example/switch-file",
+    "link": "https://shop.test/new-menu",
+    "links": [
+      {
+        "by": "agent",
+        "confirmed": false,
+        "id": "link-1",
+        "number": 1,
+        "phaseId": "p-1",
+        "role": "The switch of the new menu",
+        "taskId": "t-1",
+        "wants": [
+          {
+            "event": "test_failed",
+            "how": "wake"
+          }
+        ]
+      }
+    ],
+    "readAt": "2026-12-21T22:20:00Z",
+    "reading": 3,
+    "state": "new",
+    "title": "New menu",
+    "unseen": 2,
+    "version": "9c1d",
+    "why": "The file cannot be read as JSON.",
+    "whySince": "2026-12-21T22:20:00Z"
+  },
+  {
+    "actsAs": "kim",
+    "asks": 1,
+    "fields": [
+      {
+        "name": "test",
+        "title": "Test",
+        "tone": "good",
+        "type": "choice",
+        "value": "passed",
+        "valueTitle": "went well"
+      }
+    ],
+    "icon": "switch",
+    "id": "artifact-1",
+    "kind": "Switch in a file",
+    "kindId": "example/switch-file",
+    "link": "https://shop.test/new-menu",
+    "links": [
+      {
+        "by": "agent",
+        "confirmed": false,
+        "id": "link-1",
+        "number": 1,
+        "phaseId": "p-1",
+        "role": "The switch of the new menu",
+        "taskId": "t-1",
+        "wants": [
+          {
+            "event": "test_failed",
+            "how": "wake"
+          }
+        ]
+      }
+    ],
+    "readAt": "2026-12-21T22:20:00Z",
+    "reading": 3,
+    "state": "known",
+    "title": "New menu",
+    "unseen": 2,
+    "version": "9c1d",
+    "why": "The file cannot be read as JSON.",
+    "whySince": "2026-12-21T22:20:00Z"
+  },
+  {
+    "actsAs": "kim",
+    "asks": 1,
+    "fields": [
+      {
+        "name": "test",
+        "title": "Test",
+        "tone": "good",
+        "type": "choice",
+        "value": "passed",
+        "valueTitle": "went well"
+      }
+    ],
+    "icon": "switch",
+    "id": "artifact-1",
+    "kind": "Switch in a file",
+    "kindId": "example/switch-file",
+    "link": "https://shop.test/new-menu",
+    "links": [
+      {
+        "by": "agent",
+        "confirmed": false,
+        "id": "link-1",
+        "number": 1,
+        "phaseId": "p-1",
+        "role": "The switch of the new menu",
+        "taskId": "t-1",
+        "wants": [
+          {
+            "event": "test_failed",
+            "how": "wake"
+          }
+        ]
+      }
+    ],
+    "readAt": "2026-12-21T22:20:00Z",
+    "reading": 3,
+    "state": "unknown",
+    "title": "New menu",
+    "unseen": 2,
+    "version": "9c1d",
+    "why": "The file cannot be read as JSON.",
+    "whySince": "2026-12-21T22:20:00Z"
+  },
+  {
+    "actsAs": "kim",
+    "asks": 1,
+    "fields": [
+      {
+        "name": "test",
+        "title": "Test",
+        "tone": "good",
+        "type": "choice",
+        "value": "passed",
+        "valueTitle": "went well"
+      }
+    ],
+    "icon": "switch",
+    "id": "artifact-1",
+    "kind": "Switch in a file",
+    "kindId": "example/switch-file",
+    "link": "https://shop.test/new-menu",
+    "links": [
+      {
+        "by": "agent",
+        "confirmed": false,
+        "id": "link-1",
+        "number": 1,
+        "phaseId": "p-1",
+        "role": "The switch of the new menu",
+        "taskId": "t-1",
+        "wants": [
+          {
+            "event": "test_failed",
+            "how": "wake"
+          }
+        ]
+      }
+    ],
+    "readAt": "2026-12-21T22:20:00Z",
+    "reading": 3,
+    "state": "gone",
+    "title": "New menu",
+    "unseen": 2,
+    "version": "9c1d",
+    "why": "The file cannot be read as JSON.",
+    "whySince": "2026-12-21T22:20:00Z"
+  },
+  {
+    "asks": 1,
+    "fields": [
+      {
+        "name": "test",
+        "title": "Test",
+        "tone": "good",
+        "type": "choice",
+        "value": "passed",
+        "valueTitle": "went well"
+      }
+    ],
+    "id": "artifact-1",
+    "kind": "Switch in a file",
+    "kindId": "example/switch-file",
+    "links": [
+      {
+        "by": "agent",
+        "confirmed": false,
+        "id": "link-1",
+        "number": 1,
+        "phaseId": "p-1",
+        "role": "The switch of the new menu",
+        "taskId": "t-1",
+        "wants": [
+          {
+            "event": "test_failed",
+            "how": "wake"
+          }
+        ]
+      }
+    ],
+    "reading": 3,
+    "state": "new",
+    "title": "New menu",
+    "unseen": 2
+  }
+]

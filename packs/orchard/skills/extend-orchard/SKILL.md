@@ -1,6 +1,6 @@
 ---
 name: extend-orchard
-description: "Use when writing or changing an Orchard pack, workflow, skill or extension. Skip changes to the Orchard code that loads or runs them."
+description: "Use when writing or changing an Orchard pack, workflow, skill, extension or kind of artifact. Skip changes to the Orchard code that loads or runs them."
 ---
 
 Choose the form that fits the job.
@@ -9,10 +9,11 @@ Choose the form that fits the job.
 |---|---|
 | A worker to know a method | A skill |
 | A repeatable order of phases, each with its own proof | A workflow |
-| Orchard to notice something by itself | An extension |
+| To follow something outside, such as a ticket or a flag, and maybe act there | A kind of artifact |
+| To check a version of the code in a way of your own | An extension |
 | To allow, refuse or start something | None of these. That is a rule in the Host and needs a design. |
 
-The formats are contracts/pack/README.md and contracts/extension/README.md in the Orchard repository. Each has a working example to copy. What must stay outside of a public repository goes into a private folder, a bundle, described in contracts/bundle/README.md.
+The formats are contracts/pack/README.md, contracts/artifact/README.md and contracts/extension/README.md in the Orchard repository. Each has a working example to copy. What must stay outside of a public repository goes into a private folder, a bundle, described in contracts/bundle/README.md.
 
 ## A skill
 

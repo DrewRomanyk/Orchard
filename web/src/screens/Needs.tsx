@@ -16,6 +16,7 @@ import { Choice, known, projectIn, type Option } from "./Choices.tsx";
 import { AsksComplete, asking } from "./AsksComplete.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
+import { KindsWait } from "./Kinds.tsx";
 import { LeadWaits } from "./LeadWaits.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { DraftWaits } from "./Drafts.tsx";
@@ -34,14 +35,14 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", unseen: "Workers not seen", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
+const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", unseen: "Workers not seen", action: "Something to send", news: "News to read", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
 /** The sign its rows have. */
-const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", draft: "approve_design", start: "start", unseen: "unseen", lead: "start", thread: "start", initiative: "complete" };
+const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", draft: "approve_design", start: "start", unseen: "unseen", action: "action", news: "news", lead: "start", thread: "start", initiative: "complete" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
 const kindOf: Partial<Record<InboxItem["kind"], Kind>> = {
-  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start", unseen: "unseen",
+  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start", unseen: "unseen", action: "action", news: "news",
 };
 
 /** What is chosen stands in the address, so that Back from a task finds it again. */
@@ -52,8 +53,8 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
   const asks = asking(work.initiatives.value, inbox.value?.asks);
   const total = work.needs;
-  // A plugin that waits stands above the table.
-  const n = total === undefined ? undefined : total - inbox.value!.plugins;
+  // A plugin and a kind of artifacts that wait stand above the table.
+  const n = total === undefined ? undefined : total - inbox.value!.plugins - inbox.value!.kinds.length;
   const kind = known(KINDS, params.get("kind"));
   const only = projectIn(work.projects, params.get("project"));
   // Only the tasks say which project something belongs to. Without one, what needs the owner waits for nothing else.
@@ -96,6 +97,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
       </div>
       <PausedThere projects={work.projects} only={only} />
       <Holding many={inbox.value?.plugins ?? 0} />
+      <KindsWait ids={inbox.value?.kinds ?? []} />
       {(n || lead.length > 0) && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           {work.projects && work.projects.length > 1 && <Choice label="Project" all="Every project" options={work.projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(project) => choose({ project })} />}
@@ -164,6 +166,8 @@ function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
   if (item.kind === "question") return <><span className="sr-only">Question: </span><Inert text={item.title} /></>;
   if (item.kind === "approve_design") return "Read and approve the design";
   if (item.kind === "pull_request") return "Look at the pull request that stopped halfway";
+  if (item.kind === "action") return <Inert text={item.title} />;
+  if (item.kind === "news") return <>News about <Inert text={item.title} /></>;
   if (!task) return stateWord[item.kind];
   const phase = task.phases.find((one) => one.id === item.phaseId)?.name;
   if (phase === undefined) return <>{stateWord[item.kind]}: <Inert text={item.title} /></>;
@@ -185,6 +189,7 @@ function NeedsRow({ item, task }: { item: InboxItem; task: TaskSummary | undefin
       {item.kind === "branch" ? <BranchMissing item={item} />
         : item.kind === "result" ? <p className="line-clamp-3 text-sm text-muted-foreground">The worker says: <Quote text={item.detail} /></p>
         : item.kind !== "question" && item.detail && <p className="oneline line-clamp-3 text-sm text-muted-foreground"><Inert text={item.detail} /></p>}
+      {item.why && <p className="line-clamp-3 text-sm text-muted-foreground">The reason given: <Quote text={item.why} /></p>}
     </Row>
   );
 }

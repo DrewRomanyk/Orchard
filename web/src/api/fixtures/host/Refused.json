@@ -13,5 +13,10 @@
     "folder": "/Users/drew/unfinished",
     "what": "runner",
     "why": "bundle.json is missing. Give the folder that holds it."
+  },
+  {
+    "folder": "/Users/drew/unfinished",
+    "what": "kind",
+    "why": "bundle.json is missing. Give the folder that holds it."
   }
 ]

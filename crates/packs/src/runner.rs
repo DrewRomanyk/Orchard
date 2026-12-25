@@ -11,7 +11,7 @@ use crate::{
     extension::{check_command, command},
     files::{FINDER, Folder, GIT},
     load_all, object_of_this_format,
-    run::search_path,
+    program::search_path,
 };
 
 const FILE: &str = "runner.json";
@@ -116,8 +116,8 @@ impl RunnerPlugin {
     }
 }
 
-/// Whether it could name something that [`RunnerPlugin::files`] leaves out, wherever that stands.
-fn names_left_out(part: &str) -> bool {
+/// Whether it could name something that [`Folder::all`] leaves out, wherever that stands.
+pub(crate) fn names_left_out(part: &str) -> bool {
     let part = part.to_ascii_lowercase();
     [GIT, FINDER]
         .iter()

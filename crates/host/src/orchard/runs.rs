@@ -906,8 +906,7 @@ impl Orchard {
         if let (Some(task), Some(outside)) = (standing.is_for.task(), self.outside.get()) {
             outside.feed.changed(Changed {
                 tasks: vec![task.to_owned()],
-                projects: vec![],
-                threads: vec![],
+                ..Changed::default()
             });
         }
     }
@@ -1541,6 +1540,7 @@ async fn a_refused_call_still_reached_orchard() {
         room_proxy: None,
         own_pack: PathBuf::new(),
         run_checks: PathBuf::new(),
+        own_kinds: PathBuf::new(),
         path: String::new(),
         stand_in: None,
         demo: None,

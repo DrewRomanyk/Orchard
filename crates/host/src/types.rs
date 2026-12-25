@@ -4,9 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(test)]
-mod page;
-
 /// Made by the Host. Times are ISO 8601 in UTC.
 pub type Id = String;
 
@@ -82,6 +79,12 @@ macro_rules! words {
     }};
 }
 
+mod artifacts;
+#[cfg(test)]
+mod page;
+
+pub use artifacts::*;
+
 words! {
     /// Shown in the Inbox and beside every phase. Worked out by the Host from facts.
     ///
@@ -93,12 +96,13 @@ words! {
     /// - `continue`: an answer, a note or a new design waits for the next worker.
     /// - `result`: a result waits for the owner.
     /// - `left_out`: the owner went on without it. See `Task.leftOut`.
+    /// - `waits`: its agent ended its run to wait for news of an artifact. See `Phase.waitsFor`.
     enum PhaseStatus {
-        Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, LeftOut,
+        Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, LeftOut, Waits,
     }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
-    enum FolderKind { Bundle, Pack, Runner, }
+    enum FolderKind { Bundle, Pack, Runner, Kind, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
     /// - `open`: a phase is neither accepted nor left out.
@@ -161,7 +165,8 @@ words! {
     /// - `account_asks`: work on the account never starts by itself, as the owner chose.
     /// - `lead_asks`: this Lead never starts by itself, as the owner chose.
     enum OnlyByTap { Plan, Plugin, Spent, NoBudget, AccountAsks, LeadAsks, }
-    enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
+    /// `artifact` is news of a linked artifact, in the words of its kind and of others.
+    enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, Artifact, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
     enum With { Lead, Owner, }
@@ -175,9 +180,12 @@ words! {
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+    /// `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
+    /// it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
+    /// it.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Unseen,
+        Done, Branch, PullRequest, Unseen, Action, News,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -550,6 +558,7 @@ sent! {
         design: Design,
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
+        artifacts: Vec<TaskArtifact>,
         plan: TaskPlan,
         /// Goes up whenever the owner lets the task go on in a paused project or holds it again,
         /// and whenever what they approved to start by itself is saved or ends.
@@ -927,6 +936,7 @@ sent! {
         delivery: Delivery,
         /// Set while a new worker cannot start, in plain words.
         handoff_blocked: String,
+        waits_for: PhaseWait,
     }
 
     struct Run {
@@ -1204,7 +1214,9 @@ sent! {
         task_id: Id,
         project: String,
         at: String,
-        ; phase_id: Id, request_id: Id,
+        ; phase_id: Id, request_id: Id, artifact_id: Id, action_id: Id,
+        /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
+        why: String,
     }
 
     struct Inbox {
@@ -1214,6 +1226,9 @@ sent! {
         asks: Vec<Id>,
         /// The same for plugins, which `GET /api/plugins` has with `holds_agent`.
         plugins: i64,
+        /// The kinds of artifacts whose files changed since the owner agreed, while something of them is
+        /// linked. `GET /api/kinds` has them.
+        kinds: Vec<Id>,
         /// The projects in which a message to the Lead waits for a tap of the owner, because
         /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
         leads: Vec<Id>,
@@ -1976,11 +1991,13 @@ sent! {
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
 
+    #[derive(Default)]
     struct Changed {
-        /// Load these again. If all three are empty, load everything again.
+        /// Load these again. If all four are empty, load everything again.
         tasks: Vec<Id>,
         projects: Vec<Id>,
         threads: Vec<Id>,
+        artifacts: Vec<Id>,
     }
 }
 

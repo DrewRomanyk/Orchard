@@ -1,0 +1,134 @@
+{
+  "why": "The number is written once, and only if nobody changed the switch",
+  "steps": [
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 10,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "act",
+        "artifact": {
+          "id": "{folder}/menu.switch.json",
+          "version": "5d0f9289f63d"
+        },
+        "action": "set_percent",
+        "input": {
+          "percent": 25
+        },
+        "operation": "op-1"
+      },
+      "answers": [
+        {
+          "did": {
+            "says": "25 % of the people get it now.",
+            "version": "8c650eb7658a"
+          }
+        }
+      ],
+      "filesAfter": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 25,
+          "owner": "Kim",
+          "last": "op-1"
+        }
+      }
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {
+          "id": "{folder}/menu.switch.json",
+          "version": "5d0f9289f63d"
+        },
+        "action": "set_percent",
+        "input": {
+          "percent": 25
+        },
+        "operation": "op-1"
+      },
+      "answers": [
+        {
+          "did": {
+            "says": "It was changed before.",
+            "version": "8c650eb7658a"
+          }
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": {
+          "id": "{folder}/menu.switch.json",
+          "version": "5d0f9289f63d"
+        },
+        "action": "set_percent",
+        "input": {
+          "percent": 25
+        },
+        "operation": "op-1"
+      },
+      "answers": [
+        {
+          "did": {
+            "says": "The file has this change.",
+            "version": "8c650eb7658a"
+          }
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {
+          "id": "{folder}/menu.switch.json",
+          "version": "5d0f9289f63d"
+        },
+        "action": "set_percent",
+        "input": {
+          "percent": 50
+        },
+        "operation": "op-2"
+      },
+      "answers": [
+        {
+          "refused": "The switch was changed since."
+        }
+      ]
+    },
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 10,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "did_it",
+        "artifact": {
+          "id": "{folder}/menu.switch.json",
+          "version": "5d0f9289f63d"
+        },
+        "action": "set_percent",
+        "input": {
+          "percent": 25
+        },
+        "operation": "op-1"
+      },
+      "answers": [
+        {
+          "did_not": "The file is as it was before."
+        }
+      ]
+    }
+  ]
+}

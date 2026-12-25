@@ -43,6 +43,11 @@ const ANSWERS: Record<string, string> = {
   "/api/projects/*/proposals": "Proposal",
   "/api/projects/*/pause": "Pausing",
   "/api/projects/*/lead/notes": "Changes",
+  "/api/kinds": "Kinds",
+  "/api/artifacts": "ArtifactSummary",
+  "/api/artifacts/find": "Found",
+  "/api/artifacts/*": "Artifact",
+  "/api/projects/*/rules": "Rules",
 };
 
 /** An address that stands there as it is comes before one with a star, so no ID can be taken for a word. */

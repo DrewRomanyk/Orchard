@@ -4,13 +4,15 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
 
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Answered, Asks, ByItself, Change, Choice, Ending, Handed, LeadShown, LeadStarted, Order,
-    PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store,
-    TalkShown, Tap, Tapped, ToStart, Who, Word, Worker,
+    Answered, Asks, ByItself, Choice, Ending, Handed, LeadShown, LeadStarted, Order, PauseShown,
+    PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store, TalkShown, Tap,
+    Tapped, ToStart, Word, Worker,
 };
 use sqlx::Result;
 
@@ -849,52 +851,43 @@ async fn a_page_from_before_the_pause_starts_no_lead() -> Result<()> {
     Ok(())
 }
 
-/// Comments of people whom the owner chose do not start anything either.
+/// Words of people whom the owner chose do not go by themselves either.
 #[tokio::test]
-async fn a_comment_of_a_chosen_person_waits() -> Result<()> {
+async fn words_of_a_chosen_person_wait() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let policy = order().policy;
-    // Without that no comment sends itself on the account, pause or not.
+    // Without that none of them goes by itself on the account, pause or not.
     done(store.set_balanced(tap(), "codex", true, false).await?);
     let task = desk.ready("Commented").await?;
     let worker = done(desk.start(&task, 0).await?).worker;
-    let choose = store.choose("home", "github", Who::Account("sam"));
-    choose.await?;
-    let comment = Change {
-        space: "home",
-        connection: "github",
-        delivery: "1",
-        artifact: "pr",
-        kind: "comment_added",
-        revision: "c1",
-        key: "",
-        value: "Softer",
-        required: false,
-        author: "sam",
-    };
-    store.record(comment).await?;
-    let held = "INSERT INTO deliveries(space,phase,seq,state)
-        SELECT 'home', ?, max(seq), 'held' FROM events";
-    let held = sqlx::query(held).bind(&worker.phase);
-    held.execute(&desk.raw).await?;
-    let ready = async || {
+    done(
         store
-            .sends_itself("home", &worker.phase, "codex", policy)
-            .await
+            .choose_person(tap(), "letter", Some(("sam", "Sam")), true)
+            .await?,
+    );
+    let letter = outside::link(store, "home", outside::letter("one", &task)).await?;
+    let see = async |now, one: &outside::Letter| {
+        outside::see(store, "home", &letter.artifact, now, one).await
     };
-    assert_eq!(ready().await?.len(), 1);
+    let first = outside::Letter::default();
+    see(1, &first).await?;
+    let one = first.remark("r1", "sam", "Softer");
+    see(2, &one).await?;
     done(desk.pause(Running::MayFinish).await?);
-    assert!(ready().await?.is_empty());
-    let batch = store.lease(&worker, policy).await?.unwrap();
-    assert!(batch.ids.is_empty());
+    let taken =
+        async || -> Result<usize> { Ok(store.lease(&worker, policy).await?.unwrap().ids.len()) };
+    assert_eq!(taken().await?, 0);
     // The owner sends it with a tap, or lets the task go on.
+    let held = store.news_of_task("home", &task).await?.remove(0).held;
+    let held = [held[0].id];
+    let sent = store.handle_news(tap(), &letter.link, &held, true);
+    done(sent.await?);
+    assert_eq!(taken().await?, 1);
+    see(3, &one.remark("r2", "sam", "Louder")).await?;
+    assert_eq!(taken().await?, 1);
     done(desk.choose(&task).await?);
-    let ready = ready().await?;
-    assert_eq!(ready.len(), 1);
-    done(desk.hold(&task).await?);
-    let sent = store.send_shown("home", &worker.phase, &ready, policy);
-    assert_eq!(sent.await?, 1);
+    assert_eq!(taken().await?, 2);
     Ok(())
 }
 

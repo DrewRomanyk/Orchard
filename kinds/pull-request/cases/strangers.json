@@ -1,0 +1,255 @@
+{
+  "why": "What strangers write stays text everywhere, and an address that runs something is no link",
+  "steps": [
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "<img src=x onerror=alert(1)>",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "<img src=x onerror=alert(1)>",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "</script><script>alert(2)</script>",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BLOCKED",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "<img src=x onerror=alert(1)>", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [{ "name": "<img src=x onerror=alert(1)>" }] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "605",
+                      "state": "CHANGES_REQUESTED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-605",
+                      "submittedAt": "2026-12-01T15:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "__typename": "User", "login": "<img src=x onerror=alert(1)>", "databaseId": 705 },
+                      "body": "",
+                      "createdAt": "2026-12-01T15:00:00Z"
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "<svg onload=alert(3)>",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": true,
+                        "detailsUrl": "javascript:alert(4)",
+                        "url": "https://github.com/cafe/shop/pull/12/checks",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": { "app": { "databaseId": 15368, "name": "GitHub Actions" }, "workflowRun": null }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "605",
+                      "state": "CHANGES_REQUESTED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-605",
+                      "submittedAt": "2026-12-01T15:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "__typename": "User", "login": "<img src=x onerror=alert(1)>", "databaseId": 705 }
+                    }
+                  ]
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "<b>src</b>/a.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "number": 12,
+                "baseRef": { "compare": { "behindBy": 0 } },
+                "repository": {
+                  "below": null,
+                  "above": {
+                    "nodes": [
+                      {
+                        "number": 13,
+                        "title": "</script><script>alert(2)</script>",
+                        "url": "https://github.com/cafe/shop/pull/13",
+                        "isDraft": false,
+                        "headRefName": "<img src=x onerror=alert(1)>",
+                        "baseRefName": "</script><script>alert(2)</script>",
+                        "isCrossRepository": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "<img src=x onerror=alert(1)>",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "failed",
+              "not_passed": "<svg onload=alert(3)>",
+              "merge": "not_allowed_yet",
+              "review": "approved",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 1,
+              "reviews_awaited": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "</script><script>alert(2)</script>",
+              "author": "<img src=x onerror=alert(1)>",
+              "labels": "<img src=x onerror=alert(1)>",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "<img src=x onerror=alert(1)>", "id": "github.com/101" },
+                "text": "<img src=x onerror=alert(1)>",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "review-605",
+                "type": "review",
+                "by": { "name": "<img src=x onerror=alert(1)>", "id": "github.com/705" },
+                "text": "Changes requested",
+                "at": "2026-12-01T15:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-605",
+                "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+              }
+            ],
+            "data": {
+              "checks": [
+                {
+                  "name": "<svg onload=alert(3)>",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": null,
+                  "state": "failed",
+                  "required": true,
+                  "says": "failure",
+                  "link": null,
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "<b>src</b>/a.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [
+                {
+                  "id": "review-605",
+                  "by": "<img src=x onerror=alert(1)>",
+                  "app": false,
+                  "state": "changes_requested",
+                  "may_approve": true,
+                  "current": true,
+                  "at": "2026-12-01T15:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-605"
+                }
+              ],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "<img src=x onerror=alert(1)>",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "</script><script>alert(2)</script>",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                },
+                {
+                  "number": 13,
+                  "title": "</script><script>alert(2)</script>",
+                  "link": "https://github.com/cafe/shop/pull/13",
+                  "head": "<img src=x onerror=alert(1)>",
+                  "base": "</script><script>alert(2)</script>",
+                  "draft": false,
+                  "here": false
+                }
+              ],
+              "queue": null,
+              "sums": { "checks": { "failed": 1, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
+            }
+          }
+        }
+      ],
+      "events": []
+    }
+  ]
+}

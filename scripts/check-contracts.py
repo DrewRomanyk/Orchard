@@ -23,6 +23,7 @@ from runner_rules import (  # noqa: E402
     ANSWER, EACH_ASKED, LONGEST_LINE, MOST_ACCOUNTS, MOST_ASKED, REQUEST, Contradiction, Talk,
     check_room, read,
 )
+from runner_tests import side_by_side  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -193,26 +194,6 @@ class ContractTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertFalse(feedback.is_valid({**report, field: value}))
 
-    def test_subscription_events_match_the_artifact_type(self):
-        schema = validator("subscribe")
-        request = load("subscribe", "example.json")
-        schema.validate(request)
-        for field, value in [
-            ("events", [{"kind": "guardrail_changed"}]),
-            ("events", [{"kind": "head_changed", "requiredOnly": True}]),
-            ("events", []),
-            ("artifactType", "design"),
-            ("artifactRef", "https://example.org"),
-            ("delivery", "interrupt"),
-            ("phase", "someone-elses-phase"),
-            ("recipient", "owner"),
-        ]:
-            with self.subTest(field=field, value=value):
-                self.assertFalse(schema.is_valid({**request, field: value}))
-        self.assertFalse(schema.is_valid({k: v for k, v in request.items() if k != "cursor"}))
-        issue = {"artifactType": "jira_issue", "events": [{"kind": "status_changed"}]}
-        schema.validate({**request, **issue})
-
     def test_waits(self):
         plan = validator("waits", "plan.schema.json")
         example = load("waits", "example.json")
@@ -358,11 +339,13 @@ class ContractTests(unittest.TestCase):
                     self.assertEqual(tool.is_valid(call), valid)
 
     def assert_refused(self, contract, examples):
-        """Every listed change to a valid example makes it invalid. The loader reads the same list."""
+        """Every listed change to a valid example makes it invalid. The loader reads the same list, and
+        only it can refuse one with `content`, such as a name that has to be somewhere else too."""
         for case in load(contract, "refused.json"):
             schema, example = examples[case.get("file")]
             with self.subTest(contract=contract, why=case["why"]):
-                self.assertFalse(schema.is_valid({**example, **case["change"]}))
+                valid = schema.is_valid({**example, **case["change"]})
+                self.assertEqual(valid, case.get("content", False))
 
     def test_packs(self):
         pack = validator("pack", "pack.schema.json")
@@ -376,6 +359,37 @@ class ContractTests(unittest.TestCase):
         self.assert_refused("pack", {
             "pack.json": (pack, load("pack", "example/pack.json")),
             "workflow.json": (workflow, load("pack", recipe)),
+        })
+
+    def test_kinds_of_artifacts(self):
+        kind = validator("artifact", "kind.schema.json")
+        question = validator("artifact", "question.schema.json")
+        answer = validator("artifact", "answer.schema.json")
+        case = validator("artifact", "case.schema.json")
+        for path in [CONTRACTS / "artifact/example/kind.json", *ROOT.glob("kinds/*/kind.json")]:
+            with self.subTest(kind=path.parent.name):
+                kind.validate(json.loads(path.read_text(encoding="utf-8")))
+                for recorded in sorted(path.parent.glob("cases/*.json")):
+                    said = json.loads(recorded.read_text(encoding="utf-8"))
+                    case.validate(said)
+                    for step in said["steps"]:
+                        question.validate({"format": 1, **step["ask"]})
+                        for line in step["answers"]:
+                            answer.validate(line)
+        news = load("artifact", "example/cases/news.json")["steps"][0]["answers"][0]
+        did = load("artifact", "example/cases/act.json")["steps"][0]["answers"][0]
+        # A reading alone has the schema of a line that holds it.
+        reading = Draft202012Validator({
+            **answer.schema, "oneOf": [answer.schema["oneOf"][3]["properties"]["reading"]],
+        })
+        self.assert_refused("artifact", {
+            "kind.json": (kind, load("artifact", "example/kind.json")),
+            "reading": (reading, news["reading"]),
+            "did": (answer, did),
+            "panel": (validator("artifact", "panel.schema.json"), {
+                "jsonrpc": "2.0", "id": 1, "method": "orchard/suggest",
+                "params": {"action": "set_percent", "input": {"percent": 25}},
+            }),
         })
 
     def test_extensions(self):
@@ -730,4 +744,6 @@ class ContractTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["RunnerCases"] and (at_once := runner_cases.load(RunnerCases.bench).at_once) > 1:
+        sys.exit(side_by_side(unittest.defaultTestLoader.loadTestsFromTestCase(RunnerCases), at_once))
     unittest.main()

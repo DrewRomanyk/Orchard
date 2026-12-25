@@ -70,6 +70,15 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
+### News that an agent waited for
+
+**Accepted on 2026-12-25 with [decision 018](018-artifacts.md).** An agent can end its run to wait for news of an artifact. When it comes, that is a reason to go on with the same phase, and never a permission.
+
+- **Never on a Claude plan,** where the owner taps. On another plan the setting of the account counts, and an account that is paid by use needs the tap too.
+- **What a person wrote ends a wait only if the owner chose that person,** or let this one through. A state that changed, such as a failed check, needs no choice.
+- **After ten starts in a row** the phase asks the owner again. So does a link after ten batches.
+- **It starts like every other start,** with the same checks and the budget of that moment. The run before has to be confirmed stopped.
+
 ### A question may start the project Lead
 
 **Accepted on 2026-12-21, and on 2026-12-22 without a fixed number of questions.** It needs all of this: Drew turned it on for that project, the account is no Claude subscription, a budget or No limit is set, the question comes from a worker that Drew started, and the Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first.

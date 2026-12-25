@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE TRIGGER IF NOT EXISTS calls_save AFTER INSERT ON saves BEGIN
     UPDATE calls SET save=new.number WHERE space=new.space AND phase=new.phase
         AND generation=new.generation AND save IS NULL AND request IS NULL AND feedback IS NULL
-        AND tool IN ('save_progress','request_help','finish_phase','finish');
+        AND tool IN ('save_progress','request_help','finish_phase','finish','wait_for');
 END;
 
 -- Evidence belongs to a save, so its receipt names that one.

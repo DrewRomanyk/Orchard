@@ -1,4 +1,5 @@
 pub mod accept;
+pub mod artifact;
 pub mod beforehand;
 #[cfg(test)]
 mod cases;
@@ -9,6 +10,7 @@ pub mod handoff;
 pub mod initiative;
 pub mod lead;
 pub mod loose_words;
+pub mod own_work;
 pub mod phase;
 pub mod point;
 pub mod question;
@@ -101,6 +103,8 @@ pub enum Trigger {
     /// By someone the owner chose.
     ChosenComment,
     LeadQuestion,
+    /// The news came that an agent ended its run to wait for. See [`artifact`].
+    Awaited,
     /// See [`beforehand`].
     ApprovedStart,
 }
@@ -178,11 +182,22 @@ impl RoutePolicy {
             (_, trigger) if self.budget == Budget::NotSet && trigger != Trigger::OwnerRequest => {
                 Disposition::Inbox
             }
-            (_, Trigger::Replacement | Trigger::ChosenComment | Trigger::LeadQuestion)
-                if !(self.balanced && may_start_itself) =>
-            {
-                Disposition::Inbox
-            }
+            // Money for each word, and the page of such an account does not say yet that this can
+            // happen. See decision 003.
+            (
+                ExecutionRoute::Managed {
+                    allow_automatic: false,
+                },
+                Trigger::Awaited,
+            ) => Disposition::Inbox,
+            // Ask me means ask, even where other automatic work is allowed.
+            (
+                _,
+                Trigger::Replacement
+                | Trigger::ChosenComment
+                | Trigger::LeadQuestion
+                | Trigger::Awaited,
+            ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
             // The last one is the owner's own request too, only earlier. So Ask me does not count
             // for it, and a Claude plan takes it as well.
             (
@@ -191,7 +206,8 @@ impl RoutePolicy {
                 | Trigger::ApprovedStart
                 | Trigger::Replacement
                 | Trigger::ChosenComment
-                | Trigger::LeadQuestion,
+                | Trigger::LeadQuestion
+                | Trigger::Awaited,
             )
             | (
                 ExecutionRoute::Managed {
@@ -240,6 +256,10 @@ mod tests {
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
             assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
+            let on_a_plan = matches!(route, ExecutionRoute::PersonalSubscription(_));
+            if on_a_plan {
+                assert_eq!(policy.evaluate(Trigger::Awaited, Pace::Runs), answers[0]);
+            }
             answers[0] == Disposition::Inbox
         };
         for plan in PLANS {
@@ -281,6 +301,7 @@ mod tests {
             Trigger::Replacement,
             Trigger::ChosenComment,
             Trigger::LeadQuestion,
+            Trigger::Awaited,
             Trigger::ApprovedStart,
         ];
         let routes = [
@@ -348,7 +369,7 @@ mod tests {
                 assert_eq!(starts(Budget::NoLimit, false), Disposition::Inbox);
                 assert_eq!(starts(Budget::NotSet, true), Disposition::Inbox);
             }
-            for trigger in [SharedJob, ExternalMessage, FollowUp] {
+            for trigger in [SharedJob, ExternalMessage, FollowUp, Awaited] {
                 let answer = on(Budget::NoLimit, true, trigger);
                 assert_eq!(answer, Disposition::Inbox, "{trigger:?}");
             }

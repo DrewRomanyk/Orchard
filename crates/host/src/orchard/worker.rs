@@ -51,12 +51,12 @@ pub(super) const PLAN_FINISHED: usize = 30;
 /// What a save answers beside what the store knows.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct Extra {
+pub(super) struct Extra {
     left_out: Vec<String>,
 }
 
 impl Extra {
-    fn of(made: &Made) -> Vec<String> {
+    pub fn of(made: &Made) -> Vec<String> {
         let extra: Self = serde_json::from_str(&made.extra).unwrap_or_default();
         extra.left_out
     }
@@ -94,15 +94,15 @@ fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
 }
 
 /// A commit that exists and that the store does not know yet.
-struct Written {
-    standing: Standing,
+pub(super) struct Written {
+    pub standing: Standing,
     commit: String,
-    left_out: Vec<String>,
+    pub left_out: Vec<String>,
     handled: Vec<i64>,
 }
 
 impl Written {
-    fn saving<'a>(&'a self, note: &'a str) -> Saving<'a> {
+    pub fn saving<'a>(&'a self, note: &'a str) -> Saving<'a> {
         Saving {
             after: self.standing.after,
             files: &self.commit,
@@ -118,7 +118,7 @@ impl Written {
     }
 }
 
-fn holder(worker: &Worker) -> Holder {
+pub(super) fn holder(worker: &Worker) -> Holder {
     Holder {
         space: worker.space.clone(),
         phase: worker.phase.clone(),
@@ -135,12 +135,12 @@ fn role(holds: Holds) -> Role {
 }
 
 /// The project of a worker or a Lead. An agent of a thread has no tool that needs one.
-fn project_of(standing: &Standing) -> Reply<&str> {
+pub(super) fn project_of(standing: &Standing) -> Reply<&str> {
     let project = standing.is_for.project();
     project.ok_or_else(|| super::nothing_here("project"))
 }
 
-fn over() -> Refusal {
+pub(super) fn over() -> Refusal {
     Refusal::new(
         Problem::SignedOut,
         "This run has ended, so nothing was changed. End your turn.",
@@ -151,7 +151,7 @@ fn refuse(problem: Problem, why: &str) -> Refusal {
     Refusal::new(problem, why)
 }
 
-fn not_saved(progress: &Progress) -> Refusal {
+pub(super) fn not_saved(progress: &Progress) -> Refusal {
     match progress {
         Progress::Fenced => over(),
         Progress::OutOfOrder => refuse(
@@ -162,11 +162,6 @@ fn not_saved(progress: &Progress) -> Refusal {
             Problem::Invalid,
             "A message in `handled` is not one you were handed. Nothing was saved. Call \
              take_messages and use its IDs.",
-        ),
-        Progress::UnknownOutcome => refuse(
-            Problem::Blocked,
-            "An outside action may or may not have happened. The owner has to settle it before \
-             anything can be saved.",
         ),
         Progress::Unread => refuse(
             Problem::Outdated,
@@ -232,7 +227,7 @@ fn found(one: Finding) -> orchard_store::Finding {
 }
 
 /// Something about a call that is there although the store just said it was made.
-fn lost() -> Refusal {
+pub(super) fn lost() -> Refusal {
     refuse(
         Problem::Failed,
         "Orchard made the change but lost its answer.",
@@ -300,6 +295,7 @@ fn answer(made: &Made) -> Reply<serde_json::Value> {
     Ok(match &*made.tool {
         "save_progress" | "finish" => json(&saved(made)?),
         "request_help" => json(&asked(made)?),
+        "wait_for" => json(&super::agents_outside::waits(made)?),
         "finish_phase" => json(&proposed(made)?),
         "attach_evidence" => json(&attached(made)?),
         "answer_question" | "pass_up" => json(&settled(made)?),
@@ -309,17 +305,17 @@ fn answer(made: &Made) -> Reply<serde_json::Value> {
 }
 
 impl Orchard {
-    async fn made(&self, worker: &Holder, call: &str) -> Reply<Option<Made>> {
+    pub(super) async fn made(&self, worker: &Holder, call: &str) -> Reply<Option<Made>> {
         Ok(self.store.made(worker, call).await?)
     }
 
     /// What a call just made. The store wrote it down together with the change.
-    async fn just_made(&self, worker: &Holder, call: &str) -> Reply<Made> {
+    pub(super) async fn just_made(&self, worker: &Holder, call: &str) -> Reply<Made> {
         self.made(worker, call).await?.ok_or_else(lost)
     }
 
     /// `Some` if this call did its work before.
-    async fn begin_call(
+    pub(super) async fn begin_call(
         &self,
         worker: &Holder,
         call: &str,
@@ -339,7 +335,12 @@ impl Orchard {
     }
 
     /// The first step of a save.
-    async fn write(&self, worker: &Holder, note: &str, handled: &[Id]) -> Reply<Written> {
+    pub(super) async fn write(
+        &self,
+        worker: &Holder,
+        note: &str,
+        handled: &[Id],
+    ) -> Reply<Written> {
         let standing = self.standing(worker).await?;
         let handled = self.unhandled(worker, handled).await?;
         // A read-only phase keeps its files as they are, and so does a thread. Edits are set aside
@@ -383,7 +384,7 @@ impl Orchard {
 
     /// Whoever never got its brief worked without the design, and one that read only a part of it may
     /// have missed something.
-    fn may_end(&self, worker: &Holder) -> Reply<()> {
+    pub(super) fn may_end(&self, worker: &Holder) -> Reply<()> {
         if self.live.never_got(worker, Tool::GetBrief) {
             return Err(refuse(
                 Problem::Invalid,
@@ -428,7 +429,7 @@ impl Orchard {
     }
 
     /// What follows a recorded save. Nothing here can undo it, so a problem goes into the log.
-    async fn after_save(&self, worker: &Holder, written: &Written) {
+    pub(super) async fn after_save(&self, worker: &Holder, written: &Written) {
         fault::point("save recorded");
         let moved = self.move_branch(&worker.phase, &written.commit).await;
         fault::point("branch moved");
@@ -492,7 +493,7 @@ impl Orchard {
     }
 
     /// Whatever the agent still does no longer counts, so it may only finish its last words.
-    fn over(&self, worker: &Holder, project: &str) {
+    pub(super) fn over(&self, worker: &Holder, project: &str) {
         self.live.end(worker, Why::SaidAll);
         self.changed();
         let project = project.to_owned();
@@ -735,6 +736,7 @@ impl WorkerDesk for Orchard {
             return Ok(Digest {
                 messages: vec![],
                 questions: self.questions(&holder).await?,
+                artifacts: vec![],
                 results: self.results_to_read(&holder, &batch).await?,
                 news: news.into_iter().map(show::news).collect(),
                 news_left_out,
@@ -762,12 +764,9 @@ impl WorkerDesk for Orchard {
                 message.text += "\n\nThis was said about an earlier approval, so it decides \
                                  nothing now. If it still matters, ask again.";
             }
-            let line = batch
-                .digest
-                .iter()
-                .find(|line| line.ids.contains(&waiting.id));
+            let line = batch.messages.iter().find(|line| line.id == waiting.id);
             let chosen = match line.and_then(|line| Some((line, line.chosen.as_ref()?))) {
-                Some((line, chosen)) => self.offered(&line.artifact, chosen).await?,
+                Some((line, chosen)) => self.offered(&line.about, chosen).await?,
                 None => None,
             };
             messages.push(Handed { message, chosen });
@@ -775,6 +774,7 @@ impl WorkerDesk for Orchard {
         Ok(Digest {
             messages,
             questions: vec![],
+            artifacts: self.changes_for(&batch.news).await?,
             results: vec![],
             news: vec![],
             news_left_out: 0,
@@ -1152,6 +1152,27 @@ impl WorkerDesk for Orchard {
                 with: With::Owner,
             }),
         }
+    }
+
+    async fn read_artifact(&self, worker: &Worker, read: ReadArtifact) -> Reply<ArtifactToRead> {
+        self.read_outside(worker, read).await
+    }
+
+    async fn link_outside(&self, worker: &Worker, link: LinkOutside) -> Reply<ArtifactToRead> {
+        self.link_for(worker, link).await
+    }
+
+    async fn wait_for(&self, worker: &Worker, call: &str, wait: WaitFor) -> Reply<Waits> {
+        self.wait_outside(worker, call, wait).await
+    }
+
+    async fn propose_action(
+        &self,
+        worker: &Worker,
+        call: &str,
+        wanted: ProposeAction,
+    ) -> Reply<ActionProposed> {
+        self.propose_outside(worker, call, wanted).await
     }
 
     async fn read_result(&self, worker: &Worker, read: ReadResult) -> Reply<ResultPart> {

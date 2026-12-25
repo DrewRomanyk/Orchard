@@ -23,6 +23,13 @@ export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
 export const drafts = "/api/drafts";
 export const draft = (number: number) => `${drafts}/${number}`;
 
+export const artifacts = "/api/artifacts";
+export const artifact = (id: T.Id) => `${artifacts}/${segment(id)}`;
+export const link = (id: T.Id) => `/api/links/${segment(id)}`;
+export const action = (id: T.Id) => `/api/actions/${segment(id)}`;
+export const kinds = "/api/kinds";
+export const kind = (id: T.Id) => `/api/kinds/${segment(id)}`;
+
 export const read = {
   inbox: "/api/inbox" as Read<T.Inbox>,
   projects: "/api/projects" as Read<T.Project[]>,
@@ -84,4 +91,12 @@ export const read = {
   /** What pausing it, or going on, would be about now. */
   pausing: (id: T.Id) => `${project(id)}/pause` as Read<T.Pausing>,
   leadNotes: (id: T.Id) => `${project(id)}/lead/notes` as Read<T.Changes>,
+  kinds: kinds as Read<T.Kinds>,
+  /** Of all tasks. */
+  artifacts: artifacts as Read<T.ArtifactSummary[]>,
+  /** Asks the kinds about a pasted text, which can take a minute. */
+  find: (text: string) => `${artifacts}/find?text=${encodeURIComponent(text)}` as Read<T.Found>,
+  artifact: (id: T.Id) => artifact(id) as Read<T.Artifact>,
+  /** Who may trigger which action in a project. */
+  rules: (id: T.Id) => `${project(id)}/rules` as Read<T.Rules>,
 };

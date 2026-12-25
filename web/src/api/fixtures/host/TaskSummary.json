@@ -51,6 +51,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "left_out"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "waits"
       }
     ],
     "projectId": "pr-1",
@@ -122,6 +127,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "left_out"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "waits"
       }
     ],
     "projectId": "pr-1",
@@ -193,6 +203,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "left_out"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "waits"
       }
     ],
     "projectId": "pr-1",
@@ -264,6 +279,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "left_out"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "waits"
       }
     ],
     "projectId": "pr-1",
@@ -335,6 +355,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "left_out"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "waits"
       }
     ],
     "projectId": "pr-1",

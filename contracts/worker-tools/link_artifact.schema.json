@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard link_artifact input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "names",
+    "role"
+  ],
+  "properties": {
+    "names": {
+      "description": "What names it outside, such as its whole address or path.",
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 1000
+    },
+    "kind": {
+      "description": "The name of its kind, if more than one knows it. Leave it out first.",
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 130
+    },
+    "role": {
+      "$ref": "#/$defs/text",
+      "description": "What it is for the task, in a few words, such as `the pull request of this work`."
+    },
+    "task": {
+      "$ref": "#/$defs/ref",
+      "description": "Only for a Lead, and required then: the task."
+    },
+    "wants": {
+      "description": "How you want each event that is not to come as its kind suggests.",
+      "type": "array",
+      "maxItems": 40,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "event",
+          "how"
+        ],
+        "properties": {
+          "event": {
+            "description": "Its name in `events`.",
+            "type": "string",
+            "pattern": "\\S",
+            "maxLength": 64
+          },
+          "how": {
+            "description": "`observe`: nobody gets it. `batch`: it comes with the next messages. `wake`: it also ends a wait.",
+            "enum": [
+              "observe",
+              "batch",
+              "wake"
+            ]
+          }
+        }
+      }
+    },
+    "onlyThisPhase": {
+      "description": "True if its news is only for your phase. Otherwise it goes to whichever phase is at work.",
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 1200
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    }
+  }
+}
