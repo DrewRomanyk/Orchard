@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Artifact, Condition, InputLimit, InputValue, Kind, KindAction, KindField, RuleHere, Rules, SetRule, WhoMay } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
@@ -96,6 +96,8 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const shown = useShown({ number: own?.number ?? 0, files: kind.shown, scope: chosen.scope }, { number: (_, is) => (kept === undefined || is ? "this rule" : undefined), files: "the files of its kind", scope: () => undefined });
   const place = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
   const off = whyNot(action, chosen);
+  const differs = !same(chosen, usual);
+  const isException = own && chosen.scope !== "project";
   const send = (body: Omit<SetRule, "requestId" | "kindId" | "action" | "shown" | "number" | "artifactId" | "taskId">, was: { number: number; files: string }, say: string) =>
     void change.send<Rules, SetRule>(`${paths.project(projectId)}/rules`, { ...place, ...body, shown: was.files, number: was.number }, { say, shows: paths.read.rules(projectId), sent: key, done: () => { keep(undefined); close(); } });
   return (
@@ -115,12 +117,12 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         <p className="text-sm text-muted-foreground">{now ? `Now the choice ${now.scope === "project" ? "for the whole project" : now.scope === "task" ? "for this task" : "for this one"} counts.` : "Now nobody chose anything, so only you may."} The narrowest one always counts.</p>
       </fieldset>
       <p className="rounded-md bg-muted px-3 py-2.5" role="status" aria-label="The whole rule"><Inert text={ruleSaid(kind, action, { ...chosen, conditions: [...action.always, ...chosen.conditions] })} /></p>
-      <div className="flex flex-wrap items-start gap-2.5">
-        {!same(chosen, usual) && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
+      {(differs || isException) && <DialogFooter className="justify-start">
+        {differs && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
           who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }),
         }, was, chosen.who === "owner" ? `“${action.title}” waits for you each time` : "The rule counts from now on")}>{chosen.who === "owner" ? "Only I decide" : "Let this happen"}</Act>}
-        {own && chosen.scope !== "project" && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
-      </div>
+        {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
+      </DialogFooter>}
     </>
   );
 }
