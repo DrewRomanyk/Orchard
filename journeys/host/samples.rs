@@ -195,6 +195,11 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 state: CheckState::Pass,
                 attempt: 1,
             }]),
+            setting: Some(2),
+            reviews: Some(vec![ReviewThen {
+                result_id: s("r-0"),
+                word: ReviewWord::Clear,
+            }]),
         }),
         offer: match decision {
             None => Some(LeadOffer {

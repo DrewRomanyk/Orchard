@@ -948,6 +948,57 @@ fn an_account_whose_proxy_cannot_be_used_starts_nothing() {
     starts_nothing(near, "192.168.1.2:443 is not on the internet");
 }
 
+/// Somebody wrote a password into the file by hand. The page gets the name and the reason, and nothing
+/// else that stands there.
+#[test]
+fn an_account_that_does_not_fit_shows_only_its_name_and_why() {
+    let proxy = |one: &mut Value| {
+        behind(one, 3128);
+        one["proxy"]["server"] = "me:s3cret@proxy.example:3128".into();
+    };
+    let address =
+        |one: &mut Value| one["address"] = "https://me:s3cret@gateway.example/anthropic".into();
+    for (change, says) in [
+        (
+            proxy as fn(&mut Value),
+            "Its proxy is not a name with a port.",
+        ),
+        (address, "The address has a name or a password in it."),
+    ] {
+        let place = Place::lasting();
+        install(&place);
+        keep(&place, "codex", "https://gateway.example", "true");
+        rewrite(&place, |all| {
+            change(&mut all[0]);
+            all[0]["models"] = json!(["a-model"]);
+        });
+        let host = Orchard::start(&place);
+        let account = ready(&host);
+        assert!(text(&account["why"]).contains(says), "{account:#}");
+        let shown = (&account["name"], &account["reach"], &account["pays"]);
+        assert_eq!(shown, (&json!("Work"), &json!(""), &json!("")));
+
+        let project = host.add_project(&place);
+        let task = host.add_task(&project, "Quiet hours");
+        let (path, mut body) = start(&host.task(&task), "Implement");
+        let id = text(&account["id"]);
+        host.choose(&mut body, id);
+        let (status, refused) = host.refused(&path, &body);
+        assert_eq!(status, 422, "{refused}");
+        for said in [
+            host.get("/api/accounts").to_string(),
+            host.get(&format!("/api/accounts/{id}/models")).to_string(),
+            host.task(&task).to_string(),
+            refused,
+        ] {
+            for hidden in ["s3cret", "gateway.", "proxy.example", "3128", "a-model"] {
+                assert!(!said.contains(hidden), "{hidden} in {said}");
+            }
+        }
+        host.stop();
+    }
+}
+
 /// Connects whoever asks for the one name to this port, and keeps each question.
 #[cfg(target_os = "linux")]
 fn proxy_to(port: u16) -> (u16, Arc<Mutex<Vec<String>>>) {
@@ -1364,7 +1415,7 @@ fn what_was_approved_beforehand_ends_with_the_account() {
         assert_eq!(
             known,
             (&work["byUse"], &json!("no_limit"), &json!(true)),
-            "{says}"
+            "{says} {back:#}"
         );
         assert_eq!(host.task(&task)["startsItself"]["holds"], true, "{says}");
         host.stop();

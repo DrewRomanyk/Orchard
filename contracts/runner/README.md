@@ -73,9 +73,9 @@ All text is untrusted, also a reason or a model's name.
 
 ## A room that Orchard holds
 
-Some products cannot promise `nothing`, because what they started can outlive them. Such a runner lists `room`. Then Orchard builds a closed room, starts the runner's own `program` in it and guards it. The runner only says what has to be in there. **Orchard does not start such a room yet.** It asks for the room each time it asks about the account, shows it to the owner and keeps their yes, but starts nothing there. A [fake](fake/roomy.py) needs a room too.
+Some products cannot promise `nothing`, because what they started can outlive them. Such a runner lists `room`. Then Orchard builds a closed room, starts the runner's own `program` in it and guards it. The runner only says what has to be in there. **No owner can start an agent there yet.** Orchard asks for the room each time it asks about the account, shows it to the owner and keeps their yes. The start and the end below are built, but only Orchard's own tests open them, until a real plugin was tried. A [fake](fake/roomy.py) needs a room too.
 
-**It is asked about an account, not about a run.** The owner confirms the account together with its room: the program and its arguments, each path and each server. Orchard asks again before each start. If anything differs, also where a server is, nothing starts until the owner confirms it. On a computer that cannot build a room the call is not sent, and nobody can confirm the account. The order of paths and servers means nothing, the order of arguments does. The owner has to be able to read all of it. So Orchard refuses a room with an argument or a path that has anything but printable ASCII or two spaces in a row, and one whose command as a line for a shell, or one of whose paths, has more than 1,000 characters. An account that begins or ceases to need a room is confirmed again too.
+**It is asked about an account, not about a run.** The owner confirms the account together with its room: the program and its arguments, each path and each server. Orchard asks again before each start, also when a run goes on after a stop or a question, and builds the room from what the owner confirmed. If anything differs, also where a server is, nothing starts until the owner confirms it. On a computer that cannot build a room the call is not sent, and nobody can confirm the account. The order of paths and servers means nothing, the order of arguments does. The owner has to be able to read all of it. So Orchard refuses a room with an argument or a path that has anything but printable ASCII or two spaces in a row, and one whose command as a line for a shell, or one of whose paths, has more than 1,000 characters. An account that begins or ceases to need a room is confirmed again too.
 
 ### From the start to the end
 
@@ -84,6 +84,8 @@ Some products cannot promise `nothing`, because what they started can outlive th
 3. `go` waits within its limit until the program in the room of just this run is ready, and only then creates a session or anything else in the product. It never looks for another place to start. It does not hold the run while it waits, so a `stop` gets past it.
 4. To end the run, Orchard ends the room first, sees that nothing of it is left, and then sends `stop`. The runner cannot look into the room, so its `nothing` is about all the rest: no session that waits, no start on its way, nothing that the product could begin again.
 
+**Once the room runs, everything in `home` is foreign.** The programs in the room write there, and the runner reads there with all the owner's rights. A link in there could lead it to the owner's private files, or make it write over one. So the runner opens nothing in there through a link, also not through a folder on the way. It goes from `home` step by step and follows no link at any of them, takes only ordinary files, and never waits for one. What it writes gets a new name that nobody can guess, and then takes its place. Where a link is in the way, a file counts as not there and `go` says `refused`. What it keeps for itself lies beside `home`, where the room sees nothing. Orchard cannot check this. [The plugin of the tests](../../journeys/run-in-a-room.rs) shows how it is done, and planted links try it.
+
 **The place is free once both are there:** the room is shown to have ended, and `stop` says so for the rest. Neither stands for the other.
 
 | What happens | What follows |
@@ -91,12 +93,26 @@ Some products cannot promise `nothing`, because what they started can outlive th
 | This computer cannot build the room | Nothing is recorded or started, and Orchard says why |
 | The room does not start, after Orchard recorded it | The run ends. The same proof is needed as for any other. |
 | The program ends before it is ready, or later | The whole room ends with it. A `go` that finds nobody says `refused`. |
-| It is never ready | `go` says `refused` before its limit is over, because it created nothing |
+| It is never ready | `go` says `refused` before its limit is over, because it created nothing. The run fails because of its room, and its log has the last lines of the program. |
 | `go` says `refused` | Orchard ends the room and sends `stop` |
 | `go` gives no clear answer | [A lost start](lost-start.json), as without a room: look, never repeat it. |
-| A `stop` comes before `go` was sent | It is not sent any more. After a `stop`, a runner refuses it. |
+| A `stop` comes before `go` was sent | It is not sent any more. After a `stop`, a runner refuses it. If the room ran by then, the place needs both proofs all the same. |
+| The owner stops the run while `go` waits | Orchard ends the room at once, waits for the answer of `go`, and then sends `stop` |
+| The room ends by itself during the run | Orchard looks once more, because `look` may tell how the agent ended. Otherwise the run failed. Then `stop`. |
+| Nobody can show that the room has ended | The place stays taken, and the owner cannot accept that. A restart of the computer settles it. |
 | Orchard ends | The room ends with it. The next start of Orchard looks at the record of the room, and then sends `stop`. |
+| The product opens a second session in the room | Orchard's tools work only for the first one, see [below](#one-session-has-the-tools) |
 | Orchard is older and knows no rooms | It sends `go` without one, and the runner refuses |
+
+### One session has the tools
+
+A product can have more than one session in a room, each with Orchard's tools and the same token. The first one that calls a tool has them until the room ends. A call from another one is refused: nothing happens, its agent reads why, and the owner reads it in the run's log. Anybody in the room may ask for the list of tools. A run that goes on later has a new room, a new token and a new session.
+
+**A session is what the product calls one,** in `_meta.sessionId` of each call. `orchard mcp` passes on a hash of it. So these are the same session: a helper of the agent, which has an `orchard mcp` of its own, and an agent that the product ended in a long pause and started again. MCP has no such field, but Codex sends it.
+
+**A product that names none keeps its tools.** All calls without a name count as one session, and the log says that Orchard cannot tell a second one apart. This rule is against mix-ups, so it must not break an honest run. A name that is empty, longer than 1,000 bytes or no text counts as none. If the first call had a name and a later one has none, or the other way round, the later one is refused.
+
+This separates sessions, not programs. Whoever can start programs freely in the room can also read the token, and can be the first.
 
 ### What is in it
 

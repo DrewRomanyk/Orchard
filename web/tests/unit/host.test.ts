@@ -509,6 +509,21 @@ test("a change that asks GitHub may take longer, and says nothing about the Host
   }
 });
 
+test("a change that copies a repository may take longer still", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { wire, host } = await open({ silence: 40, patience: 60, copying: 100 });
+  wire.held.add("POST /api/act");
+  const late = host.change("/api/act", {}, undefined, undefined, true);
+  for (let i = 0; i < 9; i++) {
+    wire.streams[0]!.send(": hello\n\n");
+    await settle();
+    t.mock.timers.tick(10);
+  }
+  wire.posts()[0]!.answer(200, { n: 2 });
+  assert.deepEqual(await late, { kind: "done", value: { n: 2 } });
+  assert.equal(host.status().online, true);
+});
+
 for (const how of ["drop", "close"] as const) {
   test(`offline starts at once when the stream ends (${how}) and lasts until everything is loaded`, async () => {
     const { wire, host } = await open();

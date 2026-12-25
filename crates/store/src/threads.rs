@@ -42,6 +42,14 @@ pub struct FolderRead {
     pub at: ReadAt,
 }
 
+/// The folder of a new thread.
+#[derive(Clone, Copy, Debug)]
+pub struct NewFolder<'a> {
+    /// The path as the page sent it. It says which tap this is, also when the folder is gone.
+    pub sent: &'a str,
+    pub reads: &'a FolderRead,
+}
+
 /// What the next run in a thread begins with.
 #[derive(Clone, Copy, Debug)]
 pub struct Finds<'a> {
@@ -98,22 +106,25 @@ pub struct CameFrom {
 impl Store {
     /// The owner begins a thread, which starts its agent with the same tap. This gives the ID of the
     /// thread, and so does the same tap again. `base` is what its own folder holds. The thread reads the
-    /// folder in `reads` for good, and this run reads it at that commit.
+    /// `folder` for good, and this run reads it at that commit.
     pub async fn start_thread(
         &self,
         tap: Tap<'_>,
         says: &str,
-        reads: Option<&FolderRead>,
+        folder: Option<NewFolder<'_>>,
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<(String, Handed)>> {
         let (space, says) = (tap.space, says.trim());
         let sent = ("start-thread", says, order.account, order.asks);
-        // What the owner confirmed. When the same tap comes again, the folder itself can be gone.
-        let what = match reads {
+        // What the owner confirmed, and as they sent it.
+        let what = match folder {
             None => json(&sent),
-            Some(FolderRead { folder, at }) => json(&(sent, &folder.git, &at.commit)),
+            Some(NewFolder { sent: path, reads }) => {
+                json(&(sent, path, &reads.folder.git, &reads.at.commit))
+            }
         };
+        let reads = folder.map(|folder| folder.reads);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());

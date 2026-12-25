@@ -77,6 +77,22 @@ impl Programs {
         lock(&self.told).insert(runs::key(worker), commands);
     }
 
+    /// The brief of a run in a closed room. What the owner has beyond the system is not in there.
+    pub(super) fn tell_in_room(&self, worker: &Worker, tools: &Toolbox) {
+        let missing = tools.missing.iter().map(|one| not_installed(one));
+        let commands = Commands {
+            tried_in: "Nothing was tried. Your commands run in a closed room. It has the programs \
+                       of this computer's system and what the owner confirmed for this account, and \
+                       no others. So a program that this project pins can be missing. Say so in \
+                       your result, and do not try to install it."
+                .into(),
+            run: vec![],
+            do_not_run: missing.collect(),
+            first: None,
+        };
+        lock(&self.told).insert(runs::key(worker), commands);
+    }
+
     pub fn told(&self, worker: &Worker) -> Option<Commands> {
         lock(&self.told).get(&runs::key(worker)).cloned()
     }

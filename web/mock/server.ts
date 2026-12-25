@@ -1313,7 +1313,10 @@ export class Mock {
   }
 
   #repository(folder: string): T.Repository {
-    if (folder.includes("without-git")) throw new Refused("invalid", `${folder} is not the top folder of a git repository.`);
+    const no = `${folder} is not the top folder of a git repository.`;
+    if (folder.includes("without-git")) throw new Refused("not_found", no);
+    const top = /^(.*)\/below(?:\/|$)/.exec(folder)?.[1];
+    if (top !== undefined) throw new Refused("invalid", `${no} It is inside the one at ${top}. Enter that folder.`);
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";

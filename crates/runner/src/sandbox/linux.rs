@@ -25,6 +25,7 @@ use crate::{
     git::{command::output_within, remove, unique},
     in_room::Inside,
     leash::lifeline,
+    limits::InRoom,
     run::GuardCommand,
     way_out::{DOOR, Secret, WayOut},
 };
@@ -423,13 +424,14 @@ pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> 
     let program = helper.program.canonicalize()?;
     let shown = [sandbox.program.as_path(), &program].map(|path| ("--ro-bind", path));
     let around = |door: &Path| agent(&shown, door, sandbox, Path::new("/"), None);
-    try_inside(sandbox, helper, around, Some(DOOR), SECOND_ROOM)
+    let processes = Some(InRoom::now()?);
+    try_inside(sandbox, helper, around, Some(DOOR), processes, SECOND_ROOM)
 }
 
 /// The same for the network of [`tool_command`].
 pub(super) fn try_tool(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
     let around = |_: &Path| tool_command(sandbox, Path::new("/")).1;
-    try_inside(sandbox, helper, around, None, SECOND_NETWORK)
+    try_inside(sandbox, helper, around, None, None, SECOND_NETWORK)
 }
 
 /// `door` is where the folder with the socket is in there, if not at its own path.
@@ -438,11 +440,19 @@ fn try_inside(
     helper: &GuardCommand,
     around: impl Fn(&Path) -> Vec<PathBuf>,
     door_inside: Option<&str>,
+    processes: Option<InRoom>,
     second: &str,
 ) -> Result<()> {
     let door = sandbox.private.join(format!("door-{}", unique()));
     fs::create_dir(&door)?;
-    let output = ask_inside(sandbox, helper, around(&door), &door, door_inside, second);
+    let inside = Inside {
+        made_of: vec![],
+        door: door_inside.map_or(&*door, Path::new).into(),
+        ports: vec![],
+        reads: false,
+        processes,
+    };
+    let output = ask_inside(sandbox, helper, around(&door), &door, &inside, second);
     remove(&door)?;
     let output = output?;
     if output.status.success() {
@@ -476,23 +486,17 @@ fn ask_inside(
     helper: &GuardCommand,
     around: Vec<PathBuf>,
     door: &Path,
-    door_inside: Option<&str>,
+    inside: &Inside,
     second: &str,
 ) -> Result<Output> {
     let secret = Secret::new()?;
-    let inside = Inside {
-        made_of: vec![],
-        door: door_inside.map_or(door, Path::new).into(),
-        ports: vec![],
-        reads: false,
-    };
     let (name, value) = secret.variable();
     let mut command = Command::new(SHELL);
     command
         .args(around)
         .arg(helper.program.canonicalize()?)
         .args(&helper.args)
-        .arg(serde_json::to_string(&inside).unwrap_or_default())
+        .arg(serde_json::to_string(inside).unwrap_or_default())
         .arg(&sandbox.program)
         .args(second.split(' '))
         .env_clear()

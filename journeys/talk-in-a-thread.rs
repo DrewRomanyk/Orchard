@@ -9,8 +9,8 @@ use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
     Asks, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET,
-    Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown, TalkState, Tapped,
-    ThreadView, Worker,
+    NewFolder, Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown,
+    TalkState, Tapped, ThreadView, Worker,
 };
 use sqlx::Result;
 
@@ -520,20 +520,22 @@ async fn a_thread_reads_one_folder_and_each_answer_keeps_its_commit() -> Result<
         at: at(commit),
     };
     let once = tap();
-    let start = async |reads: &FolderRead| {
-        let begun = store.start_thread(once, "What is this?", Some(reads), "empty", order());
+    let start = async |sent, reads: &FolderRead| {
+        let folder = Some(NewFolder { sent, reads });
+        let begun = store.start_thread(once, "What is this?", folder, "empty", order());
         begun.await
     };
-    let (id, handed) = done(start(&bells("one")).await?);
+    let (id, handed) = done(start("/link", &bells("one")).await?);
     // The same tap again, when nobody can look at the folder: still that thread, as it began.
     let mut again = bells("one");
     again.folder.path = "/gone".into();
     again.at.branch.clear();
-    assert_eq!(start(&again).await?, Tapped::Repeat(id.clone()));
-    assert_eq!(
-        start(&bells("two")).await?,
-        Tapped::Refused(Refusal::Conflict)
-    );
+    assert_eq!(start("/link", &again).await?, Tapped::Repeat(id.clone()));
+    // Another folder can be of the same repository, and at the same commit.
+    for (sent, commit) in [("/link", "two"), ("/bells", "one")] {
+        let other = start(sent, &bells(commit)).await?;
+        assert_eq!(other, Tapped::Refused(Refusal::Conflict), "{sent} {commit}");
+    }
     assert_eq!(desk.thread(&id).await?.reads, Some(bells("one")));
     let standing = store.standing(&handed.worker).await?.unwrap();
     assert_eq!(standing.reads, Some(bells("one")));

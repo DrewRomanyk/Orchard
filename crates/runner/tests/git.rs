@@ -1554,6 +1554,15 @@ fn the_newest_commit_of_that_branch_is_the_one_of_git_or_none() {
     git(&desk.owner, &["pack-refs", "--all"]);
     assert!(!desk.owner.join(".git/refs/heads/feature").exists());
     assert_eq!(newest(), head());
+    // Another name in there is no text.
+    let packed = desk.owner.join(".git/packed-refs");
+    let mut lines = format!("{} refs/heads/a", desk.base.as_str()).into_bytes();
+    lines.extend(b"\xff\n");
+    let rest = fs::read(&packed).unwrap();
+    lines.extend(&rest);
+    fs::write(&packed, lines).unwrap();
+    assert_eq!(newest(), head());
+    fs::write(&packed, rest).unwrap();
     // The packed one is older from here on.
     git(
         &desk.owner,

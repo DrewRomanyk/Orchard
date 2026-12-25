@@ -402,6 +402,41 @@ print("its command", said.stdout.strip(), said.stderr.strip())
     assert_eq!(fs::read_to_string(folder.join("made")).unwrap(), "here");
 }
 
+/// It sees the process list of the computer, so nothing of it can be counted apart. The limit is the
+/// one that every run without a room has, and not the owner's own.
+#[test]
+fn it_may_start_as_much_as_a_run_without_this_network() {
+    const PROGRAM: &str = "import resource; print(resource.getrlimit(resource.RLIMIT_NPROC)[1])";
+    let most = |events: &Receiver<Event>| -> u64 {
+        let (lines, _) = ended(events);
+        lines[0].parse().unwrap()
+    };
+    let stage = Stage::new();
+    let plain = RunFolder::open(&stage.root.join("private"), &Name::new("p1-2").unwrap()).unwrap();
+    let launch = Launch {
+        program: "/usr/bin/python3".into(),
+        args: vec!["-I".into(), "-c".into(), PROGRAM.into()],
+        env: vec![],
+        folder: stage.root.join("work"),
+        stdin: None,
+    };
+    let guard = command(env!("CARGO_BIN_EXE_orchard-guard"));
+    let guard = Waiting::start(&guard, &plain.guard_record()).unwrap();
+    let (_plain, events) = guard.go(&launch, Box::new(Plain)).unwrap();
+    let expected = most(&events);
+    let own = rustix::process::getrlimit(rustix::process::Resource::Nproc).maximum;
+    if own.is_some_and(|own| own < expected + 1200) {
+        eprintln!("NOT TRIED: the limit of this account is not much higher than that of a run");
+    }
+
+    let (_run, events) = stage
+        .start(&format!("127.0.0.1:{}", server()), PROGRAM)
+        .unwrap();
+    let held = most(&events);
+    // Others of this account start and end in between.
+    assert!(held.abs_diff(expected) < 1000, "{held} and {expected}");
+}
+
 #[test]
 fn a_stop_gives_the_program_its_time_and_leaves_nothing() {
     let (stage, gateway) = (Stage::new(), server());

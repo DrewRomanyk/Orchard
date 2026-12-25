@@ -1035,9 +1035,15 @@ sent! {
         /// Every required check as it was at that moment, by name. One can run again later. Absent
         /// for a decision from before Orchard kept this.
         checks: Vec<CheckThen>,
+        /// The number of the project's setting that counted for the phase, also if the owner decided.
+        setting: i64,
+        /// What the reviews of exactly this commit had said by then, oldest first. Absent as `checks`.
+        reviews: Vec<ReviewThen>,
     }
 
     struct CheckThen { name: String, state: CheckState, attempt: i64, }
+
+    struct ReviewThen { result_id: Id, word: ReviewWord, }
 
     struct Message {
         id: Id,

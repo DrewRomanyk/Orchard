@@ -75,10 +75,31 @@ pub fn real_folder(repo: &str) -> Reply<PathBuf> {
     if real.to_str().is_none() {
         return refuse("The repository's path has characters Orchard cannot keep.");
     }
-    if !real.join(".git").exists() && !real.join("HEAD").is_file() {
-        return refuse(format!("{repo} is not the top folder of a git repository."));
+    if is_repository(&real) {
+        return Ok(real);
     }
-    Ok(real)
+    let mut why = format!("{repo} is not the top folder of a git repository.");
+    match real.ancestors().skip(1).find(|above| is_repository(above)) {
+        Some(top) => {
+            why += &format!(
+                " It is inside the one at {}. Enter that folder.",
+                top.display()
+            );
+            refuse(why)
+        }
+        None => refuse(why),
+    }
+}
+
+/// Whether it looks like the top folder of one.
+fn is_repository(folder: &Path) -> bool {
+    folder.join(".git").exists() || folder.join("HEAD").is_file()
+}
+
+/// The page can then say how to make a repository of it.
+pub fn is_without_git(folder: &str) -> bool {
+    let real = Path::new(folder).canonicalize();
+    real.is_ok_and(|real| real.is_dir() && !real.ancestors().any(is_repository))
 }
 
 /// The repository a folder belongs to. Runs nothing of it.
@@ -215,43 +236,52 @@ impl Orchard {
     }
 
     /// The last commit in a folder that a thread reads, on the branch where it stands now. This can
-    /// take long, so no tap waits for it.
-    pub(super) async fn read_folder(&self, folder: &store::Folder) -> Reply<store::ReadAt> {
+    /// take long, so no tap waits for it. `last` is the commit that the thread read before. A
+    /// repository without it is another one, although it is at the same place.
+    pub(super) async fn read_folder(
+        &self,
+        folder: &store::Folder,
+        last: Option<&str>,
+    ) -> Reply<store::ReadAt> {
+        fault::point("folder asked");
         let copy = self.copy_to_read(&folder.git).await?;
         let reading = self.reading(&folder.git);
         let _reading = reading.lock().await;
         let store::Folder { path, git } = folder.clone();
         let (path, git) = (PathBuf::from(path), PathBuf::from(git));
+        let last = last.map(Commit::parse).transpose()?;
         let read = runner(move || {
-            let there = path.display();
-            if !path.exists() {
-                return Err(Error::Refused(format!(
-                    "The folder of this thread is not there: {there}. Put it back, or start another \
-                     thread"
-                )));
-            }
-            let found = Repository::of(&path)?;
-            if found.git != git {
-                return Err(Error::Refused(format!(
-                    "{there} belongs to the repository at {} now, and this thread reads the one at \
-                     {}. Put the folder back as it was, or start another thread",
-                    found.git.display(),
-                    git.display()
-                )));
-            }
-            let Some(branch) = found.branch else {
-                return Err(Error::Refused(format!(
-                    "{there} stands on no branch, so Orchard cannot tell its last commit. Check out a \
-                     branch there first"
-                )));
-            };
             // The runner looks once more, and accepts only this path.
             let chosen = Chosen {
                 folder: &path,
                 confirmed: Some(&git),
             };
-            let commit = copy.fetch_base(chosen, &branch)?.as_str().to_owned();
-            Ok(store::ReadAt { branch, commit })
+            let mut branch = stands_on(&path, &git)?;
+            if let Some(last) = &last
+                && !copy.is_there(chosen, last)?
+            {
+                return Err(Error::Refused(format!(
+                    "This looks like another repository than the one that this thread read: {} \
+                     does not have the last commit that it got. Start another thread to read this \
+                     one",
+                    path.display()
+                )));
+            }
+            // The owner can check out another branch meanwhile.
+            for _ in 0..2 {
+                let commit = copy.fetch_base(chosen, &branch);
+                fault::point("folder read");
+                let now = stands_on(&path, &git)?;
+                if now == branch {
+                    let commit = commit?.as_str().to_owned();
+                    return Ok(store::ReadAt { branch, commit });
+                }
+                branch = now;
+            }
+            Err(Error::Refused(format!(
+                "{} changed to another branch while Orchard read it. Try it again",
+                path.display()
+            )))
         });
         read.await
     }
@@ -612,6 +642,31 @@ async fn blocking_catch_up(
     (copy, branch, to): (Project, Branch, Commit),
 ) -> Reply<orchard_runner::Result<bool>> {
     super::blocking(move || copy.catch_up(&branch, &to)).await
+}
+
+/// The branch in a folder that a thread reads, as long as it is still the repository at `git`.
+fn stands_on(path: &Path, git: &Path) -> orchard_runner::Result<String> {
+    let there = path.display();
+    if !path.exists() {
+        return Err(Error::Refused(format!(
+            "The folder of this thread is not there: {there}. Put it back, or start another thread"
+        )));
+    }
+    let found = Repository::of(path)?;
+    if found.git != git {
+        return Err(Error::Refused(format!(
+            "{there} belongs to the repository at {} now, and this thread reads the one at {}. Put \
+             the folder back as it was, or start another thread",
+            found.git.display(),
+            git.display()
+        )));
+    }
+    found.branch.ok_or_else(|| {
+        Error::Refused(format!(
+            "{there} stands on no branch, so Orchard cannot tell its last commit. Check out a \
+             branch there first"
+        ))
+    })
 }
 
 #[cfg(test)]

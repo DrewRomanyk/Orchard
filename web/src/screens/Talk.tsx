@@ -10,6 +10,7 @@ import { Act, More, When } from "../ui/parts.tsx";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useDraft, useHost, useSeenEnd, VoiceContext, type Change } from "../ui/use.ts";
 import { accountName, howItEnded, tooLong } from "../ui/words.ts";
+import { COPYING } from "./Folder.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, notReady, pauseChanged, type Terms } from "./facts.ts";
 import { Commit } from "./Folder.tsx";
@@ -251,9 +252,10 @@ export interface Payer {
 /**
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without a text it only starts one,
  * for the messages that have no answer. What stands in `children` says who pays, and is only there if something starts.
+ * `reads` is the ID of what says which files go out with it, if the agent gets any.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, off: not, done, children }: {
-  to: Partner; talk: Line[]; payer: Payer; paused?: Paused | undefined; written?: Written; focus: string; change: Change; off?: string | undefined; done?: () => void; children: ReactNode;
+export function Send({ to, talk, payer, paused, written, focus, change, off: not, reads, done, children }: {
+  to: Partner; talk: Line[]; payer: Payer; paused?: Paused | undefined; written?: Written; focus: string; change: Change; off?: string | undefined; reads?: string | undefined; done?: () => void; children: ReactNode;
 }) {
   const { account } = payer;
   const { run, needsReview, atWork } = to;
@@ -301,7 +303,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} onAct={(was) => {
+      <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && { ...COPYING, about: reads })} onAct={(was) => {
         const by = payer.of(was.payer);
         if (!by) return;
         const told = written?.told ?? {
@@ -310,7 +312,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
         const over = () => written?.tell(undefined);
         if (text) written?.tell(told);
         void change.send<unknown, Body>(to.talk, told, {
-          say: starts ? `${They(to)} has started and gets your message` : `Sent. ${They(to)} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, ...(text && written && { sent: written.key }),
+          say: starts ? `${They(to)} has started and gets your message` : `Sent. ${They(to)} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, copies: starts && reads !== undefined, ...(text && written && { sent: written.key }),
         });
       }}>
         {!starts ? "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></>
