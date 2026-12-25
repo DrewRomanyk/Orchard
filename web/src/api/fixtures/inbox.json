@@ -139,5 +139,6 @@
   "plugins": 0,
   "leads": [],
   "proposals": [],
+  "drafts": [],
   "paused": []
 }

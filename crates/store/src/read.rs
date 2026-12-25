@@ -323,6 +323,8 @@ pub struct PhaseSummary {
 pub struct TaskView {
     pub summary: TaskSummary,
     pub outcome: String,
+    /// The connected tool whose draft the owner made this task of, by the owner's name for it.
+    pub drafted_by: Option<String>,
     /// The workflow as it was when the task was created.
     pub snapshot: String,
     pub revisions: Vec<Revision>,
@@ -812,7 +814,16 @@ impl Store {
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
         let sending = sending(&mut tx, space, task).await?;
+        let drafted_by = sqlx::query_scalar(
+            "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
+            WHERE d.space=? AND d.task=?",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_optional(&mut *tx)
+        .await?;
         Ok(Some(TaskView {
+            drafted_by,
             review: review(&mut tx, space, task).await?,
             left_out: left_out(&mut tx, space, task).await?,
             rest: rest(&mut tx, space, task).await?,

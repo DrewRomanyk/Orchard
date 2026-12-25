@@ -397,7 +397,7 @@ export class Mock {
     for (const item of items) if (item.section === "paused") waits(this.task(item.taskId).projectId, item.kind === "question");
     const { attached, missing } = this.world.plugins;
     return {
-      items, asks, leads, proposals, plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
+      items, asks, leads, proposals, drafts: [], plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
       paused: [...waiting.values()].sort((a, b) => a.projectId.localeCompare(b.projectId)),
     };
   }

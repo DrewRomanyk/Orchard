@@ -140,6 +140,8 @@ pub struct Mentions {
     pub under: Vec<&'static str>,
     /// These words stand somewhere, in a text whose headings nobody can tell for certain.
     pub somewhere: Vec<&'static str>,
+    /// Nobody can tell its headings for certain, so one can say something that is in neither list.
+    pub unclear: bool,
 }
 
 impl Mentions {
@@ -148,7 +150,7 @@ impl Mentions {
         let has = |words: &str, name: &str| {
             format!(" {} ", plain(words)).contains(&format!(" {} ", plain(name)))
         };
-        let is_unclear = sections.iter().any(|section| section.unclear);
+        let unclear = sections.iter().any(|section| section.unclear);
         let says = |name: &&str| {
             let mut under = sections.iter().filter(|section| {
                 !section.unclear && section.path.iter().any(|heading| has(heading, name))
@@ -157,10 +159,11 @@ impl Mentions {
         };
         let (under, others): (Vec<_>, Vec<_>) = OWNERS.into_iter().partition(says);
         let others = others.into_iter();
-        let somewhere = others.filter(|name| is_unclear && has(text, name));
+        let somewhere = others.filter(|name| unclear && has(text, name));
         Self {
             under,
             somewhere: somewhere.collect(),
+            unclear,
         }
     }
 }
@@ -319,6 +322,7 @@ mod tests {
             let mentions = Mentions::of(text);
             assert_eq!(mentions.under, expected, "{text}");
             assert!(mentions.somewhere.is_empty(), "{text}");
+            assert!(!mentions.unclear, "{text}");
         }
         // A reader sees a heading here that the lines alone do not show, or none at all.
         for (text, expected) in [
@@ -328,9 +332,23 @@ mod tests {
         ] {
             let mentions = Mentions::of(text);
             assert_eq!(
-                (mentions.under, mentions.somewhere),
-                (vec![], vec![expected])
+                (mentions.under, mentions.somewhere, mentions.unclear),
+                (vec![], vec![expected], true)
             );
+        }
+        // No word of it can be found, so it must not look as if there were nothing.
+        for heading in [
+            "Mon\u{200d}ey",
+            "Mon\\u{200d}ey",
+            "M\u{43e}ney",
+            "Mon&#101;y",
+        ] {
+            let mentions = Mentions::of(&format!("# A\n\n## {heading}\n\nA new plan.\n"));
+            let expected = Mentions {
+                unclear: true,
+                ..Mentions::default()
+            };
+            assert_eq!(mentions, expected, "{heading}");
         }
     }
 
