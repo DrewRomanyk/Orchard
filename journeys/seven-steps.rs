@@ -1240,6 +1240,13 @@ fn until_there(place: &Place, what: &str) -> Vec<String> {
     }
 }
 
+/// The phase has its result and every check on it has ended. The save before it has checks too, so
+/// their end alone says nothing about a result.
+fn until_tried(orchard: &Orchard, task: &str, name: &str) -> Value {
+    orchard.until_status(task, name, "result");
+    orchard.until_checked(task, name)
+}
+
 /// Orchard looked at the result of this phase, and gave it to the Lead or to the owner.
 fn until_offered(place: &Place, said: &Value, name: &str) -> Value {
     let result = phase(said, name)["result"]["id"].clone();
@@ -1285,7 +1292,7 @@ fn without_a_choice_every_result_goes_to_the_owner() {
     assert_eq!(orchard.get(&path), json!({ "settings": [] }));
     let task = orchard.add_task(&project, "Quiet at night");
     orchard.start_phase(&task, "Implement");
-    let said = orchard.until_checked(&task, "Implement");
+    let said = until_tried(&orchard, &task, "Implement");
     let first = &phase(&said, "Implement")["result"];
     assert_eq!(first["offer"], Value::Null, "{first:#}");
     let inbox = orchard.get("/api/inbox");
@@ -1427,7 +1434,7 @@ fn the_lead_accepts_a_result_where_the_owner_lets_it() {
     orchard.tap(&path, &json!({ "numbers": [1] }));
     let second = orchard.add_task(&project, "Quiet at noon");
     orchard.start_phase(&second, "Implement");
-    let said = orchard.until_checked(&second, "Implement");
+    let said = until_tried(&orchard, &second, "Implement");
     let result = &phase(&said, "Implement")["result"]["id"];
     let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
     assert_eq!(told["results"], Value::Null);
@@ -1530,8 +1537,7 @@ const HOLDS: &str =
 
 /// The result of this phase, which Orchard has offered to somebody.
 fn until_result(orchard: &Orchard, place: &Place, task: &str, name: &str) -> Value {
-    orchard.until_status(task, name, "result");
-    let said = orchard.until_checked(task, name);
+    let said = until_tried(orchard, task, name);
     until_offered(place, &said, name)
 }
 
@@ -1963,7 +1969,7 @@ fn a_lead_has_read_all_that_it_accepts() {
     place.script("implement", HAS_CHECKED);
     let again = orchard.add_task(&project, "Quiet at noon");
     orchard.start_phase(&again, "Implement");
-    let said = orchard.until_checked(&again, "Implement");
+    let said = until_tried(&orchard, &again, "Implement");
     until_offered(&place, &said, "Implement");
     let commit = |said: &Value| phase(said, "Implement")["result"]["commit"].clone();
     let first = commit(&said);
@@ -2005,7 +2011,7 @@ fn a_result_that_nobody_can_read_holds_up_no_other() {
     ));
     orchard.start_phase(&broken, "Implement");
     let why = |task: &str| {
-        let said = orchard.until_checked(task, "Implement");
+        let said = until_tried(&orchard, task, "Implement");
         let id = until_offered(&place, &said, "Implement");
         let id = text(&id);
         place.rows(&format!(
