@@ -84,14 +84,16 @@ Decided on 2026-12-25, [not built](../../contracts/artifact/additions.md#an-acti
 
 **A failed one is tried again by itself, three times for one version, with growing pauses.** The owner asked for that: infrastructure fails, and a night should not end there. Four borders keep it harmless:
 
-- **Only a failure is repeated.** After no answer the first one can still happen, so a second one could do it twice.
+- **Only a failure is repeated,** also a definite refusal of the source. After no answer the first one can still happen, so a second one could do it twice.
 - **Before each try everything is looked at anew:** version, conditions, whether it happened, whether the last job has ended.
 - **A reason that somebody has to repair is not repeated.** A failed test, a conflict or a wanted change is a condition that does not hold. The agent gets it as news.
 - **If nobody can tell why, the page says so,** and the limit is the same. To guess from the log of a job would be to believe the text of others.
 
 **The job of the request is no check of the content.** GitHub would call a pull request unstable because the merge job failed, and nobody could ask again. So the kind leaves that one part out, unless GitHub demands it. The price: whoever names a real test there takes it out of the conditions. The page says so at the yes.
 
-Not taken: a limit in hours, because one commit is what failed. Webhooks, for the reason below. A step "start the missing job" inside the merge, because an action with a rule of its own does the same and needs no new word.
+**Between the look and the bot's work somebody can change the content.** Not every bot can be told a version, so that stays possible. The fixed text can hold `{version}` for those that compare it, and otherwise the sentence says it openly.
+
+Not taken: to refuse bots that take no version, because then no company with such a bot could use this. A limit in hours, because one commit is what failed. Webhooks, for the reason below. A step "start the missing job" inside the merge, because an action with a rule of its own does the same and needs no new word.
 
 ## What it does not do
 

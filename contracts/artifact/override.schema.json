@@ -203,7 +203,7 @@
           "$ref": "#/$defs/name"
         },
         "with": {
-          "description": "Inputs that nobody can change any more.",
+          "description": "Inputs that nobody can change any more. In a text, {version} stands for the version that the yes is about.",
           "type": "object",
           "propertyNames": {
             "$ref": "#/$defs/name"

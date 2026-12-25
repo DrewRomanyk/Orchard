@@ -91,7 +91,9 @@ Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additi
 
 **What stays as it was:** one open pull request for each task, nothing twice, a lost answer is looked up, never a branch of somebody else, no forced push. "Finish" after a stop needs a tap only if the first try did. **A later commit for an open pull request still needs a tap.** People may have reviewed the one before.
 
-**Each opened pull request is an artifact of its task,** in the same step, also if Orchard opened it the present way. The link is confirmed, because the yes that opened it was the owner's. Those that were open before this is built are linked too, but the owner has to confirm them: otherwise a rule from before would merge them right after the update. If the owner unlinks one, it stays unlinked.
+**Each opened pull request is an artifact of its task,** also if Orchard opened it with `gh`. It is stored first and linked then, and only the linking is ever repeated. The link is confirmed if a kind was allowed at that yes, because the sentence then said which choices count for it. Those that were open before this is built, or before the owner allowed a kind, are linked too, and the owner has to confirm them: otherwise an older rule would merge them at once. If the owner unlinks one, it stays unlinked.
+
+**While a merge that was asked for has not ended, Orchard sends no later commit there,** and says so. The bot could merge the new one, which nobody asked for.
 
 **Not taken:**
 

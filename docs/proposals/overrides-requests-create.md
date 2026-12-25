@@ -7,9 +7,10 @@ For the three who build what [decision 018](../decisions/018-artifacts.md) and [
 | **0** | The shared types, with no difference for anybody | Small | none |
 | **A** | Overrides | Large | 42 |
 | **B** | Requests, trying again, ready-made choices | Large | 43 |
-| **C** | Create, and every opened pull request is an artifact | Large | 44 |
+| **Ca** | The owner's own Create: push, open, link, and what happens after a stop | Medium | 44 |
+| **Cb** | An agent's wish, its tool, and the right that the owner gives | Medium | 45 |
 
-**0 goes first and is merged alone.** Then A, B and C are built side by side, each from there. **They are merged in the order A, B, C,** because an older Orchard that is at 43 already would never do the step for 42. If one is merged earlier, [the next free number](../../crates/store/src/lib.rs) is its, and the others move up.
+**0 goes first and is merged alone.** Then A, B and Ca are built side by side, each from there. Whoever built Ca goes on with Cb. **They are merged in the order A, B, Ca, Cb,** because an older Orchard that is at 43 already would never do the step for 42. If one is merged earlier, [the next free number](../../crates/store/src/lib.rs) is its, and the others move up. Whoever is merged later rebases, and tests the upgrade from the step before and from 41.
 
 ## Step 0
 
@@ -83,10 +84,14 @@ In a file that two touch, whoever is not the owner adds and moves nothing. The n
 
 ### A also does
 
+- `{version}` in a fixed text, filled in from the version that the yes is about, and the two sentences about it.
 - **The invisible mark of a comment goes behind the text,** after an empty line. In front of it, a bot that wants its command first may not see it. Old comments keep theirs, so `unmark` and `traces` know both places.
 - `did_it` after a crash asks with exactly what was sent, also if the override changed meanwhile. So `artifact_actions` keeps the whole input with the fixed values, and `runs`.
 
 ### B also does
+
+- Sending a later commit asks in its own first step whether [such a request is open](../../contracts/artifact/additions.md#new-content-a-crash-two-at-once), and a request asks the same about a sending. B adds that one question to `sendings.rs`, which C owns.
+- The program of the pull request kind says `refused` for GitHub's definite no already (`Refused` in `github.mjs`). What is new is only that this counts as a try.
 
 - The merge of the pull request kind answers `"asked":true` when it only waits in line, and gets `later` with `happened` (`state` is `merged`) and `failed` (`in_queue` is `false` and `state` is `open`). Today that reads as done.
 - `act` of `merge` asks GitHub itself whether anything stands in the way, so it has to leave the same `own` parts out as `look`. A kind's own merge has none, so this matters only if both exist at one repository.
@@ -94,7 +99,9 @@ In a file that two touch, whoever is not the owner adds and moves nothing. The n
 
 ### C also does
 
-- `NewSending` makes the commit from `title` and `credit`. A title of its own for the pull request must not get into the commit, so it is another column.
+Ca has the cases C1 to C4, C8 and C11 to C13, and Cb the others.
+
+- Cb: `NewSending` makes the commit from `title` and `credit`. A title of its own for the pull request must not get into the commit, so it is another column.
 - An upstream names the kind that opens there. If the owner allowed exactly one kind that can, it is that one.
 
 ## Data
@@ -119,27 +126,31 @@ CREATE TABLE action_requests (
     state TEXT NOT NULL CHECK (state IN
         ('sending', 'asked', 'running', 'happened', 'failed', 'no_answer')),
     run TEXT, outcome TEXT, link TEXT, why TEXT,
+    bound TEXT NOT NULL,             -- digest of the resulting action, place, rule or override
     asked_at INTEGER, until INTEGER, ended_at INTEGER, next_at INTEGER,
     new_count INTEGER NOT NULL,      -- 1 if a tap of the owner began to count anew
     told INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, action)) STRICT;
 -- unique: (space, artifact, name) while asked, running or no_answer and not tried again
 
--- 44 (C)
+-- 44 (Ca)
+-- sendings: opens TEXT (the kind, or empty for gh), operation TEXT, draft INTEGER, artifact TEXT,
+--   confirms INTEGER (a kind was allowed at that yes), linked_at INTEGER (empty: not linked yet)
+-- upstreams: opens TEXT
+
+-- 45 (Cb)
 CREATE TABLE create_wishes (
     space TEXT NOT NULL, id TEXT NOT NULL, task TEXT NOT NULL, kind TEXT NOT NULL,
     run TEXT NOT NULL, result TEXT,  -- of that run, once there is one
     input TEXT NOT NULL CHECK (json_valid(input)), why TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('waits', 'asks', 'opened', 'declined', 'outdated')),
     at INTEGER NOT NULL, PRIMARY KEY (space, id)) STRICT;
--- sendings: opens TEXT (the kind, or empty for gh), operation TEXT, draft INTEGER, request_title TEXT,
---   allowed_by INTEGER (the number of the rule), artifact TEXT, linked_at INTEGER
--- upstreams: opens TEXT
+-- sendings: request_title TEXT, allowed_by INTEGER (the number of the rule)
 ```
 
 - A request row is written in the same step that sets the action to `running`, as `sending`, with `seen`. So a crash loses neither.
 - The reading, the state of the request, its news and the next try are one step.
-- `linked_at` stays when the owner unlinks, so nothing links it twice.
+- The number of a pull request is stored before anything links it. `linked_at` is written with the link and stays when the owner unlinks. So "not linked yet" is an empty `linked_at`, and "unlinked by the owner" is the end in `artifact_links`.
 - `action_did` counts the reading up for the ask, as today. A request that ends counts it up once more, or an agent could wait for a reading that it saw before the end.
 
 ## What has to be tested
@@ -182,21 +193,26 @@ CREATE TABLE create_wishes (
 | B7 | **No:** `acme/e2e` failed with `failure` | No second Run CI, no merge, the agent has the news with the link in `othersWrote` |
 | B8 | `acme/e2e` timed out | Run CI again within its limit, although the condition "is missing" does not hold any more |
 | B9 | **No:** a reviewer only commented | "When all reviewers agreed" waits, although nobody is on GitHub's list any more. The page says for whom. |
-| B10 | A reviewer approved an older commit, was asked again, was taken off, or a team was asked | Waits, waits, does not wait, waits for a review on behalf of the team |
+| B10 | A reviewer approved an older commit, was taken off, or a team was asked | Waits, does not wait, waits for a review on behalf of the team |
+| B26 | **No:** a reviewer approves, is asked again for the same commit, and only comments | Waits |
 | B11 | **No:** nobody was asked and nobody approved; the list of requests is cut off; a team that was asked is not shown; no check has appeared yet | Nothing is merged |
 | B12 | The merge job's own failed check makes GitHub say "unstable" | A second try is possible. **No,** if another check failed as well, or GitHub demands this one. |
 | B13 | A new commit while the job runs, and then the job fails | No second ask before that end. Then a new count for the new commit. |
-| B14 | A new commit while the job runs, and then it is merged | `happened`, and the page and the news say that the content was another one |
+| B14 | A new commit while the job runs, and then it is merged | `happened` by `state`, and the page and the news say that the content was another one. A `perVersion` field of the new commit decides nothing. |
 | B15 | The agent repairs it, and the fields of the rule are the same as before | A new ask |
-| B16 | **No:** a run from before the ask ends | It counts for nothing |
-| B17 | Killed before the comment, after the comment and before its answer, while it waits, between failure and next try | One comment for each try, and the same end as without it |
+| B16 | **No:** a run from before the ask ends; an old new run fails while a newer one is at work | Counts for nothing; not `failed` yet, and no next try |
+| B17 | Killed before the comment, after the comment and before its answer, while it waits, between failure and next try | Never two comments for one try. With a trace it goes on. **Without one it is unsure and waits for the owner,** also if nothing was written. |
 | B18 | Orchard is off until after the deadline, and the job passed meanwhile | `happened`, never `no_answer` |
 | B19 | No answer in time | Exactly that, once, under "Needs you". **No** second ask by itself. A late answer still counts. |
 | B20 | Two taps at once, a tap and a rule, two windows | One comment |
 | B21 | **No:** paused, dropped, unlinked, rule ended or ten in a row, right before the second try | No comment |
 | B22 | **No:** a comment without `later`, with a rule by itself | Never twice for one version |
 | B23 | The program leaves `parts` out | Nobody knows. Not "missing", so no Run CI. |
-| B24 | Merge queue of GitHub, without an override | `asked`, and then `happened` or `failed` when it left the line |
+| B24 | Merge queue of GitHub, without an override | `asked`, and then `happened` or `failed` when it left the line. If the answer of the queue is lost: unsure without a trace. |
+| B27 | GitHub refuses the kind's own merge (405, 409), and another time it answers 502 | A failed try with the same limit. **No** second try for the 502: it is unsure. |
+| B28 | `/merge {version}`, and `/merge` alone | The commit stands in the comment. Alone, the question and the rule say that whatever is there counts. |
+| B29 | **No:** a later commit is sent while a merge is asked for or has no answer; while only Run CI runs | It waits and says why; it is sent |
+| B30 | **No:** the override, the kind's files, the place or the rule changes during the pause before a try | Cancelled, and the page says which. A tap asks again. |
 | B25 | A panel of a stranger that does not know `asked` | It gets `says`, and nothing breaks |
 
 ### C · Create
@@ -204,8 +220,8 @@ CREATE TABLE create_wishes (
 | # | Case | Expected |
 |---|---|---|
 | C1 | The owner's tap, as a draft | Pushed, opened by the kind, stored, linked and confirmed, one card on the task |
-| C2 | No kind can open one, or the owner allowed none | As today, through `gh`. A kind that is allowed later links it. |
-| C3 | Killed after each step, and each answer lost once | One branch, one pull request, one link |
+| C2 | No kind can open one, or the owner allowed none | As today, through `gh`. A kind that is allowed later links it, **not confirmed,** and an older merge rule does nothing there. |
+| C3 | Killed after each step, and each answer lost once | One branch, one pull request, one link. If only `find` fails, the pull request is stored as "not linked yet", and only the linking is repeated. |
 | C4 | The kind says `did`, and there is none, or one with another commit | Not opened, and the page says what is there |
 | C5 | A worker wishes for it, and the result is accepted by the owner, with and without the right | Opened, or the owner's form with its words |
 | C6 | **No:** before the acceptance; after "Send back"; for a wish of an earlier run | Nothing leaves the computer |
