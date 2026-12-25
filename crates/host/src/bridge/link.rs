@@ -154,12 +154,14 @@ impl Times {
 /// Far more than any answer of the Host. It only stops a program that never ends.
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 
+/// Which session calls, and the ID of its call. Only a call has them.
+type Ids<'a> = (Option<&'a str>, Option<&'a str>);
+const NONE: Ids<'static> = (None, None);
+
 /// The bridge's only way to the Host. It has one token and no other authority.
 pub struct Link {
     speaks: Speaks,
     times: Times,
-    /// Nobody else hears of it, so in a closed room no other bridge can go on as this one.
-    session: String,
 }
 
 impl Link {
@@ -171,7 +173,6 @@ impl Link {
         Self {
             speaks,
             times: Times::known(usually),
-            session: random::<32>(),
         }
     }
 
@@ -186,7 +187,7 @@ impl Link {
 
     pub async fn tools(&self, until: Instant) -> Result<Vec<Value>, Failure> {
         let listed: Listed = self
-            .ask(Method::GET, "/worker/tools", None, String::new(), until)
+            .ask(Method::GET, "/worker/tools", NONE, String::new(), until)
             .await?;
         Ok(listed.tools)
     }
@@ -194,7 +195,7 @@ impl Link {
     /// For the tool itself, never for its model.
     pub async fn token(&self, until: Instant) -> Result<String, Failure> {
         let fresh: FreshToken = self
-            .ask(Method::GET, "/worker/token", None, String::new(), until)
+            .ask(Method::GET, "/worker/token", NONE, String::new(), until)
             .await?;
         Ok(fresh.token)
     }
@@ -203,27 +204,28 @@ impl Link {
         &self,
         tool: &str,
         arguments: &Value,
+        session: Option<&str>,
         until: Instant,
     ) -> Result<Said, Failure> {
         // The same ID on every attempt, so the Host can recognize a repeat.
         let call = random::<16>();
         let path = format!("{}/{tool}", self.speaks.tools());
         let body = arguments.to_string();
-        self.ask(Method::POST, &path, Some(&call), body, until)
-            .await
+        let ids = (session, Some(&*call));
+        self.ask(Method::POST, &path, ids, body, until).await
     }
 
     async fn ask<T: for<'a> Deserialize<'a>>(
         &self,
         method: Method,
         path: &str,
-        call: Option<&str>,
+        ids: Ids<'_>,
         body: String,
         until: Instant,
     ) -> Result<T, Failure> {
         let mut perhaps_done = false;
         let (status, answer) = self
-            .persist(method, path, call, body, until, &mut perhaps_done)
+            .persist(method, path, ids, body, until, &mut perhaps_done)
             .await?;
         if status == StatusCode::UNAUTHORIZED {
             return Err(Failure::Ended { perhaps_done });
@@ -246,7 +248,7 @@ impl Link {
         &self,
         method: Method,
         path: &str,
-        call: Option<&str>,
+        ids: Ids<'_>,
         body: String,
         until: Instant,
         perhaps_done: &mut bool,
@@ -260,7 +262,6 @@ impl Link {
             // Nothing was sent if this fails.
             let run = self.speaks.file()?;
             if has_time && let Some(stream) = connect(&run).await {
-                let ids = (&*self.session, call);
                 let exchange = exchange(&run, stream, method.clone(), path, ids, body.clone());
                 match timeout(self.times.answer.min(left), exchange).await {
                     Ok(Ok(answer)) if answer.0 == StatusCode::SERVICE_UNAVAILABLE => {
@@ -302,7 +303,7 @@ async fn exchange(
     stream: TcpStream,
     method: Method,
     path: &str,
-    (session, call): (&str, Option<&str>),
+    (session, call): Ids<'_>,
     body: String,
 ) -> io::Result<(StatusCode, Bytes)> {
     let mut request = Request::builder()
@@ -311,13 +312,13 @@ async fn exchange(
         .header(header::HOST, run.host.to_string())
         .header(header::AUTHORIZATION, format!("Bearer {}", run.token))
         .header(NONCE, random::<16>())
-        .header(SESSION, session)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(body)))
         .map_err(io::Error::other)?;
-    if let Some(call) = call {
-        let call = header::HeaderValue::from_str(call).map_err(io::Error::other)?;
-        request.headers_mut().insert(CALL, call);
+    for (name, value) in [(SESSION, session), (CALL, call)] {
+        let Some(value) = value else { continue };
+        let value = header::HeaderValue::from_str(value).map_err(io::Error::other)?;
+        request.headers_mut().insert(name, value);
     }
     let question = Question::of(&request);
     let (mut sender, connection) = http1::handshake(TokioIo::new(stream))

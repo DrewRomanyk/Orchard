@@ -16,7 +16,10 @@ use super::{
     runs::{GRACE, log_kind},
     sentence,
 };
-use crate::types::{Problem, Refusal};
+use crate::{
+    AboutSessions,
+    types::{Problem, Refusal},
+};
 
 /// A room that this Host started. Dropping it ends it, but nobody waits for that.
 pub struct HeldRoom {
@@ -89,17 +92,25 @@ impl Orchard {
         let outside = self.outside.get();
         let outside = outside.ok_or_else(|| missing("Orchard is still starting."))?;
         let (orchard, its) = (self.clone(), worker.clone());
-        let another = move || {
+        let tell = move |about| {
             let its = its.clone();
-            orchard.spawn(|orchard| async move {
-                let line = "A second session in its closed room asked for Orchard's tools. They \
-                            belong to the first one, so Orchard refused it.";
-                orchard.write_down(&its, &[(LogKind::Problem, line)]).await;
-            });
+            let line = match about {
+                AboutSessions::Another => (
+                    LogKind::Problem,
+                    "A second session in its closed room called one of Orchard's tools. They \
+                     belong to the first one, so Orchard refused it.",
+                ),
+                AboutSessions::CannotTell => (
+                    LogKind::Orchard,
+                    "This tool does not say which session calls, so Orchard cannot tell a second \
+                     one apart.",
+                ),
+            };
+            orchard.spawn(|orchard| async move { orchard.write_down(&its, &[line]).await });
         };
         let tools = Tools {
             port: outside.port,
-            take: outside.room_tools.of(own.token, another),
+            take: outside.room_tools.of(own.token, tell),
         };
         let command = |name: &str| GuardCommand {
             program: self.options.program.clone(),

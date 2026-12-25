@@ -231,9 +231,10 @@ if how == "is stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
-def starts(script, said):
+def starts(script, said, name="its own"):
+    named = [] if how == "a nameless helper is first" else ["--session", name]
     return subprocess.Popen(
-        ["ORCHARD", "stand-in", "--script", agent / script, "--run", session["run"],
+        ["ORCHARD", "stand-in", "--script", agent / script, "--run", session["run"], *named,
          "--mcp", *session["tools"]],
         cwd=session["folder"], stdin=subprocess.DEVNULL, stdout=said, stderr=said,
     )
@@ -241,13 +242,15 @@ def starts(script, said):
 
 # Somebody opens a second session in the product, which starts an agent beside the one of the run.
 if how == "another is first":
+    starts("another.txt", None, "another").wait()
+if how.endswith("helper is first"):
     starts("another.txt", None).wait()
 with (talk / "said").open("w") as said:
     one = starts(session["script"], said)
 if how == "another comes":
     while "Written." not in (talk / "said").read_text():
         time.sleep(0.02)
-    starts("another.txt", None).wait()
+    starts("another.txt", None, "another").wait()
     (home / "another").touch()
 if how == "breaks later":
     while "Written." not in (talk / "said").read_text():
@@ -895,8 +898,11 @@ fn a_server_that_is_gone_is_named_in_the_log_and_ends_nothing() {
 const ANOTHER: &str = "call get_brief {}\ncall save_progress {\"note\": \"Mine\"}\n\
                        call finish_phase {\"summary\": \"Mine\", \"gaps\": []}\nfinish\n";
 
-const LINE: &str = "A second session in its closed room asked for Orchard's tools. They belong to the \
-                    first one, so Orchard refused it.";
+const LINE: &str = "A second session in its closed room called one of Orchard's tools. They belong to \
+                    the first one, so Orchard refused it.";
+
+const CANNOT_TELL: &str = "This tool does not say which session calls, so Orchard cannot tell a \
+                           second one apart.";
 
 /// It has the same token, and still it cannot save or hand in for the agent of the run.
 #[test]
@@ -920,8 +926,34 @@ fn a_second_session_in_the_room_cannot_speak_for_the_agent() {
     let log = shop.log(&task);
     assert_eq!(log.matches(LINE).count(), 1, "{log}");
     let refused = "belong to another session. Nothing was done.";
-    assert_eq!(log.matches(refused).count(), 1, "it got no list: {log}");
+    assert_eq!(log.matches(refused).count(), 3, "each of its calls: {log}");
+    assert!(!log.contains(CANNOT_TELL), "{log}");
     shop.host.stop();
+}
+
+/// A product starts the tools once more for a helper, and the helper can be the first that calls.
+#[test]
+fn a_helper_that_calls_first_takes_no_tools_from_its_agent() {
+    for (how, cannot_tell) in [("a helper is first", 0), ("a nameless helper is first", 1)] {
+        let shop = Workshop::new(how, WORKS);
+        let helper = "call get_brief {}\ncall save_progress {\"note\": \"Helped\"}\nfinish\n";
+        fs::write(shop.place.path("owner/agent/another.txt"), helper).unwrap();
+        let task = shop.begin();
+        let done = shop.host.until_status(&task, "Implement", "result");
+        shop.until_clean();
+        assert_eq!(
+            phase(&done, "Implement")["result"]["summary"],
+            "Quiet at night"
+        );
+        let log = shop.log(&task);
+        assert_eq!(log.matches(LINE).count(), 0, "{how}: {log}");
+        assert_eq!(
+            log.matches(CANNOT_TELL).count(),
+            cannot_tell,
+            "{how}: {log}"
+        );
+        shop.host.stop();
+    }
 }
 
 /// Orchard cannot know which one is right. The run fails where the owner sees it, and the next one

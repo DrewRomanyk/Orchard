@@ -314,9 +314,10 @@ pub async fn worker<D: WorkerDesk>(
         let missing = || Refusal::new(Problem::Invalid, "This call has no usable ID.");
         request.extensions_mut().insert(call.ok_or_else(missing)?);
     }
-    if let Some(one) = request.extensions().get::<Arc<OneSession>>() {
-        let session = only(request.headers(), &SESSION).filter(|session| is_key(session));
-        one.is_from(session, is_change(&request))?;
+    if let Some(one) = request.extensions().get::<Arc<OneSession>>()
+        && is_change(&request)
+    {
+        one.is_from(only(request.headers(), &SESSION).filter(|word| is_key(word)))?;
     }
     request.extensions_mut().insert(worker);
     Ok(run(&app, request, next, turn).await)

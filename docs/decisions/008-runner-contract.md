@@ -138,7 +138,18 @@ It is asked for each account and not for each run, because the owner confirms ac
 
 **The Host builds what the owner confirmed.** It asks the plugin for the room again before each start and compares, but takes nothing from the new answer. The room starts before `go`, so there is one more look for a stop in between: then `go` is never sent.
 
-**One session has the tools.** In the trial with Omnigent a second session of the same person started Orchard's tools too, with the token of the run. So the Host gives them to the first `orchard mcp` that calls one, until the room ends. It tells them apart by a random word that each makes up and keeps in memory. Two things had another sensible answer. The list of tools does not begin a session, because a product may ask for it without an agent. And nobody follows a session that has ended, because the Host cannot tell a restarted agent from a stranger. The price is a run that loses its tools if a product starts `orchard mcp` again in the middle. Nothing of this is stored, because the room ends with the Host.
+**One session has the tools.** In the trial with Omnigent a second session of the same person started Orchard's tools too, with the token of the run. So the Host gives them to the first session that calls one, until the room ends. A session is what the product names in `_meta.sessionId` of a call. Nothing of this is stored, because the room ends with the Host.
+
+The first idea was one running `orchard mcp` for each session. A trial on 2026-12-24 with Omnigent 0.27.0 and Codex 0.180.0 showed that this takes the tools from an honest run:
+
+| Case | `orchard mcp` | Session that Codex names |
+|---|---|---|
+| Several turns, a lost connection, a restarted server, a compaction | The same one | The same |
+| A helper that Codex starts | **Another one, at the same time.** It made the first call | The same |
+| A pause longer than Omnigent's limit, an hour by default | **Another one,** because Omnigent ends Codex and starts it again | The same |
+| A second session on the same host | Another one | Another |
+
+Two things had another sensible answer. The list of tools is free, because a product may ask for it without an agent, and a call is refused anyway. And calls without a name are all from one session, because the rule is against mix-ups and not against an attacker: whoever starts programs in the room can read the token. The weak side is that Codex does not document this field. A [test with the real Codex](../../crates/runner/tests/long_answers.rs) fails if it goes. What Claude sends is not known yet.
 
 **A yes from before does not count for a room.** One more optional call otherwise changes nothing for the owner, but `room` coming or going does. An older Orchard passes over the call that it does not know, so the plugin itself refuses a `go` without its room.
 

@@ -15,7 +15,8 @@ use crate::secret::{from_hex, hex, random};
 pub const NONCE: HeaderName = HeaderName::from_static("x-orchard-nonce");
 /// The bridge's ID of one tool call, the same on every attempt.
 pub const CALL: HeaderName = HeaderName::from_static("x-orchard-call");
-/// Of one running `orchard mcp`, which chose it when it started. It has the form of a key.
+/// Which session of the product calls, as a hash of what it says itself. It has the form of a key.
+/// Missing if it says nothing.
 pub const SESSION: HeaderName = HeaderName::from_static("x-orchard-session");
 pub const PROOF: HeaderName = HeaderName::from_static("x-orchard-proof");
 

@@ -106,7 +106,11 @@ Some products cannot promise `nothing`, because what they started can outlive th
 
 ### One session has the tools
 
-A session is one running `orchard mcp`. The first one that calls a tool has them until the room ends, also if it ends earlier itself. So a product has to start it once for the agent and keep it. Any other one is refused, although it has the same token: nothing happens, its agent reads why, and the owner reads it in the run's log. Asking for the list of tools does not count as a call. A run that goes on later has a new room, a new token and a new session.
+A product can have more than one session in a room, each with Orchard's tools and the same token. The first one that calls a tool has them until the room ends. A call from another one is refused: nothing happens, its agent reads why, and the owner reads it in the run's log. Anybody in the room may ask for the list of tools. A run that goes on later has a new room, a new token and a new session.
+
+**A session is what the product calls one,** in `_meta.sessionId` of each call. `orchard mcp` passes on a hash of it. So these are the same session: a helper of the agent, which has an `orchard mcp` of its own, and an agent that the product ended in a long pause and started again. MCP has no such field, but Codex sends it.
+
+**A product that names none keeps its tools.** All calls without a name count as one session, and the log says that Orchard cannot tell a second one apart. This rule is against mix-ups, so it must not break an honest run. A name that is empty, longer than 1,000 bytes or no text counts as none. If the first call had a name and a later one has none, or the other way round, the later one is refused.
 
 This separates sessions, not programs. Whoever can start programs freely in the room can also read the token, and can be the first.
 
