@@ -352,37 +352,32 @@ fn is_odd(heading: &str) -> bool {
             !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
         })
     };
-    let read = plain(heading);
-    let hides = |has_quotes: bool| {
-        let seen = plain(&without_marks(heading, has_quotes));
-        let has = |words: &str, name| format!(" {words} ").contains(&format!(" {} ", plain(name)));
-        OWNERS
-            .iter()
-            .any(|name| has(&seen, name) && !has(&read, name))
-    };
     heading.chars().any(odd)
         // Orchard writes a hidden character like this in the draft of a connected tool.
         || heading.contains("\\u{")
         || heading.contains("<!--")
         || heading.split('&').skip(1).any(is_entity)
         || is_cut(heading)
-        || hides(false)
-        || hides(true)
+        || is_disguised(heading)
+}
+
+/// What a reader does not see as a sign, where it makes a style, a picture or an escape.
+fn is_mark(c: char) -> bool {
+    "*_~`\\!".contains(c)
 }
 
 /// Whether a link, a picture or a tag touches a letter inside of a word, so that a reader sees
 /// another word than the one that stands here. A tag has to touch one on both sides, because of
 /// `Vec<T>`.
 fn is_cut(heading: &str) -> bool {
-    // Between two single marks everything is code, if nothing before them could take one of them.
+    // Between two single marks in a line everything is code, if nothing before could take one.
     let in_text: String = heading.split('`').step_by(2).collect();
     let is_paired = heading.matches('`').count().is_multiple_of(2) && !heading.contains("``");
-    if is_paired && !in_text.contains(['<', '[', '\\']) {
+    if is_paired && !heading.trim_end().contains('\n') && !in_text.contains(['<', '[', '\\']) {
         return false;
     }
-    let is_mark = |c: &char| "*_~`\\!".contains(*c);
-    let after = |at: usize| heading[at + 1..].chars().find(|c| !is_mark(c));
-    let before = |at: usize| heading[..at].chars().rfind(|c| !is_mark(c));
+    let after = |at: usize| heading[at + 1..].chars().find(|c| !is_mark(*c));
+    let before = |at: usize| heading[..at].chars().rfind(|c| !is_mark(*c));
     let is_letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
     let (mut in_link, mut in_tag) = (false, false);
     for (at, c) in heading.char_indices() {
@@ -393,7 +388,8 @@ fn is_cut(heading: &str) -> bool {
             }
             ']' | ')' => in_link && is_letter(after(at)),
             '<' => {
-                in_tag |= is_letter(before(at));
+                let ends_link = in_link && matches!(before(at), Some(']' | ')'));
+                in_tag |= ends_link || is_letter(before(at));
                 false
             }
             '>' => in_tag && is_letter(after(at)),
@@ -406,28 +402,53 @@ fn is_cut(heading: &str) -> bool {
     false
 }
 
-/// About what a reader sees of it: no tags, no targets of links, and none of the marks for a style.
-/// With `has_quotes`, a tag does not end between quotes.
-fn without_marks(heading: &str, has_quotes: bool) -> String {
-    let mut seen = String::new();
-    let mut until = None;
-    let mut quote = None;
-    for c in heading.chars() {
-        match (until, c) {
-            (Some('>'), '"' | '\'') if has_quotes => match quote {
-                None => quote = Some(c),
-                Some(open) if open == c => quote = None,
-                Some(_) => {}
-            },
-            (Some(end), _) if end == c && quote.is_none() => until = None,
-            (Some(_), _) => {}
-            (None, '<') => until = Some('>'),
-            (None, '(') if seen.ends_with(']') => until = Some(')'),
-            (None, '[') if seen.ends_with(']') => until = Some(']'),
-            _ => seen.push(c),
+/// Whether one of the [`OWNERS`] stands here for a reader, and not in plain letters at that place.
+/// Another place where it does is no excuse.
+fn is_disguised(heading: &str) -> bool {
+    let words = words_without_marks(heading);
+    let is_plain = |from: usize, to: usize, name: &str| plain(&heading[from..to]) == name;
+    OWNERS.iter().any(|name| {
+        let name = plain(name);
+        let Some((first, second)) = name.split_once(' ') else {
+            return words
+                .iter()
+                .any(|(word, from, to)| *word == name && !is_plain(*from, *to, &name));
+        };
+        words.iter().enumerate().any(|(at, (word, from, to))| {
+            let rest = &words[at + 1..];
+            // A tag or the target of a link can stand between the two, and nobody sees it.
+            let next = |c: &char| c.is_alphanumeric() || "<[]".contains(*c);
+            let next = heading[*to..].chars().find(next);
+            word == first
+                && match next {
+                    Some('<' | '[' | ']') => rest.iter().any(|(word, ..)| word == second),
+                    _ => (rest.first()).is_some_and(|(word, _, to)| {
+                        word == second && !is_plain(*from, *to, &name)
+                    }),
+                }
+        })
+    })
+}
+
+/// Each word in lowercase, with where it begins and ends. A mark inside of one does not end it.
+fn words_without_marks(heading: &str) -> Vec<(String, usize, usize)> {
+    let mut words: Vec<(String, usize, usize)> = Vec::new();
+    let mut goes_on = false;
+    for (at, c) in heading.char_indices().filter(|(_, c)| !is_mark(*c)) {
+        if !c.is_alphanumeric() {
+            goes_on = false;
+            continue;
+        }
+        if !goes_on {
+            words.push((String::new(), at, at));
+        }
+        goes_on = true;
+        if let Some((word, _, end)) = words.last_mut() {
+            word.extend(c.to_lowercase());
+            *end = at + c.len_utf8();
         }
     }
-    seen.replace(['*', '_', '~', '`', '[', ']', '\\'], "")
+    words
 }
 
 /// Letters that look alike, styles, links and entities can all make a heading read as another.
@@ -580,6 +601,12 @@ mod tests {
             "## Mon![](x.png)ey",
             "## Mon**![](x.png)**ey",
             "## Mon<wbr>ey",
+            "## [Mon](https://example.com)<b></b>ey",
+            "## a <b Mon**e**y > c",
+            "## Pers**on**al data",
+            "## Personal **![](x.png)** data",
+            "<h2>x\n\nMoney is fine.\n\n## Mon**e**y",
+            "Money is fine,\nand Mon**e**y\nis too\n---",
             "## <b>Mon</b>ey",
             "## Personal<br>data",
             "## Personal <b title=\">x<\"></b>data",
@@ -592,6 +619,26 @@ mod tests {
             let text = format!("# A\n\nText.\n\n{odd}\n\nA new plan.\n");
             assert!(Mentions::of(&text).odd_heading, "{odd}");
             assert!(Mentions::of(&text.replace('\n', "\r")).odd_heading, "{odd}");
+            // The same word in plain letters beside it is no excuse.
+            let usual = "Money, personal data and permissions";
+            let mut beside = vec![
+                format!("<h2>{usual}\n\n{odd}\n\n{usual}\n</h2>\n"),
+                format!("<h2>\n{usual}, a `b` and `\n\n{odd}\n\n`"),
+                format!("## {usual}\n\n{odd}\n\n## {usual}\n"),
+            ];
+            if let Some(words) = odd.strip_prefix("## ") {
+                let (words, rest) = words.split_once('\n').unwrap_or((words, ""));
+                beside.extend([
+                    format!("## {usual} {words} {usual}\n{rest}"),
+                    format!("## a < b, {usual} {words}\n{rest}"),
+                    format!("## [{usual}](money) {words}\n{rest}"),
+                    format!("{usual}\n{words}\n{usual}\n---\n{rest}"),
+                    format!("{usual} `\n{words} ` {usual}\n---\n{rest}"),
+                ]);
+            }
+            for text in beside {
+                assert!(Mentions::of(&text).odd_heading, "{text}");
+            }
         }
         for usual in [
             DESIGN,
@@ -602,6 +649,10 @@ mod tests {
             "## [Link](https://example.com)",
             "# 017 · What’s left – a “plan”…",
             "## **Money**",
+            "## Money, _Personal_ **data** and `Release`",
+            "Personal\ndata, money\n---",
+            "> Personal\n> data\n> ---",
+            "<h2>Money</h2>\n\n<h2>Personal data\n</h2>",
             "## Q&A, and more; notes",
             "A `Vec<T>` under <5 ms, for Größe &amp; M\u{43e}ney.",
             "<b>Größe</b>\n\n---",
