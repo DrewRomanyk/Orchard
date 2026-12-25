@@ -37,7 +37,7 @@ const remote = (...args) => git("-c", "credential.helper=", "-c", "credential.he
 
 /** What a branch is at GitHub now, which its pull request sometimes learns later. */
 function branches() {
-  const lines = remote("ls-remote", "--heads", "origin").split("\n").filter(Boolean);
+  const lines = again(() => remote("ls-remote", "--heads", "origin")).split("\n").filter(Boolean);
   return Object.fromEntries(lines.map(line => line.split("\trefs/heads/").reverse()));
 }
 
@@ -52,7 +52,7 @@ function alongWith(commit, named, all) {
   return all.filter(one => inside.has(one.headRefOid) && !named.includes(one.number)).map(one => `#${one.number}: ${one.title}`);
 }
 
-const fetch = (...shas) => remote("fetch", "--quiet", "origin", "+refs/heads/next:refs/remotes/origin/next", ...shas);
+const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", "+refs/heads/next:refs/remotes/origin/next", ...shas));
 
 /** The tree of both together, or the files that conflict. */
 function joined(one, other) {
@@ -253,7 +253,7 @@ async function check(name) {
   if (!good) process.exitCode = 1;
 }
 
-/** GitHub does not always answer, and a result took long to get. */
+/** GitHub does not always answer. Only for what may happen twice. */
 function again(what, more = 2) {
   try {
     return what();
