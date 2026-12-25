@@ -2172,7 +2172,7 @@ async fn a_lead_and_a_thread_end_when_their_time_is_up_and_a_worker_does_not() -
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
     let lead = done(wrote.await?).unwrap().worker;
     let begun = done(desk.start(&desk.ready("Volume").await?, 0).await?);
-    let thread = store.start_thread(tap(), "Why?", "base", order());
+    let thread = store.start_thread(tap(), "Why?", None, "base", order());
     let thread = done(thread.await?).1.worker;
     sqlx::raw_sql(
         "UPDATE runs SET started_at='2000-01-01T00:00:00.000Z'; DELETE FROM run_deadlines;",

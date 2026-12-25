@@ -11,6 +11,7 @@ import {
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../src/components/dropdown-menu.tsx";
 import { ChevronDown, Search } from "../src/components/icons.tsx";
+import { Input } from "../src/components/input.tsx";
 import { Segmented } from "../src/components/segmented.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../src/components/tabs.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
@@ -270,6 +271,17 @@ function Textareas() {
   );
 }
 
+function Inputs() {
+  return (
+    <Part name="Input">
+      <Input aria-label="A folder" placeholder="/Users/you/code/project" className="max-w-md" />
+      <Input aria-label="Filled in" defaultValue="/Users/drew/bells" className="max-w-md" />
+      <Input aria-label="Not right" aria-invalid="true" defaultValue="bells" className="max-w-md" />
+      <Input aria-label="Nobody types" disabled defaultValue="/Users/drew/bells" className="max-w-md" />
+    </Part>
+  );
+}
+
 function Page() {
   const [scheme, choose] = useState("system");
   useEffect(() => {
@@ -292,6 +304,7 @@ function Page() {
         <Segments />
         <Folds />
         <Textareas />
+        <Inputs />
       </main>
     </TooltipProvider>
   );

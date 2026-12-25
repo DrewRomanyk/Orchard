@@ -68,6 +68,8 @@ interface Options {
   silence?: number;
   /** The same for a change that makes the Host ask GitHub several things first. The event stream says whether the Host is there. */
   patience?: number;
+  /** The same for a change that makes the Host copy a repository first. It gives that ten minutes itself. */
+  copying?: number;
   /** Reaches the other tabs. It carries only that a session began or ended. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
@@ -112,6 +114,7 @@ export class Host {
   #now: () => Date;
   #silence: number;
   #patience: number;
+  #copying: number;
   #tabs: Options["tabs"];
   #renew: Options["renew"];
   #keep: Keep;
@@ -153,6 +156,7 @@ export class Host {
     this.#now = options.now ?? (() => new Date());
     this.#silence = options.silence ?? 40_000;
     this.#patience = options.patience ?? 300_000;
+    this.#copying = options.copying ?? 660_000;
     this.#tabs = options.tabs;
     this.#renew = options.renew;
     this.#keep = options.keep ?? inMemory();
@@ -337,13 +341,15 @@ export class Host {
   /**
    * Sends one change. A second tap while the first is on its way is ignored. `shows` is the read
    * that has the same shape as the answer, so the screen can use the answer at once. `at` is what a
-   * repeat is known by. Where several forms send to one address, each has its own.
+   * repeat is known by. Where several forms send to one address, each has its own. `copies` says that
+   * the Host copies a repository first.
    */
   async change<T, B extends Command>(
     path: string,
     body: Omit<B, "requestId">,
     shows?: Read<T>,
     at: string = path,
+    copies = false,
   ): Promise<Outcome<T>> {
     if (!this.#status.online || this.#busy.has(at)) return { kind: "ignored" };
     const life = this.#life;
@@ -353,8 +359,8 @@ export class Host {
     this.#busy.add(at);
     this.#tell();
     const patience = new AbortController();
-    const outside = asksOutside(path);
-    const timer = setTimeout(() => patience.abort(), outside ? this.#patience : this.#silence);
+    const slow = copies || asksOutside(path);
+    const timer = setTimeout(() => patience.abort(), copies ? this.#copying : slow ? this.#patience : this.#silence);
     try {
       const answer = await this.#ask("POST", path, { ...body, requestId }, AbortSignal.any([life.signal, patience.signal]));
       if (!answer.ok) {
@@ -374,8 +380,8 @@ export class Host {
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
       this.#unsure.set(at, { body: text, requestId });
-      // It can be GitHub that took so long, and that says nothing about the Host.
-      if (outside && patience.signal.aborted) void this.#changed();
+      // It can be GitHub or the copy that took so long, and that says nothing about the Host.
+      if (slow && patience.signal.aborted) void this.#changed();
       else {
         this.#changes += 1;
         this.#lost();

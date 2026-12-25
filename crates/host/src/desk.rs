@@ -383,7 +383,8 @@ told! {
         /// What was tried in this run's sandbox before it started.
         #[serde(skip_serializing_if = "Option::is_none")]
         commands: Option<Commands>,
-        /// Only for a Lead: where to read the project's files. Its own folder holds its notes.
+        /// Only for a Lead, and in a thread that reads a folder: where to read those files. Its own
+        /// folder holds a Lead's notes, or nothing.
         #[serde(skip_serializing_if = "Option::is_none")]
         project_files: Option<String>,
         skills: Vec<SkillToRead>,
