@@ -24,7 +24,7 @@ use orchard_core::{
 };
 use orchard_store::{
     ActionEnd, ActionState, ActionView, ActionWords, Allowed, ArtifactNewsView, AskedView, ByRule,
-    CanAct, ChosenOver, ComesLater, LinkIds, NewAction, NewRule, NewSending, NotNow, OfKind,
+    CanAct, ChosenOver, ComesLater, Held, LinkIds, NewAction, NewRule, NewSending, NotNow, OfKind,
     Refusal, RulePlace, Running, Seen, Stopped, Store, Tapped, ToActFor, UpstreamView,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
@@ -35,6 +35,7 @@ const CI: &str = "run_ci";
 const JOB: &str = "acme/merge";
 const SMOKE: &str = "acme/merge-smoke";
 const E2E: &str = "acme/e2e";
+const DEPLOY: &str = "acme/deploy";
 
 fn text(value: &str) -> Value {
     Value::Text(value.into())
@@ -130,6 +131,8 @@ struct World {
     place: Cell<Option<&'static str>>,
     /// `None` if the source cannot tell.
     runs: RefCell<Option<Vec<Part>>>,
+    /// The last look did not ask about this part.
+    unasked: Cell<&'static str>,
 }
 
 impl World {
@@ -151,6 +154,7 @@ impl World {
             checks: Cell::new("passed"),
             place: Cell::new(Some("github.com/acme/site")),
             runs: Some(vec![]).into(),
+            unasked: Cell::new(""),
         };
         world.look().await?;
         Ok(world)
@@ -232,10 +236,12 @@ impl World {
     fn reads(&self) -> Look {
         let version = format!("c{}", self.version.get());
         let versions: Vec<_> = (1..=self.version.get()).map(|n| format!("c{n}")).collect();
-        let names = [JOB, SMOKE, E2E];
-        let asked = versions
-            .iter()
-            .flat_map(|of| names.map(|name| (name.to_owned(), of.clone())));
+        let names = [JOB, SMOKE, E2E, DEPLOY];
+        let names = names.iter().filter(|name| **name != self.unasked.get());
+        let asked = names.flat_map(|name| {
+            let versions = versions.iter();
+            versions.map(|of| ((*name).to_owned(), of.clone()))
+        });
         let fields = [("state", self.state.get()), ("checks", self.checks.get())];
         let runs = self.runs.borrow().clone();
         let look = Look {
@@ -267,9 +273,22 @@ impl World {
         Ok(look)
     }
 
+    /// Nobody can read it now.
+    async fn look_in_vain(&self, seen: Seen<'_>) -> Result<i64> {
+        let (store, now, id) = (&self.desk.store, self.now.get(), &self.ids.artifact);
+        let look = store.begin_look("home", id, now).await?.unwrap();
+        store
+            .keep_look("home", id, look, &self.kind, seen, now)
+            .await?;
+        Ok(look)
+    }
+
     /// One round of the Host: it looks, and does what the rule wants. The answer is what it began.
     async fn begins(&self, action: &str) -> Result<Allowed> {
-        let look = self.look().await?;
+        self.round(self.look().await?, action).await
+    }
+
+    async fn round(&self, look: i64, action: &str) -> Result<Allowed> {
         let (store, now, id) = (&self.desk.store, self.now.get(), &self.ids.artifact);
         for here in store.rules_here("home", id, &self.kind, now).await? {
             let part = self.kind.acts[action]
@@ -282,11 +301,11 @@ impl World {
             let none = Values::new();
             let may =
                 (here.rule.choice).allows(Asker::Orchard, &none, &here.fields, here.standing, part);
-            if let Err(No::Condition(which)) = may
+            if let Err(no) = may
                 && here.rule.action == action
                 && here.standing.is_next_try()
             {
-                store.next_try_waits("home", &here, id, which, now).await?;
+                store.next_try_waits("home", &here, id, &no, now).await?;
             }
         }
         self.begins_after(look, action).await
@@ -965,6 +984,311 @@ async fn nothing_is_tried_again_where_nothing_may_happen() -> Result<()> {
         .execute(&world.desk.raw)
         .await?;
     assert_eq!(world.holds(MERGE).await?, NotNow::Rule(No::TooOften));
+    Ok(())
+}
+
+/// The program runs, so nobody can know yet how it went.
+#[tokio::test]
+async fn nobody_says_how_it_went_while_it_is_on_its_way() -> Result<()> {
+    for happened in [true, false] {
+        let world = World::by_itself().await?;
+        let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+            panic!("it is ready");
+        };
+        let store = &world.desk.store;
+        let settles = async || store.settle_action(tap(), &id, happened, 5).await;
+        assert_eq!(settles().await?, Tapped::Refused(Refusal::Outdated));
+        world.ends(&id, ActionState::Asked).await?;
+        assert_eq!(world.is(&id).await?, State::Asked);
+
+        let world = World::by_itself().await?;
+        let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+            panic!("it is ready");
+        };
+        let store = &world.desk.store;
+        store.cut_off_actions("home", "It was cut off.", 2).await?;
+        done(store.settle_action(tap(), &id, happened, 5).await?);
+        let one = store.action("home", &id).await?.unwrap();
+        let (state, request) = match happened {
+            true => (ActionState::Asked, State::Happened),
+            false => (ActionState::DidNot, State::Failed),
+        };
+        assert_eq!(
+            (one.state, one.request.unwrap().state),
+            (state, Some(request))
+        );
+    }
+    Ok(())
+}
+
+const GONE: Seen<'static> = Seen::Gone("It is no more.");
+const UNREAD: Seen<'static> = Seen::Unknown("The line is dead.", None);
+
+#[tokio::test]
+async fn what_nobody_can_read_any_more_has_no_answer_after_its_deadline() -> Result<()> {
+    for (seen, patience) in [(GONE, 0), (UNREAD, 60)] {
+        let world = World::by_itself().await?;
+        let id = world.asks(MERGE).await?.unwrap();
+        world.job("1", PartState::Running, None).await?;
+        world.wait(59);
+        world.look_in_vain(seen).await?;
+        assert_eq!(world.is(&id).await?, State::Running);
+        world.wait(1);
+        world.look_in_vain(seen).await?;
+        if patience > 0 {
+            // The line can be dead for a moment, such as right after a start.
+            assert_eq!(world.is(&id).await?, State::Running);
+            world.wait(patience);
+        }
+        for _ in 0..3 {
+            world.look_in_vain(seen).await?;
+            world.wait(1);
+        }
+        let request = world.request(&id).await?;
+        assert_eq!(
+            (request.state, request.why),
+            (Some(State::NoAnswer), Some(Why::Unknown))
+        );
+        assert_eq!(request.link.as_deref(), Some("https://ci.test/1"));
+        assert_eq!(world.told().await?, [told(NO_ANSWER, Some("unknown"))]);
+        assert_eq!(world.needs_owner().await?, [&*id]);
+        assert_eq!(world.desk.store.next_of_requests("home").await?, []);
+        let store = &world.desk.store;
+        done(store.settle_action(tap(), &id, false, 5).await?);
+        assert_eq!(world.needs_owner().await?, <[String; 0]>::default());
+    }
+    // It is there again, and it happened.
+    let world = World::by_itself().await?;
+    let id = world.asks(MERGE).await?.unwrap();
+    world.wait(60);
+    world.look_in_vain(GONE).await?;
+    assert_eq!(world.is(&id).await?, State::NoAnswer);
+    world.state.set("merged");
+    world.look().await?;
+    assert_eq!(world.is(&id).await?, State::Happened);
+    Ok(())
+}
+
+/// Its last task was unlinked meanwhile. Nothing more is asked for there.
+#[tokio::test]
+async fn what_waits_for_its_answer_is_looked_at_without_any_task() -> Result<()> {
+    let asked = async || {
+        let world = World::by_itself().await?;
+        let id = world.asks(MERGE).await?.unwrap();
+        let store = &world.desk.store;
+        done(store.unlink(tap(), &world.ids.link, 1, 1).await?);
+        assert_eq!(store.to_look("home", world.now.get()).await?.len(), 1);
+        Ok::<_, sqlx::Error>((world, id))
+    };
+    let (world, id) = asked().await?;
+    world.job("1", PartState::Running, None).await?;
+    let looks = async |world: &World| {
+        let all = world.desk.store.to_look("home", world.now.get()).await?;
+        Ok::<_, sqlx::Error>(all.len())
+    };
+    assert_eq!(looks(&world).await?, 1);
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    let request = world.request(&id).await?;
+    assert_eq!(
+        (request.next_at, request.stopped),
+        (None, Some(Stopped::Rule))
+    );
+    assert_eq!(looks(&world).await?, 0);
+    world.wait(500);
+    assert_eq!(world.asks(MERGE).await?, None);
+
+    let (world, id) = asked().await?;
+    world.wait(60);
+    world.look().await?;
+    assert_eq!(world.is(&id).await?, State::NoAnswer);
+    assert_eq!(looks(&world).await?, 0);
+    let open = world.desk.store.open_actions("home").await?;
+    let of: Vec<_> = open.iter().map(|one| one.for_task.as_deref()).collect();
+    assert_eq!(of, [Some(&*world.task)], "it still stands at that task");
+    Ok(())
+}
+
+/// The owner named it only as a proof, and not as the part of the request.
+#[tokio::test]
+async fn a_part_that_is_only_a_proof_counts_like_any_other() -> Result<()> {
+    type Named = fn(&mut Later) -> &mut Vec<Condition>;
+    let named: [(Named, &str); 2] = [
+        (|later| &mut later.happened, "passed"),
+        (|later| &mut later.failed, "failed"),
+    ];
+    for (list, state) in named {
+        let mut world = World::open().await?;
+        let act = world.kind.acts.get_mut(MERGE).unwrap();
+        let later = &mut act.later.as_mut().unwrap().later;
+        *later = Later {
+            part: None,
+            also: vec![],
+            happened: vec![is(field("state"), text("closed"))],
+            ..later.clone()
+        };
+        list(later).push(is(part(DEPLOY), text(state)));
+        world
+            .rule(MERGE, vec![is(field("checks"), text("passed"))], None)
+            .await?;
+        world.run(DEPLOY, "1", PartState::Running, None);
+        assert_eq!(world.holds(MERGE).await?, NotNow::Rule(No::AtWork));
+        let link = Some("https://ci.test/1".to_owned());
+        let refused = world.taps(MERGE, None).await?;
+        assert_eq!(refused, Tapped::Refused(Refusal::AtWork(link)));
+
+        // An old run that nobody saw would count for this request.
+        world.run(DEPLOY, "1", PartState::Passed, None);
+        world.unasked.set(DEPLOY);
+        assert_eq!(world.holds(MERGE).await?, NotNow::Held(Held::Unknown));
+        let refused = world.taps(MERGE, None).await?;
+        assert_eq!(refused, Tapped::Refused(Refusal::PartsUnknown));
+        world.unasked.set("");
+        assert!(world.asks(MERGE).await?.is_some());
+    }
+    Ok(())
+}
+
+/// A job ran, and at the deadline nobody could tell what became of it.
+#[tokio::test]
+async fn the_last_known_run_stays_when_the_source_cannot_tell() -> Result<()> {
+    let world = World::by_itself().await?;
+    let id = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Running, None).await?;
+    world.runs.replace(None);
+    world.look().await?;
+    let known = |request: AskedView| (request.state, request.why, request.link);
+    let link = || Some("https://ci.test/1".to_owned());
+    let now = known(world.request(&id).await?);
+    assert_eq!(now, (Some(State::Running), None, link()));
+    world.wait(60);
+    world.look().await?;
+    let now = known(world.request(&id).await?);
+    assert_eq!(now, (Some(State::NoAnswer), Some(Why::Unknown), link()));
+    assert_eq!(world.told().await?, [told(NO_ANSWER, Some("unknown"))]);
+    Ok(())
+}
+
+/// Whatever is in the way of a next try, whoever asked hears of it once.
+#[tokio::test]
+async fn a_next_try_never_waits_without_a_word() -> Result<()> {
+    let failed = async || {
+        let world = World::by_itself().await?;
+        world.asks(MERGE).await?.unwrap();
+        world.job("1", PartState::Failed, Some("timed_out")).await?;
+        world.wait(5);
+        Ok::<_, sqlx::Error>(world)
+    };
+    type InTheWay = fn(&World);
+    let at_work: InTheWay = |world| world.run(JOB, "theirs", PartState::Running, None);
+    let unknown: InTheWay = |world| drop(world.runs.replace(None));
+    let ways = [
+        (at_work, NotNow::Rule(No::AtWork)),
+        (unknown, NotNow::Held(Held::Unknown)),
+    ];
+    for (happens, why) in ways {
+        let world = failed().await?;
+        happens(&world);
+        assert_eq!(world.holds(MERGE).await?, why);
+        world.wait(59);
+        world.holds(MERGE).await?;
+        assert_eq!(world.told().await?, []);
+        for _ in 0..3 {
+            world.wait(1);
+            world.holds(MERGE).await?;
+        }
+        assert_eq!(world.told().await?, [told(FAILED, Some("waits"))]);
+        // It goes on, and all tries are left but one.
+        world.runs.replace(Some(vec![]));
+        assert!(world.asks(MERGE).await?.is_some());
+    }
+    let world = failed().await?;
+    world.wait(60);
+    for _ in 0..2 {
+        let look = world.look_in_vain(GONE).await?;
+        let why = world.round(look, MERGE).await?;
+        assert!(matches!(why, Allowed::No(_)), "{why:?}");
+    }
+    assert_eq!(world.told().await?, [told(FAILED, Some("waits"))]);
+    Ok(())
+}
+
+/// B20: a tap, a second window and a rule, each at the same moment as the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
+    for _ in 0..12 {
+        let world = World::by_itself().await?;
+        let look = world.look().await?;
+        let there = world
+            .desk
+            .store
+            .artifact("home", &world.ids.artifact)
+            .await?;
+        let there = std::sync::Arc::new(there.unwrap().artifact);
+        let (kind, task) = (world.kind.clone(), world.task.clone());
+        let together = std::sync::Arc::new(tokio::sync::Barrier::new(4));
+        let mut all = tokio::task::JoinSet::new();
+        for who in 0..4 {
+            // Each window and the rule have a connection of their own.
+            let store = Store::open(&world.desk.file).await?;
+            let (kind, task) = (kind.clone(), task.clone());
+            let (there, together) = (there.clone(), together.clone());
+            let now = world.now.get();
+            all.spawn(async move {
+                let operation = outside::request();
+                together.wait().await;
+                if who < 2 {
+                    let wanted = ByRule {
+                        look,
+                        what: ToActFor {
+                            artifact: &there.id,
+                            action: MERGE,
+                            task: &task,
+                            draft: None,
+                        },
+                        kind: &kind,
+                        operation: &operation,
+                        words: &|given, _| Ok((given.clone(), words(MERGE))),
+                    };
+                    let said = store.begin_by_rule("home", wanted, now).await?;
+                    return Ok::<_, sqlx::Error>(match said {
+                        Allowed::Now { .. } => true,
+                        Allowed::No(why) => {
+                            assert_eq!(why, NotNow::Unsure);
+                            false
+                        }
+                    });
+                }
+                let new = NewAction {
+                    artifact: &there.id,
+                    action: MERGE,
+                    runs: MERGE,
+                    given: &Values::new(),
+                    input: &Values::new(),
+                    version: &there.version,
+                    reading: there.reading,
+                    shown: &kind.acts[MERGE].digest,
+                    kind: &kind,
+                    words: &words(MERGE),
+                    operation: &operation,
+                    proposal: None,
+                    again_of: None,
+                };
+                Ok(match store.begin_action(tap(), new, now).await? {
+                    Tapped::Done(_) => true,
+                    refused => {
+                        assert_eq!(refused, Tapped::Refused(Refusal::StillUnsure));
+                        false
+                    }
+                })
+            });
+        }
+        let mut began = 0;
+        while let Some(one) = all.join_next().await {
+            began += usize::from(one.expect("it ended")?);
+        }
+        assert_eq!(began, 1);
+        assert_eq!(world.all().await?.len(), 1);
+    }
     Ok(())
 }
 

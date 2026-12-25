@@ -32,7 +32,7 @@ use crate::{
 /// How much an agent gets at once. The rest comes when it asks again.
 const MOST_AT_ONCE: i64 = 50;
 /// If nobody can read an artifact for so long, a wait for it is over.
-const UNREADABLE: i64 = 60 * 60_000;
+pub(crate) const UNREADABLE: i64 = 60 * 60_000;
 const DAY: i64 = 24 * 60 * 60_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

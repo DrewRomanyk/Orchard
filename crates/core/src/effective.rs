@@ -218,6 +218,8 @@ pub struct Effective {
     pub sets: Vec<String>,
     /// Its outcome comes later, and this says how to tell.
     pub later: Option<Later>,
+    /// Its program tells asked from done, because the kind has an outcome to come for what it runs.
+    pub tells_asked: bool,
     pub choices: Vec<Ready>,
     pub can_ask: bool,
     /// Its kind can follow a part by its name.
@@ -295,10 +297,9 @@ pub struct Again {
 }
 
 impl Effective {
-    /// Whatever its program says, it only asked. For what the kind calls a request itself, only the
-    /// answer tells.
+    /// Whatever its program says, it only asked.
     pub fn only_asks(&self) -> bool {
-        self.later.is_some() && self.from.get("later").is_some_and(|at| *at != Layer::Kind)
+        self.later.is_some() && !self.tells_asked
     }
 }
 
@@ -899,6 +900,7 @@ fn of_kind(action: &Action) -> Effective {
         always,
         possible_if,
         sets,
+        tells_asked: later.is_some(),
         later,
         choices,
         can_ask,
@@ -1285,6 +1287,10 @@ mod tests {
             ..OfAction::default()
         };
         let merge = only(&asking(), &[("merge", sooner(5))], "merge");
+        assert!(
+            !merge.only_asks(),
+            "its program still tells asked from done"
+        );
         let later = merge.later.unwrap();
         assert_eq!((later.minutes, later.happened), (5, yes("merged")));
         let over = Override {

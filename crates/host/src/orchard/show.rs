@@ -1717,17 +1717,23 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                     format!("Nobody knows whether this happened: {title}")
                 }
                 store::ActionState::Asked => {
-                    let failed = one.request.as_ref().is_some_and(|request| {
-                        request.state == Some(orchard_core::request::State::Failed)
-                    });
+                    use orchard_core::request::{State, Why};
+                    let request = one.request.as_ref();
+                    let is = request.and_then(|request| request.state);
+                    let why = request.and_then(|request| request.why);
                     let what = if same {
                         "This"
                     } else {
                         &format!("“{title}”")
                     };
-                    match failed {
-                        true => format!("{what} failed, and there is no try left."),
-                        false => format!("{what} was asked for, and nobody answered in time."),
+                    match (is, why) {
+                        (Some(State::Failed), _) => {
+                            format!("{what} failed, and there is no try left.")
+                        }
+                        (_, Some(Why::Unknown)) => {
+                            format!("{what} was asked for, and nobody can tell what became of it.")
+                        }
+                        _ => format!("{what} was asked for, and nobody answered in time."),
                     }
                 }
                 _ if same => "This waits for your yes.".into(),

@@ -103,6 +103,9 @@ export function notPassed(checks) {
   return [...names.slice(0, 20), ...(names.length > 20 ? [`and ${names.length - 20} more`] : [])].join("; ");
 }
 
+/** One that did not begin is newer than any time, and what GitHub lists first is the newer one of the same second. */
+const QUEUED = "~";
+
 /** Every run of the checks with one of these names on one commit, the newest first and 20 of each at most. None is left out, also if GitHub does not count it. */
 export async function partsOf(host, repository, version, names) {
   const commit = `/repos/${repository}/commits/${version}`;
@@ -121,10 +124,10 @@ export async function partsOf(host, repository, version, names) {
     const runs = (await list(`check-runs?check_name=${encodeURIComponent(name)}&filter=all&`, (page) => page.check_runs)).filter((one) => one.name === name);
     const messages = statuses.filter(({ context }) => context === name);
     parts.push(...[
-      ...runs.map((one) => ({ run: `check-${one.id}`, at: one.started_at ?? "", said: one.status === "completed" ? one.conclusion : "pending", link: one.details_url ?? one.html_url })),
+      ...runs.map((one) => ({ run: `check-${one.id}`, at: one.started_at ?? QUEUED, said: one.status === "completed" ? one.conclusion : "pending", link: one.details_url ?? one.html_url })),
       // Each message about a commit has its own number, so a "pending" is over once another one follows.
       ...messages.filter(({ state }, at) => state !== "pending" || at === 0).map((one) => ({ run: `status-${one.id}`, at: one.created_at, said: one.state, link: one.target_url })),
-    ].sort((one, other) => (one.at < other.at ? 1 : -1)).slice(0, 20).map(({ run: id, said, link }) => {
+    ].sort((one, other) => (one.at === other.at ? 0 : one.at < other.at ? 1 : -1)).slice(0, 20).map(({ run: id, said, link }) => {
       const state = OUTCOMES[said.toUpperCase()] ?? "failed";
       return { name, version, run: id, state, ...(["failed", "skipped"].includes(state) && { outcome: said }), ...(web(link) && { link }) };
     }));

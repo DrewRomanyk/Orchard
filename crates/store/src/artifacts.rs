@@ -15,7 +15,7 @@ use crate::{
     Store,
     action_rules::settle_grounds,
     artifact_actions::{ActionBy, ActionWords},
-    artifact_links::{self, Link, LinkView},
+    artifact_links::{self, Link, LinkView, UNREADABLE},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -258,24 +258,27 @@ impl Store {
 
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
-    /// until what was asked for there has an end.
+    /// until what failed there is asked for again. What waits for its answer needs no task at all.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
             "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
-            WHERE space=?1 AND EXISTS (SELECT 1 FROM artifact_links l
+            WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
+                WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
+                AND q.state IN ('asked','running'))
+            OR EXISTS (SELECT 1 FROM artifact_links l
                 JOIN plans p ON p.space=l.space AND p.task=l.task
                 JOIN tasks t ON t.space=l.space AND t.id=l.task
                 WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
                 AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
                     WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
-                    AND (q.state IN ('asked','running') OR q.next_at IS NOT NULL))
+                    AND q.next_at IS NOT NULL)
                 OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL
                     AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
                     OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF}))
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
-                    AND d.taken_up IS NULL))
+                    AND d.taken_up IS NULL)))
             ORDER BY coalesce(asked_at,0), id"
         ))
         .bind(space)
@@ -352,6 +355,7 @@ impl Store {
             kind: before.try_get("kind")?,
             gone: before.try_get("gone")?,
             digest: before.try_get("digest")?,
+            why_since: before.try_get("why_since")?,
             row: before,
         };
         let (reading, all, own) = match seen {
@@ -372,6 +376,9 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                if (before.why_since).is_some_and(|since| since + UNREADABLE <= now) {
+                    requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
+                }
                 (before.number, vec![], vec![])
             }
             Seen::Gone(why) => {
@@ -392,6 +399,7 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }
         };
@@ -452,6 +460,17 @@ struct Before {
     kind: String,
     gone: bool,
     digest: String,
+    why_since: Option<i64>,
+}
+
+impl Before {
+    /// When the look began that is kept now.
+    fn began(&self, now: i64) -> Result<i64> {
+        Ok(self
+            .row
+            .try_get::<Option<i64>, _>("asked_at")?
+            .unwrap_or(now))
+    }
 }
 
 async fn keep_reading(
@@ -526,8 +545,7 @@ async fn keep_reading(
     .bind(parts)
     .execute(&mut *tx)
     .await?;
-    let began = row.try_get::<Option<i64>, _>("asked_at")?.unwrap_or(now);
-    requests_outside::read_on(tx, (space, id), kind, look, began, now).await?;
+    requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
     Ok((number, news, own))

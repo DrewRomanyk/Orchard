@@ -7,7 +7,9 @@ use orchard_core::{
     artifact::{FAILED, Followed, HAPPENED, How, Look, NO_ANSWER, OF_REQUESTS},
     delivery::NEWS,
     effective::{Again, Later, PartState},
-    request::{Last, Request, Seen, State, Unmet, Why, after, next_try},
+    request::{
+        After, Known, Last, Ran, Request, Seen, State, Unmet, Why, after, after_unread, next_try,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -267,15 +269,15 @@ async fn parts(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
     text.map_or(Ok(StoredParts::default()), |text| from_json(&text))
 }
 
-/// The run of a part that did not end, whatever version it is about.
+/// The run of one of its parts that did not end, whatever version it is about.
 pub(crate) async fn at_work(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
-    part: &str,
+    later: &Later,
 ) -> Result<Option<Option<String>>> {
     let runs = parts(tx, space, artifact).await?.runs.into_iter();
-    let mut runs = runs.filter(|run| run.name == part);
+    let mut runs = runs.filter(|run| later.parts().any(|name| *name == run.name));
     let runs = runs.find(|run| run.state == PartState::Running.name());
     Ok(runs.map(|run| run.link))
 }
@@ -298,10 +300,7 @@ pub(crate) async fn held(
     if sending {
         return Ok(Some(Held::Sending));
     }
-    let Some(part) = &outcome.later.part else {
-        return Ok(None);
-    };
-    if let Some(link) = at_work(tx, space, artifact, part).await? {
+    if let Some(link) = at_work(tx, space, artifact, &outcome.later).await? {
         return Ok(Some(Held::AtWork(link)));
     }
     let version: String =
@@ -311,7 +310,9 @@ pub(crate) async fn held(
             .fetch_one(&mut *tx)
             .await?;
     let asked = parts(tx, space, artifact).await?.asked;
-    Ok((!asked.contains(&(part.clone(), version))).then_some(Held::Unknown))
+    let mut names = outcome.later.parts();
+    let is_known = names.all(|name| asked.contains(&(name.clone(), version.clone())));
+    Ok((!is_known).then_some(Held::Unknown))
 }
 
 /// Whether a request is open that a later commit to this pull request would come in between of.
@@ -443,13 +444,24 @@ struct Stored {
     later: Later,
     seen: BTreeSet<(String, String)>,
     state: Option<State>,
-    why: Option<Why>,
-    part_run: (Option<String>, Option<String>, Option<String>),
-    also: Vec<String>,
+    known: Known,
     bound: Bound,
     until: Option<i64>,
     ended_at: Option<i64>,
     next_at: Option<i64>,
+}
+
+impl Stored {
+    fn request(&self, was: State) -> Request<'_> {
+        Request {
+            later: &self.later,
+            version: &self.version,
+            seen: &self.seen,
+            until: self.until.unwrap_or(i64::MAX),
+            was,
+            known: &self.known,
+        }
+    }
 }
 
 fn state(name: &str) -> Option<State> {
@@ -468,13 +480,18 @@ fn read(row: &SqliteRow) -> Result<Stored> {
         later: later(row.try_get("later")?)?,
         seen: from_json(row.try_get("seen")?)?,
         state: state(row.try_get("state")?),
-        why: row.try_get::<Option<&str>, _>("why")?.and_then(why),
-        part_run: (
-            row.try_get("run")?,
-            row.try_get("outcome")?,
-            row.try_get("link")?,
-        ),
-        also: from_json(row.try_get("also")?)?,
+        known: Known {
+            why: row.try_get::<Option<&str>, _>("why")?.and_then(why),
+            run: match row.try_get("run")? {
+                Some(run) => Some(Ran {
+                    run,
+                    outcome: row.try_get("outcome")?,
+                    link: row.try_get("link")?,
+                }),
+                None => None,
+            },
+            also: from_json(row.try_get("also")?)?,
+        },
         bound: from_json(row.try_get("bound")?)?,
         until: row.try_get("until")?,
         ended_at: row.try_get("ended_at")?,
@@ -517,13 +534,7 @@ pub(crate) async fn read_on(
         if was == State::Happened {
             continue;
         }
-        let request = Request {
-            later: &one.later,
-            version: &one.version,
-            seen: &one.seen,
-            until: one.until.unwrap_or(i64::MAX),
-            was,
-        };
+        let request = one.request(was);
         let seen = Seen {
             reading: &look.reading,
             fields: &kind.fields,
@@ -551,41 +562,11 @@ pub(crate) async fn read_on(
                 }
             }
         }
-        let run = after.run.map(|run| (Some(run.run), run.outcome, run.link));
-        let run = run.unwrap_or_default();
-        if after.state == was
-            && after.why == one.why
-            && run == one.part_run
-            && after.also == one.also
-        {
+        let state = after.state;
+        if !keep(tx, space, &mut one, after, now).await? {
             continue;
         }
-        let ends = after.state != was && !matches!(after.state, State::Asked | State::Running);
-        sqlx::query(
-            "UPDATE action_requests SET state=?, why=?, run=?, outcome=?, link=?, also=?,
-            ended_at=iif(?,?,ended_at), next_at=NULL, stopped=NULL WHERE space=? AND action=?",
-        )
-        .bind(after.state.name())
-        .bind(after.why.map(Why::name))
-        .bind(&run.0)
-        .bind(&run.1)
-        .bind(&run.2)
-        .bind(json(&after.also))
-        .bind(ends)
-        .bind(now)
-        .bind(space)
-        .bind(&one.action)
-        .execute(&mut *tx)
-        .await?;
-        one.state = Some(after.state);
-        one.why = after.why;
-        one.part_run = run;
-        one.also = after.also;
-        if !ends {
-            continue;
-        }
-        one.ended_at = Some(now);
-        match after.state {
+        match state {
             State::Failed => failed(tx, here, &one, Some(kind), version, now).await?,
             State::Happened => {
                 // What is different now came of it, so it is no reason to ask again.
@@ -602,10 +583,68 @@ pub(crate) async fn read_on(
                     .await?;
                 tell(tx, here, &one, HAPPENED, None, now).await?;
             }
-            _ => tell(tx, here, &one, NO_ANSWER, one.why.map(Why::name), now).await?,
+            _ => tell_no_answer(tx, here, &one, now).await?,
         }
     }
     Ok(())
+}
+
+/// The same for a look that could not read the artifact. Then nobody can answer in time.
+pub(crate) async fn unread(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    began: i64,
+    now: i64,
+) -> Result<()> {
+    for mut one in newest(tx, here.0, here.1, None).await? {
+        let after = one
+            .state
+            .and_then(|was| after_unread(&one.request(was), began));
+        if let Some(after) = after
+            && keep(tx, here.0, &mut one, after, now).await?
+        {
+            tell_no_answer(tx, here, &one, now).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Says whether it has an end now that it did not have before.
+async fn keep(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &mut Stored,
+    after: After,
+    now: i64,
+) -> Result<bool> {
+    let After { state, known } = after;
+    if Some(state) == one.state && known == one.known {
+        return Ok(false);
+    }
+    let ends = Some(state) != one.state && !matches!(state, State::Asked | State::Running);
+    let run = known.run.as_ref();
+    sqlx::query(
+        "UPDATE action_requests SET state=?, why=?, run=?, outcome=?, link=?, also=?,
+        ended_at=iif(?,?,ended_at), next_at=NULL, stopped=NULL WHERE space=? AND action=?",
+    )
+    .bind(state.name())
+    .bind(known.why.map(Why::name))
+    .bind(run.map(|run| &run.run))
+    .bind(run.and_then(|run| run.outcome.as_ref()))
+    .bind(run.and_then(|run| run.link.as_ref()))
+    .bind(json(&known.also))
+    .bind(ends)
+    .bind(now)
+    .bind(space)
+    .bind(&one.action)
+    .execute(tx)
+    .await?;
+    one.state = Some(state);
+    one.known = known;
+    if ends {
+        one.ended_at = Some(now);
+    }
+    Ok(ends)
 }
 
 /// The program of the kind answered, or its trace did after a crash. Without a request the action is
@@ -687,7 +726,9 @@ pub(crate) async fn settle(
             stopped=iif(?1,NULL,'settled'), why=iif(?1,NULL,coalesce(why,'unknown')),
             asked_at=coalesce(asked_at,?2), until=coalesce(until,?2), ended_at=coalesce(ended_at,?2)
         WHERE space=?3 AND action=?4 AND replaced=0
-        AND (state IN ('sending','no_answer') OR state='failed' AND stopped='last_try')",
+        AND (state='no_answer' OR state='failed' AND stopped='last_try'
+            OR state='sending' AND EXISTS (SELECT 1 FROM artifact_actions x
+                WHERE x.space=?3 AND x.id=?4 AND x.state='unsure'))",
     )
     .bind(happened)
     .bind(now)
@@ -749,7 +790,7 @@ async fn next(
     if version != one.version {
         return Ok(Err(Stopped::NewVersion));
     }
-    if one.why == Some(Why::Real) {
+    if one.known.why == Some(Why::Real) {
         return Ok(Err(Stopped::Real));
     }
     let Some(bound) = &one.bound.rule else {
@@ -779,25 +820,27 @@ async fn next(
     Ok(next_try(again, tries, ended).ok_or(Stopped::LastTry))
 }
 
-/// The next try is due, and a condition of its rule does not hold.
+/// The next try is due, and something is in its way. Whatever passes has one deadline and one news.
+/// Says whether anything is different now.
 pub(crate) async fn cannot_ask(
     tx: &mut SqliteConnection,
     (space, artifact, name): Here<'_>,
     unmet: Unmet,
     now: i64,
-) -> Result<()> {
+) -> Result<bool> {
     let all = newest(tx, space, artifact, None).await?;
     let Some(one) = all.iter().find(|one| one.name == name) else {
-        return Ok(());
+        return Ok(false);
     };
     let here = (space, artifact);
     if unmet == Unmet::Real {
         stop(tx, space, &one.action, Stopped::Condition).await?;
-        return tell_failed(tx, here, one, Stopped::Condition, now).await;
+        tell_failed(tx, here, one, Stopped::Condition, now).await?;
+        return Ok(true);
     }
     let patience = i64::from(one.later.minutes) * MINUTE;
     if one.next_at.is_none_or(|at| now < at + patience) {
-        return Ok(());
+        return Ok(false);
     }
     let first =
         sqlx::query("UPDATE action_requests SET told=1 WHERE space=? AND action=? AND told=0")
@@ -805,10 +848,11 @@ pub(crate) async fn cannot_ask(
             .bind(&one.action)
             .execute(&mut *tx)
             .await?;
-    if first.rows_affected() == 1 {
+    let is_first = first.rows_affected() == 1;
+    if is_first {
         tell(tx, here, one, FAILED, Some("waits"), now).await?;
     }
-    Ok(())
+    Ok(is_first)
 }
 
 async fn tell_failed(
@@ -827,9 +871,18 @@ async fn tell_failed(
         Stopped::Settled => return Ok(()),
         Stopped::Real | Stopped::Condition => Some("real"),
         Stopped::LastTry => Some("last_try"),
-        _ => one.why.map(Why::name),
+        _ => one.known.why.map(Why::name),
     };
     tell(tx, here, one, FAILED, why, now).await
+}
+
+async fn tell_no_answer(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    one: &Stored,
+    now: i64,
+) -> Result<()> {
+    tell(tx, here, one, NO_ANSWER, one.known.why.map(Why::name), now).await
 }
 
 /// Nothing in it is a word of others but the link, and the news says that apart.
@@ -855,7 +908,7 @@ async fn tell(
     .fetch_one(&mut *tx)
     .await?;
     let words: ActionWords = from_json(&words)?;
-    let (_, outcome, link) = &one.part_run;
+    let run = one.known.run.as_ref();
     let request = json(&AskedNews {
         action: one.action.clone(),
         name: one.name.clone(),
@@ -863,8 +916,8 @@ async fn tell(
         state: one.state.map_or("sending", State::name).into(),
         why: why.map(Into::into),
         part: one.later.part.clone(),
-        also: one.also.clone(),
-        outcome: outcome.clone(),
+        also: one.known.also.clone(),
+        outcome: run.and_then(|run| run.outcome.clone()),
         asked_for: (version != one.version).then(|| one.version.clone()),
     });
     let seq: i64 = sqlx::query_scalar(
@@ -891,7 +944,7 @@ async fn tell(
     .bind(says)
     .bind(now)
     .bind(request)
-    .bind(link)
+    .bind(run.and_then(|run| run.link.as_ref()))
     .bind(space)
     .bind(artifact)
     .execute(&mut *tx)

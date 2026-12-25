@@ -15,7 +15,7 @@ use orchard_store::{
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use super::{
-    Orchard, Reply, SPACE,
+    Orchard, Reply, SPACE, fault,
     kinds::{self, Known, scalar},
     nothing_here,
     owner::{Did, did, outdated, tap},
@@ -92,7 +92,7 @@ impl Orchard {
         if !again {
             self.still_named(artifact, &action, &given).await?;
             // Only a run that is there before the ask is known to belong to somebody else.
-            if action.later.as_ref().is_some_and(|one| one.part.is_some()) {
+            if (action.later.iter()).any(|later| later.parts().next().is_some()) {
                 self.look_with(&turn, &all, artifact).await?;
                 let now = self.store.artifact(SPACE, artifact).await?;
                 there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
@@ -194,6 +194,7 @@ impl Orchard {
         });
         // Then its program did not start.
         let acted = ran.await.unwrap_or_else(Acted::Refused);
+        fault::point("a kind did it");
         self.keep_end(&id, acted, only_asks).await
     }
 

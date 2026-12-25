@@ -52,6 +52,7 @@ struct Case<'a> {
     fields: Values,
     parts: Option<Vec<Part>>,
     began: i64,
+    known: Known,
 }
 
 impl Default for Case<'_> {
@@ -63,6 +64,7 @@ impl Default for Case<'_> {
             fields: of("open"),
             parts: Some(vec![]),
             began: 10,
+            known: Known::default(),
         }
     }
 }
@@ -72,6 +74,17 @@ fn of(state: &str) -> Values {
 }
 
 impl Case<'_> {
+    fn request<T>(&self, work: impl FnOnce(&Request<'_>) -> T) -> T {
+        work(&Request {
+            later: &self.later,
+            version: "v1",
+            seen: &[("acme/merge".to_owned(), "old".to_owned())].into(),
+            until: 100,
+            was: self.was,
+            known: &self.known,
+        })
+    }
+
     fn ends(&self) -> After {
         let field = |name: &str, per_version| Field {
             name: name.into(),
@@ -83,20 +96,13 @@ impl Case<'_> {
             fields: self.fields.clone(),
             ..Reading::default()
         };
-        let request = Request {
-            later: &self.later,
-            version: "v1",
-            seen: &[("acme/merge".to_owned(), "old".to_owned())].into(),
-            until: 100,
-            was: self.was,
-        };
         let seen = Seen {
             reading: &reading,
             fields: &[field("state", false), field("checks", true)],
             parts: self.parts.as_deref(),
             began: self.began,
         };
-        after(&request, &seen)
+        self.request(|request| after(request, &seen))
     }
 
     fn state(&self) -> State {
@@ -226,7 +232,7 @@ fn without_an_answer_in_time_nobody_knows_and_a_late_one_still_counts() {
     };
     let says = |case: Case<'_>| {
         let after = case.ends();
-        (after.state, after.why)
+        (after.state, after.known.why)
     };
     let no_answer = |why| (State::NoAnswer, Some(why));
     assert_eq!(says(late(vec![])), no_answer(Why::Silent));
@@ -270,7 +276,7 @@ fn what_the_owner_named_says_why_it_failed() {
             parts: Some(parts),
             ..Case::default()
         };
-        case.ends().why.unwrap()
+        case.ends().known.why.unwrap()
     };
     let smoke = |state| vec![run("acme/smoke", "7", state, Some("failure"))];
     assert_eq!(why(Some("action_required"), vec![]), Why::Real);
@@ -295,7 +301,7 @@ fn what_the_owner_named_says_why_it_failed() {
     };
     let after = left_the_line.ends();
     assert_eq!(
-        (after.state, after.why),
+        (after.state, after.known.why),
         (State::Failed, Some(Why::Unknown))
     );
 }
@@ -309,6 +315,82 @@ fn a_program_that_cannot_tell_changes_nothing() {
             ..Case::default()
         };
         assert_eq!(case.state(), was);
+    }
+}
+
+/// What a look said before the source stopped telling.
+fn before(why: Option<Why>) -> Known {
+    Known {
+        why,
+        run: Some(Ran::from(&run("acme/merge", "2", Running, None))),
+        also: vec!["acme/smoke".into()],
+    }
+}
+
+#[test]
+fn nobody_knows_is_not_the_same_as_not_there() {
+    let late = |was, known: Known| Case {
+        was,
+        parts: None,
+        began: 100,
+        known,
+        ..Case::default()
+    };
+    let known = late(State::Running, before(None)).ends();
+    assert_eq!(known.state, State::NoAnswer);
+    assert_eq!(known.known, before(Some(Why::Unknown)));
+    let earlier = Case {
+        began: 99,
+        ..late(State::Running, before(None))
+    };
+    assert_eq!(earlier.ends().known, before(None));
+    let nothing = late(State::Asked, Known::default()).ends();
+    assert_eq!(nothing.known.why, Some(Why::Unknown));
+    // It was found out at the deadline.
+    let unended = before(Some(Why::Unended));
+    let after = late(State::NoAnswer, unended.clone()).ends();
+    assert_eq!((after.state, after.known), (State::NoAnswer, unended));
+    // This one has no part at all, so the source has nothing to tell.
+    let only_fields = Case {
+        later: Later {
+            part: None,
+            also: vec![],
+            happened: vec![state("closed")],
+            ..by_comment()
+        },
+        ..late(State::Asked, Known::default())
+    };
+    assert_eq!(only_fields.ends().known.why, Some(Why::Silent));
+    // A look that can tell counts more than what was known.
+    let gone = Case {
+        parts: Some(vec![]),
+        ..late(State::Running, before(None))
+    };
+    let silent = Known {
+        why: Some(Why::Silent),
+        ..Known::default()
+    };
+    assert_eq!(gone.ends().known, silent);
+}
+
+#[test]
+fn what_nobody_can_read_has_a_deadline_too() {
+    let unread = |was, began| {
+        let case = Case {
+            was,
+            known: before(None),
+            ..Case::default()
+        };
+        case.request(|request| after_unread(request, began))
+    };
+    for was in [State::Asked, State::Running] {
+        assert_eq!(unread(was, 99), None);
+        let after = unread(was, 100).unwrap();
+        assert_eq!(after.state, State::NoAnswer);
+        assert_eq!(after.known, before(Some(Why::Unknown)));
+    }
+    for was in [State::Happened, State::Failed, State::NoAnswer] {
+        assert_eq!(unread(was, 100), None);
     }
 }
 

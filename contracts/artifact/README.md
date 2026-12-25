@@ -307,7 +307,7 @@ It needs `part` or `happened`. In `kind.json` it has only `happened`, `failed` a
 | `running` | A run of `part` that is new since the request is at work |
 | `happened` | `happened` holds in a look after the request |
 | `failed` | No run of `part` that is new since the request is at work, and the newest of them did not pass. Or `failed` holds, or the program [refused](#trying-again). |
-| `no_answer` | `minutes` are over, and a look after that worked. It says whether a run began and never ended, or passed and the change is not there. |
+| `no_answer` | `minutes` are over, and a look after that found no end. It says whether no run began, one began and never ended, or one passed and the change is not there. If the answer has no `parts`, the last known run stays and it says that nobody can tell. So it does if the artifact is gone, or if nobody could read it for an hour. |
 
 `happened` is looked at first. **`no_answer` is no failure.** An answer that comes later still counts. The owner can also say how it went, as for an action that nobody is sure about.
 
@@ -336,9 +336,10 @@ What Orchard does after `failed`, in this order:
 
 1. **Another version is there.** The count begins anew, and the next ask is about the new one.
 2. **`real` names the outcome or a failed part of `also`.** No second try. The task's agent gets the news.
-3. **Otherwise it waits for the pause and looks again.** It asks again only if this is the same version, every condition holds, `always` too, it did not happen meanwhile, and no run of `part` is at work, old or new. A condition of the rule about `part` itself, such as "is missing", is only for the first ask.
-4. **A condition does not hold.** If it is about a part that is missing or runs, Orchard goes on waiting. That uses up no try, and the page says for what. After `minutes` it tells the agent, and still goes on once the part is there. If it is about anything else, such as a failed test, a conflict or a reviewer who wants changes, that is a real reason, and the agent gets the news at once.
-5. **All tries are used up.** It stands under "Needs you" with each try, its outcome and its link. One tap asks again and begins a new count.
+3. **Otherwise it waits for the pause and looks again.** It asks again only if this is the same version, every condition holds, `always` too, it did not happen meanwhile, and no run of any part that `later` names is at work, old or new. A condition of the rule about `part` itself, such as "is missing", is only for the first ask.
+4. **A condition does not hold.** If it is about a part that is missing or runs, Orchard goes on waiting. That uses up no try, and the page says for what. If it is about anything else, such as a failed test, a conflict or a reviewer who wants changes, that is a real reason, and the agent gets the news at once.
+5. **Whatever else only holds it up,** such as a run of somebody else, parts that nobody can tell or an artifact that nobody can read, is waited for as well. For all of it together there is one deadline: `minutes` after the try was due Orchard tells the agent once, and still goes on when nothing is in the way.
+6. **All tries are used up.** It stands under "Needs you" with each try, its outcome and its link. One tap asks again and begins a new count.
 
 **A next try is bound to what allowed it:** the resulting action with the kind's files, the place, and the rule or override that let it happen. If one of them is another one, it is cancelled, and the page says which. For this version only a tap asks again then. A pause only holds it up.
 
@@ -351,11 +352,12 @@ If `flaky` names the outcome, the page says "looks like a fault of the machines"
 ### New content, a crash, two at once
 
 - **A change before the bot runs.** Orchard compares the version right before it asks, and cannot do that for the bot. If a stand-in has no `{version}` in a fixed text, its question and the sentence of its rule say: "“Merge” then happens with whatever is there when it runs." With `{version}` they say that only the bot can compare it.
-- **Orchard itself sends no later commit** to a pull request while a request that stands in for an action, or the kind's own such as a merge in line, is open there. The page says why, and after `no_answer` the owner first says how it went. The other way round, nothing is asked while a commit is being sent. A request with a name of its own, such as "Run CI", holds nothing up: the commit may be its repair.
+- **Orchard itself sends no later commit** to a pull request while a request that stands in for an action, or the kind's own such as a merge in line, is open there. It stays the kind's own if the owner only changes its `minutes`, or gives it another name. The page says why, and after `no_answer` the owner first says how it went. The other way round, nothing is asked while a commit is being sent. A request with a name of its own, such as "Run CI", holds nothing up: the commit may be its repair.
 - **A new version meanwhile.** Orchard goes on following the request for the old one with `follow`, whose `version` stays the old one. A field that is `perVersion` says nothing about it then, and neither does a part of the new version. The others, such as `state` and `in_queue`, still count. If that decides nothing, it ends as `no_answer`. Until it has ended, there is no other request. If it then happens, the page and the news say that the content changed after it was asked, and name both versions.
 - **A crash before the answer to `act`** leaves the action unsure, as today. `did_it` with the same operation decides. `did` makes a request that was asked at that time, with the runs that Orchard kept before it. `did_not` is a try that failed. **Without a trace it stays unsure and waits for the owner,** also if Orchard died before the comment was written, or the answer of the merge queue was lost. Nothing promises more.
 - **A crash later** changes nothing. State, deadline and next try are stored, and the next look goes on. What ended while Orchard was off is found then. A deadline that passed meanwhile counts only after that look.
-- **Two at once.** For one artifact and action only one can be open: unsure, `asked`, `running` or `no_answer`. A second one is refused with the time of the first. "Try again" after `no_answer` is the owner's tap and names the risk of doing it twice, and from then on only the newer one is followed. If a run of `part` that nobody asked for through Orchard is at work, a request waits for its end, and a tap is refused with its link. **What stays:** a run that begins only after the next ask, but belongs to an earlier try or to somebody outside of Orchard, looks like one of the newest request. Its outcome counts for that one.
+- **No task is linked any more.** Orchard goes on looking until the request has an end, and asks for nothing more there.
+- **Two at once.** For one artifact and action only one can be open: unsure, `asked`, `running` or `no_answer`. A second one is refused with the time of the first. "Try again" after `no_answer` is the owner's tap and names the risk of doing it twice, and from then on only the newer one is followed. If a run of a part that `later` names is at work, and nobody asked for it through Orchard, a request waits for its end, and a tap is refused with its link. **What stays:** a run that begins only after the next ask, but belongs to an earlier try or to somebody outside of Orchard, looks like one of the newest request. Its outcome counts for that one.
 
 ### News
 

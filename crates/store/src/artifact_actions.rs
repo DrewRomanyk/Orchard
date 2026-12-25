@@ -606,7 +606,8 @@ impl Store {
         let rows = sqlx::query(&format!(
             "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
                 FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
-                AND l.ended IS NULL ORDER BY l.at, l.id LIMIT 1)) AS for_task
+                AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
+                ORDER BY l.ended IS NOT NULL, l.at, l.id LIMIT 1)) AS for_task
             FROM artifact_actions x
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id

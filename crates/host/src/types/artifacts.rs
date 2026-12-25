@@ -111,8 +111,8 @@ words! {
     /// - `no_answer`: it took too long. That is no failure, and a later answer still counts.
     enum AskedState { Sending, Asked, Running, Happened, Failed, NoAnswer, }
     /// Why it failed: `real` would fail again, `flaky` looks like a fault of the machines, `unknown`
-    /// says nobody. The others are for `no_answer`: no run began, it never ended, or it passed and the
-    /// change is not there.
+    /// says nobody, also for `no_answer`. The others are for that only: no run began, it never ended, or
+    /// it passed and the change is not there.
     enum AskedWhy { Real, Flaky, Unknown, Silent, Unended, Passed, }
     /// Why Orchard does not ask again by itself: another version is there, another try would fail as
     /// well, a condition of the rule does not hold, no rule let it happen, it was the last try, the

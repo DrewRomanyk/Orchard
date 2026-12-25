@@ -184,6 +184,25 @@ impl Desk {
             "reading": now["reading"], "shown": shown(&self.host)["shown"]})
     }
 
+    /// The next Orchard for the same data. The last one is dead by then.
+    fn anew(self, start: impl FnOnce(&Place) -> Orchard) -> Self {
+        let Self { host, outside, .. } = self;
+        host.died();
+        Self {
+            host: start(&outside.place),
+            outside,
+            ..self
+        }
+    }
+
+    fn says(&self, action: &Value) {
+        let text = json!({"format": 1, "kind": "example/switch-file",
+            "defaults": {"actions": action}});
+        let files = shown(&self.host)["shown"].clone();
+        let body = json!({"text": text.to_string(), "after": 0, "files": files});
+        self.host.tap(&format!("{KIND}/override"), &body);
+    }
+
     fn stop(self) {
         self.host.stop();
     }
@@ -586,5 +605,136 @@ fn a_job_is_followed_at_the_version_that_it_was_asked_for() {
     let one = &now["actions"][0];
     assert_eq!(one["request"]["state"], "happened", "{one}");
     assert_eq!(one["request"]["happenedTo"], now["version"]);
+    desk.stop();
+}
+
+/// B17: it dies at each point, and the wish is there once for each try.
+#[test]
+fn a_kill_at_any_point_never_asks_twice_for_one_try() {
+    let dies_at = |point| move |place: &Place| Orchard::start_and_die_at(place, Some(point));
+    let desk = Desk::open(with_a_bot(), dies_at("a kind did it"));
+    desk.host
+        .tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+
+    // The bot has the wish, and nobody kept the answer.
+    let desk = desk.anew(Orchard::start);
+    desk.until_asked(1, "asked");
+    assert_eq!(desk.wishes(), 1);
+
+    // It waits for the bot.
+    desk.host.signal("-KILL");
+    desk.bot("failed");
+    let desk = desk.anew(Orchard::start);
+    desk.look();
+    desk.until_asked(1, "failed");
+
+    // It waits for the pause.
+    desk.host.signal("-KILL");
+    let desk = desk.anew(dies_at("a rule began"));
+    assert_eq!(desk.wishes(), 1);
+    desk.pause_over();
+
+    // The next try began, and the bot never got its wish.
+    let desk = desk.anew(Orchard::start);
+    let now = desk.until_asked(2, "failed");
+    assert_eq!(now["actions"][0]["state"], "did_not");
+    assert_eq!(desk.wishes(), 1);
+    desk.pause_over();
+    desk.until_asked(3, "asked");
+    assert_eq!(desk.wishes(), 2);
+    desk.stop();
+}
+
+/// B20: two windows tap while a rule is about to do the same.
+#[test]
+fn two_taps_and_a_rule_at_once_leave_one_wish() {
+    let mut hold = None;
+    let desk = Desk::open(with_a_bot(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let hold = hold.unwrap();
+    desk.passes();
+    let tap = desk.tap();
+    hold.on();
+    desk.host
+        .tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    hold.until_there();
+    let refused = std::thread::scope(|scope| {
+        let taps = [(); 2].map(|()| {
+            scope.spawn(|| {
+                let mut tap = tap.clone();
+                tap["requestId"] = new_id().into();
+                desk.host
+                    .try_tap(&at(&desk.artifact, "/act"), &tap)
+                    .unwrap()
+            })
+        });
+        hold.go_on();
+        taps.map(|tap| tap.join().unwrap())
+    });
+    for (status, why) in refused {
+        assert!([409, 422].contains(&status), "{status} {why}");
+    }
+    let now = desk.until_asked(1, "asked");
+    assert_eq!(now["actions"][0]["by"], "rule");
+    assert_eq!(desk.wishes(), 1);
+    desk.stop();
+}
+
+/// The kind calls it a request, and the owner only gives it more time.
+#[test]
+fn a_request_of_the_kind_holds_later_commits_whatever_the_owner_says_about_its_end() {
+    let holds = |action: Value, name: &str| {
+        let desk = Desk::open(with_a_bot(), Orchard::start);
+        desk.says(&action);
+        let now = desk.look();
+        let can = now["can"].as_array().unwrap();
+        let one = can.iter().find(|one| one["name"] == name);
+        let one = one.unwrap_or_else(|| panic!("{now}"));
+        let mut tap = desk.tap();
+        tap["action"] = name.into();
+        tap["shown"] = one["shown"].clone();
+        let done = desk.host.tap(&at(&desk.artifact, "/act"), &tap);
+        assert_eq!(done["request"]["state"], "asked", "{done}");
+        let holds = desk
+            .outside
+            .place
+            .number("SELECT holds FROM action_requests");
+        desk.stop();
+        holds
+    };
+    let sooner = json!({"turn_off": {"later": {"minutes": 5}}});
+    assert_eq!(holds(sooner, "turn_off"), Some(1));
+    let own = json!({"off_soon": {"title": "Off soon", "does": "turn_off"}});
+    assert_eq!(holds(own, "off_soon"), Some(1));
+    let line = json!({"ask_bot": {"title": "Ask the bot", "does": "remark",
+        "with": {"text": "/off"}, "later": {"part": JOB}}});
+    assert_eq!(holds(line, "ask_bot"), Some(0));
+}
+
+/// Only its proof names the job. A run that began since the last look belongs to somebody else.
+#[test]
+fn a_tap_looks_first_for_a_part_that_is_only_a_proof() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    desk.says(
+        &json!({"turn_off": {"does": "remark", "with": {"text": "/off"},
+        "later": {"happened": [{"part": JOB, "is": "passed"}]}}}),
+    );
+    let now = desk.look();
+    let can = now["can"].as_array().unwrap();
+    let off = can.iter().find(|one| one["name"] == "turn_off").unwrap();
+    let run = json!([{"name": JOB, "version": now["version"], "run": "1", "state": "passed"}]);
+    // What the tap saw stays the same but for the job.
+    let mut tap = desk.tap();
+    tap["shown"] = off["shown"].clone();
+    desk.outside
+        .change("new-menu", |switch| switch["jobs"] = run);
+    let done = desk.host.tap(&at(&desk.artifact, "/act"), &tap);
+    assert_eq!(done["request"]["state"], "asked", "{done}");
+    let now = desk.look();
+    assert_eq!(now["actions"][0]["request"]["state"], "asked", "{now}");
     desk.stop();
 }

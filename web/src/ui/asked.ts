@@ -3,9 +3,14 @@ import { list } from "./words.ts";
 
 // What came of an action that only asks for something, such as a comment that asks a bot to merge. It never reads as done.
 
+const NO_ANSWER: Partial<Record<AskedWhy, string>> = {
+  silent: "was asked for, and nobody answered in time", unknown: "was asked for, and nobody can tell what became of it",
+  unended: "was asked for. Somebody began, and it never ended", passed: "was asked for. Its job passed, but the change is not there",
+};
+
 /** After the name of the action, in place of "it was done". */
 export function requestSaid({ state, why, stopped }: Pick<AskedOutside, "state" | "why" | "stopped">): string {
-  if (state === "no_answer") return why === "unended" ? "was asked for. Somebody began, and it never ended" : why === "passed" ? "was asked for. Its job passed, but the change is not there" : "was asked for, and nobody answered in time";
+  if (state === "no_answer") return NO_ANSWER[why ?? "silent"] ?? NO_ANSWER.silent!;
   if (state === "failed" && stopped === "settled") return "did not happen, as you said";
   return {
     sending: "is on its way", asked: "was asked for, and nobody answered yet", running: "was asked for, and somebody is at work on it", happened: "was asked for, and it happened", failed: "was asked for, and it failed",

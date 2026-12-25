@@ -178,7 +178,11 @@ fn changes(known: &Known, over: &Override) -> Vec<String> {
                     }
                 }
             }
-            if let Some(later) = action.later.as_ref().filter(|_| action.only_asks()) {
+            if let Some(later) = action
+                .later
+                .as_ref()
+                .filter(|_| action.from.contains_key("later"))
+            {
                 let tells = match &later.part {
                     Some(part) => format!("“{part}” tells how it went"),
                     None => "What Orchard reads there tells how it went".into(),

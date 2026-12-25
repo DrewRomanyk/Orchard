@@ -57,7 +57,7 @@ pub enum Why {
     Flaky,
     /// Nobody can tell.
     Unknown,
-    /// No run began.
+    /// The source can tell, and no run began.
     Silent,
     /// A run began and never ended.
     Unended,
@@ -96,6 +96,25 @@ pub struct Request<'a> {
     pub seen: &'a BTreeSet<(String, String)>,
     pub until: i64,
     pub was: State,
+    /// What the looks so far said. It stays while nobody can tell more.
+    pub known: &'a Known,
+}
+
+/// What is known of the runs of a request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    pub why: Option<Why>,
+    /// The run that tells how it went.
+    pub run: Option<Ran>,
+    /// Other parts of the same request that failed.
+    pub also: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ran {
+    pub run: String,
+    pub outcome: Option<String>,
+    pub link: Option<String>,
 }
 
 /// A look that began after the request.
@@ -111,11 +130,7 @@ pub struct Seen<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct After {
     pub state: State,
-    pub why: Option<Why>,
-    /// The run that tells it.
-    pub run: Option<Part>,
-    /// Other parts of the same request that failed.
-    pub also: Vec<String>,
+    pub known: Known,
 }
 
 pub fn after(request: &Request<'_>, seen: &Seen<'_>) -> After {
@@ -131,17 +146,24 @@ pub fn after(request: &Request<'_>, seen: &Seen<'_>) -> After {
         .filter(is_new)
         .collect();
     let newest = |name: &str| new.iter().copied().find(|part| part.name == name);
-    let values = known(request, seen, &newest);
+    let values = to_compare(request, seen, &newest);
     let holds = |all: &[Condition]| {
         !all.is_empty() && all.iter().all(|one| one.holds(&values) == Some(true))
     };
 
-    let run = later.part.as_deref().and_then(&newest).cloned();
+    let run = later.part.as_deref().and_then(&newest);
     let runs = (new.iter())
         .any(|part| Some(&part.name) == later.part.as_ref() && part.state == PartState::Running);
-    let passed = (run.as_ref()).is_some_and(|run| run.state == PartState::Passed);
+    let passed = run.is_some_and(|run| run.state == PartState::Passed);
     let failed = |name: &&String| newest(name).is_some_and(|part| part.state == PartState::Failed);
-    let also: Vec<String> = later.also.iter().filter(failed).cloned().collect();
+    let cannot_tell = seen.parts.is_none() && later.parts().next().is_some();
+    let (ran, also) = match cannot_tell {
+        true => (request.known.run.clone(), request.known.also.clone()),
+        false => (
+            run.map(Ran::from),
+            later.also.iter().filter(failed).cloned().collect(),
+        ),
+    };
 
     let happened = match later.happened.is_empty() {
         true => passed,
@@ -150,30 +172,59 @@ pub fn after(request: &Request<'_>, seen: &Seen<'_>) -> After {
     let (state, why) = if happened || holds(&later.instead) {
         (State::Happened, None)
     } else if run.is_some() && !runs && !passed || holds(&later.failed) {
-        (State::Failed, Some(cause(later, run.as_ref(), &also)))
+        (State::Failed, Some(cause(later, ran.as_ref(), &also)))
     } else if request.was == State::NoAnswer || seen.began >= request.until {
-        let why = match (runs, passed) {
-            (true, _) => Why::Unended,
-            (_, true) => Why::Passed,
+        let why = match (cannot_tell, runs, passed) {
+            (true, ..) => why_unread(request),
+            (_, true, _) => Why::Unended,
+            (_, _, true) => Why::Passed,
             _ => Why::Silent,
         };
         (State::NoAnswer, Some(why))
-    } else if runs || seen.parts.is_none() && request.was == State::Running {
+    } else if runs || cannot_tell && request.was == State::Running {
         (State::Running, None)
     } else {
         (State::Asked, None)
     };
-    After {
-        state,
+    let known = Known {
         why,
-        run,
+        run: ran,
         also,
+    };
+    After { state, known }
+}
+
+/// The same for a look that could not read the artifact. `None` if it says nothing new.
+pub fn after_unread(request: &Request<'_>, began: i64) -> Option<After> {
+    let is_waiting = matches!(request.was, State::Asked | State::Running);
+    (is_waiting && began >= request.until).then(|| After {
+        state: State::NoAnswer,
+        known: Known {
+            why: Some(Why::Unknown),
+            ..request.known.clone()
+        },
+    })
+}
+
+/// What an earlier look found out at the deadline is still so.
+fn why_unread(request: &Request<'_>) -> Why {
+    let before = request.known.why.filter(|_| request.was == State::NoAnswer);
+    before.unwrap_or(Why::Unknown)
+}
+
+impl From<&Part> for Ran {
+    fn from(part: &Part) -> Self {
+        Self {
+            run: part.run.clone(),
+            outcome: part.outcome.clone(),
+            link: part.link.clone(),
+        }
     }
 }
 
 /// What the conditions of a request are compared with. After a new version nothing that is about one
 /// version says anything about the old one.
-fn known<'a>(
+fn to_compare<'a>(
     request: &Request<'_>,
     seen: &Seen<'_>,
     newest: &impl Fn(&str) -> Option<&'a Part>,
@@ -199,7 +250,7 @@ fn known<'a>(
     values
 }
 
-fn cause(later: &Later, run: Option<&Part>, also: &[String]) -> Why {
+fn cause(later: &Later, run: Option<&Ran>, also: &[String]) -> Why {
     let outcome = run.and_then(|run| run.outcome.as_ref());
     let named = |list: &[String]| {
         outcome

@@ -219,7 +219,7 @@ impl Known {
                     .collect(),
                 later: one.later.clone().map(|later| ComesLater {
                     later,
-                    holds: one.stands_in_for.is_some() || !one.only_asks(),
+                    holds: one.stands_in_for.is_some() || one.tells_asked,
                 }),
                 runs: one.runs,
                 who,

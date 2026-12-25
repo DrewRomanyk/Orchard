@@ -12,6 +12,8 @@ test("what was only asked for never reads as done, and no answer is no failure",
   for (const state of states) assert.doesNotMatch(requestSaid({ state }), /happened|done/);
   assert.match(requestSaid({ state: "happened" }), /happened/);
   assert.doesNotMatch(requestSaid({ state: "no_answer", why: "silent" }), /fail/);
+  assert.match(requestSaid({ state: "no_answer", why: "silent" }), /nobody answered in time/);
+  assert.match(requestSaid({ state: "no_answer", why: "unknown" }), /nobody can tell what became of it/);
   assert.match(requestSaid({ state: "no_answer", why: "unended" }), /never ended/);
   assert.match(requestSaid({ state: "no_answer", why: "passed" }), /passed, but the change is not there/);
   assert.equal(requestSaid({ state: "failed", stopped: "settled" }), "did not happen, as you said");

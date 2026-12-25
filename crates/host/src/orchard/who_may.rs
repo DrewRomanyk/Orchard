@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, No, Of, Reach, Standing, Test,
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place},
@@ -326,16 +326,13 @@ impl Orchard {
             let none = Values::new();
             match choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part) {
                 Ok(_) => {}
-                Err(No::Condition(which)) if one.standing.is_next_try() => {
-                    let waits = self
-                        .store
-                        .next_try_waits(SPACE, &one, id, which, now())
-                        .await;
-                    waits?;
-                    self.changed();
+                Err(no) => {
+                    let is_next = one.standing.is_next_try();
+                    if is_next && (self.store.next_try_waits(SPACE, &one, id, &no, now())).await? {
+                        self.changed();
+                    }
                     continue;
                 }
-                Err(_) => continue,
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;

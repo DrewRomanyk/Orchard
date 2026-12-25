@@ -9,7 +9,7 @@ use orchard_core::{
         Values, Who,
     },
     effective::Again,
-    request::unmet,
+    request::{Unmet, unmet},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -146,6 +146,18 @@ pub enum NotNow {
     /// The kind does not take this input.
     Input(String),
     Rule(No),
+}
+
+impl NotNow {
+    /// It can be over without anybody deciding anew.
+    fn passes(&self) -> bool {
+        match self {
+            Self::Unknown | Self::Held(_) | Self::Input(_) => true,
+            // The reading that a rule is compared with next says whether a condition passes.
+            Self::Rule(no) => !matches!(no, No::NotTheirs | No::Condition(_)),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -607,18 +619,22 @@ impl Store {
             return Ok(Allowed::No(NotNow::Fenced));
         }
         let found = allowed(&mut tx, space, wanted, now).await?;
-        let (rule, there, input) = match found {
+        let found = found.and_then(|(rule, there, input)| {
+            let said = (wanted.words)(&input, &there.reading.version);
+            said.map(|said| (rule, there, said)).map_err(NotNow::Input)
+        });
+        let (rule, there, (input, words)) = match found {
             Ok(found) => found,
             Err(why) => {
+                if wanted.what.draft.is_none() && why.passes() {
+                    let place = (space, wanted.what.artifact, wanted.what.action);
+                    requests_outside::cannot_ask(&mut tx, place, Unmet::Passes, now).await?;
+                }
                 tx.commit().await?;
                 return Ok(Allowed::No(why));
             }
         };
         let version = there.reading.version.clone();
-        let (input, words) = match (wanted.words)(&input, &version) {
-            Ok(said) => said,
-            Err(why) => return Ok(Allowed::No(NotNow::Input(why))),
-        };
         let runs = (wanted.kind.acts.get(wanted.what.action)).map(|act| &act.runs);
         let settings = values_json(&wanted.kind.settings);
         let artifact = wanted.what.artifact;
@@ -692,27 +708,30 @@ impl Store {
         Ok(Allowed::Now { id, version, input })
     }
 
-    /// Its next try is due, and a condition does not hold now. That passes, or it is the end.
+    /// Its next try may be due, and this is in its way. That passes, or it is the end. Says whether
+    /// anything is different now.
     pub async fn next_try_waits(
         &self,
         space: &str,
         here: &RuleHere,
         artifact: &str,
-        condition: usize,
+        no: &No,
         now: i64,
-    ) -> Result<()> {
-        let Some(condition) = here.rule.choice.conditions.get(condition) else {
-            return Ok(());
+    ) -> Result<bool> {
+        let unmet = match no {
+            // Another rule may still ask.
+            No::NotTheirs => return Ok(false),
+            No::Condition(which) => unmet(&here.rule.choice.conditions[*which], &here.fields),
+            _ => Unmet::Passes,
         };
         let mut tx = self.write().await?;
         let there = known(&mut tx, space, artifact).await?;
         // Whatever is different since then, the next look sees it.
-        if there.is_some_and(|there| there.readable && there.reading.fields == here.fields) {
-            let place = (space, artifact, &*here.rule.action);
-            let unmet = unmet(condition, &here.fields);
-            requests_outside::cannot_ask(&mut tx, place, unmet, now).await?;
-        }
-        tx.commit().await
+        let is_same = there.is_some_and(|there| there.reading.fields == here.fields);
+        let place = (space, artifact, &*here.rule.action);
+        let changed = is_same && requests_outside::cannot_ask(&mut tx, place, unmet, now).await?;
+        tx.commit().await?;
+        Ok(changed)
     }
 }
 
@@ -993,9 +1012,8 @@ async fn standing(
     let here = (space, artifact, action);
     let bound = Bound::to(tx, here, kind, Some(rule)).await?;
     let last = requests_outside::last(tx, here, &there.reading.version, &bound, now).await?;
-    let outcome = kind.later(action);
-    let at_work = match outcome.and_then(|one| one.later.part.as_deref()) {
-        Some(part) => requests_outside::at_work(tx, space, artifact, part).await?,
+    let at_work = match kind.later(action) {
+        Some(one) => requests_outside::at_work(tx, space, artifact, &one.later).await?,
         None => None,
     };
     Ok(Standing {

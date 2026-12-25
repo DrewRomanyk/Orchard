@@ -601,8 +601,8 @@ export type AskedStop = "new_version" | "real" | "condition" | "no_rule" | "last
 
 /**
  * Why it failed: `real` would fail again, `flaky` looks like a fault of the machines, `unknown`
- * says nobody. The others are for `no_answer`: no run began, it never ended, or it passed and the
- * change is not there.
+ * says nobody, also for `no_answer`. The others are for that only: no run began, it never ended, or
+ * it passed and the change is not there.
  */
 export type AskedWhy = "real" | "flaky" | "unknown" | "silent" | "unended" | "passed";
 

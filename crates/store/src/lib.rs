@@ -87,7 +87,7 @@ pub use proposals::{
 pub use read::*;
 pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
-pub use requests_outside::{AskedNews, AskedView, ComesLater, Stopped, ToFollow};
+pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
     Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
     Weight,
