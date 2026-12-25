@@ -401,6 +401,7 @@ fn with_folder(place: &Place) -> Value {
     json!({
         "text": "What is this?", "accountId": STAND_IN, "signedIn": STAND_IN,
         "folder": place.repo(), "git": place.repo().join(".git"),
+        "commit": place.git(&["rev-parse", "HEAD"]).trim(),
     })
 }
 
@@ -414,6 +415,13 @@ fn a_thread_reads_the_last_commit_of_a_folder_and_says_which() {
     orchard.allow_spending();
     let thread = orchard.tap("/api/threads", &with_folder(&place));
     let first = place.git(&["rev-parse", "own-work"]).trim().to_owned();
+    // What the page shows before the start.
+    let folder = place.repo().to_string_lossy().replace('/', "%2F");
+    let found = orchard.get(&format!("/api/repository?folder={folder}"));
+    assert_eq!(
+        (&found["branch"], &found["commit"]),
+        (&json!("own-work"), &json!(first))
+    );
     let read = json!({ "branch": "own-work", "commit": first });
     assert_eq!(
         thread["reads"],
@@ -480,22 +488,44 @@ fn a_folder_that_cannot_be_read_starts_nothing() {
     let plain = place.path("plain");
     fs::create_dir(&plain).unwrap();
     let (status, why) = with("folder", json!(plain));
-    assert!(status == 400 && why.contains("not the top folder of a git repository"), "{why}");
+    assert!(
+        status == 400 && why.contains("not the top folder of a git repository"),
+        "{why}"
+    );
     assert_eq!(with("folder", json!(place.path("nothing"))).0, 400);
-    assert_eq!(with("git", Value::Null).0, 400, "nobody confirmed where it leads");
+    assert_eq!(
+        with("git", Value::Null).0,
+        400,
+        "nobody confirmed where it leads"
+    );
     let (status, why) = with("git", json!(plain.join(".git")));
-    assert!(status == 409 && why.contains("belongs to the repository"), "{why}");
+    assert!(
+        status == 409 && why.contains("belongs to the repository"),
+        "{why}"
+    );
+    let (status, why) = with("commit", json!("a".repeat(40)));
+    assert!(
+        status == 409 && why.contains("another last commit"),
+        "{why}"
+    );
     git(&plain, &["init", "--quiet", "--initial-branch=main"]);
     let mut empty = with_folder(&place);
     empty["folder"] = json!(plain);
     empty["git"] = json!(plain.join(".git"));
     let (status, why) = orchard.refused("/api/threads", &empty);
-    assert!(status < 500 && why.contains("main"), "no commit yet: {status} {why}");
+    assert!(
+        status < 500 && why.contains("main"),
+        "no commit yet: {status} {why}"
+    );
     assert_eq!(orchard.get("/api/threads"), json!([]));
 
     let thread = orchard.tap("/api/threads", &with_folder(&place));
     let done = until(&orchard, &thread, "idle");
-    let refused = || orchard.refused(&at(&thread, "/messages"), &write(&done, Some("And now?"))).1;
+    let refused = || {
+        orchard
+            .refused(&at(&thread, "/messages"), &write(&done, Some("And now?")))
+            .1
+    };
     let head = place.git(&["rev-parse", "HEAD"]);
     place.git(&["checkout", "--quiet", "--detach"]);
     let why = refused();
@@ -506,7 +536,11 @@ fn a_folder_that_cannot_be_read_starts_nothing() {
     // Another repository in its place is not the one that the owner chose.
     fs::rename(&plain, place.repo()).unwrap();
     fs::remove_dir_all(place.repo().join(".git")).unwrap();
-    fs::write(place.repo().join(".git"), format!("gitdir: {}\n", place.path("moved/.git").display())).unwrap();
+    fs::write(
+        place.repo().join(".git"),
+        format!("gitdir: {}\n", place.path("moved/.git").display()),
+    )
+    .unwrap();
     let why = refused();
     assert!(why.contains("belongs to the repository"), "{why}");
     assert_eq!(orchard.get(&at(&thread, ""))["newest"], done["newest"]);

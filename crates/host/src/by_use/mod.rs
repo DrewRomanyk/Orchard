@@ -13,11 +13,12 @@ mod tokens;
 use std::{
     collections::{BTreeMap, HashSet},
     fs, io,
+    net::Ipv6Addr,
     path::{Path, PathBuf},
 };
 
 use axum::http::{HeaderName, Uri};
-use orchard_runner::Reach;
+use orchard_runner::{Reach, Route};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -70,9 +71,53 @@ pub struct ByUse {
     pub headers: BTreeMap<String, String>,
     /// A program with its arguments. No shell reads it.
     pub command: Vec<String>,
-    /// Where the address is, as the owner confirmed it. Nothing starts without it.
+    /// Where the address is, as the owner confirmed it. Nothing starts without it, unless a proxy is
+    /// on the way. Then only the proxy knows that, and nobody claims it here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Reach>,
+    /// The only way to the address, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<Proxy>,
+}
+
+/// Of a company, between this computer and the internet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Proxy {
+    /// Its name and its port.
+    pub server: String,
+    /// Where it is, as the owner confirmed it.
+    pub place: Reach,
+}
+
+impl Proxy {
+    /// The name and the port in such an address. An error does not repeat it, because a password can
+    /// be in there.
+    fn server_in(address: &str) -> Result<String, &'static str> {
+        if address.contains('@') {
+            return Err(
+                "The address of the proxy has a name or a password in it. Orchard cannot sign in \
+                 at a proxy yet.",
+            );
+        }
+        let form = "--proxy has to look like http://proxy.example:3128. Orchard cannot use another \
+                    kind yet.";
+        let rest = address.strip_prefix("http://").ok_or(form)?;
+        let server = rest.strip_suffix('/').unwrap_or(rest).to_lowercase();
+        let (host, port) = server.rsplit_once(':').ok_or(form)?;
+        let is_port = port
+            .parse::<u16>()
+            .is_ok_and(|one| one > 0 && one.to_string() == port);
+        let is_name = |host: &str| {
+            let plain = |b: u8| b.is_ascii_alphanumeric() || b".-_".contains(&b);
+            (1..=253).contains(&host.len()) && host.bytes().all(plain)
+        };
+        let six = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'));
+        let is_host = six.map_or_else(|| is_name(host), |six| six.parse::<Ipv6Addr>().is_ok());
+        (is_port && is_host).then_some(server).ok_or(form)
+    }
 }
 
 /// Words in the name of a header that carries a secret.
@@ -99,6 +144,14 @@ pub const BY_USE: &str = "by-use-";
 pub const CAN_STILL: &str = "can still use other programs on this computer to send something: \
     through a service such as Docker or systemd, or by changing a file that another program runs \
     later.";
+
+/// What the owner reads about a proxy before a yes, and with the account.
+pub const CAN_READ: &str = "If this proxy opens encrypted connections, its operator can read your \
+    token and work, change replies and steer the agent. Orchard cannot tell whether it does this.";
+
+/// Why an account with a proxy is for Linux only.
+pub const NOT_HELD: &str = "An account with a proxy works only on Linux. On this system Orchard \
+    cannot make sure that its tool uses the proxy and nothing else.";
 
 /// The names of accounts that are there anyway, in small letters.
 const TAKEN: [&str; 4] = ["claude code", "codex", "antigravity", "stand-in"];
@@ -141,6 +194,15 @@ impl ByUse {
         format!("{host}:{}", uri.port_u16().unwrap_or(port))
     }
 
+    /// How a run gets there. `None` if the owner has not confirmed that yet.
+    pub fn route(&self) -> Option<Route> {
+        let Some(Proxy { server, place }) = self.proxy.clone() else {
+            return self.place.map(Route::Direct);
+        };
+        let reach = place;
+        Some(Route::Proxy { server, reach })
+    }
+
     /// Why this cannot be an account, in one sentence.
     fn misfit(&self) -> Option<String> {
         if !is_line(&self.name, 60) || self.name.trim() != self.name {
@@ -151,6 +213,18 @@ impl ByUse {
         }
         if let Some(why) = self.address.as_deref().and_then(wrong_address) {
             return Some(why);
+        }
+        if let Some(proxy) = &self.proxy {
+            if self.place.is_some() {
+                return Some(
+                    "It has a proxy and also a place for its address. Behind a proxy, only the \
+                     proxy knows where the address leads."
+                        .into(),
+                );
+            }
+            if Proxy::server_in(&format!("http://{}", proxy.server)).as_ref() != Ok(&proxy.server) {
+                return Some("Its proxy is not a name with a port.".into());
+            }
         }
         if self.models.is_empty() {
             return Some("Name at least one model with --model, as the gateway calls it.".into());
@@ -418,6 +492,7 @@ mod tests {
             headers: BTreeMap::from([("x-mode".into(), "coding".into())]),
             command: vec!["gateway-login".into(), "token".into()],
             place: Some(Reach::Outside),
+            proxy: None,
         }
     }
 
@@ -540,6 +615,87 @@ mod tests {
             (read.fit, read.unusable),
             (vec![repaired, of_later], vec![])
         );
+    }
+
+    #[test]
+    fn a_proxy_belongs_to_the_account_and_never_stands_beside_a_place_for_the_address() {
+        let direct = account();
+        let proxied = ByUse {
+            place: None,
+            proxy: Some(Proxy {
+                server: "proxy.example:3128".into(),
+                place: Reach::OwnNetwork,
+            }),
+            ..account()
+        };
+        assert_eq!(proxied.misfit(), None);
+        let route = Route::Proxy {
+            server: "proxy.example:3128".into(),
+            reach: Reach::OwnNetwork,
+        };
+        assert_eq!(proxied.route(), Some(route));
+        assert_eq!(direct.route(), Some(Route::Direct(Reach::Outside)));
+        // The same account with the same budget, but nothing that was approved holds.
+        assert_eq!(proxied.id(), direct.id());
+        assert_ne!(proxied.for_runs().id, direct.for_runs().id);
+
+        let both = ByUse {
+            place: Some(Reach::Outside),
+            ..proxied.clone()
+        };
+        let mut odd = proxied.clone();
+        odd.name = "Odd".into();
+        odd.proxy.as_mut().unwrap().server = "me:made-up@proxy.example:3128".into();
+        let data = tempfile::tempdir().unwrap();
+        let kept = Kept::of(&data.path().join("data")).unwrap();
+        assert!(kept.save(&both).is_err());
+        kept.save(&proxied).unwrap();
+        assert_eq!(kept.read().unwrap().fit, [proxied]);
+        let all = serde_json::json!([both, odd]);
+        fs::write(kept.file(), all.to_string()).unwrap();
+        let read = kept.read().unwrap();
+        let why: Vec<_> = read.unusable.iter().map(|one| &*one.why).collect();
+        assert!(read.fit.is_empty() && why[0].contains("a proxy and also a place"));
+        assert_eq!(why[1], "Its proxy is not a name with a port.");
+        // An old one without a place does not become one with a proxy.
+        let old = ByUse {
+            place: None,
+            ..direct
+        };
+        assert_eq!(old.route(), None);
+    }
+
+    #[test]
+    fn a_proxy_is_a_plain_address_with_a_port_and_no_password() {
+        for (address, server) in [
+            ("http://proxy.example:3128", "proxy.example:3128"),
+            ("http://Proxy.example:80/", "proxy.example:80"),
+            ("http://10.0.0.1:8080", "10.0.0.1:8080"),
+            ("http://[::1]:3128", "[::1]:3128"),
+        ] {
+            assert_eq!(Proxy::server_in(address), Ok(server.into()));
+        }
+        for bad in [
+            "http://me:made-up@proxy.example:3128",
+            "http://made-up.example",
+            "http://made-up.example:",
+            "http://made-up.example:0",
+            "http://made-up.example:03128",
+            "http://made-up.example:+80",
+            "http://made-up.example:70000",
+            "http://made-up.example:3128/path",
+            "http://made-up.example:3128?a",
+            "http://made-up example:3128",
+            "http://:3128",
+            "http://[made-up]:3128",
+            "https://made-up.example:3128",
+            "socks5://made-up.example:1080",
+            "made-up.example:3128",
+            "none",
+        ] {
+            let why = Proxy::server_in(bad).unwrap_err();
+            assert!(!why.contains("made-up"), "{why}");
+        }
     }
 
     #[test]

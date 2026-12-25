@@ -35,6 +35,7 @@ SIZED = {
     "texts": lambda size: [f"t {n}" for n in range(size)],
     "refs": lambda size: [f"r{n}" for n in range(size)],
     "options": lambda size: [{"label": f"{n}", "consequence": "c"} for n in range(size)],
+    "findings": lambda size: [{"weight": "small", "text": f"{n}", "evidence": "e"} for n in range(size)],
     "number": lambda size: size,
 }
 

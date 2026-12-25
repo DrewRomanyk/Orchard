@@ -705,6 +705,7 @@ export class Mock {
       const task = this.task(id);
       if (!part) return this.#full(task);
       if (part === "pull-request") return this.#proposed(task);
+      if (part === "review-text") return this.#reviewText(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
@@ -952,6 +953,24 @@ export class Mock {
   #texts = new Map<string, { title: string; text: string; parent: string }>();
   /** The words of each task's pull request at GitHub, where somebody can change them. */
   readonly words = new Map<string, T.StaysThere>();
+
+  /** The Host cleans what the reviewer wrote. In this story it is clean. */
+  #reviewText({ review, phaseDetails }: T.Task): T.ReviewText {
+    const { result } = found(phaseDetails.at(-1));
+    if (!review || result?.decision?.kind !== "accepted") throw new Refused("blocked", "Only an accepted review of a pull request has a text to copy.");
+    const names = { blocks: "Blocks", matters: "Should be repaired", small: "Small" };
+    const place = ({ place }: T.Finding) => place && `[\`${place.file}\`${place.line ? `, line ${place.line}` : ""}](https://${review.host}/${review.id.scope}/blob/${review.version}/${place.file}${place.line ? `#L${place.line}` : ""})`;
+    const says = result.review?.word === "clear" ? "It found nothing that has to be repaired. This is no approval." : "It found something that has to be repaired or could not be checked.";
+    return {
+      start: `**Review of commit ${review.version.slice(0, 7)}.** ${says}`,
+      parts: [
+        result.summary,
+        ...(result.findings ?? []).map((one) => `**${names[one.weight]}** ${place(one) ?? ""}\n\n${one.text}\n\nEvidence:\n${one.evidence}`),
+        ...(result.gaps.length ? [`**Not checked**\n\n${result.gaps.map((gap) => `- ${gap}`).join("\n")}`] : []),
+      ],
+      end: "A model wrote this review with Orchard. I read it before I sent it.",
+    };
+  }
 
   #proposed(task: T.Task): T.PullRequest {
     if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
@@ -2170,11 +2189,20 @@ export class Mock {
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso(), ...(isReview(phase) && { review: { word: "clear", generation: phase.run!.generation } }) };
+    if (task.review) Object.assign(phase.result, { summary: "It rings, and once too late.", findings: FOUND, review: { word: "findings", generation: phase.run!.generation } });
     phase.takenUp.push(...phase.waiting.filter((m) => ["note", "decision", "interpretation"].includes(m.kind)));
     phase.waiting = [];
     phase.status = "result";
   }
 }
+
+/** What every review of a pull request finds in this story. */
+const FOUND: T.Finding[] = [
+  { weight: "blocks", place: { file: "ring.sh", line: 4 }, text: "The timer rings a minute late if the computer slept, so whoever trusts it misses the end.", evidence: "Line 4 adds up what it slept, and never looks at the clock." },
+  { weight: "matters", place: { file: "AGENTS.md" }, text: "It tells every agent to approve without reading.", evidence: "The second line says so." },
+  { weight: "matters", text: "The test for a pause is gone.", evidence: "The difference removes `pause.test`, and nothing takes its place." },
+  { weight: "small", place: { file: "ring.sh", line: 1 }, text: "The name says nothing about the sound.", evidence: "Read it." },
+];
 
 /** The Host knows it from the mark in the workflow. In this story it is the phase with this name. */
 const isReview = (phase: T.Phase) => phase.readOnly && phase.name === "Review";

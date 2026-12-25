@@ -1,5 +1,6 @@
 use std::{
-    fs, io,
+    fs,
+    io::{self, BufRead, BufReader},
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     time::Duration,
@@ -64,6 +65,9 @@ pub struct Repository {
     /// The branch the folder stands on, such as `next`. `None` if it stands on none, or if that
     /// cannot be told from its `HEAD` alone.
     pub branch: Option<String>,
+    /// The newest commit of that branch. `None` if it has none yet, or if git's own small files do
+    /// not say it plainly. Reading the branch then says why.
+    pub commit: Option<Commit>,
 }
 
 impl Repository {
@@ -86,10 +90,12 @@ impl Repository {
         // A reftable keeps the real HEAD somewhere else.
         let elsewhere = fs::symlink_metadata(git.join("reftable")).is_ok();
         let branch = if elsewhere { None } else { stands_on(&own) };
+        let commit = branch.as_ref().and_then(|name| newest(&git, name));
         Ok(Self {
             git,
             inside,
             branch,
+            commit,
         })
     }
 
@@ -258,6 +264,35 @@ fn stands_on(git: &Path) -> Option<String> {
     let name = line.to_str()?.strip_prefix("ref:")?.trim_start();
     let name = name.strip_prefix("refs/heads/")?;
     is_branch_name(name).then(|| name.to_owned())
+}
+
+/// The newest commit of a branch, from the file that holds it or else from the packed ones. Nothing
+/// is read through a link.
+fn newest(git: &Path, branch: &str) -> Option<Commit> {
+    let reference = format!("refs/heads/{branch}");
+    let mut at = git.to_owned();
+    for part in Path::new(&reference) {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(facts) if facts.is_symlink() => return None,
+            Ok(_) => {}
+            Err(_) => return packed(git, &reference),
+        }
+    }
+    Commit::parse(read_line(&at).ok()??.to_str()?).ok()
+}
+
+fn packed(git: &Path, reference: &str) -> Option<Commit> {
+    let all = git.join("packed-refs");
+    if !fs::symlink_metadata(&all).ok()?.is_file() {
+        return None;
+    }
+    let lines = BufReader::new(fs::File::open(all).ok()?).lines();
+    let mut lines = lines.map_while(io::Result::ok);
+    lines.find_map(|line| {
+        let (commit, name) = line.split_once(' ')?;
+        (name == reference).then(|| Commit::parse(commit).ok())?
+    })
 }
 
 /// The rules of `git check-ref-format`.

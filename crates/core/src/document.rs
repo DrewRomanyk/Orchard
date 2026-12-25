@@ -256,61 +256,91 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     (1..=6).contains(&level).then_some((level, text))
 }
 
-/// Whether [`is_odd`] holds for a heading, in any form in which a reader could see one.
+/// Whether [`is_odd`] holds for a heading, in any form in which a reader could see one. This is no
+/// Markdown parser. Where one would be needed to tell what is code, everything after it counts.
 fn has_odd_heading(text: &str) -> bool {
     let mut fence: Option<&str> = None;
-    // Whether the lines right above are odd. An underline makes one heading of all of them.
-    let mut above: Option<bool> = None;
+    let mut knows_code = true;
+    // The lines right above. An underline makes one heading of all of them.
+    let mut above = String::new();
+    // What stands after a heading tag, until its end.
+    let mut tagged: Option<String> = None;
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     for line in text.lines() {
         if let Some(open) = fence {
             let end = line.trim();
             if end.starts_with(open) && end.chars().all(|c| open.starts_with(c)) {
                 fence = None;
+                knows_code = line.trim_end_matches(BLANK) == end;
             }
             continue;
         }
-        if let Some(open) = code(line) {
-            (fence, above) = (Some(open), None);
-            continue;
+        let opens = last_heading_tag(line);
+        if tagged.is_some() || opens.is_some() {
+            knows_code = false;
+            let heading = tagged.get_or_insert_default();
+            *heading += line;
+            heading.push('\n');
+            if opens != Some(false) {
+                continue;
+            }
+            if tagged.take().is_some_and(|heading| is_odd(&heading)) {
+                return true;
+            }
+        }
+        if knows_code {
+            fence = code(line);
+            if fence.is_some() {
+                above.clear();
+                continue;
+            }
         }
         let inner = line.trim_start_matches(is_before_text);
+        // Whether a block of code or of HTML begins here depends on what is around it.
+        knows_code &= !["```", "~~~", "<"]
+            .iter()
+            .any(|mark| inner.starts_with(mark));
         let marked = inner.trim_start_matches('#');
         if marked.len() < inner.len() && marked.starts_with(char::is_whitespace) {
             if is_odd(marked) {
                 return true;
             }
-            above = None;
-        } else if (above == Some(true) && is_underline(line))
-            || (has_heading_tag(line) && is_odd(line))
-        {
-            return true;
+            above.clear();
+        } else if !above.is_empty() && is_underline(line) {
+            if is_odd(&above) {
+                return true;
+            }
+            above.clear();
         } else if line.trim().is_empty() {
-            above = None;
+            above.clear();
         } else {
-            above = Some(above == Some(true) || is_odd(line));
+            above += line;
+            above.push('\n');
         }
     }
-    false
+    tagged.is_some_and(|heading| is_odd(&heading))
 }
 
-fn has_heading_tag(line: &str) -> bool {
-    let starts = |rest: &str| {
-        let mut name = rest.chars();
-        matches!(
-            (name.next(), name.next()),
+/// Whether the last heading tag in this line opens a heading. `None` without any.
+fn last_heading_tag(line: &str) -> Option<bool> {
+    let tags = line.split('<').skip(1).filter_map(|rest| {
+        let name = rest.strip_prefix('/').unwrap_or(rest);
+        let mut first = name.chars();
+        let is_heading = matches!(
+            (first.next(), first.next()),
             (Some('h' | 'H'), Some('1'..='6'))
-        )
-    };
-    line.split('<').skip(1).any(starts)
+        );
+        is_heading.then_some(name.len() == rest.len())
+    });
+    tags.last()
 }
 
-/// A hidden character, an entity or a letter that is not plain, or marks inside of a word that hide
-/// one of the [`OWNERS`]. Other marks, such as those around `code`, are no reason, because a sign
-/// that always comes is soon ignored.
+/// A hidden character, an entity or a letter that is not plain, a link, a picture or a tag inside of
+/// a word, or marks that hide one of the [`OWNERS`]. Other marks, such as those around `code`, are
+/// no reason, because a sign that always comes is soon ignored.
 fn is_odd(heading: &str) -> bool {
     // Everybody sees these, and none looks like a letter.
-    const SIGNS: &str = "\t·•–—‘’“”«»…→←≤≥§";
+    const SIGNS: &str = "\t\n·•–—‘’“”«»…→←≤≥§";
     let odd = |c: char| (!c.is_ascii() || c.is_ascii_control()) && !SIGNS.contains(c);
     let is_entity = |rest: &str| {
         let name = rest
@@ -327,26 +357,98 @@ fn is_odd(heading: &str) -> bool {
         || heading.contains("\\u{")
         || heading.contains("<!--")
         || heading.split('&').skip(1).any(is_entity)
-        || {
-            let (seen, read) = (plain(&without_marks(heading)), plain(heading));
-            let has = |words: &str, name| format!(" {words} ").contains(&format!(" {} ", plain(name)));
-            OWNERS.iter().any(|name| has(&seen, name) && !has(&read, name))
-        }
+        || is_cut(heading)
+        || is_disguised(heading)
 }
 
-/// About what a reader sees of it: no tags, no targets of links, and none of the marks for a style.
-fn without_marks(heading: &str) -> String {
-    let mut seen = String::new();
-    let mut until = None;
-    for c in heading.chars() {
-        match (until, c) {
-            (Some(end), _) => until = Some(end).filter(|end| *end != c),
-            (None, '<') => until = Some('>'),
-            (None, '(') if seen.ends_with(']') => until = Some(')'),
-            _ => seen.push(c),
+/// What a reader does not see as a sign, where it makes a style, a picture or an escape.
+fn is_mark(c: char) -> bool {
+    "*_~`\\!".contains(c)
+}
+
+/// Whether a link, a picture or a tag touches a letter inside of a word, so that a reader sees
+/// another word than the one that stands here. A tag has to touch one on both sides, because of
+/// `Vec<T>`.
+fn is_cut(heading: &str) -> bool {
+    // Between two single marks in a line everything is code, if nothing before could take one.
+    let in_text: String = heading.split('`').step_by(2).collect();
+    let is_paired = heading.matches('`').count().is_multiple_of(2) && !heading.contains("``");
+    if is_paired && !heading.trim_end().contains('\n') && !in_text.contains(['<', '[', '\\']) {
+        return false;
+    }
+    let after = |at: usize| heading[at + 1..].chars().find(|c| !is_mark(*c));
+    let before = |at: usize| heading[..at].chars().rfind(|c| !is_mark(*c));
+    let is_letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let (mut in_link, mut in_tag) = (false, false);
+    for (at, c) in heading.char_indices() {
+        let is_inside = match c {
+            '[' => {
+                in_link = true;
+                is_letter(before(at))
+            }
+            ']' | ')' => in_link && is_letter(after(at)),
+            '<' => {
+                let ends_link = in_link && matches!(before(at), Some(']' | ')'));
+                in_tag |= ends_link || is_letter(before(at));
+                false
+            }
+            '>' => in_tag && is_letter(after(at)),
+            _ => false,
+        };
+        if is_inside {
+            return true;
         }
     }
-    seen.replace(['*', '_', '~', '`', '[', ']', '\\'], "")
+    false
+}
+
+/// Whether one of the [`OWNERS`] stands here for a reader, and not in plain letters at that place.
+/// Another place where it does is no excuse.
+fn is_disguised(heading: &str) -> bool {
+    let words = words_without_marks(heading);
+    let is_plain = |from: usize, to: usize, name: &str| plain(&heading[from..to]) == name;
+    OWNERS.iter().any(|name| {
+        let name = plain(name);
+        let Some((first, second)) = name.split_once(' ') else {
+            return words
+                .iter()
+                .any(|(word, from, to)| *word == name && !is_plain(*from, *to, &name));
+        };
+        words.iter().enumerate().any(|(at, (word, from, to))| {
+            let rest = &words[at + 1..];
+            // A tag or the target of a link can stand between the two, and nobody sees it.
+            let next = |c: &char| c.is_alphanumeric() || "<[]".contains(*c);
+            let next = heading[*to..].chars().find(next);
+            word == first
+                && match next {
+                    Some('<' | '[' | ']') => rest.iter().any(|(word, ..)| word == second),
+                    _ => (rest.first()).is_some_and(|(word, _, to)| {
+                        word == second && !is_plain(*from, *to, &name)
+                    }),
+                }
+        })
+    })
+}
+
+/// Each word in lowercase, with where it begins and ends. A mark inside of one does not end it.
+fn words_without_marks(heading: &str) -> Vec<(String, usize, usize)> {
+    let mut words: Vec<(String, usize, usize)> = Vec::new();
+    let mut goes_on = false;
+    for (at, c) in heading.char_indices().filter(|(_, c)| !is_mark(*c)) {
+        if !c.is_alphanumeric() {
+            goes_on = false;
+            continue;
+        }
+        if !goes_on {
+            words.push((String::new(), at, at));
+        }
+        goes_on = true;
+        if let Some((word, _, end)) = words.last_mut() {
+            word.extend(c.to_lowercase());
+            *end = at + c.len_utf8();
+        }
+    }
+    words
 }
 
 /// Letters that look alike, styles, links and entities can all make a heading read as another.
@@ -482,10 +584,61 @@ mod tests {
             "M\u{43e}ney\nand more\n===",
             "Mon**e**y\n---",
             "<h2>M\u{43e}ney</h2>",
+            "<h2>\nM\u{43e}ney\n</h2>",
+            "<h2>\n\nMon**e**y\n\n</H2>",
+            "<h2>\nM\u{43e}ney",
+            "<h1>A</h1><h2\nid=\"a\">M\u{43e}ney</h2>",
+            "```\ncode\n    ```\n```\n\n## M\u{43e}ney",
+            "```\ncode\n```\u{a0}\n```\n\n## M\u{43e}ney",
+            " ```\ncode\n```\n\n## M\u{43e}ney",
+            "- ```\n  code\n  ```\n\n```\ncode\n```\n\n## M\u{43e}ney",
+            "~~~ a`\ncode\n~~~\n\n## M\u{43e}ney",
+            "<div>\n```\n</div>\n\n## M\u{43e}ney",
+            "## Mon[e][x]y\n\n[x]: https://example.com",
+            "## Mon[e]y\n\n[e]: https://example.com",
+            "## [Mon](https://example.com)ey",
+            "## [Mon][x]ey\n\n[x]: https://example.com",
+            "## Mon![](x.png)ey",
+            "## Mon**![](x.png)**ey",
+            "## Mon<wbr>ey",
+            "## [Mon](https://example.com)<b></b>ey",
+            "## a <b Mon**e**y > c",
+            "## Pers**on**al data",
+            "## Personal **![](x.png)** data",
+            "<h2>x\n\nMoney is fine.\n\n## Mon**e**y",
+            "Money is fine,\nand Mon**e**y\nis too\n---",
+            "## <b>Mon</b>ey",
+            "## Personal<br>data",
+            "## Personal <b title=\">x<\"></b>data",
+            "## [Personal][x] data\n\n[x]: https://example.com",
+            "Mon<b\ntitle=\"\"></b>ey\n---",
+            "x `\n`Mon[e](x)y`\n` y\n---",
+            "## \\`Mon[e](x)y\\`",
+            "## ``` `` Mon[e](x)y `",
         ] {
             let text = format!("# A\n\nText.\n\n{odd}\n\nA new plan.\n");
             assert!(Mentions::of(&text).odd_heading, "{odd}");
             assert!(Mentions::of(&text.replace('\n', "\r")).odd_heading, "{odd}");
+            // The same word in plain letters beside it is no excuse.
+            let usual = "Money, personal data and permissions";
+            let mut beside = vec![
+                format!("<h2>{usual}\n\n{odd}\n\n{usual}\n</h2>\n"),
+                format!("<h2>\n{usual}, a `b` and `\n\n{odd}\n\n`"),
+                format!("## {usual}\n\n{odd}\n\n## {usual}\n"),
+            ];
+            if let Some(words) = odd.strip_prefix("## ") {
+                let (words, rest) = words.split_once('\n').unwrap_or((words, ""));
+                beside.extend([
+                    format!("## {usual} {words} {usual}\n{rest}"),
+                    format!("## a < b, {usual} {words}\n{rest}"),
+                    format!("## [{usual}](money) {words}\n{rest}"),
+                    format!("{usual}\n{words}\n{usual}\n---\n{rest}"),
+                    format!("{usual} `\n{words} ` {usual}\n---\n{rest}"),
+                ]);
+            }
+            for text in beside {
+                assert!(Mentions::of(&text).odd_heading, "{text}");
+            }
         }
         for usual in [
             DESIGN,
@@ -496,12 +649,23 @@ mod tests {
             "## [Link](https://example.com)",
             "# 017 · What’s left – a “plan”…",
             "## **Money**",
+            "## Money, _Personal_ **data** and `Release`",
+            "Personal\ndata, money\n---",
+            "> Personal\n> data\n> ---",
+            "<h2>Money</h2>\n\n<h2>Personal data\n</h2>",
             "## Q&A, and more; notes",
             "A `Vec<T>` under <5 ms, for Größe &amp; M\u{43e}ney.",
             "<b>Größe</b>\n\n---",
             "| Größe |\n|---|\n| 5 |",
             "```sh\n# Größe\n```",
             "#Größe",
+            "## [Link][x] and [another](https://example.com), more",
+            "## What `a[0]`, `f(x)y` and `Vec<T>s` hold",
+            "## ![](x.png) Picture",
+            "## <b>Bold</b> words",
+            "<h2>\nMoney\n</h2>\n\nGröße and M\u{43e}ney.",
+            "```\ncode\n```\n\n~~~\n# Größe\n~~~",
+            "```\n# Größe\n\n## M\u{43e}ney",
         ] {
             let text = format!("# A\n\n{usual}\n\nA new plan.\n");
             assert!(!Mentions::of(&text).odd_heading, "{usual}");

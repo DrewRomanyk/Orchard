@@ -70,6 +70,8 @@ desk! {
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
         /// other ones is refused.
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
+        /// For the owner to copy. This asks nobody.
+        review_text(task: &str) -> ReviewText;
         /// What would be sent. This asks the project's place, and changes nothing there.
         pull_request(task: &str) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
@@ -818,6 +820,8 @@ taken! {
         gaps: Vec<String>,
         review: Option<ReviewWord>,
         #[serde(default)]
+        findings: Vec<Finding>,
+        #[serde(default)]
         handled: Vec<Id>,
     }
 
@@ -840,7 +844,12 @@ taken! {
 
     struct ReadResult { result_id: Id, part: usize, }
 
-    struct AnswerResult { result_id: Id, answer: LeadWord, reason: String, }
+    struct AnswerResult {
+        result_id: Id,
+        answer: LeadWord,
+        reason: String,
+        repair: Option<String>,
+    }
 
     struct ReplyToOwner { answers: i64, text: String, }
 

@@ -636,12 +636,35 @@ export type FileKind = "program" | "ordinary" | "link";
 
 export type FileWas = "added" | "changed" | "removed";
 
+/** Words of a reviewer who read what somebody else wrote. The place was in the reviewed commit. */
+export type Finding = {
+  weight: Weight,
+  /** What is wrong and who it hurts. */
+  text: string,
+  /** How the reviewer knows. */
+  evidence: string,
+  place?: FoundAt,
+};
+
 export type FinishPullRequest = {
   requestId: string,
   shown: SendingShown,
 };
 
 export type FolderKind = "bundle" | "pack" | "runner";
+
+/** A folder of the owner's, and the commit of it that the newest run got a copy of. */
+export type FolderRead = {
+  /** Absolute real path. */
+  folder: string,
+  at: ReadAt,
+};
+
+export type FoundAt = {
+  file: string,
+  /** Of the whole file, from 1. */
+  line?: number,
+};
 
 /** The project goes on, and with it what starts by itself. */
 export type GoOn = {
@@ -930,6 +953,8 @@ export type LeadOffer = {
   because?: string,
   /** What the Lead wrote when it left it to the owner. */
   note?: string,
+  /** What the Lead would ask the worker to change. The worker gets only what the owner sends. */
+  repair?: string,
 };
 
 export type LeadShown = {
@@ -1357,6 +1382,8 @@ export type PhaseResult = {
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
   review?: Reviewed,
+  /** What the review of a pull request found, the heaviest first. Absent if it has no such list. */
+  findings?: Array<Finding>,
 };
 
 /**
@@ -1707,6 +1734,12 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
+export type ReadAt = {
+  /** The one that the folder stood on when the run started. */
+  branch: string,
+  commit: string,
+};
+
 /**
  * A connected tool: any tool that the owner lets read what needs them and how every project
  * stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
@@ -1785,6 +1818,8 @@ export type Repository = {
   inside: boolean,
   /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
   branch?: string,
+  /** The newest commit of that branch. Absent if it has none yet, or if that cannot be told. */
+  commit?: string,
 };
 
 /**
@@ -1836,8 +1871,24 @@ export type Review = {
 };
 
 /**
+ * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
+ * Each part is Markdown in which no word of the reviewer does anything on GitHub.
+ */
+export type ReviewText = {
+  /** Which commit it is about, and what the review says. */
+  start: string,
+  /**
+   * The summary, each finding with the heaviest first, and what could not be checked. If
+   * `Review.whose` is `others_copy`, the owner chooses each one.
+   */
+  parts: Array<string>,
+  /** That a model wrote it. */
+  end: string,
+};
+
+/**
  * - `clear`: nothing has to be repaired before going on.
- * - `findings`: something has to be, or could not be checked. `gaps` names each one.
+ * - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
  */
 export type ReviewWord = "clear" | "findings";
 
@@ -2354,6 +2405,18 @@ export type StartThread = {
   /** `Account.signedIn` on screen. */
   signedIn?: string,
   asks?: Asks,
+  /**
+   * The full path of a git repository that every run in this thread reads. It gets a copy of the
+   * last commit there, and nothing changes the folder. With it, `git` and `commit` are needed.
+   */
+  folder?: string,
+  /**
+   * `Repository.git` of it as it was on screen. Refused as outdated if the folder leads
+   * elsewhere now.
+   */
+  git?: string,
+  /** `Repository.commit` of it as it was on screen. Refused as outdated if there is a newer one. */
+  commit?: string,
 };
 
 export type Starts = "ask" | "balanced";
@@ -2621,6 +2684,8 @@ export type Thread = {
    * for it. This is when the owner wrote the oldest of them.
    */
   waits?: string,
+  /** The folder that it reads for good. Absent if it reads none. */
+  reads?: FolderRead,
 };
 
 export type ThreadMessage = {
@@ -2632,6 +2697,8 @@ export type ThreadMessage = {
   text: string,
   /** Only for the owner's. `with_lead` means that the agent at work has read it. */
   state?: TalkState,
+  /** Only for an agent's, in a thread that reads a folder: what it had of it. */
+  read?: ReadAt,
 };
 
 export type ThrowAwayDraft = {
@@ -2758,6 +2825,13 @@ export type WarnedTask = {
   /** What stays as it is, or when it was last checked. */
   says: string,
 };
+
+/**
+ * - `blocks`: it must not be taken like this.
+ * - `matters`: it should be repaired.
+ * - `small`: it can stay, also beside the word `clear`.
+ */
+export type Weight = "blocks" | "matters" | "small";
 
 /**
  * Who accepts the results of each workflow in a project, as the owner set it. Without a setting

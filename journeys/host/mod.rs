@@ -210,6 +210,7 @@ impl OwnerDesk for Desk {
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
+        read review_text(task: &str) -> ReviewText = samples::review_text();
         read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);
         read lead_notes(project: &str) -> Changes = samples::changes();

@@ -380,7 +380,8 @@ mod tests {
         );
         fits::<FinishPhase>(
             Tool::FinishPhase,
-            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"]}),
+            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"],
+                "findings": [{"weight": "small", "text": "Late.", "evidence": "Read.", "place": {"file": "a.rs", "line": 1}}]}),
         );
         fits::<AnswerQuestion>(
             Tool::AnswerQuestion,
@@ -392,7 +393,10 @@ mod tests {
         fits::<ReadResult>(Tool::ReadResult, json!({"resultId": "r-1", "part": 1}));
         fits::<AnswerResult>(
             Tool::AnswerResult,
-            json!({"resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear."}),
+            json!({
+                "resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear.",
+                "repair": "Case 2 has no test.",
+            }),
         );
         fits::<ReplyToOwner>(
             Tool::ReplyToOwner,

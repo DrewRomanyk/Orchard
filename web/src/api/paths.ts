@@ -43,6 +43,7 @@ export const read = {
   allTasks: "/api/tasks" as Read<T.TaskSummary[]>,
   task: (id: T.Id) => task(id) as Read<T.Task>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
+  reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
   pullRequest: (id: T.Id) => `${task(id)}/pull-request` as Read<T.PullRequest>,
   /** What a pull request of others would change. The Host reads it at GitHub now, and every answer is a new look. */
   incoming: (id: T.Id, link: string) => `${project(id)}/pull-request?link=${encodeURIComponent(link)}` as Read<T.Incoming>,

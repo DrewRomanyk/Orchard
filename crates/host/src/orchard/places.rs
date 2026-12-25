@@ -36,6 +36,10 @@ impl Places {
         Ok(places)
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn private(&self) -> PathBuf {
         self.root.join("private")
     }

@@ -13,6 +13,7 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 - **At first only the talk,** in an empty folder.
 - **Then also one folder,** which the owner names at the start. The agent gets a copy of its last commit to read, and cannot change the folder. The page says that changes without a commit are missing. The talk names the commit that the agent read, also when a later message reads a newer one.
   - One folder for each thread, chosen at the start and not changed later. It has to be the top folder of a repository, as for a project.
+  - Before the first start the page names the folder and the commit, and that everything in it goes to the company behind the account. If there is a newer commit by the tap, nothing starts.
   - Each run gets the last commit of the branch that the folder stands on when it starts. If the folder is gone, belongs to another repository or stands on no branch, nothing starts and the page says why.
   - Orchard keeps its own copy of the repository, one for all threads that read it. The agent gets the files without the history.
   - Nothing in the folder becomes an instruction: the brief says so, and Orchard starts the agent in another, empty folder.

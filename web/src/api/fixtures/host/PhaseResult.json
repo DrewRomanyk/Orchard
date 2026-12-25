@@ -63,6 +63,27 @@
       "kind": "sent_back",
       "note": "Again, please."
     },
+    "findings": [
+      {
+        "evidence": "Ran it.",
+        "place": {
+          "file": "ring.txt",
+          "line": 3
+        },
+        "text": "It rings late.",
+        "weight": "blocks"
+      },
+      {
+        "evidence": "Ran it.",
+        "text": "It rings late.",
+        "weight": "matters"
+      },
+      {
+        "evidence": "Ran it.",
+        "text": "It rings late.",
+        "weight": "small"
+      }
+    ],
     "gaps": [
       "Windows"
     ],
@@ -70,6 +91,7 @@
     "offer": {
       "because": "The Lead leaves it to you.",
       "note": "The words on the button are a matter of taste.",
+      "repair": "Test the alarm at 23:00.",
       "with": "owner"
     },
     "publication": 3,

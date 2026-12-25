@@ -461,7 +461,8 @@ CREATE TABLE IF NOT EXISTS result_checks (
 
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
--- with which a review ends, see `orchard_core::review`.
+-- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
+-- found, as `Finding` in results.rs.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -480,6 +481,7 @@ CREATE TABLE IF NOT EXISTS results (
     despite_checks INTEGER NOT NULL DEFAULT 0 CHECK (despite_checks IN (0, 1)),
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
     review TEXT CHECK (review IN ('clear', 'findings')),
+    findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
@@ -556,7 +558,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
 -- what the Host saw in the change: four JSON lists of files, those that agents follow, those that a
 -- check runs, other tests and scripts, and those that the Lead cannot read. `checks` is a JSON list of each check with its attempt, as
 -- they were then. `owner_because` says in plain words why the owner has it,
--- and `lead_note` is what the Lead wrote when it handed it up.
+-- and `lead_note` is what the Lead wrote when it handed it up. `repair` is what it would ask the worker
+-- to change. The worker gets only what the owner sends, and that is the `note` of the result.
 CREATE TABLE IF NOT EXISTS result_offers (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -566,6 +569,7 @@ CREATE TABLE IF NOT EXISTS result_offers (
     deadline INTEGER NOT NULL,
     owner_because TEXT,
     lead_note TEXT NOT NULL DEFAULT '',
+    repair TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> ''),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK (lead_note = '' OR owner_because IS NOT NULL)

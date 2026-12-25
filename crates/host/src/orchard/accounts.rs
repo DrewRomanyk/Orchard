@@ -9,14 +9,14 @@ use std::{
 
 use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy, beforehand::runs_as};
 use orchard_runner::{
-    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, OnlyGateway, Reach as Where,
-    Reader, RunFolder, StandIn, WhyNot,
+    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, OnlyGateway, Reader, Route,
+    RunFolder, StandIn, WhyNot,
 };
 use orchard_store::{AccountView, Reach};
 
 use super::{Reply, fault, sentence, show};
 use crate::{
-    by_use::{All, BY_USE, ByUse, CAN_STILL, Is, Program},
+    by_use::{All, BY_USE, ByUse, CAN_READ, CAN_STILL, Is, NOT_HELD, Program, Proxy},
     data::temporary_around,
     secret::hash,
     types::{
@@ -156,8 +156,8 @@ struct Bill {
     mark: String,
     /// The only one that a run needs, with its port.
     server: String,
-    /// Where the owner confirmed that it is.
-    place: Option<Where>,
+    /// How the owner confirmed that it is reached.
+    route: Option<Route>,
 }
 
 /// How to hold a tool to one server, on a system that can.
@@ -173,7 +173,7 @@ struct Holder {
 pub struct Held {
     holder: Holder,
     server: String,
-    place: Where,
+    route: Route,
 }
 
 impl Held {
@@ -190,7 +190,7 @@ impl Held {
         } = &self.holder;
         let goal = Goal {
             server: &self.server,
-            reach: self.place,
+            route: self.route,
             tools,
             run,
         };
@@ -202,24 +202,32 @@ impl Bill {
     /// Why nothing can start on this account, whatever its tool says.
     fn why_not(&self, holder: Option<&Holder>) -> Option<WhyNot> {
         let (server, passing) = (&self.server, false);
-        let Some(place) = self.place else {
+        let Some(route) = &self.route else {
             let text = no_place(server);
             return Some(WhyNot { text, passing });
         };
-        let Holder {
+        let has_proxy = matches!(route, Route::Proxy { .. });
+        let Some(Holder {
             private,
             helper,
             port,
-        } = holder?;
+        }) = holder
+        else {
+            let text = format!("Nothing starts on this account. {NOT_HELD}");
+            return has_proxy.then_some(WhyNot { text, passing });
+        };
         let port = port.get().copied().unwrap_or_default();
-        if let Some(why) = OnlyGateway::never(server, place, port) {
-            let text = format!(
-                "Nothing starts on this account. {why}. Let the gateway listen at another number, and \
-                 add the account again with that"
-            );
+        if let Some(why) = OnlyGateway::never(server, route, port) {
+            let next = match has_proxy {
+                true => "Add the account again without a proxy or with another one",
+                false => {
+                    "Let the gateway listen at another number, and add the account again with that"
+                }
+            };
+            let text = format!("Nothing starts on this account. {why}. {next}");
             return Some(WhyNot { text, passing });
         }
-        if let Some(mut why) = OnlyGateway::why_not_there(server, place, LOOKS) {
+        if let Some(mut why) = OnlyGateway::why_not_there(server, route, LOOKS) {
             if !why.passing {
                 let hint = "Nothing starts on this account until it is there again. If it stays \
                             there, add the account again with the same `orchard account add`";
@@ -232,6 +240,23 @@ impl Bill {
             "Nothing starts on this account, because Orchard has to keep its tool to {server}. {why}"
         );
         Some(WhyNot { text, passing })
+    }
+}
+
+/// What the owner reads about where the tool can send something.
+fn held(account: &ByUse) -> String {
+    if !OnlyGateway::EXISTS {
+        return "Not enforced here: on this system Orchard cannot keep it from other addresses, and \
+                does not look again where this one leads."
+            .into();
+    }
+    let kept = "During a run Orchard keeps it from every other address.";
+    match &account.proxy {
+        None => format!("{kept} It {CAN_STILL}"),
+        Some(Proxy { server, .. }) => format!(
+            "{kept} It gets there only through your proxy {server}, which decides where the address \
+             leads. Orchard cannot check that. {CAN_READ} The tool {CAN_STILL}"
+        ),
     }
 }
 
@@ -422,7 +447,7 @@ impl Tools {
         Ok(Some(Held {
             holder: holder.clone(),
             server: bill.server.clone(),
-            place: bill.place.ok_or_else(nowhere)?,
+            route: bill.route.clone().ok_or_else(nowhere)?,
         }))
     }
 
@@ -828,16 +853,7 @@ impl Tool {
             reach: format!(
                 "{sandbox}{name} itself runs as you and sends what it reads to {address}. It gets \
                  a token of this account and not your sign-in. {}",
-                match OnlyGateway::EXISTS {
-                    true => {
-                        format!(
-                            "During a run Orchard keeps it from every other address. It {CAN_STILL}"
-                        )
-                    }
-                    false => "Not enforced here: on this system Orchard cannot keep it from other \
-                              addresses, and does not look again where this one leads."
-                        .into(),
-                }
+                held(account)
             ),
             pays: format!(
                 "By use, whoever gets the bill of {address}. Orchard does not count it. Models: \
@@ -848,7 +864,7 @@ impl Tool {
                 token: account.command.clone(),
                 mark: hash(&account.for_runs().id),
                 server: account.server(),
-                place: account.place,
+                route: account.route(),
             }),
             named: account.models.clone(),
             asking: Mutex::default(),
@@ -1030,6 +1046,7 @@ fn not_found(name: &str, program: &str, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use orchard_runner::Reach as Where;
     use orchard_store::AtLimit;
 
     use super::{
@@ -1380,12 +1397,12 @@ mod tests {
 
     #[test]
     fn nothing_starts_on_an_account_that_cannot_be_held_to_its_place() {
-        let why_not = |server: &str, place, holder| {
+        let why_not = |server: &str, place: Option<Where>, holder| {
             let bill = Bill {
                 token: vec![],
                 mark: String::new(),
                 server: server.into(),
-                place,
+                route: place.map(Route::Direct),
             };
             let why = bill.why_not(holder);
             why.map(|why| (why.text, why.passing))
@@ -1437,6 +1454,53 @@ mod tests {
     }
 
     #[test]
+    fn nothing_starts_behind_a_proxy_that_is_not_as_confirmed_or_where_nobody_holds_the_tool() {
+        let holder = Holder {
+            private: std::env::temp_dir(),
+            helper: GuardCommand {
+                program: "/nowhere/orchard".into(),
+                args: vec![],
+            },
+            port: OnceLock::from(4777),
+        };
+        let why_not = |server: &str, proxy: &str, reach, holder| {
+            let bill = Bill {
+                token: vec![],
+                mark: String::new(),
+                server: server.into(),
+                route: Some(Route::Proxy {
+                    server: proxy.into(),
+                    reach,
+                }),
+            };
+            bill.why_not(holder).unwrap().text
+        };
+        // Nobody looks for this name, so it is no reason.
+        let (name, here) = ("gateway.invalid:443", Where::ThisComputer);
+        for (server, proxy, reach, says) in [
+            (name, "127.0.0.1:3128", here, "to keep its tool to"),
+            (name, "127.0.0.1:4777", here, "Orchard itself"),
+            (name, "127.0.0.1:80", here, "with another one"),
+            (
+                name,
+                "127.0.0.1:3128",
+                Where::OwnNetwork,
+                "Now it leads to a server on this computer",
+            ),
+            (
+                "127.0.0.1:4000",
+                "127.0.0.1:3128",
+                here,
+                "not on the internet",
+            ),
+        ] {
+            let why = why_not(server, proxy, reach, Some(&holder));
+            assert!(why.contains(says), "{server} by {proxy}: {why}");
+        }
+        assert!(why_not(name, "127.0.0.1:3128", here, None).ends_with(NOT_HELD));
+    }
+
+    #[test]
     fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("codex"), "").unwrap();
@@ -1448,6 +1512,7 @@ mod tests {
             headers: Default::default(),
             command: vec!["/bin/token".into()],
             place: Some(Where::Outside),
+            proxy: None,
         };
         let path = dir.path().to_str().unwrap();
         let mut tools = Tools::new(

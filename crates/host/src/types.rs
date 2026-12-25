@@ -132,8 +132,12 @@ words! {
     enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
     /// - `clear`: nothing has to be repaired before going on.
-    /// - `findings`: something has to be, or could not be checked. `gaps` names each one.
+    /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// - `blocks`: it must not be taken like this.
+    /// - `matters`: it should be repaired.
+    /// - `small`: it can stay, also beside the word `clear`.
+    enum Weight { Blocks, Matters, Small, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
     enum AcceptNeed { ChecksPassed, IndependentReview, }
@@ -464,6 +468,8 @@ sent! {
         ;
         /// The branch the folder stands on. Absent if it stands on none, or if that cannot be told.
         branch: String,
+        /// The newest commit of that branch. Absent if it has none yet, or if that cannot be told.
+        commit: String,
     }
 
     /// Questions go to the project's Lead first. It cannot decide a design or give permission.
@@ -963,6 +969,28 @@ sent! {
         test_it: TestIt,
         /// Present if its phase is the independent review.
         review: Reviewed,
+        /// What the review of a pull request found, the heaviest first. Absent if it has no such list.
+        findings: Vec<Finding>,
+    }
+
+    /// Words of a reviewer who read what somebody else wrote. The place was in the reviewed commit.
+    #[derive(Deserialize)]
+    struct Finding {
+        weight: Weight,
+        /// What is wrong and who it hurts.
+        text: String,
+        /// How the reviewer knows.
+        evidence: String,
+        ;
+        place: FoundAt,
+    }
+
+    #[derive(Deserialize)]
+    struct FoundAt {
+        file: String,
+        ;
+        /// Of the whole file, from 1.
+        line: u64,
     }
 
     /// Who has a result that the owner lets the Lead accept. The owner may decide it in any case.
@@ -973,6 +1001,8 @@ sent! {
         because: String,
         /// What the Lead wrote when it left it to the owner.
         note: String,
+        /// What the Lead would ask the worker to change. The worker gets only what the owner sends.
+        repair: String,
     }
 
     /// What one worker says, and never a check that passed. So show who said it.
@@ -1785,6 +1815,18 @@ sent! {
         conflicts: Vec<String>,
     }
 
+    /// What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
+    /// Each part is Markdown in which no word of the reviewer does anything on GitHub.
+    struct ReviewText {
+        /// Which commit it is about, and what the review says.
+        start: String,
+        /// The summary, each finding with the heaviest first, and what could not be checked. If
+        /// `Review.whose` is `others_copy`, the owner chooses each one.
+        parts: Vec<String>,
+        /// That a model wrote it.
+        end: String,
+    }
+
     /// The words of a pull request at GitHub. Somebody else can have written them.
     struct StaysThere { title: String, text: String, }
 
@@ -2579,11 +2621,13 @@ received! {
         signed_in: Option<String>,
         asks: Option<Asks>,
         /// The full path of a git repository that every run in this thread reads. It gets a copy of the
-        /// last commit there, and nothing changes the folder.
+        /// last commit there, and nothing changes the folder. With it, `git` and `commit` are needed.
         folder: Option<String>,
         /// `Repository.git` of it as it was on screen. Refused as outdated if the folder leads
         /// elsewhere now.
         git: Option<String>,
+        /// `Repository.commit` of it as it was on screen. Refused as outdated if there is a newer one.
+        commit: Option<String>,
     }
 
     /// Starts the agent with the same tap, unless one is at work. Then the message waits for it.

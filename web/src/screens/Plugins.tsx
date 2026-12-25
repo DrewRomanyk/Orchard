@@ -249,7 +249,7 @@ function Accept({ account, risk: { says, number, acceptedAt } }: { account: Acco
     id: "the account", name: "the name", says: "what cannot be proven",
     risk: (_, now) => (now.number === own ? undefined : "whether you accepted it"),
   });
-  const accept = !shown.facts?.risk.accepted;
+  const accept = !(shown.facts?.risk.accepted ?? acceptedAt !== undefined);
   return (
     <Act look={accept ? "go" : "plain"} change={change} shown={shown} onAct={(was) => {
       setOwn(was.risk.number + 1);

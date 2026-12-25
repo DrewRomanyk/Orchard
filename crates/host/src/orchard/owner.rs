@@ -29,7 +29,7 @@ use super::{
     merges::Attempt,
     newer::Together,
     nothing_here, places, plans,
-    projects::{check_how_to_try, check_new, real_folder, repository_of},
+    projects::{check_how_to_try, check_new, real_folder, repository_of, same_repository},
     runner,
     runs::Why,
     show::{self, Around, Copied},
@@ -615,6 +615,10 @@ impl OwnerDesk for Orchard {
         self.would_bring(phase, of, save).await
     }
 
+    async fn review_text(&self, task: &str) -> Reply<ReviewText> {
+        self.text_of_review(task).await
+    }
+
     async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
         self.would_send(task).await
     }
@@ -703,6 +707,7 @@ impl OwnerDesk for Orchard {
             git: found.git.to_string_lossy().into_owned(),
             inside: found.inside,
             branch: found.branch,
+            commit: found.commit.map(|commit| commit.as_str().to_owned()),
         })
     }
 
@@ -710,22 +715,10 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &new.request_id);
         check_new(&new.name, &new.checks)?;
         let repo = real_folder(&new.repo)?;
-        if self.options.demo.as_ref().is_some_and(|own| *own != repo) {
-            let why = "This is a demo, and it works only in its own project. Start Orchard \
-                       without --demo to add a repository of yours.";
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
+        self.not_in_a_demo(&repo)?;
         let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
         if !self.store.was_made(tap).await? {
-            let folder = repo.clone();
-            let found = blocking(move || repository_of(&folder)).await??;
-            if found.git.to_str() != Some(&new.git) {
-                let now = found.git.display();
-                return Err(outdated(&format!(
-                    "This folder belongs to the repository at {now}, not to the one the page \
-                     showed."
-                )));
-            }
+            let found = same_repository(&repo, &new.git).await?;
             self.not_connected_yet(&new.git, base).await?;
             // This can take long, so no other tap waits for it.
             self.try_repository(repo, found.git, base.into()).await?;

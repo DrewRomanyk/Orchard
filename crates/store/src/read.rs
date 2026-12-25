@@ -24,7 +24,7 @@ use crate::{
     pauses::{self, For, PauseView},
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
-    results::CheckShown,
+    results::{CheckShown, Finding},
     reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
@@ -203,6 +203,8 @@ pub struct ResultView {
     pub gaps: Vec<String>,
     /// How it ended if it is a review.
     pub review: Option<Word>,
+    /// The heaviest first.
+    pub findings: Vec<Finding>,
     pub at: String,
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
@@ -218,6 +220,8 @@ pub struct Offer {
     pub because: String,
     /// What the Lead wrote when it handed it up.
     pub note: String,
+    /// What it would ask the worker to change. The owner has not sent it.
+    pub repair: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1346,6 +1350,8 @@ impl ResultView {
             }),
             None => None,
         };
+        let mut findings: Vec<Finding> = from_json(row.try_get("findings")?)?;
+        findings.sort_by_key(|one| one.weight);
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,
@@ -1357,12 +1363,14 @@ impl ResultView {
             review: row
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
+            findings,
             at: row.try_get("at")?,
             offer: match row.try_get("was_offered")? {
                 true => Some(Offer {
                     with_lead: row.try_get("with_lead")?,
                     because: row.try_get("offer_because")?,
                     note: row.try_get("offer_note")?,
+                    repair: row.try_get("offer_repair")?,
                 }),
                 false => None,
             },
@@ -1459,7 +1467,8 @@ async fn phase_summaries(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
-        coalesce(o.lead_note,'') AS offer_note, o.result IS NOT NULL AND o.owner_because IS NULL
+        coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
+        o.result IS NOT NULL AND o.owner_because IS NULL
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
                 WHERE q.space=r.space AND q.result=r.id) AS with_lead
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
