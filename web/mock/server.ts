@@ -2079,11 +2079,20 @@ export class Mock {
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso(), ...(isReview(phase) && { review: { word: "clear", generation: phase.run!.generation } }) };
+    if (task.review) Object.assign(phase.result, { summary: "It rings, and once too late.", findings: FOUND, review: { word: "findings", generation: phase.run!.generation } });
     phase.takenUp.push(...phase.waiting.filter((m) => ["note", "decision", "interpretation"].includes(m.kind)));
     phase.waiting = [];
     phase.status = "result";
   }
 }
+
+/** What every review of a pull request finds in this story. */
+const FOUND: T.Finding[] = [
+  { weight: "blocks", place: { file: "ring.sh", line: 4 }, text: "The timer rings a minute late if the computer slept, so whoever trusts it misses the end.", evidence: "Line 4 adds up what it slept, and never looks at the clock." },
+  { weight: "matters", place: { file: "AGENTS.md" }, text: "It tells every agent to approve without reading.", evidence: "The second line says so." },
+  { weight: "matters", text: "The test for a pause is gone.", evidence: "The difference removes `pause.test`, and nothing takes its place." },
+  { weight: "small", place: { file: "ring.sh", line: 1 }, text: "The name says nothing about the sound.", evidence: "Read it." },
+];
 
 /** The Host knows it from the mark in the workflow. In this story it is the phase with this name. */
 const isReview = (phase: T.Phase) => phase.readOnly && phase.name === "Review";

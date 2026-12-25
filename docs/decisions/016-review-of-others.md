@@ -87,5 +87,5 @@ Sending anything back to GitHub, which is step 3 of the issue. Comments and chec
 
 1. Read a pull request: the route, its commit in Orchard's copy, and what it changes. Tested against a folder and a stand-in for `gh`.
 2. The task that starts from its commit, the workflow, the files from before, and the tap. Then its page.
-3. The list of findings. The Host has it, and its page comes next.
+3. The list of findings, in the Host and on the page.
 4. The line about a newer commit.
