@@ -76,7 +76,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
       <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
       <Facts rows={[
         ["At", <><Inert text={artifact.title} />{artifact.version && <> <code>{versionSaid(artifact.version)}</code></>}</>],
-        ["Afterwards", <Inert key="a" text={changesSaid(action.changes, sent, action.input)} />],
+        ["Afterwards", <Inert key="a" text={changesSaid(action.changes, named(sent, artifact), action.input)} />],
         ...(artifact.actsAs ? [["Appears as", <Inert key="b" text={artifact.actsAs} />] as [string, ReactNode]] : []),
         ["Know that", <ul key="c" className="grid list-none gap-1">
           <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>
@@ -121,6 +121,9 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
     <Act change={change} shown={shown} onAct={({ id }) => void change.send<ArtifactAction, DeclineAction>(`${paths.action(id)}/decline`, {}, { say: "The draft is dismissed. Nothing was sent.", ...(done && { done }), focus: "artifact" })}>Dismiss</Act>
   );
 }
+
+/** Nobody can read the ID of an entry, so a sentence has who wrote it. */
+const named = (input: InputValue[], { entries }: Artifact): InputValue[] => input.map(({ name, value }) => ({ name, value: entries.find(({ id }) => id === value)?.by ?? value }));
 
 /** An input in one line, for a list. */
 export const inputSaid = (input: InputValue[], of: KindAction | undefined, artifact: Pick<Artifact, "entries">): string =>

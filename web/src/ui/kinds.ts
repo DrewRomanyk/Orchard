@@ -1,5 +1,6 @@
 import type { ActionRule, ArtifactAction, ArtifactField, Condition, FieldType, How, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
-import { clock, list } from "./words.ts";
+import { timeNow } from "./settings.ts";
+import { list } from "./words.ts";
 
 // How the page says what a kind of artifacts told Orchard: its fields, its inputs and the rules of the owner.
 // contracts/artifact has the meaning of each. The Host decides; this is for what the owner is still choosing.
@@ -18,7 +19,7 @@ export function allowedBy({ by, decidedBy, rule }: Pick<ArtifactAction, "by" | "
 /** A value as a person reads it. Choices are the kind's own words. */
 export const valueSaid = (type: FieldType | undefined, value: Value | undefined): string =>
   value === undefined ? "Not known" : typeof value === "boolean" ? (value ? "Yes" : "No")
-    : type === "time" ? clock(String(value)) : type === "choice" ? String(value).replaceAll("_", " ") : String(value);
+    : type === "time" ? timeNow(String(value)) : type === "choice" ? String(value).replaceAll("_", " ") : String(value);
 
 const compares = (a: Value | undefined, b: Value) => (typeof a === typeof b ? (a! < b ? -1 : a! > b ? 1 : 0) : undefined);
 

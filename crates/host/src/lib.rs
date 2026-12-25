@@ -17,6 +17,7 @@ pub mod link;
 pub mod orchard;
 pub mod own_parts;
 mod owner;
+mod panel;
 mod proof;
 mod reader;
 mod room_tools;

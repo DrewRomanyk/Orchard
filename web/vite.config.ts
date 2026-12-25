@@ -33,15 +33,13 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       host: "127.0.0.1",
       // Orchard chooses it when the owner tries a result, and nothing answers on another one.
       ...(process.env.PORT ? { port: Number(process.env.PORT), strictPort: true } : {}),
-      proxy: {
-        "/api": {
-          target: `http://127.0.0.1:${host.port || 80}`,
-          headers: { host: host.host },
-          configure: (proxy) => proxy.on("proxyReq", (request) => {
-            if (request.getHeader("origin")) request.setHeader("origin", host.origin);
-          }),
-        },
-      },
+      proxy: Object.fromEntries(["/api", "/panels"].map((path) => [path, {
+        target: `http://127.0.0.1:${host.port || 80}`,
+        headers: { host: host.host },
+        configure: (proxy) => proxy.on("proxyReq", (request) => {
+          if (request.getHeader("origin")) request.setHeader("origin", host.origin);
+        }),
+      }])),
     },
   };
 });

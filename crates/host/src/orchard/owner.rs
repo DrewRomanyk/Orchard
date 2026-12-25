@@ -558,6 +558,13 @@ impl Orchard {
 }
 
 impl OwnerDesk for Orchard {
+    async fn panel(&self, address: &str) -> Reply<String> {
+        let gone = || Refusal::new(Problem::NotFound, "This panel is not there any more.");
+        let kind = self.panels.kind_at(address).ok_or_else(gone)?;
+        let file = self.panel_of(&kind).await?;
+        String::from_utf8(file).map_err(|_| gone())
+    }
+
     async fn inbox(&self) -> Reply<Inbox> {
         Ok(self.needs().await?.1)
     }
@@ -2169,5 +2176,12 @@ mod tests {
         assert!(fits("The design", &older, most_for(&longer)).is_err());
         // One sign, but two for a browser.
         assert!(fits("The title", "\u{1f600}", 1).is_err());
+    }
+}
+
+impl Orchard {
+    // TODO: comes with the store of artifacts.
+    async fn panel_of(&self, _kind: &str) -> Reply<Vec<u8>> {
+        Err(Refusal::new(Problem::NotFound, "Orchard has no kinds yet."))
     }
 }

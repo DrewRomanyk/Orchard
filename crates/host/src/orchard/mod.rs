@@ -74,6 +74,7 @@ use crate::{
     Feed, Host, HostKey, RoomTools,
     by_use::{All, BY_USE, Is, Kept, Tokens},
     desk::Reply,
+    panel::Panels,
     types::{Changed, Problem, Refusal},
 };
 use accounts::{Ask, Tools};
@@ -140,6 +141,8 @@ pub struct Parts {
     /// Why a run could not be finished, as its log says already.
     said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
+    /// Where the panels of the kinds are, as long as this Host runs.
+    panels: Panels,
     /// The projects whose new results Orchard looks at for the Lead.
     offering: checks::OneEach,
     trials: trials::Trials,
@@ -342,6 +345,7 @@ impl Orchard {
             live: runs::Live::default(),
             tokens: Tokens::default(),
             said: Mutex::default(),
+            panels: Panels::default(),
             checks: checks::Checks::default(),
             offering: checks::OneEach::default(),
             trials: trials::Trials::default(),

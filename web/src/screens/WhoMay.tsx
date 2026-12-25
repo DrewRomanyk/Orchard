@@ -70,6 +70,9 @@ export function ChooseWhoMay({ about, close }: { about: About | undefined; close
   );
 }
 
+/** What a rule changed itself never sets it off again, so without hours a step stays the only one. */
+const HOURS = 24;
+
 const SCOPES: Scope[] = ["project", "task", "one"];
 
 function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: About & { rules: Rules["rules"]; close: () => void }) {
@@ -83,7 +86,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const set = (next: Partial<Choosing>) => keep({ ...chosen, ...next });
   const pick = (who: WhoMay) => set({
     who, conditions: who === "owner" ? [] : chosen.conditions.length ? chosen.conditions : action.suggests,
-    input: who === "by_itself" ? startInput(kind, action, artifact, chosen.input) : chosen.input.filter((one) => one.is === undefined && one.from === undefined), everyHours: who === "by_itself" ? chosen.everyHours : undefined,
+    input: who === "by_itself" ? startInput(kind, action, artifact, chosen.input) : chosen.input.filter((one) => one.is === undefined && one.from === undefined), everyHours: who === "by_itself" ? chosen.everyHours ?? HOURS : undefined,
   });
   const own = rules.find((rule) => rule.kindId === kind.id && rule.action === action.name && (chosen.scope === "one" ? rule.artifactId === artifact.id : chosen.scope === "task" ? rule.taskId === taskId : rule.taskId === undefined && rule.artifactId === undefined));
   const change = useChange();

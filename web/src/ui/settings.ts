@@ -63,3 +63,6 @@ export function useClock(): (at: string | Date) => string {
   const { hours } = useSettings();
   return (at) => clock(at, hours);
 }
+
+/** The same outside of a component, for a time within a sentence. */
+export const timeNow = (at: string): string => clock(at, settings.hours);

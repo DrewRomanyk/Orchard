@@ -18,7 +18,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use host::{Desk, LEAD, Owner, PAGE_KEY, READER, Running, WORKER, read_answer, samples, with};
+use host::{
+    A_PANEL, Desk, LEAD, Owner, PAGE_KEY, PANEL, READER, Running, WORKER, read_answer, samples,
+    with,
+};
 use lasting::lasting_folder;
 use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
@@ -125,9 +128,63 @@ async fn the_cookie_and_every_answer_carry_their_protections() {
         let policy = answer.header("content-security-policy").unwrap();
         assert!(policy.starts_with("default-src 'none'; script-src 'self'; style-src 'self';"));
         assert!(policy.ends_with("frame-ancestors 'none'"));
+        let panels = format!("; frame-src {}/panels/; ", own_name(host.port));
+        assert!(policy.contains(&panels), "{policy}");
         assert!(!policy.contains("unsafe") && !policy.contains("http"));
         assert_eq!(answer.header("access-control-allow-origin"), None);
     }
+}
+
+/// The file of a stranger. What its frame can do in a real browser is tried in `web/tests/panel`.
+#[tokio::test]
+async fn a_panel_comes_closed_and_only_into_a_frame_of_the_page() {
+    let host = host();
+    let panel = format!("/panels/{PANEL}");
+    // The frame has no key that it could show, and some browsers leave out the cookie too.
+    let mut frame = host.page();
+    frame.retain(|(name, _)| *name != PAGE_KEY && *name != "Origin");
+    let ask = async |path: &str, headers: &[(&'static str, String)]| {
+        host.ask("GET", path, headers, "").await
+    };
+    let dest = |place: &str| with(&frame, "Sec-Fetch-Dest", place);
+    for headers in [frame.clone(), dest("iframe")] {
+        let answer = ask(&panel, &headers).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        assert!(answer.body.starts_with("<!doctype html>") && answer.body.ends_with(A_PANEL));
+        let is = |name, value| assert_eq!(answer.header(name), Some(value), "{}", answer.head);
+        is("content-type", "text/html; charset=utf-8");
+        is("connection-allowlist", "()");
+        is("cache-control", "no-store");
+        is("referrer-policy", "no-referrer");
+        is("x-content-type-options", "nosniff");
+        let policy = answer.header("content-security-policy").unwrap();
+        let walls = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-";
+        assert!(policy.starts_with(walls), "{policy}");
+        assert!(policy.ends_with("frame-ancestors 'self'"), "{policy}");
+        // Orchard's own lines and the one script of the file.
+        assert_eq!(policy.matches("'sha256-").count(), 2, "{policy}");
+        assert!(
+            !policy.contains("'self';") && !policy.contains("http"),
+            "{policy}"
+        );
+    }
+    let refused = |answer: host::Answer, status, word: &str| {
+        assert_eq!((answer.status, answer.refusal().as_str()), (status, word));
+        let policy = answer.header("content-security-policy").unwrap();
+        assert!(policy.ends_with("frame-ancestors 'none'"), "{policy}");
+    };
+    refused(ask(&panel, &dest("document")).await, 403, "forbidden");
+    refused(ask(&panel, &dest("empty")).await, 403, "forbidden");
+    let foreign = with(&dest("iframe"), "Sec-Fetch-Site", "cross-site");
+    refused(ask(&panel, &foreign).await, 403, "forbidden");
+    for nowhere in ["/panels/a.b.d", "/panels/", "/panels", "/panels/a.b.c/d"] {
+        refused(ask(nowhere, &dest("iframe")).await, 404, "not_found");
+    }
+    refused(
+        host.ask("POST", &panel, &host.page(), "{}").await,
+        405,
+        "not_found",
+    );
 }
 
 #[tokio::test]
@@ -583,7 +640,8 @@ async fn no_credential_works_on_the_other_side() {
         let place = format!("{method} {path}");
         let path = path
             .replace("{revision}", "1")
-            .replace("{tool}", "get_brief");
+            .replace("{tool}", "get_brief")
+            .replace("{address}", PANEL);
         let path = path.replace("{id}", "x") + "?of=c1&save=2";
         let ask = async |headers: &[(&'static str, String)]| {
             host.ask(method.as_str(), &path, headers, "{}").await
@@ -611,7 +669,7 @@ async fn no_credential_works_on_the_other_side() {
                 Access::Worker | Access::Reader => {
                     refused(ask(&alone).await, 401, "signed_out");
                 }
-                Access::Owner | Access::Anyone => {
+                Access::Owner | Access::Anyone | Access::Panel => {
                     refused(ask(&alone).await, 403, "forbidden");
                 }
             }
@@ -634,7 +692,8 @@ async fn no_credential_works_on_the_other_side() {
                 refused(ask(&host.page()).await, 401, "signed_out");
                 refused(ask(&posing).await, 401, "signed_out");
             }
-            Access::Anyone => {}
+            // Its address is the secret, and it shows nobody's work.
+            Access::Anyone | Access::Panel => {}
         }
     }
     assert!(host.desk.done().is_empty(), "{:?}", host.desk.done());

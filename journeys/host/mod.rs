@@ -27,6 +27,9 @@ use tokio::{
 pub const WORKER: &str = "worker-token";
 pub const LEAD: &str = "lead-token";
 pub const READER: &str = "reader-token";
+/// Where the only panel is.
+pub const PANEL: &str = "a.b.c";
+pub const A_PANEL: &str = "<p>10 %</p><script>one</script>";
 
 /// Remembers what reached it, and keeps what a real one keeps in its database.
 #[derive(Default)]
@@ -156,6 +159,16 @@ macro_rules! samples {
 }
 
 impl OwnerDesk for Desk {
+    async fn panel(&self, address: &str) -> Reply<String> {
+        match address {
+            PANEL => Ok(A_PANEL.into()),
+            _ => Err(Refusal::new(
+                Problem::NotFound,
+                "This panel is not there any more.",
+            )),
+        }
+    }
+
     async fn phase_log(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.note(format!("phase_log {phase} {part:?}"));
         Ok(samples::log())

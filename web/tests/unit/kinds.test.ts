@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ActionRule, ArtifactField, KindField, KindInput } from "../../src/api/types.ts";
+import { changesSaid, clean, counting, holds, ruleSaid, wrong } from "../../src/ui/kinds.ts";
+
+const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
+const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
+
+test("a condition holds, does not hold, or nobody knows", () => {
+  assert.equal(holds(fields, { field: "checks", is: "passed" }), true);
+  assert.equal(holds(fields, { field: "checks", is: "failed" }), false);
+  assert.equal(holds(fields, { field: "percent", atLeast: 10, atMost: 15 }), true);
+  assert.equal(holds(fields, { field: "percent", atMost: 14 }), false);
+  // Not known is never a yes: a value is missing, the field is gone, or it has another type now.
+  assert.equal(holds(fields, { field: "approved", is: "yes" }), undefined);
+  assert.equal(holds(fields, { field: "other", is: "yes" }), undefined);
+  assert.equal(holds(fields, { field: "checks", atLeast: 1 }), undefined);
+});
+
+const kind = { fields: [{ name: "checks", title: "Checks", type: "choice" }, { name: "percent", title: "New", type: "number" }] as KindField[] };
+const percent = { name: "percent", title: "Percent", type: "number", values: [], optional: false, atLeast: 0, atMost: 100 } as unknown as KindInput;
+const action = { title: "Set the share", input: [percent] };
+
+test("a rule is one sentence with its conditions, its limits and where it counts", () => {
+  const rule = { who: "by_itself" as const, conditions: [{ field: "checks", is: "passed" }], input: [{ name: "percent", from: "percent", step: 10, atMost: 50 }], everyHours: 24, scope: "task" as const };
+  assert.equal(ruleSaid(kind, action, rule), "Orchard does “Set the share” by itself for this task, with “Percent” 10 above “New”, at most 50, as soon as “Checks” is passed. It does it for exactly the version that it checked, and once for each version, at most every 24 hours.");
+  assert.equal(ruleSaid(kind, action, { ...rule, who: "lead", input: [], scope: "project" }), "The Lead may do “Set the share” without asking you, if “Checks” is passed. Otherwise it is a draft for you.");
+  assert.equal(ruleSaid(kind, action, { ...rule, who: "owner" }), "“Set the share” waits for you each time for this task.");
+});
+
+test("the narrowest rule counts, and only for its own kind, action and place", () => {
+  const rule = (number: number, place: Partial<ActionRule>) => ({ number, action: "set", kindId: "k", ...place }) as ActionRule;
+  const rules = [rule(1, {}), rule(2, { taskId: "t" }), rule(3, { artifactId: "a" }), rule(4, { action: "other" }), rule(5, { kindId: "l", artifactId: "b" })];
+  const at = (artifactId: string, taskId?: string) => { const found = counting(rules, { action: "set", kindId: "k", artifactId, taskId }); return [found?.rule.number, found?.scope]; };
+  assert.deepEqual(at("a", "t"), [3, "one"]);
+  assert.deepEqual(at("b", "t"), [2, "task"]);
+  assert.deepEqual(at("b", "u"), [1, "project"]);
+  assert.deepEqual(at("b"), [1, "project"]);
+  assert.equal(counting([], { action: "set", kindId: "k", artifactId: "a", taskId: "t" }), undefined);
+});
+
+test("an input is checked before it is sent, and nothing else goes along", () => {
+  const says = (value?: string | number | boolean) => wrong([percent], value === undefined ? [] : [{ name: "percent", value }]);
+  assert.equal(says(25), undefined);
+  assert.equal(says(), "Fill in “Percent” first.");
+  assert.equal(says("25"), "“Percent” is not a number.");
+  assert.equal(says(Number.NaN), "“Percent” is not a number.");
+  assert.equal(says(-1), "“Percent” is at least 0.");
+  assert.equal(says(101), "“Percent” is at most 100.");
+  assert.deepEqual(clean([percent], [{ name: "hidden", value: "x" }, { name: "percent", value: 5 }, { name: "percent", value: 6 }]), [{ name: "percent", value: 5 }]);
+});
+
+test("a sentence of the kind has the inputs in it, and says what is missing", () => {
+  assert.equal(changesSaid("{percent} % get it", [{ name: "percent", value: 25 }], [percent]), "25 % get it");
+  assert.equal(changesSaid("{percent} % get it", [], [percent]), "… % get it");
+});
