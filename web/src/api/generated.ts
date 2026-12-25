@@ -6,6 +6,9 @@ export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 export const LONGEST_MESSAGE = 4000;
 
+/** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
+export const LONGEST_FOR_LEAD = 60000;
+
 /** Who accepts the result of one phase. */
 export type AcceptBy = {
   phase: string,
@@ -255,6 +258,11 @@ export type AwaitedFlag = {
   flag?: string,
 };
 
+export type Became = {
+  taskId: string,
+  title: string,
+};
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */
@@ -300,6 +308,12 @@ export type ByItself = {
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
   asks?: Asks,
+};
+
+export type CameFrom = {
+  threadId: string,
+  /** `Thread.begins`. */
+  begins: string,
 };
 
 /** All of it replaces what was there. */
@@ -523,6 +537,8 @@ export type Design = {
   publication?: Publication,
   /** Present when `latest` is newer than the approved revision. */
   edit?: DesignEdit,
+  /** What nobody has written yet in `latest`. Absent if there is nothing like that. */
+  untouched?: Untouched,
 };
 
 export type DesignEdit = {
@@ -684,6 +700,16 @@ export type GoOn = {
   starts: Array<SeenStart>,
 };
 
+/**
+ * The owner handed the thread to the Lead of this project, up to its message `newest` and with
+ * nothing that came after it. Whether the Lead read it is not known.
+ */
+export type HandedTo = {
+  projectId: string,
+  newest: number,
+  at: string,
+};
+
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
 export type HelpOption = {
@@ -813,8 +839,11 @@ export type InboxItem = {
   requestId?: string,
 };
 
-/** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
+/**
+ * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
+ * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+ */
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen";
 
 /**
  * An open pull request at the project's place. All texts and names in it are
@@ -924,8 +953,8 @@ export type Lead = {
   /** A worker's question may start it. Always false on a Claude plan. */
   startsItself: boolean,
   status: LeadStatus,
-  /** Questions it may still take before the owner acts on the project. */
-  left: number,
+  /** Questions and results that it got since the owner last did something in the project. */
+  had: number,
   /** Asking it needs the owner to say they looked at what its last run did. */
   needsReview: boolean,
   /** Questions it has not settled yet. Its next run gets them. */
@@ -953,6 +982,8 @@ export type LeadMessage = {
    * `waits` needs a tap.
    */
   state?: TalkState,
+  /** Only for the owner's: the thread that they handed over with it. */
+  thread?: WithThread,
 };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
@@ -1141,6 +1172,11 @@ export type NewTask = {
   design: string,
   /** The draft that the owner began with. It ends with this. */
   draft?: number,
+  /**
+   * The thread that they had beside it. It stays, and the task says that it came from there.
+   * Not together with a draft.
+   */
+  thread?: string,
 };
 
 export type NewWait = {
@@ -1377,6 +1413,8 @@ export type PhaseLine = {
   id: string,
   name: string,
   status: PhaseStatus,
+  /** Present while a worker is at work and Orchard cannot see it. */
+  unseen?: Unseen,
 };
 
 export type PhaseResult = {
@@ -1652,6 +1690,10 @@ export type ProposalLine = {
   starts?: ProposalStarts,
   /** The task that it became. */
   taskId?: string,
+  /** The thread that the Lead made it of. The Host lets it name only one that it was given. */
+  cameFrom?: CameFrom,
+  /** See `Design.untouched`. */
+  untouched?: Untouched,
 };
 
 /** Phases by name. The owner chooses the account, or that the line asks them first. */
@@ -1751,6 +1793,14 @@ export type PullRequest = {
    * tell, or not in time: then nobody knows.
    */
   conflicts?: Array<string>,
+};
+
+/** The owner puts a thread away, or takes it back. It starts, stops and deletes nothing. */
+export type PutAway = {
+  requestId: string,
+  away: boolean,
+  /** `Thread.newest` on screen. A later message brings a thread back by itself. */
+  newest: number,
 };
 
 export type ReadAt = {
@@ -2614,6 +2664,8 @@ export type Task = {
   rest?: Rest,
   /** The connected tool that wrote its first text, by the owner's name for it. */
   draftedBy?: string,
+  /** The thread that the owner made it of. */
+  cameFrom?: CameFrom,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
   id: string,
@@ -2728,11 +2780,20 @@ export type Thread = {
   /** The newest one. */
   run: Run,
   /**
+   * The tasks that came from it, oldest first. The owner wrote them beside it, or accepted them
+   * in the list of a Lead that had it to read.
+   */
+  became: Array<Became>,
+  /** The projects whose Leads the owner handed it to, each with the time that reached furthest. */
+  handedTo: Array<HandedTo>,
+  /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-   * for it. This is when the owner wrote the oldest of them.
+   * for it. This is when the owner wrote the oldest of them. Absent while it is away.
    */
   waits?: string,
+  /** When the owner put it away. The next message in it brings it back. */
+  away?: string,
   /** The folder that it reads for good. Absent if it reads none. */
   reads?: FolderRead,
 };
@@ -2781,6 +2842,34 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+/**
+ * The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
+ * in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
+ * that cannot be started at all is not meant here, see `Inbox.plugins`.
+ */
+export type Unseen = {
+  since: string,
+  /** One sentence of Orchard's. What the plugin says is in the log. */
+  why: string,
+};
+
+/**
+ * Sections of a design that still say exactly what the template says. The template is the one of
+ * the workflow as it was when the task or the list was made. It refuses nothing.
+ */
+export type Untouched = {
+  /** Their headings, in the order of the text. */
+  sections: Array<string>,
+  /** Nothing else stands there: the design is still the template. */
+  all: boolean,
+};
+
+/** A thread as far as the page showed it. */
+export type UpTo = {
+  threadId: string,
+  newest: number,
 };
 
 /**
@@ -2905,6 +2994,17 @@ export type Whose = "place" | "own_copy" | "others_copy";
 
 export type With = "lead" | "owner";
 
+/**
+ * The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
+ * instruction.
+ */
+export type WithThread = {
+  threadId: string,
+  /** `Thread.begins`. */
+  begins: string,
+  newest: number,
+};
+
 export type WithoutMerge = {
   says: string,
   /**
@@ -3016,6 +3116,8 @@ export type WriteToLead = {
   requestId: string,
   /** Left out, the tap only starts the Lead for the messages that have no answer. */
   text?: string,
+  /** Hands over a thread with the text, which it then needs. The text is the wish. */
+  thread?: UpTo,
   /** The Lead's account, which this may start. */
   accountId: string,
   /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
@@ -3063,7 +3165,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
-  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit" },
+  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
@@ -3082,13 +3184,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpState: ["open", "answered", "closed"],
   Inbox: { items: "InboxItem", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen"],
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
-  LeadMessage: { from: "With", state: "TalkState" },
+  LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -3112,7 +3214,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery" },
-  PhaseLine: { status: "PhaseStatus" },
+  PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out"],
   Plugin: { accounts: "PluginAccount" },
@@ -3125,7 +3227,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
   Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", decision: "ProposalDecision" },
-  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", instead: "SendingShown" },
@@ -3174,12 +3276,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
-  Thread: { status: "LeadStatus", run: "Run", reads: "FolderRead" },
+  Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
   ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },
@@ -3195,4 +3297,5 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Workflow: { phases: "WorkflowPhase" },
   WorkflowPhase: { accept: "SuggestedAccept" },
   WriteInThread: { asks: "Asks" },
+  WriteToLead: { thread: "UpTo" },
 };

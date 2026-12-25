@@ -1,8 +1,8 @@
 # Start on Linux
 
-The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. We did not try an Intel or AMD processor.
+The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. On 2026-12-24 an agent followed steps 2 to 6 word by word, on a computer with an AMD or Intel processor and Ubuntu 24.04 under WSL. It had an empty home folder and a script as the worker, opened the page on the same computer, and brought an older build up to date. It left out `ssh`, `loginctl enable-linger` and a restart of the machine.
 
-You need a normal user who may use `sudo`, and `ssh` from the laptop to the machine.
+You need a normal user who may use `sudo`, about 3 GB of space, and `ssh` from the laptop to the machine. If you sit at the machine itself, you need no `ssh` and leave out [step 4](#4-open-it-on-your-laptop): open the link there.
 
 ## 1. Install what is missing
 
@@ -24,7 +24,7 @@ curl -fsS https://mise.run | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-A new login finds `mise` without the second line. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
+A new login finds `mise` without the second line. What the script says at its end about activating mise in your shell is not needed for Orchard. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
 
 ### One sandbox inside another
 
@@ -45,7 +45,7 @@ Tried on 2026-12-24 on Ubuntu 24.04.5 with an ARM processor, its own kernel 6.8 
 
 ## 2. Get Orchard and build it
 
-Clone it to where it can stay, because the program reads its page and packs from there:
+Clone it to where it can stay, because the program reads its packs from there:
 
 ```sh
 git clone --branch next <address of this repository> ~/orchard
@@ -74,7 +74,7 @@ Orchard answers only on the machine itself. In a second terminal **on the laptop
 ssh -N -L 4777:127.0.0.1:4777 <user>@<machine>
 ```
 
-Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one.
+Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one. You also need a new one after you quit the browser.
 
 - **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and forward `4801:127.0.0.1:4801`.
 - `channel … open failed: administratively prohibited` means that the machine's administrator does not allow forwards.
@@ -112,13 +112,14 @@ Or from the laptop, with the user and machine from step 4:
 ssh -t <user>@<machine> '~/orchard/target/release/orchard link'
 ```
 
-You need a new one after each start of Orchard, because that signs everyone out.
+You need a new one after each start of Orchard, because that signs everyone out. Nothing puts `orchard` on your `PATH`, so wherever you read `orchard link`, it is this command.
 
 | What | How |
 |---|---|
 | Is it running, and what did it say? | `systemctl --user status orchard`, `journalctl --user -u orchard` |
 | Stop, start | `systemctl --user stop orchard`, `systemctl --user start orchard`. Agents are stopped, and their unsaved edits are kept apart. A check that ran starts again. |
-| Another port | `systemctl --user edit orchard`, with the three lines below |
+| Another port | `systemctl --user edit orchard`, with the three lines below, between the two comments that the editor shows. Then `systemctl --user restart orchard`. `orchard link` finds the new port by itself. Forward that one from the laptop. |
+| It says `failed`, and `start-limit-hit` | It started more than five times in five minutes, for example because an Orchard in a terminal still had the data. The log says why. Repair that, then `systemctl --user reset-failed orchard` and start it. |
 | A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself. There is no way back, so copy `~/.local/share/orchard` before, while it is stopped. |
 
 ```ini
@@ -136,5 +137,15 @@ If your copy of `orchard.service` says `KillMode=mixed`, that happens after ever
 **Memory.** If a worker or check needs too much, systemd does not stop Orchard because of it. The kernel can still pick Orchard itself. Then it starts again, as after a crash.
 
 **Programs it doesn't find.** A service doesn't read your shell's settings, so its `PATH` is short: `~/.local/bin`, the system's folders and what mise adds. Accounts shows every folder that Orchard looked in. If yours is another one, add it with `systemctl --user edit orchard`, for example `Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin` below `[Service]`, and restart it.
+
+**A proxy of your company.** If this computer reaches the internet only through one, name it for the closed rooms of plugins. With `systemctl --user edit orchard`, then restart it:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --room-proxy http://proxy.example:3128
+```
+
+Orchard reaches servers in your own network and on this computer directly, and all others through the proxy. The Accounts page shows which is which, and asks you again if you change the proxy. Orchard cannot sign in at a proxy yet. If yours wants that, connections fail and the run's log says so. Don't write a password into the address: Orchard refuses it and doesn't start, and others on this computer could read it. `HTTPS_PROXY` changes nothing here. An account that you pay by use [names its proxy itself](pay-by-use.md#behind-a-proxy).
 
 **Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. We tried them: they give the service its own view of the files, and then no check can build its sandbox. Orchard says so when it starts.

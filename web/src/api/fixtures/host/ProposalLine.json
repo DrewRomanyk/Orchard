@@ -40,6 +40,10 @@
   },
   {
     "approves": true,
+    "cameFrom": {
+      "begins": "Why is the export slow?",
+      "threadId": "h1"
+    },
     "design": "## Outcome",
     "flag": "new-export",
     "initiativeId": "i-1",
@@ -53,6 +57,12 @@
     },
     "taskId": "t-1",
     "title": "Export button",
+    "untouched": {
+      "all": false,
+      "sections": [
+        "Scope"
+      ]
+    },
     "waits": [
       {
         "onNew": "format",

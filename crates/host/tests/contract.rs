@@ -439,10 +439,14 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "AcceptBy",
     "Answered",
+    "Became",
+    "CameFrom",
     "CheckThen",
     "ReviewThen",
     "Preparing",
+    "Unseen",
     "TheirFile",
+    "Untouched",
     "VersionOf",
     "CompletionWarning",
     "Corrected",
@@ -450,6 +454,7 @@ const PARTS: &[&str] = &[
     "Finding",
     "FolderRead",
     "FoundAt",
+    "HandedTo",
     "HelpOption",
     "LeadOffer",
     "LeadShown",
@@ -477,10 +482,12 @@ const PARTS: &[&str] = &[
     "StopPreview",
     "StopTrial",
     "Take",
+    "UpTo",
     "UpstreamAt",
     "UsageLimit",
     "WaitLine",
     "WarnedTask",
+    "WithThread",
 ];
 
 fn keys(value: &Value) -> BTreeSet<String> {
@@ -576,6 +583,7 @@ fn the_host_reads_what_the_client_sends() {
             "StartThread" => reads::<StartThread>(name, &body, required),
             "WriteInThread" => reads::<WriteInThread>(name, &body, required),
             "SeeThread" => reads::<SeeThread>(name, &body, required),
+            "PutAway" => reads::<PutAway>(name, &body, required),
             "AllowReader" => reads::<AllowReader>(name, &body, required),
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
             "LetDraft" => reads::<LetDraft>(name, &body, required),

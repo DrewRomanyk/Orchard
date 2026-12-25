@@ -38,16 +38,16 @@ Open the link it prints. The link works once. A made-up project fills with work 
 ## Use it on a project of yours
 
 1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its packs and its extension for checks from here. You can move it, but only as a whole. Orchard keeps its data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and `--data` picks another folder.
-2. **Look at Accounts.** Orchard asks each agent tool it finds whether it is signed in. That uses no model. Set a budget for those you want to use.
-3. **Add the project:** its folder, the branch that work starts from, and your check commands. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
-4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
+2. **Look at Accounts,** under Settings. Orchard asks each agent tool it finds whether it is signed in. That uses no model. What you start yourself needs no budget. Only what shall start by itself does.
+3. **Add the project:** its folder, the branch that work starts from, and your check commands. The branch needs at least one commit. Try each command in the project's settings before you rely on it. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
+4. **Write a task, approve its design and start the first phase.** A new design is a form with hints such as "What may change". Put your own words in their place before you approve it, because the agents work by it. Beside the approval the page names the parts that still have the hints. Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
 ### Like an app
 
 Chrome offers to install the page at the right end of the address bar. Orchard then has an icon and a window of its own, without tabs, and the icon counts what needs you. Orchard itself still has to run. To be rid of the app, choose Uninstall in its window's menu.
 
-Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. A last notification then asks you to sign in. If the test there does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
+Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. A last notification then asks you to sign in. It also ends when you quit the browser. If the test there does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
 
 It works the same if you reach Orchard [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). Each port is an app of its own.
 

@@ -25,8 +25,8 @@ use common::{
     own_program::own,
 };
 use orchard_runner::{
-    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Run, RunFolder, Tools,
-    contract::RoomPlan, end_room,
+    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Route, Run, RunFolder,
+    Tools, contract::RoomPlan, end_room,
 };
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -65,6 +65,10 @@ struct Stage {
     instead: Option<(&'static str, PathBuf)>,
     /// What the plan names and the owner confirmed.
     servers: BTreeMap<String, Reach>,
+    /// The way to those on the internet, if it is not the direct one.
+    by: Option<Route>,
+    /// The owner's, also if nothing goes through it.
+    proxy: Option<String>,
     tools: Tools,
 }
 
@@ -90,6 +94,8 @@ impl Stage {
             helper: helper(),
             instead: None,
             servers: BTreeMap::new(),
+            by: None,
+            proxy: None,
             // Nobody has this one here.
             tools: Tools {
                 port: 4567,
@@ -132,6 +138,13 @@ impl Stage {
         };
         let room = AgentRoom::try_out(&private, &helper())?;
         fs::write(self.path("begins"), "").unwrap();
+        let route = |reach: &Reach| match &self.by {
+            Some(by) if *reach == Reach::Outside => by.clone(),
+            _ => Route::Direct(*reach),
+        };
+        let servers = self.servers.iter();
+        let routes = servers.map(|(name, reach)| (name.clone(), route(reach)));
+        let routes = routes.collect();
         room.start(
             &Needs {
                 plan,
@@ -142,7 +155,8 @@ impl Stage {
                 scratch: &own("scratch"),
                 home: &own("private/notes/home"),
                 readable: &[token],
-                reach: &self.servers,
+                routes: &routes,
+                proxy: self.proxy.as_deref(),
                 tools: self.tools.clone(),
             },
             &guard(),
@@ -836,7 +850,9 @@ fn a_restart_settles_what_no_note_can_tell() {
         None,
         Some(&b""[..]),
         Some(b"{"),
-        Some(br#"{"above":[1],"agent":null}"#),
+        // Nobody is above this guard who takes in others. In a container that would be the first process,
+        // and it also has what the other tests here leave without a parent.
+        Some(br#"{"above":[],"agent":null}"#),
     ];
     for (note, guard) in notes
         .iter()

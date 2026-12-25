@@ -423,6 +423,7 @@ fn a_result_waits_for_its_turn_to_be_written() {
     let (place, orchard, _, task) = a_task("hang\n");
     let view = orchard.start_phase(&task, BUILD);
     until_noted(&place);
+    call(&place, phase(&view, BUILD), "get_brief", &json!({})).unwrap();
     let (begun, is_begun) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
@@ -497,6 +498,7 @@ fn a_call_that_waits_when_orchard_stops_is_answered() {
     let (place, orchard, _, task) = a_task("hang\n");
     let view = orchard.start_phase(&task, BUILD);
     until_noted(&place);
+    call(&place, phase(&view, BUILD), "get_brief", &json!({})).unwrap();
     let (begun, is_begun) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
@@ -1319,6 +1321,7 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     };
     let (before, name) = ("Check the evidence", "Challenge the behavior");
     let view = start(before);
+    tool(&view, before, "get_brief", json!({}));
     tool(&view, before, "save_progress", json!({ "note": "Read it" }));
     orchard.until_checked(task, before);
     let done = json!({ "summary": "All there", "gaps": ["No phone"] });
@@ -1956,6 +1959,9 @@ fn tap_a_thread(taps: &mut Taps, place: &Place) {
     taps.tap("POST /api/threads/:id/seen", &format!("{path}/seen"), &seen);
     let all = taps.orchard.get("/api/threads");
     assert_eq!(all.as_array().unwrap().len(), 1, "sent twice, it began one");
+    let put = json!({ "newest": 2, "away": true });
+    let away = taps.tap("POST /api/threads/:id/away", &format!("{path}/away"), &put);
+    assert!(away["away"].is_string(), "{away}");
 }
 
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
@@ -2952,6 +2958,7 @@ hang
         .collect();
     assert_eq!(texts, ["What is left?", "Two tasks are left.", "Which?"]);
     assert_eq!(orchard.get(&path)[2]["state"], "with_lead");
+    call(&place, &lead, "get_brief", &json!({})).unwrap();
     let silent = call(&place, &lead, "finish", &json!({ "note": "n" })).unwrap_err();
     assert!(silent.contains("reply_to_owner"), "{silent}");
 }
@@ -3185,6 +3192,81 @@ fn a_pack_cannot_pass_for_orchards_own_or_mix_two_phases() {
     for branch in branches {
         place.git(&["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
     }
+}
+
+/// The owner reads which sections of a design nobody has written yet, on the task and in a Lead's
+/// list. Both go by the template that they began with, whatever becomes of the pack.
+#[test]
+fn a_design_names_what_still_has_the_words_of_its_template() {
+    const HINTS: &str = "# Ring\n\n## Outcome\n\nWho hears what.\n\n## Acceptance\n\n- Each case.\n\n\
+                         ## Scope\n\nWhat may change.\n";
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    let flow = place.path("packs/a-pack/workflows/ring");
+    fs::create_dir_all(&flow).unwrap();
+    let workflow = json!({
+        "version": "1.0.0", "name": "Ring", "description": "It rings.",
+        "phases": [{ "name": "Build", "purpose": "Do it.", "proof": "It is there.",
+            "readOnly": false, "skills": [] }],
+    });
+    fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    fs::write(flow.join("design.md"), HINTS).unwrap();
+    let about = json!({
+        "format": 1, "name": "a-pack", "version": "1.0.0", "description": "Rings.",
+        "skills": [], "workflows": ["ring"],
+    });
+    fs::write(place.path("packs/a-pack/pack.json"), about.to_string()).unwrap();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+
+    let written = HINTS.replace("Who hears what.", "Everybody hears it at noon.");
+    let create = |design: &str| {
+        let task = json!({
+            "title": "Noon", "outcome": "Everybody hears it at noon.", "workflow": "a-pack/ring",
+            "design": design, "fingerprint": orchard.fingerprint("a-pack/ring"),
+        });
+        orchard.tap(&format!("/api/projects/{project}/tasks"), &task)
+    };
+    let left = |of: &Value| of["design"]["untouched"].clone();
+    let every = json!({ "sections": ["Outcome", "Acceptance", "Scope"], "all": true });
+    let two = json!({ "sections": ["Acceptance", "Scope"], "all": false });
+    assert_eq!(left(&create(HINTS)), every);
+    let begun = create(&written);
+    assert_eq!(left(&begun), two);
+    let id = text(&begun["id"]).to_owned();
+
+    orchard.add_lead(&project);
+    let says = json!({
+        "text": "Plan it.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
+        "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &says);
+    let line = |key: &str, design: &str| {
+        json!({ "key": key, "title": key, "outcome": "It rings.", "workflow": "a-pack/ring",
+            "waits": [], "design": { "text": design, "accept": true } })
+    };
+    let list = json!({ "why": "Bells.", "tasks": [
+        line("hints", HINTS), line("begun", &written), line("own", "## Outcome\n\nIt rings.\n"),
+    ] });
+    call(&place, &lead_at_work(&place), "propose_tasks", &list).unwrap();
+
+    // Now the pack asks something else, and one of its hints is what the owner wrote.
+    let other = HINTS
+        .replace("What may change.", "Where it may ring.")
+        .replace("Who hears what.", "Everybody hears it at noon.");
+    fs::write(flow.join("design.md"), &other).unwrap();
+    assert!(orchard.stop().success());
+    let orchard = Orchard::start(&place);
+    assert_eq!(left(&orchard.task(&id)), two);
+    let lines = &orchard.get(&format!("/api/projects/{project}/proposals"))[0]["tasks"];
+    let named: Vec<_> = (lines.as_array().unwrap().iter())
+        .map(|line| line["untouched"].clone())
+        .collect();
+    assert_eq!(named, [every, two, Value::Null]);
+
+    // It is a remark. Nobody has to write more.
+    let approved = orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&begun));
+    assert_eq!(approved["design"]["publication"]["revision"], 1);
 }
 
 /// Nothing on the page sets these yet, so the store does it here, as another program would.

@@ -31,12 +31,12 @@ export function placeOf(item: InboxItem): string {
 }
 
 /**
- * The Host's ID stays when a phase needs something else. A second result, stop or design can take the place
+ * The Host's ID stays when a phase needs something else. A second result, stop, time out of sight or design can take the place
  * of the first while this page hears nothing, so their time counts too, or the text that names the revision. The ID of
  * a pull request has the try in it.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" ? at : kind === "approve_design" ? detail : kind === "pull_request" ? id : "";
+  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" ? id : "";
   return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? "", which]);
 }
 

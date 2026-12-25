@@ -14,14 +14,16 @@ The store keeps a list, accepts it with one tap and declines it, see [the journe
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: the design stays a draft and is approved later, by a tap of its own. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. |
 | `waits`, `flag` | As in [waits](../waits/README.md), but a task without a flag leaves `flag` out. |
+| `thread` | The thread that the task comes from, if the owner [handed one over](../../docs/decisions/017-threads.md#turning-it-into-a-task). The Lead names the `threadId` that `take_messages` gave it. The owner sees the thread at the line before the tap, and at the task afterwards. It says only where the task comes from. |
 
-A design in a list has at most 20,000 characters, fewer than one that the owner writes. A longer one belongs in a task of its own. The whole list has to fit into one message of 1 MiB.
+A design in a list has at most 20,000 characters, fewer than one that the owner writes. A longer one belongs in a task of its own. Fill in every section: where the tap approves a design that still has a hint of its workflow's template, the page tells the owner so. The whole list has to fit into one message of 1 MiB.
 
 The Host refuses the whole list and says which line and why, if
 
 - it has no task, or a task has no title,
 - a key is there twice, or `onNew` names no other line,
 - a workflow, a phase, an account, an initiative or a task does not exist, the initiative is not open or belongs to another project, or the other task was dropped,
+- a line names a thread of which this run of the Lead got no message,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
 - `design.accept` is `true` and designing still waits for something. Then the design stays a draft, or it waits only for a design that the same tap approves.
 

@@ -1,6 +1,6 @@
 import type {
   Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
-  Project, Proposal, Reader, Run, Task,
+  Project, Proposal, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import type { KeptThread } from "./threads.ts";
 
@@ -71,6 +71,17 @@ export function editOf(before: string, after: string, closes: string[]): DesignE
     otherSections: changed.filter((k) => !PROTECTED.includes(k)),
     closes,
   };
+}
+
+/** What still says what the template says. The real rule lives in the Host. */
+export function untouchedOf(template: string, text: string): { untouched?: Untouched } {
+  const said = (all: string) => all.split(/^#+[ \t]+/m).slice(1).map((part) => {
+    const [name = "", ...body] = part.split("\n");
+    return { name, body: body.join("\n").trim() };
+  }).filter(({ body }) => body);
+  const [hints, written] = [said(template), said(text)];
+  const left = written.filter((one) => hints.some((hint) => hint.name === one.name && hint.body === one.body));
+  return left.length ? { untouched: { sections: left.map(({ name }) => name), all: left.length === written.length && left.length === hints.length } } : {};
 }
 
 const TEMPLATE = `# Design
@@ -256,14 +267,14 @@ export function story(now = Date.now()): World {
         opens: "/needs#code=orchard-demo", note: "This shows sample data. A change of the Host is not in it.",
       },
       lead: {
-        accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false, waiting: [],
+        accountId: "acc-codex", startsItself: true, status: "working", had: 3, needsReview: false, waiting: [],
         run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
       id: "prj-pack", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
-      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false, waiting: [] },
+      lead: { accountId: "acc-claude", startsItself: false, status: "idle", had: 0, needsReview: false, waiting: [] },
     },
   ];
 

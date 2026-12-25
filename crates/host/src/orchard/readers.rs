@@ -229,6 +229,10 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "A worker ended without a result. The page says why. Decide how it goes on.",
             None,
         ),
+        InboxKind::Unseen => (
+            "Orchard has not seen a worker for a while. The page says why. Stop it if this stays so.",
+            None,
+        ),
         InboxKind::Continue => ("Let the next worker go on.", None),
         InboxKind::ApproveDesign => ("Read and approve the design.", None),
         InboxKind::Start => (

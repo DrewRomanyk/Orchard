@@ -13,6 +13,7 @@ import { FeedbackArea } from "./Feedback.tsx";
 import { isHeld } from "./facts.ts";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
+import { PhaseUnseen } from "./OutOfSight.tsx";
 import { PauseArea } from "./Pause.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
@@ -151,7 +152,7 @@ function TaskRow({ task, held }: { task: TaskSummary; held: boolean }) {
       <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
       <ol className="trail">
         {task.phases.map((p) => (
-          <li key={p.id} className={`is-${held && phaseTone[p.status] === "act" ? "wait" : phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
+          <li key={p.id} className={`is-${held && phaseTone[p.status] === "act" ? "wait" : phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}<PhaseUnseen phase={p} /></span></li>
         ))}
       </ol>
       <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>
@@ -169,7 +170,8 @@ interface ProjectDraft {
   checks: { name: string; line: string }[];
 }
 
-export function NewProjectPage() {
+/** With a `thread`, the owner adds it to turn that into a task, and goes on there. */
+export function NewProjectPage({ thread }: { thread?: string | undefined }) {
   return useDemo() ? (
     <div className="page">
       <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
@@ -179,10 +181,10 @@ export function NewProjectPage() {
         without <code>--demo</code>.
       </p>
     </div>
-  ) : <ProjectForm />;
+  ) : <ProjectForm thread={thread} />;
 }
 
-function ProjectForm() {
+function ProjectForm({ thread }: { thread: string | undefined }) {
   const [draft = { name: "", repo: "", checks: [{ name: "", line: "" }] }, set] = useDraft<ProjectDraft>("new-project");
   const [asked, setAsked] = useState(false);
   const change = useChange(undefined, true);
@@ -214,13 +216,14 @@ function ProjectForm() {
       base: wanted,
       checks: used.map((c) => ({ name: c.name.trim(), command: splitCommand(c.line) })),
     }, {
-      say: "Project added", sent: "new-project", next: (project) => go(href(["projects", project.id])),
+      say: "Project added", sent: "new-project", next: (project) => go(thread === undefined ? href(["projects", project.id]) : href(["threads", thread, "task"], { project: project.id })),
     });
   };
   return (
     <div className="page form">
-      <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
+      <p className="crumb">{thread === undefined ? <a href={href(["projects"])}>Projects</a> : <a href={href(["threads", thread, "task"])}>Back to your thread</a>}</p>
       <Title name="New project">Add a project</Title>
+      {thread !== undefined && <p>Then you go on with your thread. The project stays, whatever becomes of that.</p>}
       <fieldset className="whole" disabled={change.busy || unsure}>
       <Field label="Name">
         {(ids) => <input {...ids} value={draft.name} onChange={(e) => set({ ...draft, name: e.target.value })} />}
@@ -237,8 +240,8 @@ function ProjectForm() {
       <fieldset>
         <legend>Checks</legend>
         <p className="quiet">
-          Orchard runs these on every saved commit. Each one is a single program with its arguments, so shell signs such
-          as && and | do not work.
+          Orchard runs these on every saved commit. Each one is a single program with its arguments. For shell signs
+          such as && and |, write <code>sh -c '…'</code>.
         </p>
         {draft.checks.map((check, i) => {
           const words = splitCommand(check.line);

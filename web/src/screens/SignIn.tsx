@@ -32,7 +32,7 @@ export function SignIn({ ended, problem }: { ended?: "itself" | "elsewhere" | un
         <div role="alert">{problem && <p className="note bad"><Inert text={problem} /></p>}</div>
         <button className="btn go" aria-disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
-      <p className="quiet">No code left? Press Enter in that terminal for a new one, or run <code>orchard link</code> in another.</p>
+      <p className="quiet">No code left? Press Enter in that terminal for a new one. If Orchard runs as a service, or you cannot get to that terminal, run <code>target/release/orchard link</code> in Orchard’s own folder.</p>
     </main>
   );
 }

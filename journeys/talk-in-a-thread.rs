@@ -8,9 +8,9 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
-    Asks, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET, NewFolder,
-    Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown, TalkState, Tapped,
-    ThreadView, Worker,
+    Asks, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET,
+    NewFolder, Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown,
+    TalkState, TalkView, Tapped, ThreadForLead, ThreadView, UpTo, Word, Worker,
 };
 use sqlx::Result;
 
@@ -405,7 +405,7 @@ async fn a_thread_reaches_neither_a_project_nor_another_thread() -> Result<()> {
     let to_lead = store.write_to_lead(
         tap(),
         &desk.project,
-        Some("Plan it."),
+        Some("Plan it.".into()),
         TalkShown::default(),
         "base",
         order(),
@@ -569,5 +569,211 @@ async fn a_thread_reads_one_folder_and_each_answer_keeps_its_commit() -> Result<
     let view = desk.thread(&other).await?;
     let wrote = store.write_in_thread(tap(), &other, says, shown(&view), finds, order());
     assert_eq!(wrote.await?, OLD);
+    Ok(())
+}
+
+/// Both pages say so at once. A thread that is not there leaves no task behind.
+#[tokio::test]
+async fn a_task_and_the_thread_it_came_from_name_each_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (id, _) = desk.begin("Why is it slow?\nIt was fast.", order()).await?;
+    let (other, _) = desk.begin("Two", order()).await?;
+    let cursor = store.changes("home", None).await?.cursor;
+    let mut became = Vec::new();
+    for title in ["Cache it", "Measure it"] {
+        let task = desk.new_task(title, Some(Began::Thread(&id))).await?;
+        became.push(Became {
+            task: done(task),
+            title: title.into(),
+        });
+    }
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert!(changes.threads.contains(&id) && !changes.threads.contains(&other));
+    assert_eq!(desk.thread(&id).await?.became, became);
+    assert_eq!(desk.thread(&other).await?.became, []);
+    let task = store.task("home", &became[0].task).await?.unwrap();
+    let from = task.came_from.unwrap();
+    assert_eq!((from.thread, &*from.begins), (id, "Why is it slow?"));
+
+    let gone = desk.new_task("Three", Some(Began::Thread("h99"))).await?;
+    assert_eq!(gone, Refusal::Missing.into());
+    assert_eq!(store.task_lines("home", None).await?.len(), 2);
+    let plain = desk.task("Four").await?;
+    let plain = store.task("home", &plain).await?.unwrap();
+    assert_eq!(plain.came_from, None);
+    Ok(())
+}
+
+/// The Lead gets what the owner had on screen, and nothing that came after it.
+#[tokio::test]
+async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let (id, agent) = desk.begin("Why is it slow?\nIt was fast.", order()).await?;
+    desk.answers(&agent, "No cache.").await?;
+    let first = desk.thread(&id).await?.newest;
+    done(desk.write(&id, Some("Later")).await?);
+    let hand = |says, thread, newest| Word {
+        says,
+        thread: Some(UpTo { thread, newest }),
+    };
+    let write = async |tap, word, shown| {
+        let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
+        wrote.await
+    };
+    // The words are the wish, so there have to be some. Neither is anything made up of a thread.
+    let nothing = TalkShown::default();
+    let refused = write(tap(), hand(" ", &id, first), nothing).await?;
+    assert_eq!(refused, Refusal::NoteNeeded.into());
+    for (thread, newest) in [("h99", first), (&*id, 99)] {
+        let refused = write(tap(), hand("Do it", thread, newest), nothing).await?;
+        assert_eq!(refused, Refusal::Missing.into());
+    }
+    assert_eq!(store.talk_before("home", project, None, 9).await?, []);
+
+    let cursor = store.changes("home", None).await?.cursor;
+    let done_once = write(named("hand"), hand("Do it", &id, first), nothing).await?;
+    let lead = done(done_once).unwrap().worker;
+    let again = write(named("hand"), hand("Do it", &id, first), nothing).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let other = write(named("hand"), hand("Do it", &id, first + 1), nothing).await?;
+    assert!(matches!(other, Tapped::Refused(_)), "{other:?}");
+    assert!(
+        (store.changes("home", Some(cursor)).await?.threads).contains(&id),
+        "its page says so"
+    );
+    let handed = desk.thread(&id).await?.handed_to;
+    assert_eq!((&handed[0].project, handed[0].newest), (project, first));
+
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let with = talk.lines[0].thread.as_ref().unwrap();
+    assert_eq!(
+        (&with.thread, &*with.begins, with.newest),
+        (&id, "Why is it slow?", first)
+    );
+    let says = |thread: &ThreadForLead| -> Vec<String> {
+        thread.lines.iter().map(|one| one.says.clone()).collect()
+    };
+    let [thread] = &talk.threads[..] else {
+        panic!("{:?}", talk.threads)
+    };
+    assert_eq!(says(thread), ["Why is it slow?\nIt was fast.", "No cache."]);
+    // The agent of the thread hears nothing of all this.
+    let own = store.talk_for_lead(&agent, 20).await?.unwrap();
+    assert!(own.threads.is_empty() && own.lines.iter().all(|one| one.thread.is_none()));
+
+    // Handed over again, it comes once and with what is new. What is too long comes without its start.
+    desk.answers(&agent, &"b".repeat(59_999)).await?;
+    let newest = desk.thread(&id).await?.newest;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest: talk.lines[0].seq,
+        ..nothing
+    };
+    done(write(tap(), hand("With this", &id, newest), shown).await?);
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    assert_eq!(talk.threads.len(), 1);
+    assert_eq!(talk.threads[0].lines.len(), 1);
+    assert_eq!(talk.threads[0].left_out, 3);
+    let handed = desk.thread(&id).await?.handed_to;
+    assert_eq!((handed.len(), handed[0].newest), (1, newest));
+    Ok(())
+}
+
+/// An old page can hand over less than before. That takes nothing away from the Lead.
+#[tokio::test]
+async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let (id, agent) = desk.begin("Why?", order()).await?;
+    let early = desk.thread(&id).await?.newest;
+    desk.answers(&agent, "No cache.").await?;
+    let late = desk.thread(&id).await?.newest;
+    let hand = |newest| Word {
+        says: "Do it",
+        thread: Some(UpTo {
+            thread: &id,
+            newest,
+        }),
+    };
+    let shown = TalkShown::default();
+    let wrote = store.write_to_lead(tap(), project, Some(hand(late)), shown, "base", order());
+    let lead = done(wrote.await?).unwrap().worker;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest: store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq,
+        ..shown
+    };
+    let wrote = store.write_to_lead(tap(), project, Some(hand(early)), shown, "base", order());
+    done(wrote.await?);
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let newest = |line: &TalkView| line.thread.as_ref().unwrap().newest;
+    let handed: Vec<_> = talk.lines.iter().map(newest).collect();
+    assert_eq!(handed, [late, early]);
+    let [thread] = &talk.threads[..] else {
+        panic!("{:?}", talk.threads)
+    };
+    assert_eq!((thread.lines.len(), thread.left_out), (2, 0));
+    let handed = desk.thread(&id).await?.handed_to;
+    assert_eq!((handed.len(), handed[0].newest), (1, late));
+    Ok(())
+}
+
+/// It takes nothing away but the place in the lists, and nothing new stays hidden.
+#[tokio::test]
+async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (id, agent) = desk.begin("One", order()).await?;
+    let (other, _) = desk.begin("Two", order()).await?;
+    let put = async |tap, newest, away| store.put_away(tap, &id, newest, away).await;
+    let is_away = async || -> Result<bool> { Ok(desk.thread(&id).await?.away.is_some()) };
+    let asked = desk.thread(&id).await?.newest;
+    assert_eq!(put(tap(), asked, true).await?, Refusal::Outdated.into());
+    desk.answers(&agent, "First").await?;
+    desk.finishes(&agent).await?;
+    desk.is_gone(&agent).await?;
+    assert_eq!(put(tap(), asked, true).await?, Refusal::Outdated.into());
+    let newest = desk.thread(&id).await?.newest;
+    let before = desk.thread(&id).await?;
+
+    let cursor = store.changes("home", None).await?.cursor;
+    done(put(named("away"), newest, true).await?);
+    assert!(is_away().await?);
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert_eq!(
+        (changes.threads, changes.everything),
+        (vec![id.clone()], false)
+    );
+    assert!(desk.thread(&other).await?.away.is_none());
+    done(put(tap(), newest, false).await?);
+    assert_eq!(desk.thread(&id).await?, before, "nothing else changed");
+    // The first tap arrives once more, and it is an old one.
+    let again = put(named("away"), newest, true).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    assert!(!is_away().await?);
+
+    done(put(tap(), newest, true).await?);
+    let next = done(desk.write(&id, Some("Another one")).await?)
+        .unwrap()
+        .worker;
+    assert!(!is_away().await?, "the owner goes on with it");
+    // The agent ends without an answer. That can be put away too, and then nothing is lost of it.
+    store.end_run(&next, Ending::Lost, "", None).await?;
+    desk.is_gone(&next).await?;
+    let view = desk.thread(&id).await?;
+    done(put(tap(), view.newest, true).await?);
+    assert_eq!(desk.thread(&id).await?.waits, view.waits);
+    let missing = store.put_away(tap(), "h9", newest, true).await?;
+    assert_eq!(missing, Refusal::Missing.into());
     Ok(())
 }

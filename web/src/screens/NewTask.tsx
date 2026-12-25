@@ -6,12 +6,15 @@ import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types
 import { Button } from "../components/button.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
+import { Act, Field, Missing, More, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, VoiceContext } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, useWide, VoiceContext } from "../ui/use.ts";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
+import { useAccounts } from "./Limit.tsx";
+import { Messages } from "./Talk.tsx";
+import { theAgent } from "./Threads.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
 interface Words {
@@ -28,16 +31,19 @@ interface Words {
 }
 
 /** The name of a form. What the owner changes of a draft belongs to that draft, whatever project they pick for it. */
-const formOf = (projectId: string, draft?: number) => draft === undefined ? `new-task ${projectId}` : `draft ${draft}`;
+const formOf = (projectId: string, draft?: number, thread?: string) => draft === undefined ? `new-task ${projectId}${thread === undefined ? "" : ` ${thread}`}` : `draft ${draft}`;
 
 const tasksOf = (projectId: string) => `${paths.project(projectId)}/tasks`;
 
 /** What an unknown answer to "Create task" is known by. Each form that sends to a project has its own. */
-const sentFrom = (projectId: string, draft?: number) => `${tasksOf(projectId)} ${formOf(projectId, draft)}`;
+const sentFrom = (projectId: string, draft?: number, thread?: string) => `${tasksOf(projectId)} ${formOf(projectId, draft, thread)}`;
 
-/** `draft` is the number of what a connected tool wrote down. The form then begins with its words. */
-export function NewTaskPage({ projectId, draft }: { projectId: string; draft: string | null }) {
-  return draft === null ? <Empty projectId={projectId} /> : <Drafted projectId={projectId} number={Number(draft)} />;
+/**
+ * `draft` is the number of what a connected tool wrote down. The form then begins with its words. A `thread` stands beside
+ * the form, and nothing of it goes into the task by itself.
+ */
+export function NewTaskPage({ projectId, draft, thread }: { projectId: string; draft: string | null; thread?: string | undefined }) {
+  return draft === null ? <Empty projectId={projectId} thread={thread} /> : <Drafted projectId={projectId} number={Number(draft)} />;
 }
 
 function Drafted({ projectId, number }: { projectId: string; number: number }) {
@@ -102,7 +108,9 @@ function Lost({ at, projectId, project }: { at: string; projectId: string; proje
   );
 }
 
-function Empty({ projectId }: { projectId: string }) {
+function Empty({ projectId, thread }: { projectId: string; thread: string | undefined }) {
+  // In the size of the letters, as the column is, so that large ones never leave the form without room.
+  const wide = useWide("(min-width: 67.5rem)");
   const packs = useRead(paths.read.packs);
   // The one just picked in the form. The focus then stays there. Any other way here is a new page.
   const picked = useRef<string>(undefined);
@@ -112,19 +120,39 @@ function Empty({ projectId }: { projectId: string }) {
       {(projects) => {
         const project = projects.find((p) => p.id === projectId);
         if (!project) return <Missing title="This project does not exist" />;
-        return (
+        const form = (
           <div className="page form">
             <p className="crumb"><a href={href(["projects", projectId])}><Inert text={project.name} /></a></p>
             <Title key={projectId} focus={picked.current !== projectId} name="New task">Write a task</Title>
             <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
+            {thread !== undefined && !wide && <More title="The thread that it comes from">{() => <Beside id={thread} />}</More>}
             <Wait of={packs} what="workflows">
-              {(all) => <Form projectId={projectId} projects={projects} packs={all} onPick={(to) => (picked.current = to)} />}
+              {(all) => <Form projectId={projectId} projects={projects} packs={all} thread={thread} onPick={(to) => (picked.current = to)} />}
             </Wait>
+          </div>
+        );
+        // The same element on every screen, so that a turned phone loses nothing.
+        return (
+          <div className={thread !== undefined && wide ? "grid grid-cols-[minmax(24rem,1fr)_clamp(20rem,40%,26rem)]" : undefined}>
+            {form}
+            {thread !== undefined && wide && (
+              <aside aria-labelledby="beside" className="sticky top-(--over,0px) h-[calc(100dvh-var(--over,0px))] min-w-0 overflow-y-auto border-l border-border bg-popover px-5 pt-7 pb-16 font-sans text-base">
+                <h2 id="beside" className="mb-3 text-lg font-semibold">The thread that it comes from</h2>
+                <Beside id={thread} />
+              </aside>
+            )}
           </div>
         );
       }}
     </WaitPage>
   );
+}
+
+/** What the owner thought over before, to read while they write. */
+function Beside({ id }: { id: string }) {
+  const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];
+  const accounts = useAccounts().value;
+  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><Messages to={theAgent(thread)} talk={talk} accounts={accounts} /></div>}</Wait>;
 }
 
 /** Whether the owner wrote anything that would be a loss. */
@@ -135,17 +163,17 @@ const written = ({ title, outcome, design }: Draft): Words => ({ title, outcome,
 /** Lines enough for all of a text, also on a phone, in a browser that cannot fit a field to its text. */
 const linesOf = (text: string) => text.split("\n").reduce((sum, line) => sum + 1 + Math.floor(line.length / 30), 0);
 
-function Form({ projectId, projects, packs, begun, onPick }: {
-  projectId: string; projects: Project[]; packs: Pack[]; begun?: { draft: Draft; gone: boolean }; onPick: (project: string) => void;
+function Form({ projectId, projects, packs, begun, thread, onPick }: {
+  projectId: string; projects: Project[]; packs: Pack[]; begun?: { draft: Draft; gone: boolean }; thread?: string | undefined; onPick: (project: string) => void;
 }) {
-  const key = formOf(projectId, begun?.draft.number);
+  const key = formOf(projectId, begun?.draft.number, thread);
   const [kept, keep] = useDraft<Words>(key);
   const draft = kept ?? (begun ? written(begun.draft) : { title: "", outcome: "" });
   const set = (next: Words) => keep(begun || hasWords(next) || next.workflow !== undefined ? next : undefined);
   const here = projects.some((p) => p.id === projectId);
   /** The project for which the owner asked to create it. */
   const [asked, setAsked] = useState<string>();
-  const at = sentFrom(projectId, begun?.draft.number);
+  const at = sentFrom(projectId, begun?.draft.number, thread);
   const host = useHost();
   const sent = useChange(undefined, true);
   // It can also be on its way from before the owner left and came back.
@@ -182,7 +210,7 @@ function Form({ projectId, projects, packs, begun, onPick }: {
     void change.send<Task, NewTask>(tasksOf(projectId), {
       title: draft.title.trim(), outcome: draft.outcome.trim(), workflow: chosen.id, design,
       fingerprint: was.workflows.find((w) => w.id === chosen.id)?.fingerprint ?? "",
-      ...(begun && { draft: begun.draft.number }),
+      ...(begun && { draft: begun.draft.number }), ...(thread !== undefined && { thread }),
     }, {
       say: "Task created. Nothing has started.", sent: key, at,
       next: (task) => go(href(["tasks", task.id], { show: "design" })),
@@ -191,13 +219,13 @@ function Form({ projectId, projects, packs, begun, onPick }: {
   /** What is written goes along, unless something else is already written there. */
   const move = (to: string) => {
     if (begun) return go(href(["projects", to, "new"], { draft: String(begun.draft.number) }), { replace: true });
-    const there = `new-task ${to}`;
+    const there = formOf(to, undefined, thread);
     if (!hasWords(host.draft<Words>(there)) && host.draft(key) !== undefined) {
       host.setDraft(there, draft);
       keep(undefined);
     }
     onPick(to);
-    go(href(["projects", to, "new"]), { replace: true });
+    go(href(["projects", to, "new"], thread === undefined ? {} : { thread }), { replace: true });
   };
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   // Whatever a tool wrote is all in sight, so nothing of it waits below the edge of a field.

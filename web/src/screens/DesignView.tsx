@@ -11,7 +11,7 @@ import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { accountName, count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
+import { accountName, count, list, ONLY_YOU, stillTemplate, tooLong } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { all, canStart, Starting, starting, startingFacts, startingNames, useStartingAsks, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
@@ -166,7 +166,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
 }) {
   const change = useChange("design");
   const known = commandsOf({ task, project, projectUnread });
-  const { publication, edit, latest } = task.design;
+  const { publication, edit, latest, untouched } = task.design;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
@@ -223,7 +223,8 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
           {itself && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} chosen={itself} choose={setItself} choosing={choosing} />}
         </div>
       )}
-      <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts, choosing))} onAct={(was) => {
+      {untouched && <p id="untouched"><Inert text={stillTemplate(untouched)} /></p>}
+      <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts, choosing))} onAct={(was) => {
         setRefused(false);
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),

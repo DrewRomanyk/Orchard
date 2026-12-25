@@ -156,6 +156,12 @@ def stop():
 print(json.dumps({"call": ask["call"], **globals()[ask["call"]]()}), flush=True)
 "#;
 
+/// The phase Implement as the lists have it.
+fn phase_line(task: &Value) -> &Value {
+    let mut phases = task["phases"].as_array().unwrap().iter();
+    phases.find(|one| one["name"] == "Implement").unwrap()
+}
+
 const WORKS: &str = r#"
 call get_brief {}
 say I read the brief.
@@ -245,6 +251,48 @@ impl Workshop {
             assert!(began.elapsed().as_secs() < 40, "never said: {words}\n{log}");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// What the task says about Orchard not seeing the agent.
+    fn unseen(&self, task: &str) -> Value {
+        phase_line(&self.host.task(task))["unseen"].clone()
+    }
+
+    fn until_unseen(&self, task: &str, is: impl Fn(&Value) -> bool) -> Value {
+        let began = Instant::now();
+        loop {
+            let unseen = self.unseen(task);
+            if is(&unseen) {
+                return unseen;
+            }
+            assert!(
+                began.elapsed().as_secs() < 40,
+                "{unseen}\n{}",
+                self.log(task)
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The same from the list of all tasks and from the one of the project.
+    fn lists_unseen(&self, task: &str) -> Value {
+        let project = self.host.task(task)["projectId"].clone();
+        let of = |path: &str| {
+            let tasks = self.host.get(path);
+            let mut tasks = tasks.as_array().unwrap().iter();
+            phase_line(tasks.find(|one| one["id"] == *task).unwrap())["unseen"].clone()
+        };
+        let all = of("/api/tasks");
+        assert_eq!(all, of(&format!("/api/projects/{}/tasks", text(&project))));
+        all
+    }
+
+    /// What of the task needs the owner.
+    fn asks_about(&self, task: &str) -> Value {
+        let inbox = self.host.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        let asks = items.filter(|one| one["taskId"] == *task && one["section"] == "needs_you");
+        asks.cloned().collect()
     }
 
     fn starts(&self) -> usize {
@@ -379,6 +427,22 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(log.matches("I am done.").count(), 1, "{log}");
     assert!(!log.contains("may be missing"), "{log}");
     has_no_token(&log);
+    shop.host.stop();
+}
+
+#[test]
+fn a_run_through_a_plugin_does_not_end_without_its_brief() {
+    let shop = Workshop::new("yes", "hang\n");
+    let task = shop.begin();
+    let view = shop.host.until_status(&task, "Implement", "working");
+    let done = json!({ "summary": "Done", "gaps": [] });
+    ends_only_with_its_brief(
+        &shop.place,
+        phase(&view, "Implement"),
+        "finish_phase",
+        &done,
+    );
+    shop.host.until_status(&task, "Implement", "result");
     shop.host.stop();
 }
 
@@ -1532,7 +1596,8 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
     let dark = json!({ "proves": "yes", "blind": true });
     behaves(&shop.place, &dark);
     shop.until_said(&task, lost);
-    behaves(&shop.place, &json!({ "proves": "yes" }));
+    // It may say in both ways that it does not know which model it asked for.
+    behaves(&shop.place, &json!({ "proves": "yes", "asked": null }));
     shop.until_said(&task, "Orchard sees this agent again.");
     behaves(&shop.place, &dark);
     let began = Instant::now();
@@ -1540,6 +1605,113 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
         assert!(began.elapsed().as_secs() < 20, "{}", shop.log(&task));
         std::thread::sleep(Duration::from_millis(100));
     }
+    // A line that nobody can read is told as well, with the reason.
+    behaves(&shop.place, &json!({ "proves": "yes", "model": 5 }));
+    shop.until_said(
+        &task,
+        "does not say how this agent is. That does not end it",
+    );
+    let log = shop.log(&task);
+    assert!(log.contains("Orchard cannot read its answer."), "{log}");
+    shop.host.stop();
+}
+
+const CANNOT_SEE: &str = "The plugin workshop cannot see this agent now.";
+
+/// The lists say it after three looks. It never ends the run.
+#[test]
+fn an_agent_that_orchard_cannot_see_is_named_wherever_its_task_is() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let good = json!({ "proves": "yes" });
+    let dark = json!({ "proves": "yes", "blind": true });
+    assert_eq!(shop.unseen(&task), Value::Null);
+
+    behaves(&shop.place, &dark);
+    let first = shop.until_unseen(&task, |one| one["why"] == CANNOT_SEE);
+    let since = text(&first["since"]);
+    assert_eq!(shop.lists_unseen(&task), first);
+    // Five minutes are not over.
+    assert_eq!(shop.asks_about(&task), json!([]));
+
+    // It stays the same as long as it lasts, also if the plugin says something nobody can read by now.
+    behaves(&shop.place, &json!({ "proves": "yes", "model": 5 }));
+    let does_not_say = "The plugin workshop does not say how this agent is.";
+    let other = shop.until_unseen(&task, |one| one["why"] == does_not_say);
+    assert_eq!(text(&other["since"]), since);
+    behaves(&shop.place, &good);
+    shop.until_unseen(&task, Value::is_null);
+    assert_eq!(shop.lists_unseen(&task), Value::Null);
+
+    // The next time counts from its own first look. A plugin that cannot be started at all already
+    // needs the owner, so it is not said a second time.
+    behaves(&shop.place, &dark);
+    let next = shop.until_unseen(&task, |one| !one.is_null());
+    assert!(text(&next["since"]) > since, "{next} after {first}");
+    let program = shop.place.path("runners/workshop/plugin.py");
+    let as_agreed = fs::read(&program).unwrap();
+    fs::write(&program, [&as_agreed[..], b"# Another one"].concat()).unwrap();
+    shop.until_unseen(&task, Value::is_null);
+    assert_eq!(shop.host.get("/api/inbox")["plugins"], 1);
+    assert_eq!(shop.asks_about(&task), json!([]));
+    fs::write(&program, as_agreed).unwrap();
+    behaves(&shop.place, &good);
+    shop.host.stop();
+}
+
+/// One thing for as long as it lasts, and nothing once Orchard sees the agent again.
+#[test]
+fn an_agent_that_stays_out_of_sight_needs_the_owner_once() {
+    let mut shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    shop.host.stop();
+    // Here the third look is late enough.
+    shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_UNSEEN_ASKS", "1")));
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let good = json!({ "proves": "yes" });
+    let dark = json!({ "proves": "yes", "blind": true });
+
+    behaves(&shop.place, &dark);
+    let now = shop.until_unseen(&task, |one| !one.is_null());
+    let asks = shop.asks_about(&task);
+    assert_eq!(asks.as_array().unwrap().len(), 1, "{asks:#}");
+    assert_eq!(asks[0]["kind"], "unseen");
+    assert_eq!(asks[0]["at"], now["since"]);
+    let detail = "That does not end it, and what it hands in counts. Stop it if this stays so.";
+    assert_eq!(asks[0]["detail"], format!("{CANNOT_SEE} {detail}"));
+    // Two more looks are no second thing to do.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(shop.asks_about(&task), asks);
+    assert_eq!(
+        phase(&shop.host.task(&task), "Implement")["status"],
+        "working"
+    );
+    behaves(&shop.place, &good);
+    shop.until_unseen(&task, Value::is_null);
+    assert_eq!(shop.asks_about(&task), json!([]));
+
+    // Stop is there meanwhile.
+    behaves(&shop.place, &dark);
+    shop.until_unseen(&task, |one| !one.is_null());
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    let is_stopped = |phase: &Value| phase["status"] == "stopped";
+    shop.host.until(&task, "Implement", is_stopped);
+    assert_eq!(shop.unseen(&task), Value::Null);
+    let asks = shop.asks_about(&task);
+    assert!(
+        asks.as_array()
+            .unwrap()
+            .iter()
+            .all(|one| one["kind"] != "unseen"),
+        "{asks:#}"
+    );
+    // Its last lines come sooner that way.
+    behaves(&shop.place, &good);
+    shop.until_clean();
     shop.host.stop();
 }
 

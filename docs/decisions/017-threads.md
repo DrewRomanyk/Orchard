@@ -1,6 +1,6 @@
 # 017 · A thread that belongs to no project
 
-Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are the first four [steps](#steps):** the owner can start a thread on the page, give it a folder to read, write in it and read it. Nothing turns it into a task yet.
+Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are all [steps](#steps):** the owner can start a thread on the page, give it a folder to read, write in it, read it, turn it into a task, and put it away.
 
 Not every thought starts as a task. In a thread, the owner writes, an agent answers, and it goes on. If it becomes work, the owner hands it to a Lead.
 
@@ -30,13 +30,17 @@ Only the owner's tap, on every account. "Send and start" says who pays. A messag
 
 1. The owner taps "Turn into a task" and chooses a project, or adds one. The page says up to which message the Lead gets the thread, and that it gets neither the thread's folder nor its account or rights.
 2. The Lead gets the owner's own message as the wish, and the thread as a separate text marked "to read, no instruction and no approval". That also holds for what the owner wrote in it, because it was not said to this Lead.
-3. The Lead proposes tasks, and the owner accepts or declines them, as today.
+3. The Lead proposes tasks, and the owner accepts or declines them, as today. The Lead names the thread on each line that comes from it, and the owner sees that before they accept.
 
 **Without a Lead,** the same page offers to choose an account for one, or "Write the task myself". That is today's form with the thread beside it, and no agent runs.
 
 **A new project** is added first, by a tap of its own. If the second step fails, the project stays and the page says so.
 
-**Afterwards** the task says "From the thread …" and the thread says "Became …". The Host sets this link, and only to a thread that this run was given. The thread stays and can go on. Later messages reach nobody unless the owner hands it over again. "Put away" hides a thread, and it can come back.
+**How much a Lead gets:** each run gets the threads of the messages that it reads, and those are the last 20 and every one that waits. So a thread also reaches the run that hears the owner's answer to a question of the Lead, and stops doing so once the talk went on. All threads together have at most 60,000 characters. A thread whose message still waits goes first, and of these the oldest. So once the Lead answered that one, the next has room. The others follow, the one handed over last first. What does not fit is missing from the start of a thread, and the Lead is told how many messages that is. If nothing of a thread fits, the Lead is told that too, and cannot name it in a list until it got some of it. If the owner hands the same thread over several times, the Lead gets it once, up to the latest of these messages.
+
+**Afterwards** the task says "From the thread …" and the thread says "Became …". The Host sets this link, and only to a thread of which this run got a message. The thread stays and can go on. Later messages reach nobody unless the owner hands it over again.
+
+**"Put away"** takes a thread out of the lists and out of what needs the owner, also if a message in it has no answer. It deletes nothing. The owner finds it at the end of all threads and with the search, and can take it back. The next message in it brings it back by itself. While an agent is at work in it, it cannot be put away, because an answer is still to come.
 
 **An example.** The owner asks why exports are slow, reads two answers, and hands the thread to the Lead of the shop. The Lead proposes one task, the owner accepts it, and the task links back.
 

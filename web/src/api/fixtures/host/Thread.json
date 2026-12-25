@@ -1,7 +1,21 @@
 [
   {
     "at": "2026-12-21T22:20:00Z",
+    "away": "2026-12-21T22:20:00Z",
+    "became": [
+      {
+        "taskId": "t-1",
+        "title": "Cache the export"
+      }
+    ],
     "begins": "Why is the export slow?",
+    "handedTo": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "newest": 2,
+        "projectId": "project-1"
+      }
+    ],
     "id": "h1",
     "isEnding": false,
     "needsReview": false,
@@ -30,7 +44,20 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "became": [
+      {
+        "taskId": "t-1",
+        "title": "Cache the export"
+      }
+    ],
     "begins": "Why is the export slow?",
+    "handedTo": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "newest": 2,
+        "projectId": "project-1"
+      }
+    ],
     "id": "h1",
     "isEnding": false,
     "needsReview": false,
@@ -59,7 +86,9 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "became": [],
     "begins": "Why is the export slow?",
+    "handedTo": [],
     "id": "h1",
     "isEnding": false,
     "needsReview": true,

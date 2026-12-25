@@ -55,7 +55,7 @@ An account lists the optional calls it takes, and Orchard sends no others. Withi
 
 State and facts are whole in each `seen`. Only lines can go missing, and then `missing` says so. Orchard stores the lines together with `next` and asks for what comes `after` it. That also confirms them, so it asks once more after the last one.
 
-`model` is the one that answered. A runner whose product does not always say that also names the one that was `asked` for. Orchard never shows that one as the one that worked.
+`model` is the one that answered. A runner whose product does not always say that also names the one that was `asked` for. It can leave that out or set it to `null`, which says the same. Orchard never shows that one as the one that worked.
 
 A line about something that left this computer is marked `sent`. The runner keeps it until it is confirmed. If it cannot, it ends the agent, and `missing` says `sent` for the rest of the run. A runner that cannot see such actions says so in `seesSent`.
 
@@ -119,6 +119,10 @@ This separates sessions, not programs. Whoever can start programs freely in the 
 **Always, and never the owner's own:** a network with nothing but itself, terminals, devices, a temporary folder and the home folder above. Beside them are the system's programs, the run's own folders and Orchard's tools. Where a computer cannot give that, nothing starts. A runner that needs a program of the system, such as `tmux`, looks for it in `describe` and says in `ready` that it is missing.
 
 **No way out but the servers.** Each is one name with one port. The owner also confirms where it is: on the internet, in their own network, or on this computer. If the name leads elsewhere later, Orchard does not connect. Programs in the room find the way out through the usual variables for a proxy, such as `HTTPS_PROXY`. A program that ignores them reaches nothing.
+
+**Behind a company's proxy,** the owner starts Orchard with `--room-proxy http://proxy.example:3128`. Nothing takes one from the environment, and a runner can neither name nor see it. Orchard still connects directly to a server that it finds in the owner's own network or on this computer. Every other one goes through the proxy, also one whose name nobody here knows, because often only the proxy can look it up. The owner confirms the proxy with its place and reads which servers go through it. The way belongs to the server: if it fails, the other one is not tried. Another proxy, none, or a server that changed its way is another room. The proxy itself is refused as a server, also under another name that Orchard finds leading there, before the start and at each direct connection. A name that only the proxy knows could still lead to the proxy, and nothing here can tell. If the proxy is on this computer, a server with the number of Orchard itself is refused too.
+
+A server that was confirmed as near and is not found for a moment changes nothing. Nothing starts until Orchard finds it again, and the owner is not asked. They are asked if it is found somewhere else.
 
 **Nothing of the owner's can be written to.** That holds for a sign-in too, and a runner has to keep to two rules about it. A program that renews a sign-in uses up the old one, puts a new file in its place, and fails at that in a room. Then the owner has to sign in again. So a runner names the file only to read, and never the server that renews it. Orchard cannot know which server that is, so nothing here checks it. Before a start it makes sure that the sign-in still lasts. [Decision 008](../../docs/decisions/008-runner-contract.md#a-room-that-the-host-holds) has what was tried.
 

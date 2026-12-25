@@ -6,7 +6,7 @@ use orchard_core::{
     point::Point as Reached,
     wait::{Step, Wait},
 };
-use orchard_packs::{Pack, visible};
+use orchard_packs::{Pack, Snapshot, visible};
 use orchard_store::{
     Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine, Unfit,
     Workflow, WorkflowPhase,
@@ -83,6 +83,7 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         workflow: task.workflow,
         initiative: task.initiative,
         flag: task.flag,
+        thread: task.thread,
         design: task.design.text,
         accept: task.design.accept,
         starts: task.starts.map(|starts| Suggested {
@@ -301,10 +302,19 @@ impl<'a> Names<'a> {
             title: line.title.clone(),
             outcome: line.outcome.clone(),
             workflow: workflow(&line.workflow, view, packs),
+            untouched: (self.workflows.get(&line.workflow))
+                .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
+                .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design)),
             design: line.design.clone(),
             approves: line.accept,
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
+            came_from: line.thread.as_ref().and_then(|thread| {
+                Some(types::CameFrom {
+                    thread_id: thread.clone(),
+                    begins: view.threads.get(thread)?.clone(),
+                })
+            }),
             starts,
             task_id: became.and_then(|decision| decision.tasks.get(&line.key).cloned()),
         }
@@ -330,6 +340,10 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::InitiativeComplete(name) => {
             format!("“{its}” cannot go into “{name}”, because that initiative is complete.")
         }
+        Unfit::NotGiven(thread) => format!(
+            "“{its}” names the thread {thread}, and you got none of its messages. Use the \
+             `threadId` of one that has `messages` in take_messages, or leave `thread` out."
+        ),
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
             plans::title_of(names.tasks, id)

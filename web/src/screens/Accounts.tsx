@@ -19,7 +19,7 @@ export function AccountsPage() {
       <Title name="Accounts">Accounts</Title>
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
       <p className="quiet">
-        Is your work paid by use, or does it go through a company gateway? Add an account for that in a terminal, with <code>orchard account add</code>, then restart Orchard. The page cannot do it, because such an account has a command that Orchard runs as you.
+        Is your work paid by use, or does it go through a company gateway? Add an account for that in a terminal, with <code>target/release/orchard account add</code> in Orchard’s own folder, then restart Orchard. The page cannot do it, because such an account has a command that Orchard runs as you.
       </p>
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length

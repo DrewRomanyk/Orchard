@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Orchard, Reply, SPACE, brief, fault, lists, runner,
     runs::{Answer, Why, left_out},
-    show,
+    show, threads,
 };
 use crate::{
     Tool,
@@ -381,6 +381,20 @@ impl Orchard {
         ))
     }
 
+    /// Whoever never got its brief worked without the design, and one that read only a part of it may
+    /// have missed something.
+    fn may_end(&self, worker: &Holder) -> Reply<()> {
+        if self.live.never_got(worker, Tool::GetBrief) {
+            return Err(refuse(
+                Problem::Invalid,
+                "You never got your brief, so nothing was saved. Call get_brief, read all of it, \
+                 and compare your work with it. Then try this again.",
+            ));
+        }
+        self.has_read(worker, Tool::GetBrief)?;
+        self.has_read(worker, Tool::TakeMessages)
+    }
+
     /// The deliveries behind the IDs a model names, without those it handled before. A Lead may
     /// name a question by its own ID.
     async fn unhandled(&self, worker: &Holder, named: &[Id]) -> Reply<Vec<i64>> {
@@ -724,9 +738,10 @@ impl WorkerDesk for Orchard {
                 results: self.results_to_read(&holder, &batch).await?,
                 news: news.into_iter().map(show::news).collect(),
                 news_left_out,
-                conversation: talk.lines.into_iter().map(show::talk).collect(),
+                conversation: talk.lines.into_iter().map(show::talk_line).collect(),
                 conversation_left_out: talk.left_out,
                 conversation_more: talk.more,
+                threads: talk.threads.into_iter().map(threads::to_read).collect(),
             });
         }
         if worker.role == Role::Thread {
@@ -766,6 +781,7 @@ impl WorkerDesk for Orchard {
             conversation: vec![],
             conversation_left_out: 0,
             conversation_more: 0,
+            threads: vec![],
         })
     }
 
@@ -1002,8 +1018,7 @@ impl WorkerDesk for Orchard {
         if let Some(made) = self.made(&worker, call).await? {
             return proposed(&made);
         }
-        self.has_read(&worker, Tool::GetBrief)?;
-        self.has_read(&worker, Tool::TakeMessages)?;
+        self.may_end(&worker)?;
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
         // The store asks again. Here nobody first repairs a place in a list that they may not have.
@@ -1268,8 +1283,7 @@ impl WorkerDesk for Orchard {
         if let Some(made) = self.made(&worker, call).await? {
             return saved(&made);
         }
-        self.has_read(&worker, Tool::GetBrief)?;
-        self.has_read(&worker, Tool::TakeMessages)?;
+        self.may_end(&worker)?;
         let written = self.write(&worker, &finish.note, &finish.handled).await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::Finish, left_out);

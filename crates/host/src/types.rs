@@ -170,9 +170,10 @@ words! {
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
+    /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest,
+        Done, Branch, PullRequest, Unseen,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -485,8 +486,8 @@ sent! {
         /// A worker's question may start it. Always false on a Claude plan.
         starts_itself: bool,
         status: LeadStatus,
-        /// Questions it may still take before the owner acts on the project.
-        left: i64,
+        /// Questions and results that it got since the owner last did something in the project.
+        had: i64,
         /// Asking it needs the owner to say they looked at what its last run did.
         needs_review: bool,
         /// Questions it has not settled yet. Its next run gets them.
@@ -499,7 +500,23 @@ sent! {
         detail: String,
     }
 
-    struct PhaseLine { id: Id, name: String, status: PhaseStatus, }
+    struct PhaseLine {
+        id: Id,
+        name: String,
+        status: PhaseStatus,
+        ;
+        /// Present while a worker is at work and Orchard cannot see it.
+        unseen: Unseen,
+    }
+
+    /// The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
+    /// in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
+    /// that cannot be started at all is not meant here, see `Inbox.plugins`.
+    struct Unseen {
+        since: String,
+        /// One sentence of Orchard's. What the plugin says is in the log.
+        why: String,
+    }
 
     struct TaskSummary {
         id: Id,
@@ -546,6 +563,8 @@ sent! {
         rest: Rest,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
+        /// The thread that the owner made it of.
+        came_from: CameFrom,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
     }
@@ -786,6 +805,17 @@ sent! {
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
+        /// Only for the owner's: the thread that they handed over with it.
+        thread: WithThread,
+    }
+
+    /// The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
+    /// instruction.
+    struct WithThread {
+        thread_id: Id,
+        /// `Thread.begins`.
+        begins: String,
+        newest: i64,
     }
 
     struct Design {
@@ -799,6 +829,17 @@ sent! {
         publication: Publication,
         /// Present when `latest` is newer than the approved revision.
         edit: DesignEdit,
+        /// What nobody has written yet in `latest`. Absent if there is nothing like that.
+        untouched: Untouched,
+    }
+
+    /// Sections of a design that still say exactly what the template says. The template is the one of
+    /// the workflow as it was when the task or the list was made. It refuses nothing.
+    struct Untouched {
+        /// Their headings, in the order of the text.
+        sections: Vec<String>,
+        /// Nothing else stands there: the design is still the template.
+        all: bool,
     }
 
     struct RevisionLine { number: i64, author: String, at: String, }
@@ -1225,13 +1266,39 @@ sent! {
         unread: bool,
         /// The newest one.
         run: Run,
+        /// The tasks that came from it, oldest first. The owner wrote them beside it, or accepted them
+        /// in the list of a Lead that had it to read.
+        became: Vec<Became>,
+        /// The projects whose Leads the owner handed it to, each with the time that reached furthest.
+        handed_to: Vec<HandedTo>,
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-        /// for it. This is when the owner wrote the oldest of them.
+        /// for it. This is when the owner wrote the oldest of them. Absent while it is away.
         waits: String,
+        /// When the owner put it away. The next message in it brings it back.
+        away: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
+    }
+
+    struct Became {
+        task_id: Id,
+        title: String,
+    }
+
+    /// The owner handed the thread to the Lead of this project, up to its message `newest` and with
+    /// nothing that came after it. Whether the Lead read it is not known.
+    struct HandedTo {
+        project_id: Id,
+        newest: i64,
+        at: String,
+    }
+
+    struct CameFrom {
+        thread_id: Id,
+        /// `Thread.begins`.
+        begins: String,
     }
 
     /// A folder of the owner's, and the commit of it that the newest run got a copy of.
@@ -1342,6 +1409,10 @@ sent! {
         starts: ProposalStarts,
         /// The task that it became.
         task_id: Id,
+        /// The thread that the Lead made it of. The Host lets it name only one that it was given.
+        came_from: CameFrom,
+        /// See `Design.untouched`.
+        untouched: Untouched,
     }
 
     struct ProposalWait {
@@ -2231,6 +2302,9 @@ received! {
         design: String,
         /// The draft that the owner began with. It ends with this.
         draft: Option<i64>,
+        /// The thread that they had beside it. It stays, and the task says that it came from there.
+        /// Not together with a draft.
+        thread: Option<Id>,
     }
 
     struct NewRevision {
@@ -2603,6 +2677,8 @@ received! {
         request_id: RequestId,
         /// Left out, the tap only starts the Lead for the messages that have no answer.
         text: Option<String>,
+        /// Hands over a thread with the text, which it then needs. The text is the wish.
+        thread: Option<UpTo>,
         /// The Lead's account, which this may start.
         account_id: Id,
         /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
@@ -2617,6 +2693,9 @@ received! {
         /// As in `AskLead`.
         pause: Option<i64>,
     }
+
+    /// A thread as far as the page showed it.
+    struct UpTo { thread_id: Id, newest: i64, }
 
     /// All tasks of the list on screen, or nothing.
     struct AcceptProposal {
@@ -2682,6 +2761,14 @@ received! {
     struct SeeThread {
         request_id: RequestId,
         /// The last message that was on screen. What came after it stays unread.
+        newest: i64,
+    }
+
+    /// The owner puts a thread away, or takes it back. It starts, stops and deletes nothing.
+    struct PutAway {
+        request_id: RequestId,
+        away: bool,
+        /// `Thread.newest` on screen. A later message brings a thread back by itself.
         newest: i64,
     }
 

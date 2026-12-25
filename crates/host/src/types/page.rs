@@ -1,7 +1,7 @@
 //! Writes the contract as TypeScript. After a change of a type, write the page's copy again with
 //! `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`.
 
-use std::{env, fs};
+use std::{collections::BTreeSet, env, fs};
 
 use ts_rs::{Config, TS};
 
@@ -126,7 +126,6 @@ fn only_a_1_writes_the_types() {
 
 #[test]
 fn the_page_has_the_types_of_the_host() {
-    // All numbers here are counts or milliseconds, so none loses digits in the page.
     let cfg = Config::new().with_large_int("number");
     let mut all = [words(&cfg), sent(&cfg), received(&cfg)].concat();
     all.push(declared::<CheckCommand>(&cfg));
@@ -150,9 +149,14 @@ fn the_page_has_the_types_of_the_host() {
     let limits = limits.map(|(name, most)| format!("export const {name} = {most};\n"));
     let note =
         "/** What the Host refuses is longer than this, by `length`. Say it before the tap. */";
+    let for_lead = format!(
+        "/** A Lead gets no more characters of all threads together. The oldest messages are missing then. */\n\
+         export const LONGEST_FOR_LEAD = {};\n",
+        orchard_store::LONGEST_FOR_LEAD
+    );
     let (limits, all) = (limits.concat(), all.join("\n"));
     let known = known(&all);
-    let text = format!("{TOP}\n{note}\n{limits}\n{all}\n{known}");
+    let text = format!("{TOP}\n{note}\n{limits}\n{for_lead}\n{all}\n{known}");
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }
@@ -161,4 +165,45 @@ fn the_page_has_the_types_of_the_host() {
         "web/src/api/generated.ts is not what the Host has now. The top of {} says how to write it.",
         file!()
     );
+}
+
+/// The page holds whole numbers exactly up to this one, 2^53 - 1.
+const EXACT: u64 = (1 << 53) - 1;
+
+/// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
+/// takes 285 years.
+const COUNTED: &str = "added after approval attempt choice commits draft drafts files generation had \
+    more n newest number numbers onto openTasks others pace pause plan plugins proposal \
+    publication questions removed revision save setting steering tries version wording wordings \
+    working";
+
+/// An agent can write any number here, so its contract has the bound.
+const WRITTEN: &str = "line";
+
+/// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
+/// where it comes in, or goes to the page as text.
+#[test]
+fn no_number_loses_digits_in_the_page() {
+    let microseconds_in_a_year = 365 * 24 * 60 * 60 * 1_000_000;
+    assert_eq!(EXACT / microseconds_in_a_year, 285);
+
+    let types = fs::read_to_string(FILE).unwrap();
+    let is_number = |of: &str| {
+        let mut words = of.split(|c: char| !c.is_alphanumeric());
+        words.any(|word| word == "number")
+    };
+    let lines = types.lines().map(str::trim);
+    let fields = lines.filter(|line| !line.starts_with(['/', '*']));
+    let numbers: BTreeSet<_> = fields
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(_, of)| is_number(of))
+        .map(|(name, _)| name.trim_end_matches('?'))
+        .collect();
+    let known = COUNTED.split_whitespace().chain([WRITTEN]).collect();
+    assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");
+
+    let contract = include_str!("../../../../contracts/worker-tools/finish_phase.schema.json");
+    let contract: serde_json::Value = serde_json::from_str(contract).unwrap();
+    let found = "/properties/findings/items/properties/place/properties/line/maximum";
+    assert_eq!(contract.pointer(found), Some(&EXACT.into()));
 }

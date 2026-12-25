@@ -29,6 +29,8 @@ example/
 
 **design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. Other headings are allowed. Each protected heading is written exactly like this, once. Nothing in the template may hide or repeat one. So a heading that says one of them in another way, or in a quote or list, is refused. So are code blocks, HTML with its comments, a first line `---`, and text directly above a line of `-` or `=`.
 
+Write the template as hints for whoever fills it in. While a section still says exactly what the template said when the task was made, the page names it beside the approval: "Scope still has the words of the template." That refuses nothing, and the worker gets the section as it is.
+
 ## Who decides
 
 A workflow can suggest who approves the design and who accepts each result. A phase is accepted before the next one starts, so the phase that makes a change can only ask for checks:

@@ -9,6 +9,7 @@ use orchard_core::{
     AccountKind as Plan, Budget as Spending,
     accept::Need,
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
+    document,
     handoff::Blocked,
     initiative::Standing,
     phase::{Blocker, Status},
@@ -22,9 +23,12 @@ use orchard_store as store;
 
 use super::{
     Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
-    upstream::Asked,
+    runs::OutOfSight, upstream::Asked,
 };
-use crate::types::*;
+use crate::{
+    desk::{HandedThread, TalkLine},
+    types::*,
+};
 
 /// What a view needs beside the store's answer.
 pub struct Around {
@@ -47,6 +51,8 @@ pub struct Around {
     pub kept: BTreeMap<(String, i64), String>,
     /// When the tool of each worker last wrote anything, by phase and generation.
     pub last_signs: BTreeMap<(String, i64), i64>,
+    /// The runs of now whose agents Orchard cannot see.
+    pub unseen: BTreeMap<(String, i64), OutOfSight>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
     /// What a phase would start without, by phase.
@@ -143,6 +149,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         id: phase.id.clone(),
         name: phase.name.clone(),
         status: status(phase.status),
+        unseen: None,
     });
     TaskSummary {
         id: task.id.clone(),
@@ -168,6 +175,30 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         only_reads: task.only_reads,
         initiative_id: task.initiative.clone(),
     }
+}
+
+/// Names what Orchard cannot see now. A phase whose worker handed its result in misses nothing.
+pub fn with_sight(
+    mut task: TaskSummary,
+    unseen: &BTreeMap<(String, i64), OutOfSight>,
+) -> TaskSummary {
+    let working = task.phases.iter_mut();
+    for phase in working.filter(|phase| phase.status == PhaseStatus::Working) {
+        phase.unseen = out_of_sight(&phase.id, unseen).map(|one| Unseen {
+            since: moment(one.since),
+            why: one.why.clone(),
+        });
+    }
+    task
+}
+
+/// A phase has one run at a time.
+fn out_of_sight<'a>(
+    phase: &str,
+    unseen: &'a BTreeMap<(String, i64), OutOfSight>,
+) -> Option<&'a OutOfSight> {
+    let mut all = unseen.iter();
+    all.find(|((id, _), _)| id == phase).map(|(_, one)| one)
 }
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
@@ -328,6 +359,23 @@ pub fn news(news: store::NewsView) -> NewsLine {
     }
 }
 
+/// The same for an agent, without the first line of a thread: it would look like the owner's words.
+pub fn talk_line(message: store::TalkView) -> TalkLine {
+    let told = talk(message);
+    TalkLine {
+        n: told.n,
+        from: told.from,
+        by: told.by,
+        at: told.at,
+        text: told.text,
+        state: told.state,
+        thread: told.thread.map(|with| HandedThread {
+            thread_id: with.thread_id,
+            newest: with.newest,
+        }),
+    }
+}
+
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
         n: message.seq,
@@ -343,6 +391,11 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             store::TalkState::WithLead => TalkState::WithLead,
             store::TalkState::Answered => TalkState::Answered,
         }),
+        thread: message.thread.map(|with| WithThread {
+            thread_id: with.thread,
+            begins: with.begins,
+            newest: with.newest,
+        }),
     }
 }
 
@@ -355,7 +408,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
-        summary: summary(&design.line()),
+        summary: with_sight(summary(&design.line()), &around.unseen),
         outcome: view.outcome.clone(),
         design: Design {
             // A task has one design, so they share an ID.
@@ -377,6 +430,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 other_sections: edit.other.clone(),
                 closes: view.closes.clone(),
             }),
+            // Orchard writes the design of a review itself, and that template is meant as it stands.
+            untouched: (snapshot.as_ref().ok())
+                .filter(|_| view.review.is_none())
+                .and_then(|snapshot| untouched(&snapshot.workflow, &view.text)),
         },
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
@@ -400,6 +457,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         pace: design.plan.pace,
         drafted_by: view.drafted_by.clone(),
+        came_from: view.came_from.as_ref().map(|from| CameFrom {
+            thread_id: from.thread.clone(),
+            begins: from.begins.clone(),
+        }),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
             .map(|shown| StartsShown {
@@ -425,6 +486,14 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         review: view.review.as_ref().map(super::reviews::shown),
     }
+}
+
+pub fn untouched(workflow: &packs::Workflow, design: &str) -> Option<Untouched> {
+    let left = document::untouched(&workflow.design_template, design)?;
+    Some(Untouched {
+        sections: left.sections,
+        all: left.all,
+    })
 }
 
 /// The names of the phases that the owner went on without.
@@ -1158,7 +1227,7 @@ pub fn project(
                 store::LeadStatus::Working => LeadStatus::Working,
                 store::LeadStatus::Stopped => LeadStatus::Stopped,
             },
-            left: lead.left,
+            had: lead.had,
             needs_review,
             waiting: lead.waiting.iter().map(message).collect(),
             run: lead.run.as_ref().map(run),
@@ -1691,6 +1760,19 @@ fn phase_item(
         }
         Status::Working => {
             let run = run?;
+            // One for as long as it lasts, however often Orchard looks meanwhile.
+            if let Some(one) = out_of_sight(&phase.id, &around.unseen).filter(|one| one.asks) {
+                return Some(InboxItem {
+                    kind: InboxKind::Unseen,
+                    detail: format!(
+                        "{} That does not end it, and what it hands in counts. Stop it if this \
+                         stays so.",
+                        one.why
+                    ),
+                    at: moment(one.since),
+                    ..base
+                });
+            }
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,

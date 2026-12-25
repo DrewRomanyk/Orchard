@@ -24,7 +24,7 @@ call finish_phase {"summary": "Quiet at night", "gaps": ["Holidays"], "handled":
 finish
 `;
 
-/** The numbers of the owner's messages are 1 and 3, because an answer has one too. */
+/** The numbers of the owner's messages are 1, 3 and 5, because an answer has one too. */
 const THREAD = `
 call get_brief {}
 call take_messages {}
@@ -36,6 +36,12 @@ finish
 call take_messages {}
 call reply_to_owner {"answers": 3, "text": "One line is enough."}
 call finish {"note": "Said how much"}
+finish
+
+== run 3
+call take_messages {}
+call reply_to_owner {"answers": 5, "text": "Then it is fast again."}
+call finish {"note": "Said what then"}
 finish
 `;
 

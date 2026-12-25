@@ -252,6 +252,22 @@ fn the_hanging_demo_can_only_be_forced() {
     assert!(run.stop(SECOND).confirmed);
 }
 
+/// No phase ends without the brief, so a script need not say it. Its log stays as it reads.
+#[test]
+fn a_script_that_never_gets_the_brief_gets_it_unseen_and_once() {
+    let stage = Stage::new();
+    let script = "call take_messages {}\ncall save_progress {}\nfinish";
+    let (lines, _, asked) = play(&stage, script, 1);
+    let asked: Vec<_> = asked.lines().skip(1).collect();
+    let first = ["get_brief {}", "take_messages {}", "save_progress {}"];
+    assert_eq!(asked, first);
+    assert!(
+        lines
+            .iter()
+            .all(|(_, line)| !line.starts_with("orchard get_brief"))
+    );
+}
+
 #[test]
 fn an_unknown_tool_or_step_shows_as_a_problem() {
     let stage = Stage::new();

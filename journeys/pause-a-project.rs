@@ -10,7 +10,7 @@ use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Ski
 use orchard_store::{
     Answered, Asks, ByItself, Change, Choice, Ending, Handed, LeadShown, LeadStarted, Order,
     PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store,
-    TalkShown, Tap, Tapped, ToStart, Who, Worker,
+    TalkShown, Tap, Tapped, ToStart, Who, Word, Worker,
 };
 use sqlx::Result;
 
@@ -823,7 +823,14 @@ async fn a_page_from_before_the_pause_starts_no_lead() -> Result<()> {
             pause: PauseShown { number, pace: 0 },
             ..order()
         };
-        let write = store.write_to_lead(tap(), &desk.project, Some(says), shown, "base", order);
+        let write = store.write_to_lead(
+            tap(),
+            &desk.project,
+            Some(Word::from(says)),
+            shown,
+            "base",
+            order,
+        );
         write.await
     };
     let shown = TalkShown::default();

@@ -519,14 +519,22 @@ test("the owner reads all that is in the closed room of an agent before they con
   await expect(account).not.toContainText(FULL);
   await audit(page);
 
-  // The name leads elsewhere by now, while the owner still reads.
+  // Orchard was started with a proxy for these rooms, while the owner still reads.
   const now = roomy();
-  now.room!.servers[0]!.place = "This server is on the internet.";
+  const [near, far] = now.room!.servers;
+  near!.place = "This server is in your own network. Orchard connects to it directly, and not through your proxy.";
+  far!.place = "Through your proxy proxy.example:3128. The proxy decides where this name leads.";
+  const decides = "The proxy decides where such a name leads, also to a server inside your company, and Orchard cannot check or prevent that.";
+  now.room!.warnings.splice(1, 0, `Your proxy proxy.example:3128 is a computer in your own network that passes your connections on. Through it go the connections to chatgpt.com:443. ${decides} If this proxy opens encrypted connections, its operator can read your token and work, change replies and steer the agent. Orchard cannot tell whether it does this.`);
   plugin.accounts = [{ ...now, shown: "r2" }];
   orchard.mock.changed();
   const use = account.getByRole("button", { name: "Use Codex through t3-code" });
   await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("its closed room");
   await expect(use).toHaveAttribute("aria-disabled", "true");
+  await expect(beside("agents.example.com:443")).toContainText("Orchard connects to it directly, and not through your proxy.");
+  await expect(beside("chatgpt.com:443")).toContainText("Through your proxy proxy.example:3128.");
+  await expect(room).toContainText(decides);
+  await audit(page);
   await page.getByRole("button", { name: "I read what changed" }).click();
   await use.click();
   await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ theirs: "codex-abc", shown: "r2" });

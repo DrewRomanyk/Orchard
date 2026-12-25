@@ -61,7 +61,7 @@ impl Orchard {
         let confirmed = super::attached::confirmed_room(known);
         let confirmed =
             confirmed.ok_or_else(|| blocked("You did not confirm its closed room.".into()))?;
-        let now = self.find_room(&known.plugin, account).await;
+        let now = self.find_room(&known.plugin, account, &confirmed).await;
         let now = now.ok_or_else(super::plugins::closed)?;
         let (room, now) = now.map_err(blocked)?;
         let changed = now.changed(&confirmed);
@@ -87,8 +87,9 @@ impl Orchard {
         own: Own<'_>,
     ) -> Reply<HeldRoom> {
         let missing = |why: &str| Refusal::new(Problem::Failed, why);
-        let plan = facts.plan();
-        let plan = plan.ok_or_else(|| missing("Orchard cannot read what you confirmed."))?;
+        let confirmed = facts.plan().zip(facts.routes());
+        let confirmed = confirmed.ok_or_else(|| missing("Orchard cannot read what you confirmed."));
+        let (plan, routes) = confirmed?;
         let outside = self.outside.get();
         let outside = outside.ok_or_else(|| missing("Orchard is still starting."))?;
         let (orchard, its) = (self.clone(), worker.clone());
@@ -118,6 +119,7 @@ impl Orchard {
         };
         let (guard, helper) = (command("guard"), command("room"));
         let closed = self.closed_to(plugin);
+        let proxy = self.options.room_proxy.clone();
         let (home, readable) = (own.home, own.readable);
         let (folder, scratch, run) = (
             own.assignment.folder.clone(),
@@ -135,7 +137,8 @@ impl Orchard {
                 scratch: &scratch,
                 home: &home,
                 readable: &readable,
-                reach: facts.reach(),
+                routes: &routes,
+                proxy: proxy.as_deref(),
                 tools,
             };
             room.start(&needs, &guard, &helper)

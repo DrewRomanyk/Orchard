@@ -1188,6 +1188,16 @@ CREATE TABLE IF NOT EXISTS threads (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
 
+-- The owner put this thread away when `newest` was its last message. A later one brings it back.
+CREATE TABLE IF NOT EXISTS threads_away (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    newest INTEGER NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (space, id),
+    FOREIGN KEY (space, id) REFERENCES threads (space, id)
+) STRICT;
+
 -- The one folder that the agents of a thread read. The owner chose it when they began the thread, and
 -- it never changes. `git` is where its branches really are, as the owner confirmed it.
 CREATE TABLE IF NOT EXISTS thread_folders (
@@ -1210,6 +1220,43 @@ CREATE TABLE IF NOT EXISTS thread_reads (
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     FOREIGN KEY (space, phase) REFERENCES thread_folders (space, phase)
 ) STRICT;
+
+-- A thread that the owner handed to a project's Lead together with this message, up to its message
+-- `newest`. What came later reaches the Lead only if they hand it over again.
+CREATE TABLE IF NOT EXISTS thread_handovers (
+    message INTEGER PRIMARY KEY REFERENCES lead_messages (seq),
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    newest INTEGER NOT NULL REFERENCES thread_messages (seq),
+    FOREIGN KEY (space, phase) REFERENCES threads (space, phase)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS thread_handovers_by_phase ON thread_handovers (space, phase);
+
+-- The threads that a run of a Lead really got to read. It may name only these in a list.
+CREATE TABLE IF NOT EXISTS thread_given (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    thread TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation, thread),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (space, thread) REFERENCES threads (space, id)
+) STRICT;
+
+-- The thread that a task came from. The owner had it beside them when they wrote the task, or a Lead
+-- that was given it made the task of it. It only says where the task came from, and nobody may do more
+-- because of it. A thread can become several tasks.
+CREATE TABLE IF NOT EXISTS thread_tasks (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, phase) REFERENCES threads (space, phase)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS thread_tasks_by_phase ON thread_tasks (space, phase);
 
 -- The same as `lead_messages`, for a thread.
 CREATE TABLE IF NOT EXISTS thread_messages (
@@ -1236,6 +1283,24 @@ CREATE INDEX IF NOT EXISTS thread_messages_waiting ON thread_messages (space, ph
 
 CREATE TRIGGER IF NOT EXISTS threads_seen AFTER UPDATE OF seen ON threads BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS threads_away_insert AFTER INSERT ON threads_away BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS threads_away_delete AFTER DELETE ON threads_away BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS thread_handovers_insert AFTER INSERT ON thread_handovers BEGIN
+    INSERT INTO changes (space, project) SELECT space, id FROM threads
+        WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS thread_tasks_insert AFTER INSERT ON thread_tasks BEGIN
+    INSERT INTO changes (space, project) SELECT space, id FROM threads
+        WHERE space = new.space AND phase = new.phase;
 END;
 
 CREATE TRIGGER IF NOT EXISTS thread_messages_insert AFTER INSERT ON thread_messages BEGIN

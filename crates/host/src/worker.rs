@@ -407,6 +407,7 @@ mod tests {
         let line = &mut list["tasks"][0];
         line["initiative"] = "i-1".into();
         line["flag"] = "new-export".into();
+        line["thread"] = "h-1".into();
         line["waits"] = json!([
             {"on": "t-1", "step": "phase", "phase": "Review", "until": "flag_some", "why": "w"}
         ]);

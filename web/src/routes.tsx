@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
+import { HandOverPage } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { LeadTalkPage } from "./screens/LeadTalk.tsx";
@@ -35,9 +36,9 @@ const ROUTES = [
   route("inbox", (_, query) => <NeedsPage params={query} />),
   route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <ProjectsPage />),
-  route("projects/new", () => <NewProjectPage />),
+  route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }, query) => <NewTaskPage key={query.get("draft")} projectId={project} draft={query.get("draft")} />),
+  route("projects/:project/new", ({ project }, query) => <NewTaskPage key={`${query.get("draft")} ${query.get("thread")}`} projectId={project} draft={query.get("draft")} thread={query.get("thread") || undefined} />),
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
@@ -49,6 +50,7 @@ const ROUTES = [
   route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
   route("threads", () => <ThreadsPage />),
   route("threads/new", () => <NewThreadPage />),
+  route("threads/:thread/task", ({ thread }, query) => <HandOverPage key={thread} id={thread} chosen={query.get("project") ?? undefined} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <AccountsPage />),
   route("connected-tools", () => <ConnectedToolsPage />),

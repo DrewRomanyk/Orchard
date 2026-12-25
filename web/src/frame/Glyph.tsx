@@ -11,6 +11,7 @@ const MARK: Partial<Record<State | "complete", string>> = {
   result: "M8 4.6v4.6M5.8 7.4 8 9.6l2.2-2.2M5.6 11.6h4.8",
   approve_design: "M5.5 6h5M5.5 8.2h5M5.5 10.4h3",
   stopped: "M8 4.3v4.5M8 11.4v.1",
+  unseen: "M8 4.3v4.5M8 11.4v.1",
   branch: "M8 4.3v4.5M8 11.4v.1",
   pull_request: "M8 4.3v4.5M8 11.4v.1",
   continue: "M6.5 5.8v4.4M9.5 5.8v4.4",

@@ -503,7 +503,7 @@ fn ask_inside(
         .env(name, value)
         .current_dir("/");
     let files = WayOut::files(&BTreeMap::new(), None)?;
-    let _way_out = WayOut::open(door, BTreeMap::new(), None, files, secret)?;
+    let _way_out = WayOut::open(door, BTreeMap::new(), None, None, files, secret)?;
     // If it takes too long, dropping this ends the inner half with all that is in there.
     let _held = lifeline(&mut command)?;
     output_within("Bubblewrap", command, TRY, &[])

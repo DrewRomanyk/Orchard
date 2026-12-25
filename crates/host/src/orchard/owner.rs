@@ -13,9 +13,10 @@ use orchard_core::{
 };
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
-    self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadSetting, LeadShown,
-    NewPhase, Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running, Says,
-    Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
+    self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,
+    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running,
+    Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView,
+    Undoes, Word,
 };
 
 use super::{
@@ -297,6 +298,7 @@ impl Orchard {
                 .collect(),
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
+            unseen: self.live.out_of_sight(),
             stuck: lock(&self.stuck).clone(),
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),
@@ -307,6 +309,12 @@ impl Orchard {
                 copy: self.places.project(&project.id),
             }),
         })
+    }
+
+    fn summaries(&self, tasks: &[store::TaskLine]) -> Vec<TaskSummary> {
+        let unseen = self.live.out_of_sight();
+        let tasks = tasks.iter().map(show::summary);
+        tasks.map(|task| show::with_sight(task, &unseen)).collect()
     }
 
     async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {
@@ -596,12 +604,12 @@ impl OwnerDesk for Orchard {
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
         self.project_view(project).await?;
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        Ok(tasks.iter().map(show::summary).collect())
+        Ok(self.summaries(&tasks))
     }
 
     async fn tasks(&self) -> Reply<Vec<TaskSummary>> {
         let tasks = self.store.task_lines(SPACE, None).await?;
-        Ok(tasks.iter().map(show::summary).collect())
+        Ok(self.summaries(&tasks))
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {
@@ -1094,6 +1102,9 @@ impl OwnerDesk for Orchard {
         if let Some(text) = &write.text {
             needs_words("The message", text)?;
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
+        } else if write.thread.is_some() {
+            let why = "Say what the Lead should do with the thread.";
+            return Err(Refusal::new(Problem::Invalid, why));
         }
         let tap = tap(owner, &write.request_id);
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
@@ -1118,13 +1129,19 @@ impl OwnerDesk for Orchard {
             reviewed: write.reviewed,
             newest: write.newest,
         };
-        let text = write.text.as_deref();
+        let word = write.text.as_deref().map(|says| Word {
+            says,
+            thread: write.thread.as_ref().map(|up_to| store::UpTo {
+                thread: &up_to.thread_id,
+                newest: up_to.newest,
+            }),
+        });
         // What the Lead asks its tool for is its own setting, which the store reads.
         let order = Order {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
+        let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
             fault::point("lead started");
             self.launch(handed.worker, account.id, write.signed_in);
@@ -1268,6 +1285,15 @@ impl OwnerDesk for Orchard {
         needs_words("The design", &new.design)?;
         fits("The title", new.title.trim(), LONGEST_TITLE)?;
         fits("The design", &new.design, LONGEST_DESIGN)?;
+        let began = match (new.draft, &new.thread) {
+            (None, None) => None,
+            (Some(draft), None) => Some(Began::Draft(draft)),
+            (None, Some(thread)) => Some(Began::Thread(thread)),
+            (Some(_), Some(_)) => {
+                let why = "A task begins with a draft or with a thread, not with both.";
+                return Err(Refusal::new(Problem::Invalid, why));
+            }
+        };
         let tap = tap(owner, &new.request_id);
         let (own, packs) = self.all_packs().await?;
         let kept = (packs.iter()).find_map(|pack| brief::kept(pack, &new.workflow, &own));
@@ -1287,7 +1313,7 @@ impl OwnerDesk for Orchard {
             phases: &phases,
         };
         let _turn = self.owner_turn.lock().await;
-        let done = self.store.create_task(tap, task, new.draft);
+        let done = self.store.create_task(tap, task, began);
         let id = match did(done.await?)? {
             Did::Now(id) | Did::Before(id) => id,
         };
@@ -1790,6 +1816,10 @@ impl OwnerDesk for Orchard {
 
     async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {
         self.see_there(thread, see.newest).await
+    }
+
+    async fn put_away(&self, owner: &str, thread: &str, put: PutAway) -> Reply<Thread> {
+        self.put_there(owner, thread, put).await
     }
 
     async fn readers(&self) -> Reply<Vec<Reader>> {
