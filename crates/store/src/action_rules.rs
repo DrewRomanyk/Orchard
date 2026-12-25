@@ -66,15 +66,6 @@ pub struct RuleView {
     pub at: i64,
 }
 
-/// An action that an override lets somebody trigger, and that only the owner may from now on.
-#[derive(Clone, Debug)]
-pub struct OnlyOwner {
-    pub kind: String,
-    pub action: String,
-    pub says: String,
-    pub digest: String,
-}
-
 /// A rule, and how things stand for it at one artifact that is linked to one task.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleHere {
@@ -114,9 +105,10 @@ pub struct ByRule<'a> {
     pub operation: &'a str,
     /// All that its program gets for this input and version, and the words of the kind for that, or why
     /// it does not take that.
-    pub words:
-        &'a (dyn Fn(&Values, &str) -> std::result::Result<(Values, ActionWords), String> + Sync),
+    pub words: &'a (dyn Fn(&Values, &str) -> Sent + Sync),
 }
+
+pub type Sent = std::result::Result<(Values, ActionWords), String>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Allowed {
@@ -454,13 +446,14 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// Only the owner may again, for every action in the project. `allowed` are those that an override
-    /// allows somebody everywhere, so ending the rules of the project alone would not be enough.
+    /// Only the owner may again, for every action in the project. An override can allow somebody one
+    /// too, so for each of those the project gets a choice of its own. `words` has its sentence, and what
+    /// stands for the action.
     pub async fn end_rules(
         &self,
         tap: Tap<'_>,
         project: &str,
-        allowed: &[OnlyOwner],
+        words: &(dyn Fn(&str, &str) -> (String, String) + Sync),
         now: i64,
     ) -> Result<Tapped<()>> {
         let what = json(&("end rules", project));
@@ -477,7 +470,16 @@ impl Store {
             ready: None,
             again: None,
         };
-        for one in allowed {
+        let allowed: Vec<(String, String)> = sqlx::query_as(
+            "SELECT DISTINCT o.kind, j.key FROM kind_overrides o, json_tree(o.text) j
+            WHERE o.space=? AND o.ended_at IS NULL AND j.type='object'
+            AND json_extract(j.value,'$.who.may')<>'owner' ORDER BY o.kind, j.key",
+        )
+        .bind(tap.space)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (kind, action) in allowed {
+            let (says, digest) = words(&kind, &action);
             sqlx::query(
                 "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,
                     set_by,set_at)
@@ -486,11 +488,11 @@ impl Store {
             )
             .bind(tap.space)
             .bind(project)
-            .bind(&one.kind)
-            .bind(&one.action)
+            .bind(kind)
+            .bind(action)
             .bind(stored(&owner))
-            .bind(&one.says)
-            .bind(&one.digest)
+            .bind(says)
+            .bind(digest)
             .bind(tap.owner)
             .bind(now)
             .execute(&mut *tx)
@@ -551,6 +553,7 @@ impl Store {
         let which = tasks
             .iter()
             .flat_map(|of| kind.acts.keys().map(move |action| (of, action)));
+        let which: Vec<_> = which.collect();
         for ((task, project), action) in which {
             let place = Place {
                 space,

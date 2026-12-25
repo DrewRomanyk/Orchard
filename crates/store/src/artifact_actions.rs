@@ -110,6 +110,8 @@ pub struct NewAction<'a> {
     pub action: &'a str,
     /// The action of the kind that its program gets.
     pub runs: &'a str,
+    /// What the owner said about it.
+    pub given: &'a Values,
     /// All that its program gets, also what is fixed.
     pub input: &'a Values,
     /// What was on screen.
@@ -225,7 +227,7 @@ impl Store {
     ) -> Result<Tapped<String>> {
         let input = values_json(new.input);
         let what = json(&(
-            ("act", new.artifact, new.action, &input),
+            ("act", new.artifact, new.action, values_json(new.given)),
             (new.version, new.reading, new.shown),
             (new.proposal, new.again_of),
         ));

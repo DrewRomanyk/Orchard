@@ -41,7 +41,7 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, OnlyOwner, RuleHere, RulePlace, RuleView, ToActFor,
+    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor,
 };
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,

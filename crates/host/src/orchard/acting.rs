@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use orchard_core::{
-    artifact::{Values, check_input, filled},
+    artifact::{Values, filled},
     effective::Effective,
 };
 use orchard_packs::{Act, Acted};
@@ -30,6 +30,7 @@ pub(super) struct Asked {
     pub runs: String,
     pub did_it: bool,
     pub input: Values,
+    pub settings: Values,
     pub operation: String,
 }
 
@@ -46,6 +47,7 @@ impl Asked {
             action: &self.runs,
             input: &self.input,
             operation: &self.operation,
+            settings: &self.settings,
         }
     }
 }
@@ -67,30 +69,34 @@ impl Orchard {
             true => all.named(&there.kind).ok_or_else(|| nothing_here("kind"))?,
             false => all.usable(&there.kind)?,
         };
-        if new.shown != known.digest && !again {
-            return Err(outdated("The files of its kind have changed since."));
-        }
         let action = known.action_at(&there, &new.action);
         let action = action.ok_or_else(|| nothing_here("action"))?;
-        let input = read_input(&action, new.input)?;
+        if new.shown != known.shown(&action) && !again {
+            return Err(outdated("What this does has changed since."));
+        }
+        can_happen(&action)?;
+        let given = read_values(new.input)?;
+        let input = sent(&action, &given, &new.version)?;
         // Nobody looks and nobody else acts until it is known how this one ended.
         let turn = self.artifacts.turn(artifact).await;
         if !again {
-            self.still_named(artifact, &action, &input).await?;
+            self.still_named(artifact, &action, &given).await?;
         }
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
-        let of_kind = known.of_kind();
+        let of_kind = known.of_kind(&there);
         let begun = self.store.begin_action(
             tap,
             NewAction {
                 artifact,
                 action: &new.action,
+                runs: &action.runs,
+                given: &given,
                 input: &input,
                 version: &new.version,
                 reading: new.reading,
-                digest: &new.shown,
-                fields: &of_kind.fields,
+                shown: &new.shown,
+                kind: &of_kind,
                 words: &words,
                 operation: &operation,
                 proposal: new.proposal.as_deref(),
@@ -109,6 +115,7 @@ impl Orchard {
             runs: action.runs,
             did_it: action.did_it,
             input,
+            settings: of_kind.settings,
             operation,
         };
         self.carry_out(known, asked, artifact, turn).await;
@@ -220,7 +227,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         for one in open {
             let known = all.named(&one.kind).filter(|known| known.may_run());
-            let action = known.and_then(|known| known.kind.action(&one.action));
+            let action = known.and_then(|known| known.kind.action(&one.runs));
             let (Some(known), Some(operation)) = (known, one.operation) else {
                 continue;
             };
@@ -234,9 +241,10 @@ impl Orchard {
                 id: one.id.clone(),
                 theirs: one.theirs,
                 version: one.version,
-                runs: one.action,
+                runs: one.runs,
                 did_it,
                 input: one.input,
+                settings: one.settings,
                 operation,
             };
             let said = self.ask_kind(known, move |kind, ask| kind.did_it(ask, &asked.of()).0);
@@ -285,7 +293,8 @@ impl Orchard {
 
 /// The words of the kind for exactly this one, as the owner reads them before the yes.
 pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>) -> ActionWords {
-    let filled = |text: &str| filled(text, &action.inputs, input);
+    let inputs = action.all_inputs();
+    let filled = |text: &str| filled(text, &inputs, input);
     ActionWords {
         title: action.title.clone(),
         changes: filled(&action.changes),
@@ -297,20 +306,33 @@ pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>)
     }
 }
 
-/// What somebody wants an action to get, if the kind takes it.
-pub(super) fn read_input(action: &Effective, given: Vec<InputValue>) -> Reply<Values> {
+/// Whether anybody can do it, such as after the kind lost what it needs.
+pub(super) fn can_happen(action: &Effective) -> Reply<()> {
+    match &action.rests {
+        None => Ok(()),
+        Some(why) => {
+            let why = format!("“{}” cannot be done now. {why}", action.title);
+            Err(Refusal::new(Problem::Blocked, why))
+        }
+    }
+}
+
+/// All that the program gets, if the action takes what somebody said.
+pub(super) fn sent(action: &Effective, given: &Values, version: &str) -> Reply<Values> {
+    let all = action.sent(given, version);
+    all.map_err(|why| Refusal::new(Problem::Invalid, why))
+}
+
+pub(super) fn read_values(given: Vec<InputValue>) -> Reply<Values> {
     let mut input = Values::new();
-    let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
     for InputValue { name, value } in given {
         let value = kinds::value(&name, &value)?;
         if input.insert(name.clone(), value).is_some() {
-            return refuse(format!("{name} is there twice."));
+            let why = format!("{name} is there twice.");
+            return Err(Refusal::new(Problem::Invalid, why));
         }
     }
-    match check_input(&action.inputs, &input) {
-        Ok(()) => Ok(input),
-        Err(why) => refuse(why),
-    }
+    Ok(input)
 }
 
 pub(super) fn shown(view: ActionView) -> ArtifactAction {

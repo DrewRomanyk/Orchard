@@ -69,7 +69,7 @@ pub struct OfAction {
 }
 
 impl OfAction {
-    fn says_only_who(&self) -> bool {
+    pub fn says_only_who(&self) -> bool {
         let without = Self {
             who: None,
             ..self.clone()
@@ -613,22 +613,32 @@ pub fn orders(kind: &[Action], over: &Override, place: Place<'_>, runs: &str) ->
             }
             for value in said.with.values().chain(said.starts.values()) {
                 if let Value::Text(text) = value {
-                    let before = |line: String| {
-                        let before = line.split(VERSION).next().unwrap_or_default().trim();
-                        before[before.find('@').unwrap_or(0)..].to_owned()
-                    };
-                    let mut lines: Vec<_> = lines(text).map(before).collect();
-                    lines.retain(|line| !line.is_empty());
-                    // Nothing to recognize it by, so every text could be it.
-                    if lines.is_empty() {
-                        lines.push(String::new());
+                    let alone = |line: &String| line.is_empty() || line == VERSION;
+                    let mut said: Vec<_> = lines(text).filter(|line| !alone(line)).collect();
+                    if said.is_empty() {
+                        said.push(VERSION.into());
                     }
-                    orders.append(&mut lines);
+                    orders.extend(said.iter().flat_map(|line| signs(line)));
                 }
             }
         }
     }
     orders
+}
+
+/// How to recognize an order: by each mention in it, or else by how it begins, up to the version. One
+/// that begins with the version could be anything, so its sign is in every text.
+fn signs(order: &str) -> Vec<String> {
+    let until = |text: &str| {
+        let before = text.split(VERSION).next().unwrap_or_default();
+        before.trim().to_owned()
+    };
+    let mentions = order.match_indices('@').map(|(at, _)| until(&order[at..]));
+    let mentions: Vec<_> = mentions.filter(|one| one.len() > 1).collect();
+    match mentions.is_empty() {
+        true => vec![until(order)],
+        false => mentions,
+    }
 }
 
 /// Whether a line of it is like one of these. Bots hear a mention anywhere in a line.
@@ -1060,7 +1070,13 @@ mod tests {
             assert!(says(&two, site, text), "{text}");
         }
         assert!(!says(&two, site, "@acme-bot help"));
-        assert!(says(&fixed("{version}"), site, "Hello"));
+        for text in ["{version}", "/merge\n{version} deploy"] {
+            assert!(says(&fixed(text), site, "Hello"), "{text}");
+        }
+        assert!(!says(&fixed("/merge\n{version}"), site, "Hello"));
+        let mentions = fixed("{version} @one @two merge");
+        assert!(says(&mentions, site, "@two merge"));
+        assert!(!says(&mentions, site, "@one is here"));
     }
 
     #[test]
