@@ -133,6 +133,7 @@ pub enum Doubt {
     DesignSays(Vec<String>),
     /// These words stand in it, and nobody can tell under which heading.
     DesignUnclear(Vec<String>),
+    OddHeading,
     OtherAccount,
     OtherChecks,
     UnknownChange,
@@ -172,6 +173,11 @@ impl Doubt {
                  mentions {}.",
                 about.join(", ")
             ),
+            Self::OddHeading => {
+                "A heading of the design cannot be read for certain. It holds a hidden character, a \
+                 letter that is not a plain one, such as an umlaut, or marks that hide a word."
+                    .into()
+            }
             Self::OtherChecks => {
                 "A check changed or ran again after Orchard looked at the result.".into()
             }
@@ -223,6 +229,7 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (seen.lead_answered, Doubt::LeadAnswered),
         (!says.is_empty(), Doubt::DesignSays(about(says))),
         (!maybe.is_empty(), Doubt::DesignUnclear(about(maybe))),
+        (seen.design.odd_heading, Doubt::OddHeading),
         (!seen.same_account, Doubt::OtherAccount),
         (!seen.same_checks, Doubt::OtherChecks),
         (seen.touched.is_none(), Doubt::UnknownChange),
@@ -382,7 +389,7 @@ mod tests {
             ..good.clone()
         };
         try_one(&findings, &Doubt::NoReview, false);
-        let (says, maybe) = (
+        let (says, maybe, odd) = (
             Mentions {
                 under: vec!["Money"],
                 ..Mentions::default()
@@ -391,10 +398,15 @@ mod tests {
                 somewhere: vec!["Money"],
                 ..Mentions::default()
             },
+            Mentions {
+                odd_heading: true,
+                ..Mentions::default()
+            },
         );
         for (design, doubt) in [
             (&says, Doubt::DesignSays(vec!["Money".into()])),
             (&maybe, Doubt::DesignUnclear(vec!["Money".into()])),
+            (&odd, Doubt::OddHeading),
         ] {
             let seen = Seen {
                 design,

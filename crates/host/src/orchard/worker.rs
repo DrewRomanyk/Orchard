@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Orchard, Reply, SPACE, brief, fault, lists, runner,
-    runs::{Why, left_out},
+    runs::{Answer, Why, left_out},
     show,
 };
 use crate::{
@@ -330,12 +330,29 @@ impl Orchard {
         })
     }
 
+    /// Refuses if this run asked for an answer that came in parts and did not get all of them.
+    fn has_read(&self, worker: &Holder, tool: Tool) -> Reply<()> {
+        let left = self.live.left(worker, tool);
+        let Some(next) = left.first() else {
+            return Ok(());
+        };
+        let name = tool.name();
+        Err(Refusal::new(
+            Problem::Invalid,
+            format!(
+                "You have not read all of {name}, so nothing was saved. Call {name} with `part`: \
+                 {next}, and go on until the last part. Then try this again."
+            ),
+        ))
+    }
+
     /// The deliveries behind the IDs a model names, without those it handled before. A Lead may
     /// name a question by its own ID.
     async fn unhandled(&self, worker: &Holder, named: &[Id]) -> Reply<Vec<i64>> {
         if named.is_empty() {
             return Ok(vec![]);
         }
+        self.has_read(worker, Tool::TakeMessages)?;
         let handed = self.store.handling(worker).await?;
         let mut handled = Vec::new();
         for name in named {
@@ -585,6 +602,26 @@ impl WorkerDesk for Orchard {
             return Err(over());
         }
         token
+    }
+
+    async fn part_of(
+        &self,
+        worker: &Worker,
+        tool: Tool,
+        text: Option<&str>,
+        part: usize,
+    ) -> Reply<AnswerPart> {
+        let again = format!("Call {} again without `part`.", tool.name());
+        let why = match self.live.answer(&holder(worker), tool, text, part) {
+            Answer::Part { text, of } => return Ok(AnswerPart { text, part, of }),
+            Answer::NoSuch { of } => format!("There is no part {part}. The last one is {of}."),
+            Answer::Changed => format!(
+                "This changed since you read part 1, so the parts do not belong together any \
+                 more. Forget the ones you have. {again}"
+            ),
+            Answer::NotHere => format!("Orchard keeps no parts of this for you. {again}"),
+        };
+        Err(Refusal::new(Problem::Invalid, why))
     }
 
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {
@@ -888,6 +925,8 @@ impl WorkerDesk for Orchard {
         if let Some(made) = self.made(&worker, call).await? {
             return proposed(&made);
         }
+        self.has_read(&worker, Tool::GetBrief)?;
+        self.has_read(&worker, Tool::TakeMessages)?;
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
         self.is_solved(
@@ -930,6 +969,7 @@ impl WorkerDesk for Orchard {
     ) -> Reply<Settled> {
         let worker = holder(worker);
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        self.has_read(&worker, Tool::TakeMessages)?;
         let begun = self.begin_call(&worker, call, Tool::AnswerQuestion, vec![]);
         if let Some(made) = begun.await? {
             return settled(&made);
@@ -973,6 +1013,7 @@ impl WorkerDesk for Orchard {
     async fn pass_up(&self, worker: &Worker, call: &str, pass: PassUp) -> Reply<Settled> {
         let worker = holder(worker);
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        self.has_read(&worker, Tool::TakeMessages)?;
         let begun = self.begin_call(&worker, call, Tool::PassUp, vec![]);
         if let Some(made) = begun.await? {
             return settled(&made);
@@ -1129,6 +1170,8 @@ impl WorkerDesk for Orchard {
         if let Some(made) = self.made(&worker, call).await? {
             return saved(&made);
         }
+        self.has_read(&worker, Tool::GetBrief)?;
+        self.has_read(&worker, Tool::TakeMessages)?;
         let written = self.write(&worker, &finish.note, &finish.handled).await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::Finish, left_out);
