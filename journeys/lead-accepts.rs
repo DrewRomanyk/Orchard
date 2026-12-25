@@ -915,7 +915,7 @@ async fn what_the_lead_may_accept_ends_with_the_yes_to_its_account() -> Result<(
 
     let at = store.plugin_accounts("home").await?.remove(0).confirmed_at;
     let back = store.take_back(tap(), Yes::Account(&id), &at, &[]);
-    assert_eq!(done(back.await?), []);
+    assert_eq!(done(back.await?).cut_off, []);
     assert!(ended().await?);
     done(store.confirm_account(tap(), offered).await?);
     assert!(ended().await?, "that was another yes");
