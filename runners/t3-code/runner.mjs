@@ -29,7 +29,7 @@ const GOES_ON_WITHIN = 15_000;
 // thread closes.
 const ENDS_WITHIN = 3000;
 // How long the last reading of a thread takes at most, and how old this process may be when it begins.
-// Orchard waits 10 seconds for a look, and how the run ended has to arrive in any case.
+// Orchard waits 10 seconds for a look, and this may not hold up the answer how the run ended.
 const READS_WITHIN = 3000, READS_BEFORE = 5000;
 // How each agent tool names the effort in T3 Code.
 const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level", claudeAgent: "effort" };
