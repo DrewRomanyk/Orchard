@@ -145,7 +145,7 @@ The owner, the Lead or an agent **links** an artifact to a task, with a word for
 
 ### What Orchard did itself
 
-What an action through Orchard changed is no news of a stranger: it asks nobody anything, and it is not new to the owner. The task still hears of it, and a wait ends by it, with `doneHere` that says which action it was and who let it happen. Orchard takes a difference for its own work only in a field that the action `sets`, and only if the version is the one that the program named after it or the value is the one that was sent, or the program named no version, the field is closed and the version is still the same. An entry has to say exactly what was sent. In doubt it is somebody else's, and no agent gets a word of others with `doneHere` but the title.
+What an action through Orchard changed is no news of a stranger: it asks nobody anything, and it is not new to the owner. The task still hears of it, and a wait ends by it, with `doneHere` that says which action it was and who let it happen. Orchard takes a difference for its own work only in a field that the action `sets`, and only if the version is the one that the program named after it or the value is the one that was sent, or the program named no version, the field is closed and the version is still the same. Text needs an owner who chose it, by a tap or in a rule for what happens by itself, so what an agent wrote with the right of a rule is held as if somebody else had written it. An entry has to say exactly what was sent. In doubt it is somebody else's, and no agent gets a word of others with `doneHere` but the title.
 
 ### Waiting
 

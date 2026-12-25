@@ -588,8 +588,8 @@ async fn tell(
         (None, _) => ("Its source says that it is gone", How::Wake),
     };
     let made_by = action_of(tx, (space, id), one, of_kind, since).await?;
-    // Somebody can have edited an entry before the first look at it.
-    let action = made_by.as_ref().filter(|by| by.its_words);
+    // Text needs an owner who read it, and an entry can be edited before the first look at it.
+    let action = (made_by.as_ref()).filter(|by| one.closed || by.owner_chose && by.its_words);
     let entry = one.entry.as_ref();
     let entry_id = entry.map(|entry| &entry.id);
     // The connection keeps it apart from what Orchard itself says.
@@ -661,6 +661,9 @@ async fn tell(
 struct MadeBy {
     id: String,
     task: Option<String>,
+    /// By a tap, or in a rule for what happens by itself. What an agent wrote with the right of a rule
+    /// nobody read, so it would go from one task to the agents of all others.
+    owner_chose: bool,
     /// An entry says exactly what the action was given.
     its_words: bool,
 }
@@ -682,7 +685,8 @@ async fn action_of(
         },
     };
     let row = sqlx::query(&format!(
-        "SELECT x.id, x.task, x.input, e.text FROM artifact_actions x
+        "SELECT x.id, x.task, x.input, x.rule IS NULL OR x.by='rule' AS chose, e.text
+        FROM artifact_actions x
         LEFT JOIN artifact_entries e ON e.space=x.space AND e.artifact=x.artifact AND e.id=x.entry
         WHERE x.space=? AND x.artifact=? AND x.{column}=?"
     ))
@@ -699,6 +703,7 @@ async fn action_of(
     Ok(Some(MadeBy {
         id: row.try_get("id")?,
         task: row.try_get("task")?,
+        owner_chose: row.try_get("chose")?,
         its_words,
     }))
 }

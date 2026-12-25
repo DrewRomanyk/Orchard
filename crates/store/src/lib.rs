@@ -504,6 +504,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         if !there.is_empty() && !there.iter().any(|known| known == column) {
             let add = format!("ALTER TABLE {table} ADD COLUMN {column} {is}");
             tx.execute(&*add).await?;
+            if (table, column) == ("artifact_actions", "read") {
+                // A reading came after these long ago, so the next one says nothing about them.
+                tx.execute(
+                    "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
+                )
+                .await?;
+            }
         }
     }
     if version < REVIEWS {

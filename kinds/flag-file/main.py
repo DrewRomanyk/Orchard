@@ -214,29 +214,13 @@ def look(identity):
 errors = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError)
 
 
-def without_name(path):
-    """Any path may belong to another kind, unless flags are in the file."""
-    example = "such as /home/kim/flags.json#menu"
-    try:
-        path = str(Path(path).resolve(strict=True))
-        with directory(path) as fd:
-            flags = parse(snapshot(fd, os.path.basename(path))[0])["flags"]
-        names = [flag["key"] for flag in flags] if isinstance(flags, list) else list(flags)
-        some = ", ".join(quote(name, safe="") for name in names[:8] if clean(name))
-        if some:
-            more = f" and {len(names) - 8} more" if len(names) > 8 else ""
-            return {"failed": f"Which flag? Put # and its name after the path. This file has: {some}{more}."}
-    except (Refusal, RuntimeError, *errors):
-        pass
-    return {"not_mine": f"A flag needs the path of its file, then # and its name, {example}."}
-
-
 def answer(q):
     if q["question"] == "find":
         text = os.path.expanduser(q["text"]) if q["text"].startswith("~/") else q["text"]
         path, _, key = text.rpartition("#")
         if not path or not key:
-            return [without_name(text.removesuffix("#"))]
+            # An agent can ask too, so this says nothing of what the file holds.
+            return [{"not_mine": "A flag needs the path of its file, then # and its name, such as /home/kim/flags.json#menu."}]
         try:
             identity = identify(str(Path(path).resolve(strict=True)), unquote(key, errors="strict"))
             result = look(identity)

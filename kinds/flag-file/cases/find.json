@@ -16,7 +16,7 @@
     },
     {
       "ask": {"question": "find", "text": "{folder}/flags.json"},
-      "answers": [{"failed": "Which flag? Put # and its name after the path. This file has: menu, other."}]
+      "answers": [{"not_mine": "A flag needs the path of its file, then # and its name, such as /home/kim/flags.json#menu."}]
     },
     {
       "ask": {"question": "find", "text": "~/no-such-file.json"},

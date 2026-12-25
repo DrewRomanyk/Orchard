@@ -7,12 +7,19 @@ use crate::artifact::{News, VERSION, Value, Values, When};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Own {
     pub id: String,
-    /// The version that it was done to, and the one after it if its program named one.
+    /// The version that it was done to, and the one after it if its program named one. The same one
+    /// again, such as after a merge, says nothing about who else changed something.
     pub version: String,
     pub after: Option<String>,
     pub input: Values,
     /// The fields that its kind says it changes.
     pub sets: Vec<String>,
+}
+
+impl Own {
+    fn new_version(&self) -> Option<&str> {
+        self.after.as_deref().filter(|after| *after != self.version)
+    }
 }
 
 /// Whether these words are the ones that the action was given. A source may end the lines in its own way.
@@ -41,7 +48,7 @@ pub fn whose<'a>(
     let mut at = was;
     let mut steps = vec![];
     for one in own {
-        if let Some(after) = one.after.as_deref().filter(|_| one.version == at) {
+        if let Some(after) = one.new_version().filter(|_| one.version == at) {
             at = after;
             steps.push(&one.id);
         }
@@ -57,7 +64,7 @@ pub fn whose<'a>(
         one.sets.contains(field)
             && (is_step
                 || news.is.as_ref().is_some_and(given)
-                || one.after.is_none() && was == is && news.closed)
+                || one.new_version().is_none() && was == is && news.closed)
     };
     own.iter().rev().find(did).map(|one| &*one.id)
 }
@@ -123,12 +130,16 @@ mod tests {
 
     #[test]
     fn without_a_version_only_what_holds_no_words_is_believed() {
-        let own = [own("x1", "1", None)];
-        assert_eq!(of("default", "off", true, ("1", "1"), &own), Some("x1"));
-        assert_eq!(of("default", "cake", false, ("1", "1"), &own), None);
-        assert_eq!(of(VERSION, "2", true, ("1", "2"), &own), None);
+        let without = [own("x1", "1", None)];
+        assert_eq!(of("default", "off", true, ("1", "1"), &without), Some("x1"));
+        assert_eq!(of("default", "cake", false, ("1", "1"), &without), None);
+        assert_eq!(of(VERSION, "2", true, ("1", "2"), &without), None);
+        // The same version again is no better than none.
+        let same = [own("x1", "1", Some("1"))];
+        assert_eq!(of("default", "off", true, ("1", "1"), &same), Some("x1"));
+        assert_eq!(of("default", "cake", false, ("1", "1"), &same), None);
         // Somebody changed it since.
-        assert_eq!(of("default", "off", true, ("1", "2"), &own), None);
+        assert_eq!(of("default", "off", true, ("1", "2"), &without), None);
     }
 
     #[test]
