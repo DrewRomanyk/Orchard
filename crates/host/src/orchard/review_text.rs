@@ -10,7 +10,7 @@ use orchard_core::{
 use orchard_store::{Finding, ReviewView, TaskView, Weight, Worker};
 
 use super::{Orchard, Reply, SPACE};
-use crate::types::{Problem, Refusal, ReviewText};
+use crate::types::{Problem, Refusal, ReviewPart, ReviewText};
 
 const END: &str = "A model wrote this review with Orchard. I read it before I sent it.";
 
@@ -37,7 +37,11 @@ impl Orchard {
             Some(Word::Clear) => "It found nothing that has to be repaired. This is no approval.",
             _ => "It found something that has to be repaired or could not be checked.",
         };
-        let mut parts = vec![clean(&result.summary)];
+        let same = |text: String| ReviewPart {
+            read: text.clone(),
+            text,
+        };
+        let mut parts = vec![same(clean(&result.summary))];
         for one in &result.findings {
             let weight = match one.weight {
                 Weight::Blocks => "Blocks",
@@ -45,7 +49,11 @@ impl Orchard {
                 Weight::Small => "Small",
             };
             let text = clean(&format!("{}\n\nEvidence:\n{}", one.text, one.evidence));
-            parts.push(format!("**{weight}**{}\n\n{text}", place(review, one)));
+            let (read, link) = place(review, one);
+            parts.push(ReviewPart {
+                read: format!("**{weight}**{read}\n\n{text}"),
+                text: format!("**{weight}**{link}\n\n{text}"),
+            });
         }
         if !result.gaps.is_empty() {
             let gaps = result
@@ -53,7 +61,8 @@ impl Orchard {
                 .iter()
                 .map(|gap| gap.trim().replace('\n', "\n  "));
             let gaps: Vec<_> = gaps.map(|gap| format!("- {gap}")).collect();
-            parts.push(format!("**Not checked**\n\n{}", clean(&gaps.join("\n"))));
+            let gaps = clean(&gaps.join("\n"));
+            parts.push(same(format!("**Not checked**\n\n{gaps}")));
         }
         let commit: String = review.version.chars().take(7).collect();
         Ok(ReviewText {
@@ -71,11 +80,11 @@ fn accepted(view: &TaskView) -> Option<(&ReviewView, &str, &orchard_store::Resul
     is.then_some((view.review.as_ref()?, &phase.id, result))
 }
 
-/// A link to the line at the reviewed commit. A stranger can have chosen the name, so it is cleaned
-/// too, and stands in backticks that nothing in it can end.
-fn place(review: &ReviewView, one: &Finding) -> String {
+/// The place to read, and the same as a link to the line at the reviewed commit. A stranger can have
+/// chosen the name, so it is cleaned too, and stands in backticks that nothing in it can end.
+fn place(review: &ReviewView, one: &Finding) -> (String, String) {
     let Some((file, line)) = &one.place else {
-        return String::new();
+        return Default::default();
     };
     let name = harmless(&file.replace(['\n', '\r', '`'], " "));
     let (line, at) = match line {
@@ -84,7 +93,9 @@ fn place(review: &ReviewView, one: &Finding) -> String {
     };
     let (host, scope, commit) = (&review.host, &review.scope, &review.version);
     let path = in_address(file);
-    format!(" [`{name}`{line}](https://{host}/{scope}/blob/{commit}/{path}{at})")
+    let read = format!("`{name}`{line}");
+    let link = format!(" [{read}](https://{host}/{scope}/blob/{commit}/{path}{at})");
+    (format!(" {read}"), link)
 }
 
 fn in_address(path: &str) -> String {
@@ -133,24 +144,27 @@ mod tests {
             )
         };
         let there = "https://github.com/tide/timer/blob/abc";
-        for (file, line, says) in [
+        for (file, line, read, link) in [
             (
                 "src/a.rs",
                 Some(4),
+                " `src/a.rs`, line 4",
                 format!(" [`src/a.rs`, line 4]({there}/src/a.rs#L4)"),
             ),
             (
                 "grüße.txt",
                 None,
+                " `grüße.txt`",
                 format!(" [`grüße.txt`]({there}/gr%C3%BC%C3%9Fe.txt)"),
             ),
             (
                 "@bot`](//x)\n#12",
                 None,
+                " `@ bot ] (//x) # 12`",
                 format!(" [`@ bot ] (//x) # 12`]({there}/%40bot%60%5D%28//x%29%0A%2312)"),
             ),
         ] {
-            assert_eq!(at(file, line), says);
+            assert_eq!(at(file, line), (read.into(), link));
         }
     }
 }

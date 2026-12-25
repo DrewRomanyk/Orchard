@@ -72,7 +72,7 @@ Once the owner accepted the review, Orchard prepares a text for the pull request
 
 The whole text stands in one field, as it goes out. It names the reviewed commit, and each place is a link to its line there. What the pull request removed has no place, so the words name it. The text of a `clear` review says that it is no approval. The page says if the text is longer than GitHub takes.
 
-**What must not get out.** [One function](../../crates/core/src/comment.rs) cleans every word that the reviewer wrote, with the paths and the evidence, and its tests read one list of cases. A space is enough to break each of these apart, so the owner still sees what was written.
+**What must not get out.** [One function](../../crates/core/src/comment.rs) cleans every word that the reviewer wrote, with the paths and the evidence, and its tests read one list of cases. A space is enough to break each of these apart, so the owner still sees what was written. Marks such as `\` and `*` can hide one, as in `GH\-12`. A page may show the words without them, so they count as not there. In doubt a word is broken apart.
 
 | | In what Orchard proposes |
 |---|---|
@@ -90,7 +90,7 @@ The whole text stands in one field, as it goes out. It names the reviewed commit
 
 If Orchard sends the text itself one day, the owner's own words need another look.
 
-**From a stranger's copy nothing is chosen beforehand,** neither a finding nor the summary, because a whole instruction can stand in each. The owner reads each part and adds it, and there is no "add all". What they read is the cleaned part with the same words that go into the text. Only the address of a place stands in the text alone. Above them stands: "A model wrote this after reading what X wrote. It can say what X wanted it to say." For a branch in the project's own place all are chosen, with the same sentence. Orchard does not mark the author's own words, because all others would then look safe.
+**From a stranger's copy nothing is chosen beforehand,** neither a finding nor the summary, because a whole instruction can stand in each. The owner reads each part and adds it, and there is no "add all". What they read is the cleaned part with the same words that go into the text. Only the address of a place stands in the text alone, so the Host gives each part in both forms, and the page guesses nothing. Above them stands: "A model wrote this after reading what X wrote. It can say what X wanted it to say." For a branch in the project's own place all are chosen, with the same sentence. Orchard does not mark the author's own words, because all others would then look safe.
 
 **The last line** is "A model wrote this review with Orchard. I read it before I sent it." The owner can take it out.
 

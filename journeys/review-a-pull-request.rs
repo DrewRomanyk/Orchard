@@ -314,14 +314,20 @@ fn one_tap_reviews_exactly_what_was_shown() {
     );
     let task = orchard.accept(id, "Review", false);
     let to_copy = orchard.get(&its_text);
+    let same = |text: &str| json!({ "read": text, "text": text });
+    let late = |place: &str| {
+        format!("**Should be repaired** {place}\n\nIt rings late\n\nEvidence:\nRan it")
+    };
+    let line = format!("https://github.com/tide/timer/blob/{theirs}/ring.txt#L1");
     assert_eq!(
         to_copy["parts"],
         json!([
-            "One finding",
-            format!(
-                "**Should be repaired** [`ring.txt`, line 1](https://github.com/tide/timer/blob/{theirs}/ring.txt#L1)\n\nIt rings late\n\nEvidence:\nRan it"
-            ),
-            "**Small**\n\nA word\n\nEvidence:\n@ kim/bot\n/ merge",
+            same("One finding"),
+            {
+                "read": late("`ring.txt`, line 1"),
+                "text": late(&format!("[`ring.txt`, line 1]({line})")),
+            },
+            same("**Small**\n\nA word\n\nEvidence:\n@ kim/bot\n/ merge"),
         ])
     );
     let start = format!("**Review of commit {}.** It found something", &theirs[..7]);

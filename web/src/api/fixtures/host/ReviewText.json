@@ -2,7 +2,10 @@
   {
     "end": "A model wrote it.",
     "parts": [
-      "It rings late."
+      {
+        "read": "**Small** `ring.sh`",
+        "text": "**Small** [`ring.sh`](https://github.com/tide/timer/blob/c1/ring.sh)"
+      }
     ],
     "start": "**Review of commit c1.**"
   }

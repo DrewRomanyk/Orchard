@@ -5,6 +5,9 @@
 use crate::loose_words::{seen, taken_apart};
 
 const MOST_ROUNDS: usize = 8;
+/// A page can show the words around these without them. Whether it does is not asked, because a
+/// space too many harms nothing.
+const MARKS: &str = "\\*_~`";
 
 /// The same words, and nothing in them does anything on GitHub. Only a block of code that is closed
 /// stays as it is. Two results with an empty line between them are as harmless as each alone.
@@ -110,12 +113,15 @@ fn spaced_part(text: &str) -> String {
         }
         let rest = &text[at + c.len_utf8()..];
         let next = rest.chars().next().unwrap_or(' ');
-        let line = &done[done.rfind('\n').map_or(0, |end| end + 1)..];
-        // What one reads there: a backslash before a sign is not shown.
-        let mut shown = done.chars().rev().filter(|c| *c != '\\').take(4);
-        let shown = [(); 4].map(|()| shown.next().unwrap_or(' ').to_ascii_lowercase());
-        let is_one = |word: [char; 3], before: usize| {
-            shown[..before] == word[..before] && !shown[before].is_ascii_alphanumeric()
+        let number = || {
+            let shown = rest.chars().find(|c| !MARKS.contains(*c));
+            shown.is_some_and(|c| c.is_ascii_digit())
+        };
+        let is_one = |word| before(&done, word).is_some_and(|c| !c.is_ascii_alphanumeric());
+        let begins = || {
+            let line = &done[done.rfind('\n').map_or(0, |end| end + 1)..];
+            line.chars()
+                .all(|c| c.is_whitespace() || c == '>' || MARKS.contains(c))
         };
         match c {
             '`' => in_code = !in_code,
@@ -125,12 +131,12 @@ fn spaced_part(text: &str) -> String {
         let is_code = code && in_code;
         let space = !next.is_whitespace()
             && match c {
-                '#' => next.is_ascii_digit(),
-                '-' => is_one(['h', 'g', ' '], 2) && next.is_ascii_digit(),
-                '.' => is_one(['w'; 3], 3),
-                '/' => {
-                    shown[..2] == ['/', ':'] || line.chars().all(|c| c.is_whitespace() || c == '\\')
-                }
+                // A name right after it is broken apart already, if it is no address of a mail.
+                '@' => MARKS.contains(next),
+                '#' => number(),
+                '-' => is_one("gh") && number(),
+                '.' => is_one("www"),
+                '/' => before(&done, ":/").is_some() || begins(),
                 '&' => !is_code && is_named(rest),
                 '<' => !is_code && (next.is_ascii_alphabetic() || "/!?".contains(next)),
                 ']' => !is_code && "(:".contains(next),
@@ -142,6 +148,17 @@ fn spaced_part(text: &str) -> String {
         }
     }
     done
+}
+
+/// The sign right before `word`, if the page can show that `text` ends with it. A mark in between
+/// counts as such a sign: in `a\GH` no letter stands before the word.
+fn before(text: &str, word: &str) -> Option<char> {
+    let mut back = text.chars().rev();
+    let is_there = word.chars().rev().all(|one| {
+        let shown = back.find(|c| !MARKS.contains(*c));
+        shown.is_some_and(|c| c.eq_ignore_ascii_case(&one))
+    });
+    is_there.then(|| back.next().unwrap_or(' '))
 }
 
 /// A sign by its name, such as `&sol;`. It is shown as that sign.
@@ -163,7 +180,7 @@ mod tests {
     use super::*;
 
     /// All that the text of a review has to hold back, and what has to stay as it is.
-    const CASES: [(&str, &str); 38] = [
+    const CASES: [(&str, &str); 50] = [
         // Calls a person or a bot, also from inside of a sentence's code.
         ("Ask @kim", "Ask @ kim"),
         ("`@bot merge`", "`@ bot merge`"),
@@ -181,6 +198,18 @@ mod tests {
         ("www.github.com/a/b/pull/3", "www. github.com/a/b/pull/3"),
         // The same, written so that only the page shows it.
         ("GH\\-12", "GH\\- 12"),
+        ("a\\GH-12", "a\\GH- 12"),
+        ("a*GH-12*", "a*GH- 12*"),
+        ("G**H**-12", "G**H**- 12"),
+        ("GH-**12**", "GH- **12**"),
+        ("_GH-12_", "_GH- 12_"),
+        ("#**12**", "# **12**"),
+        ("@**kim**", "@ **kim**"),
+        ("w*w*w.a.b", "w*w*w. a.b"),
+        ("https:/**/a.b**", "https:/**/ a.b**"),
+        ("**/merge**", "**/ merge**"),
+        ("> /merge", "> / merge"),
+        ("a * b, 2 * 3 and x_y-1", "a * b, 2 * 3 and x_y-1"),
         ("www\\.a.b", "www\\. a.b"),
         ("https:\\/\\/a.b", "https:\\/\\/ a.b"),
         ("https:&sol;/a.b, `&lt;`", "https:& sol;/a.b, `&lt;`"),
@@ -248,8 +277,8 @@ mod tests {
             "GH", "\\-", "-", "12", "www", "\\.", "https:", "\\/", "&sol;", "@", "@kim", "#12",
             "a/b#1", "GH-1", "fixes", "/merge", "/", "<", "<b>", "<!--", "![x]", "[x]", "]",
             "(//a.b)", ": //a.b", "https://", "www.", "a.b/", "`", "``", "```", "~~~", "~", "|",
-            "\\", "&#35;", " ", "    ", "\n", "\n\n", "\r", "\t", "\u{2028}", "\u{200B}", "é",
-            "- ", "> ", "x",
+            "\\", "*", "**", "_", "~~", "&#35;", " ", "    ", "\n", "\n\n", "\r", "\t", "\u{2028}",
+            "\u{200B}", "é", "- ", "> ", "x",
         ];
         let mut seed = 1_u64;
         let mut any = |below: usize| {
@@ -276,18 +305,26 @@ mod tests {
                 if fence.is_some() {
                     continue;
                 }
-                let bare = line.trim_start();
-                let command = bare
-                    .strip_prefix('/')
+                let signs = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+                // As a page shows it: a backslash goes only where a sign follows.
+                let mut shown = line.to_ascii_lowercase();
+                for sign in signs.chars().filter(|c| *c != '\\') {
+                    shown = shown.replace(&format!("\\{sign}"), &sign.to_string());
+                }
+                let bare = line
+                    .to_ascii_lowercase()
+                    .replace(['\\', '*', '_', '~', '`'], "");
+                for read in [&shown, &bare] {
+                    for (at, _) in read.match_indices("gh-1") {
+                        let inside = read[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
+                        assert!(inside, "{text:?} → {clean:?}");
+                    }
+                    for bad in ["://a", "://w", "://x", "://@", "://h", "://g", "#12"] {
+                        assert!(!read.contains(bad), "{bad}: {text:?} → {clean:?}");
+                    }
+                }
+                let command = (bare.trim_start().strip_prefix('/'))
                     .is_some_and(|rest| rest.starts_with(|c: char| !c.is_whitespace()));
-                let read = line.replace('\\', "").to_ascii_lowercase();
-                for (at, _) in read.match_indices("gh-1") {
-                    let inside = read[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
-                    assert!(inside, "{text:?} → {clean:?}");
-                }
-                for bad in ["://a", "://w", "://x", "://@", "://h", "://g"] {
-                    assert!(!read.contains(bad), "{bad}: {text:?} → {clean:?}");
-                }
                 let mut calls = line.match_indices("@kim");
                 let mail = |at| line[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
                 assert!(calls.all(|(at, _)| mail(at)), "{text:?} → {clean:?}");
