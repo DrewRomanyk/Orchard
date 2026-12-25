@@ -12,6 +12,7 @@ mod own_program;
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
@@ -172,14 +173,29 @@ fn the_real_tools_say_which_models_they_offer() {
     assert!(asked > 0, "neither of them is on PATH");
 }
 
-fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> String) -> Ran {
+/// No task and no model has a part in it. It shows the numbers of the account of whoever runs it.
+#[test]
+#[ignore = "asks a tool of this computer, with its sign-in"]
+fn a_real_tool_says_what_is_left() {
+    let found = chosen_tool().what_is_left(&AtomicBool::new(false));
+    println!("{found:#?}");
+    let found = found.expect("it did not say");
+    assert!(!found.more, "it says something that Orchard does not know");
+}
+
+fn chosen_tool() -> Box<dyn Adapter> {
     let path = env::var("PATH").unwrap();
-    let tool: Box<dyn Adapter> = match env::var("ORCHARD_REAL_TOOL").as_deref() {
+    match env::var("ORCHARD_REAL_TOOL").as_deref() {
         Ok("codex") => Box::new(Codex::installed(&path)),
         Ok("antigravity") => Box::new(Antigravity::installed(&path)),
         // Claude Code is left out on purpose. Only the owner starts it.
         _ => panic!("Set ORCHARD_REAL_TOOL to codex or antigravity"),
-    };
+    }
+}
+
+fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> String) -> Ran {
+    let path = env::var("PATH").unwrap();
+    let tool = chosen_tool();
     let available = tool.available();
     println!("{available:?}");
     assert_eq!(available.why_not, None);

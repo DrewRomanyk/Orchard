@@ -4,11 +4,13 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
 };
 
 use orchard_runner::{
-    Adapter, Answered, Antigravity, Assignment, Claude, Codex, Ending, Error, Exit, Failure, Kind,
-    Launch, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
+    Adapter, Answered, Antigravity, Assignment, ByUse, Claude, Codex, Ending, Error, Exit, Failure,
+    Kind, Launch, LeftOf, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1851,6 +1853,133 @@ fn a_tool_says_which_models_it_offers() {
         home: dir.path().into(),
     };
     assert_eq!(names(&antigravity), None);
+}
+
+/// Stand-ins for the tools. What they say was made up after one look at each on 2026-12-25.
+#[test]
+fn a_tool_says_what_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = dir.path().join("asked");
+    let program = |rest: &str| {
+        let note = format!("echo \"$*\" > '{}'", asked.display());
+        bare_program(&dir, &format!("{note}\n{rest}"))
+    };
+    let shown = |tool: &dyn Adapter| match tool.what_is_left(&AtomicBool::new(false)) {
+        Ok(found) => {
+            let one = |one: LeftOf| format!("{} {} {:?}", one.name, one.left, one.resets);
+            Ok(found.limits.into_iter().map(one).collect::<Vec<_>>())
+        }
+        Err(why) => Err((why.text, why.passing)),
+    };
+    let unread = |name: &str| {
+        let why = format!("Orchard could not read from {name} what is left");
+        Err((why, true))
+    };
+
+    let antigravity = |rest: &str| {
+        let list = "case \"$*\" in 'mcp list') echo 'No MCP servers configured.'; exit ;; esac";
+        let program = program(&format!("{list}\n{rest}"));
+        let home = dir.path().into();
+        shown(&Antigravity { program, home })
+    };
+    let limit = json!({ "name": "Weekly Limit Remaining", "window": "weekly",
+        "remaining_fraction": 0.11, "reset_time": "2027-01-15T08:00:00Z" });
+    let groups = json!([{ "name": "Gemini Models", "buckets": [limit] }]);
+    let command = json!({ "name": "usage", "data": { "groups": groups } });
+    let answer = json!({ "status": "SUCCESS", "command": command });
+    let says = format!("echo '{answer}'");
+    let weekly = "Weekly 11 Some(1800000000)".to_owned();
+    assert_eq!(antigravity(&says), Ok(vec![weekly]));
+    // It starts no server that would go on afterwards.
+    let args = "--no-server --settings {\"sharedServer\":\"off\"} usage --json\n";
+    assert_eq!(fs::read_to_string(&asked).unwrap(), args);
+    let signed_out = "echo somebody@example.com is signed out >&2; exit 1";
+    for bad in [signed_out, &format!("{says}; exit 1")] {
+        assert_eq!(antigravity(bad), unread("Antigravity"), "{bad}");
+    }
+
+    // A server that is new since the last look would start with the question.
+    let own = dir.path().join(".gemini/config");
+    fs::create_dir_all(&own).unwrap();
+    let late = r#"{"mcpServers":{"late":{"command":"x","disabled":true}}}"#;
+    fs::write(own.join("mcp_config.json"), late).unwrap();
+    let (why, passing) = antigravity(&says).unwrap_err();
+    assert!(why.contains("`agy mcp remove late`") && !passing, "{why}");
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "mcp list\n");
+
+    let codex = |rest: &str| {
+        let program = program(rest);
+        shown(&Codex {
+            program,
+            by_use: None,
+        })
+    };
+    // As the real one does, it answers a question after the one before, and works until its input
+    // ends.
+    let talks = |last: &str| {
+        let expects = |what: &str, words: &str| {
+            format!("read -r {what}; case ${what} in *'\"{words}\"'*) ;; *) exit 1 ;; esac\n")
+        };
+        [
+            expects("hello", "initialize"),
+            "echo '{\"method\":\"configWarning\"}'; echo '{\"id\":1,\"result\":{}}'\n".into(),
+            expects("begin", "initialized"),
+            expects("ask", "account/rateLimits/read"),
+            format!("echo '{last}'; cat"),
+        ]
+        .concat()
+    };
+    let window = json!({ "usedPercent": 30, "windowDurationMins": 300, "resetsAt": 1_800_000_000 });
+    let answer = json!({ "id": 2, "result": { "rateLimits": { "primary": window } } });
+    let hours = "Five hours 70 Some(1800000000)".to_owned();
+    assert_eq!(codex(&talks(&answer.to_string())), Ok(vec![hours]));
+    let args = fs::read_to_string(&asked).unwrap();
+    let begins = "app-server --listen stdio:// --config check_for_update_on_startup=false \
+        --config analytics.enabled=false --disable ";
+    assert!(args.starts_with(begins), "{args}");
+    assert!(args.contains(" --disable daemon_auto_start "), "{args}");
+    // It wants a sign-in, does not know the question, or says it in another form.
+    for last in [
+        r#"{"id":2,"method":"account/login"}"#,
+        r#"{"id":"a","method":"account/login"}"#,
+        r#"{"id":2,"error":{"message":"somebody@example.com"}}"#,
+        r#"{"id":2,"result":{}}"#,
+    ] {
+        assert_eq!(codex(&talks(last)), unread("Codex"), "{last}");
+    }
+    assert_eq!(codex("exit 1"), unread("Codex"));
+    // The first answer counts once.
+    let first = "echo '{\"id\":1,\"result\":{}}'";
+    let twice = format!("{first}; {first}; echo '{answer}'; cat");
+    assert_eq!(codex(&twice), unread("Codex"));
+    // It says the first answer again and again, and reads nothing.
+    let again = format!("while {first}; do :; done");
+    let began = Instant::now();
+    assert_eq!(codex(&again), unread("Codex"));
+    assert!(began.elapsed() < Duration::from_secs(10));
+
+    // It would tell what is left of the owner's own plan.
+    fs::remove_file(&asked).unwrap();
+    let paid = Codex {
+        program: program("exit 1"),
+        by_use: Some(ByUse {
+            address: "https://gateway.example".into(),
+            headers: vec![],
+            model: "some-model".into(),
+            id: "some".into(),
+        }),
+    };
+    let why = "Orchard does not know the limits of an account that is paid by use";
+    assert_eq!(shown(&paid), Err((why.into(), false)));
+    assert!(!asked.exists(), "nobody may ask it");
+
+    let gone = Codex {
+        program: dir.path().join("nowhere"),
+        by_use: None,
+    };
+    assert_eq!(shown(&gone), Err(("Codex is not installed".into(), false)));
+    let why = "This tool does not say what is left while no run asks";
+    assert_eq!(shown(&claude()), Err((why.into(), false)));
 }
 
 /// What the owner's terminal sets for a tool, a run does not get. And looking at the report of Codex

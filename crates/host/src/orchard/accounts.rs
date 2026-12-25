@@ -3,7 +3,10 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -18,7 +21,7 @@ use super::{Reply, fault, sentence, show};
 use crate::{
     by_use::{All, BY_USE, ByUse, CAN_READ, CAN_STILL, Is, NOT_HELD, Program, Proxy},
     data::temporary_around,
-    secret::hash,
+    secret::{Deadline, hash},
     types::{
         Account, AccountKind, KeptAnswer, Models, OfferedModel, PaidByUse, Problem, Refusal,
         Starts, UsageLimit,
@@ -57,6 +60,8 @@ pub struct Tools {
     holder: Option<Holder>,
     /// Why Orchard does not know which accounts are paid by use.
     pub unread: Option<String>,
+    /// Nobody wants to know any more what is left.
+    stop: AtomicBool,
 }
 
 /// When a tool is asked about itself.
@@ -126,6 +131,50 @@ impl Listed {
     }
 }
 
+/// The version that said something, and who was signed in.
+type By = (Option<String>, Option<String>);
+
+/// What came of asking a tool what is left.
+#[derive(Clone, Debug)]
+pub struct Read {
+    by: By,
+    /// Until then a page that is open does not start the tool again.
+    counts: Deadline,
+    pub at: String,
+    pub found: Result<orchard_runner::WhatIsLeft, WhyNot>,
+}
+
+#[derive(Default)]
+struct Left {
+    last: Option<Read>,
+    /// One at a time.
+    is_reading: bool,
+    /// Goes up when the owner asks the tool again. Somebody else can be signed in then, and most tools
+    /// do not say so. What a reading from before that finds is thrown away.
+    round: u64,
+}
+
+pub struct LeftNow {
+    pub last: Option<Read>,
+    pub is_reading: bool,
+    /// Whoever gets this has to pass it to [`Tools::read_left`].
+    pub begins: Option<Begins>,
+}
+
+pub struct Begins {
+    by: By,
+    round: u64,
+}
+
+/// Also if the reading panics, or nobody could ever read again.
+struct Reading<'a>(&'a Tool);
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.left).is_reading = false;
+    }
+}
+
 #[derive(Clone)]
 struct Miss {
     why: String,
@@ -147,6 +196,7 @@ struct Tool {
     answer: Mutex<Known>,
     /// Held while the tool is asked for them.
     listed: Mutex<Option<Listed>>,
+    left: Mutex<Left>,
 }
 
 struct Bill {
@@ -314,6 +364,7 @@ impl Tools {
             known: vec![Tool::stand_in(program, scripts)],
             holder: None,
             unread: None,
+            stop: AtomicBool::new(false),
         }
     }
 
@@ -361,6 +412,7 @@ impl Tools {
                 asking: Mutex::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
+                left: Mutex::default(),
             },
             Tool {
                 id: "antigravity".into(),
@@ -374,6 +426,7 @@ impl Tools {
                 asking: Mutex::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
+                left: Mutex::default(),
             },
             Tool {
                 id: "claude".into(),
@@ -389,6 +442,7 @@ impl Tools {
                 asking: Mutex::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
+                left: Mutex::default(),
             },
         ];
         known.extend(by_use.fit.iter().map(|one| {
@@ -433,6 +487,7 @@ impl Tools {
             known,
             holder: OnlyGateway::EXISTS.then_some(holder),
             unread: None,
+            stop: AtomicBool::new(false),
         }
     }
 
@@ -640,6 +695,9 @@ impl Tools {
         if let Some(listed) = lock(&tool.listed).as_mut() {
             listed.owner_asked = true;
         }
+        let mut left = lock(&tool.left);
+        left.last = None;
+        left.round += 1;
     }
 
     fn models_if(&self, id: &str, counts: impl Fn(&Listed) -> bool) -> Models {
@@ -669,6 +727,59 @@ impl Tools {
             },
             None => unknown(format!("{} does not say which models it has.", tool.name)),
         }
+    }
+
+    /// What is known of the limits of this account, and whether its tool has to be asked, which
+    /// happens at most once a minute. An error says why nobody asks: a tool that is not ready could
+    /// open a browser to sign in.
+    pub fn left(&self, id: &str) -> Result<LeftNow, String> {
+        if let Some(why) = self.why_not(id) {
+            return Err(why);
+        }
+        let silent = || "Its tool does not say what is left.".to_owned();
+        let tool = self.find(id).ok_or_else(silent)?;
+        if !matches!(tool.how, How::Installed(_)) {
+            return Err(silent());
+        }
+        let by = tool.by().ok_or_else(silent)?;
+        let mut left = lock(&tool.left);
+        let last = left.last.clone().filter(|read| read.by == by);
+        let counts = last.as_ref().is_some_and(|read| !read.counts.passed());
+        let round = left.round;
+        let begins = !counts && !left.is_reading && !self.stop.load(Ordering::Relaxed);
+        left.is_reading |= begins;
+        Ok(LeftNow {
+            last,
+            is_reading: left.is_reading,
+            begins: begins.then_some(Begins { by, round }),
+        })
+    }
+
+    /// Asks the tool and keeps what it said. Can take half a minute. Blocks.
+    pub fn read_left(&self, id: &str, Begins { by, round }: Begins, at: String) {
+        let Some(tool) = self.find(id) else {
+            return;
+        };
+        let _reading = Reading(tool);
+        let How::Installed(adapter) = &tool.how else {
+            return;
+        };
+        let counts = Deadline::after(FRESH);
+        let found = adapter.what_is_left(&self.stop);
+        let mut left = lock(&tool.left);
+        if left.round == round {
+            left.last = Some(Read {
+                by,
+                counts,
+                at,
+                found,
+            });
+        }
+    }
+
+    /// Ends every reading within some seconds, and begins no other. For the end of the Host.
+    pub fn stop_reading(&self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 
     /// Prints a token for this account, if it is paid by use.
@@ -884,6 +995,7 @@ impl Tool {
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 
@@ -915,6 +1027,7 @@ impl Tool {
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 
@@ -936,6 +1049,7 @@ impl Tool {
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 
@@ -1212,6 +1326,8 @@ mod tests {
         who: Mutex<Option<String>>,
         offers: Mutex<Option<Vec<orchard_runner::Model>>>,
         listed: Mutex<usize>,
+        left: Mutex<Option<Result<orchard_runner::WhatIsLeft, WhyNot>>>,
+        read: Mutex<usize>,
     }
 
     impl Adapter for Told {
@@ -1235,6 +1351,10 @@ mod tests {
         fn models(&self) -> Option<Vec<orchard_runner::Model>> {
             *lock(&self.listed) += 1;
             lock(&self.offers).clone()
+        }
+        fn what_is_left(&self, _: &AtomicBool) -> Result<orchard_runner::WhatIsLeft, WhyNot> {
+            *lock(&self.read) += 1;
+            lock(&self.left).clone().expect("nobody may ask it")
         }
         fn prepare(
             &self,
@@ -1295,6 +1415,93 @@ mod tests {
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not_start("codex"), None);
         assert_eq!(lock(&tools.known[0].answer).kept(), None);
+    }
+
+    fn weekly(left: u8) -> orchard_runner::WhatIsLeft {
+        let weekly = orchard_runner::LeftOf {
+            of: None,
+            name: "Weekly".into(),
+            left,
+            resets: None,
+        };
+        orchard_runner::WhatIsLeft {
+            limits: vec![weekly],
+            more: false,
+        }
+    }
+
+    /// As a page does it that asks once more after the event. Gives when the last reading was.
+    fn left(tools: &Tools, at: &str) -> Option<String> {
+        if let Some(begins) = tools.left("codex").unwrap().begins {
+            tools.read_left("codex", begins, at.into());
+        }
+        Some(tools.left("codex").unwrap().last?.at)
+    }
+
+    #[test]
+    fn what_is_left_is_read_once_a_minute_and_only_from_a_tool_that_is_ready() {
+        let (tools, tool) = told();
+        says(&tool, "It is signed out", false);
+        tools.ask("codex", Ask::Now, AT);
+        let why = tools.left("codex").err();
+        assert_eq!(why.unwrap(), "It is signed out.");
+        assert_eq!(*lock(&tool.read), 0, "it could open a browser");
+
+        *lock(&tool.says) = None;
+        tools.ask("codex", Ask::Now, AT);
+        *lock(&tool.left) = Some(Ok(weekly(11)));
+        assert_eq!(left(&tools, "first").unwrap(), "first");
+        let slow = WhyNot {
+            text: "It is slow".into(),
+            passing: true,
+        };
+        *lock(&tool.left) = Some(Err(slow.clone()));
+        assert_eq!(left(&tools, "soon").unwrap(), "first");
+        assert_eq!(*lock(&tool.read), 1);
+        // Also if the computer slept meanwhile.
+        let slept = || {
+            let mut left = lock(&tools.known[0].left);
+            left.last.as_mut().unwrap().counts = Deadline::slept_through();
+        };
+        slept();
+        // An older number is no answer to the newer question.
+        assert_eq!(left(&tools, "later").unwrap(), "later");
+        let last = tools.left("codex").unwrap().last.unwrap();
+        assert_eq!(last.found, Err(slow));
+        assert_eq!(left(&tools, "soon").unwrap(), "later", "not over and over");
+
+        slept();
+        tools.stop_reading();
+        assert!(tools.left("codex").unwrap().begins.is_none());
+        assert!(tools.left(STAND_IN).is_err());
+        assert!(tools.left("nobody").is_err());
+    }
+
+    /// Neither Codex on a plan nor Antigravity says who is signed in.
+    #[test]
+    fn what_is_left_is_not_of_whoever_was_signed_in_before() {
+        let (tools, tool) = told();
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(tools.who("codex"), None);
+        *lock(&tool.left) = Some(Ok(weekly(11)));
+        left(&tools, "first").unwrap();
+        tools.owner_asked("codex");
+        let now = tools.left("codex").unwrap();
+        assert!(now.last.is_none() && now.is_reading);
+        // Still while that one runs, the owner asks once more.
+        let second = tools.left("codex").unwrap();
+        assert!(second.begins.is_none(), "one at a time");
+        tools.owner_asked("codex");
+        tools.read_left("codex", now.begins.unwrap(), "too early".into());
+        let now = tools.left("codex").unwrap();
+        assert!(now.last.is_none() && now.begins.is_some());
+        tools.read_left("codex", now.begins.unwrap(), "after it".into());
+        assert_eq!(left(&tools, "soon").unwrap(), "after it");
+
+        // If a tool does say it, or has another version, nobody has to ask.
+        *lock(&tool.who) = Some("another".into());
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(left(&tools, "another").unwrap(), "another");
     }
 
     /// Nobody asks for it by themselves, because that starts the tool once more.

@@ -3701,6 +3701,78 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     assert!(why.contains("Start the newer Orchard instead."), "{why}");
 }
 
+/// A browser has six connections for all tabs together. A tool that hangs over what is left must not
+/// take one, and must not outlast Orchard.
+#[test]
+fn nobody_waits_for_a_tool_that_hangs_over_what_is_left() {
+    let place = Place::lasting();
+    let (tools, home) = (place.path("tools"), place.path("home"));
+    fs::create_dir(&tools).unwrap();
+    fs::create_dir(&home).unwrap();
+    let script = r#"#!/bin/sh
+case "$*" in
+--version) echo 1.6.4 ;;
+"mcp list") echo "No MCP servers configured." ;;
+"plugin list --json") echo "[]" ;;
+models) echo "Gemini" ;;
+*usage*)
+    echo $$ >> "$HOME/readings"
+    while [ ! -e "$HOME/answer" ]; do sleep 0.1; done
+    cat "$HOME/answer" ;;
+esac
+"#;
+    fs::write(tools.join("agy"), script).unwrap();
+    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
+    let events = orchard.events();
+    // Only an event makes a page look again.
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !is() {
+            let left = end.saturating_duration_since(Instant::now());
+            events.recv_timeout(left).expect(what);
+        }
+    };
+    let left = || orchard.get("/api/accounts/antigravity/left");
+    let readings = || {
+        let all = fs::read_to_string(home.join("readings")).unwrap_or_default();
+        all.lines().map(String::from).collect::<Vec<_>>()
+    };
+    until("it is ready", &|| left()["reading"] == true);
+    let began = Instant::now();
+    let nothing_yet = json!({ "limits": [], "more": false, "reading": true });
+    for _ in 0..6 {
+        assert_eq!(left(), nothing_yet);
+    }
+    assert!(began.elapsed() < Duration::from_secs(5));
+
+    let limit = json!({ "window": "weekly", "remaining_fraction": 0.11 });
+    let groups = json!([{ "name": "Gemini Models", "buckets": [limit] }]);
+    let command = json!({ "name": "usage", "data": { "groups": groups } });
+    let answer = json!({ "status": "SUCCESS", "command": command }).to_string();
+    fs::write(home.join("new"), answer).unwrap();
+    fs::rename(home.join("new"), home.join("answer")).unwrap();
+    until("it was read", &|| left()["reading"] == false);
+    assert_eq!(left()["limits"][0]["left"], 11);
+    assert_eq!(readings().len(), 1);
+
+    // Somebody else can be signed in by now, so nothing of it counts any more.
+    fs::remove_file(home.join("answer")).unwrap();
+    let ask = json!({ "requestId": new_id() });
+    orchard.tap("/api/accounts/antigravity/ask", &ask);
+    assert_eq!(left(), nothing_yet);
+    until("it is asked again", &|| {
+        sleep(Duration::from_millis(50));
+        readings().len() == 2
+    });
+    let began = Instant::now();
+    assert!(orchard.stop().success());
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let mut look = Command::new("/bin/kill");
+    let look = look.args(["-0", &readings()[1]]).output().unwrap();
+    assert!(!look.status.success(), "the tool goes on without Orchard");
+}
+
 /// Orchard cannot tell Antigravity to take a long answer whole, and a cut one would look like a
 /// whole one. So the brief and the messages come in parts, and nothing ends before the last part.
 #[test]

@@ -31,6 +31,7 @@ export const read = {
   accounts: "/api/accounts" as Read<T.Account[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
+  left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
   plugins: "/api/plugins" as Read<T.Plugins>,
   /** Who works on an account of a plugin, or on any of its accounts. They end if the owner takes back their yes. */
   atWork: (of: "plugin" | "account", id: T.Id) => `${of === "plugin" ? plugin(id) : account(id)}/at-work` as Read<T.RunsNow[]>,
