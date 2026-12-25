@@ -441,23 +441,24 @@ fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
     killed.signal("-KILL");
     killed.died();
     assert!(left.join("data").is_dir());
-    let unproven = Path::new(temporary).join("orchard-demo-somebody");
-    let similar = Path::new(temporary).join("orchard-demo-somebod");
-    let elsewhere = Path::new(temporary).join("mine");
-    for folder in [&unproven, &similar] {
-        fs::create_dir_all(folder.join("data/private")).unwrap();
-        fs::write(folder.join("data/host.lock"), "").unwrap();
+    let [starting, similar, elsewhere] = ["orchard-demo-starting", "orchard-demo-starts", "mine"]
+        .map(|name| Path::new(temporary).join(name));
+    // Private and with a lock that nobody holds, but no Host wrote its key yet.
+    fs::create_dir_all(starting.join("data/private")).unwrap();
+    fs::write(starting.join("data/host.lock"), "").unwrap();
+    for (path, mode) in [("", 0o700), ("data", 0o700), ("data/host.lock", 0o600)] {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(starting.join(path), mode).unwrap();
     }
     // Everything of a demo, but by another name.
-    let copied = Command::new("cp")
-        .arg("-a")
-        .args([&left, &elsewhere])
-        .status();
-    assert!(copied.unwrap().success());
+    for name in [&similar, &elsewhere] {
+        let copied = Command::new("cp").arg("-a").args([&left, name]).status();
+        assert!(copied.unwrap().success());
+    }
 
     let next = start();
     assert!(!left.exists());
-    for folder in [&kept, &unproven, &similar, &elsewhere, &folder(&next)] {
+    for folder in [&kept, &starting, &similar, &elsewhere, &folder(&next)] {
         assert!(folder.join("data").is_dir(), "{folder:?}");
     }
     assert!(next.stop().success());
