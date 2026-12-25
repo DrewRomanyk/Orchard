@@ -17,6 +17,11 @@ PLUGIN = Path(__file__).resolve().parents[1]
 HOUR = 3600
 
 
+def of(item, name):
+    """Some tests put an item of a strange form there."""
+    return item.get(name) if isinstance(item, dict) else None
+
+
 class Server(ThreadingHTTPServer):
     """The part of Omnigent 0.27.0 that the plugin asks, after its own source and after what a real
     one said. An agent does what its first message says, and lives as long as its room."""
@@ -31,7 +36,10 @@ class Server(ThreadingHTTPServer):
         self.hosts, self.gone, self.sessions, self.starts, self.lasts = set(), set(), {}, 0, HOUR
         self.takes, self.away, self.restless, self.counted = 0, set(), set(), 0
         self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
-        self.hides_items = False
+        # How long a stop takes, and what somebody does just before it.
+        self.stops_after, self.on_stop, self.refuses = 0, None, None
+        # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or seconds that it takes.
+        self.log = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def end(self):
@@ -148,31 +156,48 @@ class Handler(BaseHTTPRequestHandler):
             if all_.loses:
                 return self.connection.close()
             return self.tell(201, {"session_id": made["id"]})
+        if all_.refuses:
+            return refuses(400, all_.refuses)
         session = all_.sessions.get(way[1])
         if not session:
             return refuses(404, "no such session")
         if self.command == "PATCH":
             session["archived"] = json.loads(body)["archived"]
         elif way[2:] == ["items"]:
-            items = [one for one in session["items"] if one["type"] in asked.get("type", [one["type"]])]
+            items = [one for one in session["items"] if "type" not in asked or of(one, "type") in asked["type"]]
             items = items if asked["order"] == ["asc"] else items[::-1]
             most, (after,) = int(asked["limit"][0]), asked.get("after", [None])
-            if all_.hides_items and asked["order"] == ["asc"]:
-                return self.tell(500, {})
-            if after and after not in (one["id"] for one in items):
+            if all_.log == "refuses" and "type" not in asked:
+                return refuses(400, "not now")
+            if asked["order"] == ["asc"] and "type" not in asked and all_.log:
+                if all_.log == "fails":
+                    return self.tell(500, {})
+                time.sleep(all_.log if isinstance(all_.log, float) else 15 if all_.log == "hangs" else 0)
+            if after and after not in (of(one, "id") for one in items):
                 everything = session["items"] if asked["order"] == ["asc"] else session["items"][::-1]
-                at = next((at for at, one in enumerate(everything) if one["id"] == after), None)
+                at = next((at for at, one in enumerate(everything) if of(one, "id") == after), None)
                 if at is None:
                     return refuses(400, "no longer exists", "stale_cursor")
                 items = [one for one in everything[at + 1:] if one in items]
                 after = None
-            at = next((at + 1 for at, one in enumerate(items) if one["id"] == after), 0)
+            at = next((at + 1 for at, one in enumerate(items) if of(one, "id") == after), 0)
             some = items[at:at + most]
-            return self.tell(200, {"data": some, "last_id": some[-1]["id"] if some else None,
-                                   "has_more": len(items) > at + most})
+            said = {"data": some, "has_more": len(items) > at + most}
+            if all_.log == "breaks off" and asked["order"] == ["asc"] and "type" not in asked:
+                body = json.dumps(said).encode()
+                self.send_response(200)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:-9])
+                self.wfile.flush()
+                return time.sleep(15)
+            return self.tell(200, said)
         elif way[2:] == ["events"] and json.loads(body)["type"] == "stop_session":
             if session["host"] not in all_.hosts:
                 return refuses(503, "Couldn't confirm the session's runner stopped.")
+            time.sleep(all_.stops_after)
+            if all_.on_stop:
+                all_.on_stop()
             if not all_.ignores:
                 session.update(halted=True, alive=[], status="idle")
             return self.tell(202, {})
