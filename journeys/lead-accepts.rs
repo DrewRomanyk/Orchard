@@ -16,9 +16,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Accepts, Approve, Asked, Asking, CheckOn, CheckState, Choice, Decide, Finished, LeadAnswer,
-    LeadStarted, NewPhase, NewProject, NewTask, OfferView, Order, ProjectCheck, Receiver, Refusal,
-    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Store, Tapped,
-    ToOffer, Verdict, Wording, Worker,
+    LeadStarted, NewPhase, NewProject, NewTask, OfferView, Offered, Order, ProjectCheck, Receiver,
+    Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Store,
+    Tapped, ToOffer, Verdict, Wording, Worker, Yes,
 };
 use sqlx::Result;
 
@@ -82,6 +82,10 @@ impl Trial {
 
     /// The owner lets the Lead accept both phases. `was` is the setting before.
     async fn allow(&self, was: Option<SeenSetting>) -> Result<i64> {
+        self.allow_on("codex", was).await
+    }
+
+    async fn allow_on(&self, lead: &str, was: Option<SeenSetting>) -> Result<i64> {
         let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
             read_only: is_review,
             is_review,
@@ -99,7 +103,7 @@ impl Trial {
             workflow: "engineering/build-a-change",
             snapshot: "{}",
             phases: &phases,
-            lead: Some("codex"),
+            lead: Some(lead),
         };
         let set = (self.desk.store).set_who_accepts(tap(), &self.project, set, was);
         match done(set.await?) {
@@ -878,6 +882,43 @@ async fn what_the_lead_may_accept_ends_when_its_account_goes_or_changes() -> Res
         trial.built().await?;
         assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
     }
+    Ok(())
+}
+
+/// The yes to a plugin's account comes back as new, and so without what the Lead on it could accept.
+#[tokio::test]
+async fn what_the_lead_may_accept_ends_with_the_yes_to_its_account() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let offered = Offered {
+        plugin: "t3",
+        theirs: "abc",
+        name: "Codex through T3 Code",
+        kind: AccountKind::Codex,
+        pays: "chatgpt_plan",
+        reach: "own_logins",
+        shown: "all that it says",
+        sent: "1",
+    };
+    store.know_plugin("home", "t3", "/a").await?;
+    done(store.agree_to_plugin(tap(), "t3", "all of it", "1").await?);
+    let id = done(store.confirm_account(tap(), offered).await?);
+    let budget = store.set_budget(tap(), &id, Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    trial.lead_on(Some(&id), Some("codex")).await?;
+    trial.allow_on(&id, seen(1, true)).await?;
+    let ended = async || -> Result<_> {
+        let all = store.who_accepts("home", &trial.project).await?;
+        Ok(all[0].ended_at.is_some())
+    };
+    assert!(!ended().await?);
+
+    let at = store.plugin_accounts("home").await?.remove(0).confirmed_at;
+    let back = store.take_back(tap(), Yes::Account(&id), &at, &[]);
+    assert_eq!(done(back.await?).cut_off, []);
+    assert!(ended().await?);
+    done(store.confirm_account(tap(), offered).await?);
+    assert!(ended().await?, "that was another yes");
     Ok(())
 }
 

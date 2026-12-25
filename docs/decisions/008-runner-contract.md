@@ -231,6 +231,7 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | e | The Host starts such a run and follows it. Like a built-in one it has no time limit, and the owner stops it. What the product waits for stands in the log, with the place to settle it. A whole run goes through [a plugin that starts the stand-in](../../journeys/run-through-a-plugin.rs). **Done.** | c, d |
 | f | The owner accepts `detached` once for an account, with its date, and can [take it back](#settled-for-now). It frees the place only after the last lines are in. **Done.** | c |
 | g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
+| h | [The plugin for Omnigent](../../runners/omnigent/README.md), a trial on Linux with one Codex in a closed room. **Begun:** it shows its account and its room, and starts nothing. | a, and the room |
 
 #### What the owner agrees to
 
@@ -245,6 +246,20 @@ If one of these is different, nothing runs, and the page says what changed. An u
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
 For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call, such as `models`, does not count either, but a missing one does. `room` counts both ways.
+
+#### Taking a yes back
+
+The owner can take back their yes to one account, or to a plugin with all of its accounts, for [issue 356](https://github.com/DrewRomanyk/Orchard/issues/356). It works also while the plugin is silent, broken or another one by now.
+
+- **From the tap on nothing starts there.** The store decides that in the transaction of the start itself, so a start and a taking back at the same moment never both happen. The page names every worker on it, also one whose agent is not there yet, and the tap ends exactly those. If another one began since, the tap is refused. A thread's agent counts like every other.
+- **The agents end first.** Right after the store's step the Host ends their runs and forgets the yes, and neither can fail. If a tap breaks off in between all the same, no new tap can end what is cut off already, so the same tap again ends everything that is cut off and still here. That holds for every tap that ends runs.
+- **Orchard still calls the plugin to end them,** with `stop` and `look` and nothing else. Neither can start anything: only `go` does, and after a `stop` it is refused. Without this an agent would work on after the owner's no. It does so only while everything in the folder is what the owner had agreed to. Otherwise not even that runs, and the log tells the owner to stop the agent in the product.
+- **A run is over when the plugin says so, and not before.** Until then it stays closed but not proven, and nothing takes its place, as after every other stop.
+- **It counts as new.** The owner reads and confirms everything again, also the closed room, which is part of the yes to the account. The budget and the accepted risk end too, also a budget that was set while there was no yes. The risk still counts for the runs that are there. The account keeps its ID, because earlier runs name it.
+- **A page from before changes nothing.** A tap names the time of the yes that it takes back, so it never ends a newer one. What the page sends with a yes is another mark after each taking back, so an old page cannot bring one back either.
+- **The record stays:** what was allowed, since when, and who took it back at what time. Nothing in the plugin's folder or its own data is changed.
+
+Without the plugin attached, its yes rests and cannot be taken back on the page. It counts again when the plugin comes back unchanged. The yes to one of its accounts can be taken back all the same.
 
 #### When a start or a look goes wrong
 

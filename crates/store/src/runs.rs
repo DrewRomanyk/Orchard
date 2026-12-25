@@ -1,10 +1,11 @@
 use orchard_core::{RunFor, lead::Skip};
-use sqlx::{Result, SqliteConnection};
+use sqlx::{Result, SqliteConnection, SqlitePool};
 
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
+    plugins::Yes,
     values::{PhaseFacts, first, json, one_line},
     workers::Worker,
 };
@@ -302,33 +303,122 @@ pub(crate) async fn close_run(
     Ok(true)
 }
 
-/// The owner stops every worker of a task, or of a project with its Lead. The Host must stop the ones
-/// this gives, as after [`Store::stop`].
+/// Whose workers something is about.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Of<'a> {
+    Task(&'a str),
+    /// With its Lead.
+    Project(&'a str),
+    Yes(Yes<'a>),
+}
+
+impl<'a> Of<'a> {
+    /// What selects them from `workers w` with their phases `p`, and the one value it needs as `?2`.
+    fn sql(self) -> (&'static str, &'a str) {
+        match self {
+            Self::Task(id) => ("p.task=?2", id),
+            Self::Project(id) => ("p.project=?2", id),
+            Self::Yes(Yes::Account(id)) => (
+                "EXISTS (SELECT 1 FROM runs r WHERE r.space=w.space AND r.phase=w.phase
+                    AND r.generation=w.generation AND r.account=?2)",
+                id,
+            ),
+            Self::Yes(Yes::Plugin(id)) => (
+                "EXISTS (SELECT 1 FROM runs r JOIN plugin_accounts a USING(space,account)
+                    WHERE r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+                    AND a.plugin=?2)",
+                id,
+            ),
+        }
+    }
+}
+
+/// See [`Store::running_in`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtWork {
+    pub phase: String,
+    pub generation: i64,
+    /// `None` in a thread, which belongs to none.
+    pub project: Option<String>,
+    /// `None` for the project's Lead, and in a thread.
+    pub task: Option<String>,
+    /// That of the phase.
+    pub name: String,
+}
+
+/// Every worker that is at work, the Leads and threads last, also one whose agent the Host still prepares.
+pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<Vec<AtWork>> {
+    let (which, id) = of.sql();
+    type Row = (String, i64, Option<String>, Option<String>, String);
+    let found: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT w.phase, w.generation, coalesce(p.project,t.project), p.task, p.name FROM workers w
+        JOIN phases p ON p.space=w.space AND p.id=w.phase
+        LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
+        WHERE w.space=?1 AND {which} AND w.state='active' ORDER BY p.task IS NULL, w.rowid"
+    ))
+    .bind(space)
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let found = found.into_iter();
+    let found = found.map(|(phase, generation, project, task, name)| AtWork {
+        phase,
+        generation,
+        project,
+        task,
+        name,
+    });
+    Ok(found.collect())
+}
+
+impl Store {
+    /// The workers that were cut off and whose run has no end yet. The Host asks for them if it may
+    /// have missed them, because nothing can cut them off a second time. A Lead whose time is up is
+    /// for [`Store::hand_up_overdue`].
+    pub async fn still_cut_off(&self, space: &str) -> Result<Vec<Worker>> {
+        let found: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT phase,generation FROM workers JOIN runs USING(space,phase,generation)
+            LEFT JOIN run_deadlines d USING(space,phase,generation)
+            WHERE space=? AND state='fenced' AND ending IS NULL
+            AND (owner_stopped=1 OR d.at IS NULL OR d.at>unixepoch()) ORDER BY phase",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let found = found.into_iter().map(|(phase, generation)| Worker {
+            space: space.into(),
+            phase,
+            generation,
+        });
+        Ok(found.collect())
+    }
+}
+
+/// The owner stops all of these. The Host must stop the ones this gives, as after [`Store::stop`].
 pub(crate) async fn cut_off(
     tx: &mut SqliteConnection,
     space: &str,
-    task: Option<&str>,
-    project: Option<&str>,
+    of: Of<'_>,
 ) -> Result<Vec<Worker>> {
-    sqlx::query(
-        "UPDATE runs SET owner_stopped=1 WHERE space=?1 AND (phase, generation) IN (
-            SELECT w.phase, w.generation FROM workers w JOIN phases p
+    let (which, id) = of.sql();
+    let these = format!(
+        "SELECT w.phase, w.generation FROM workers w JOIN phases p
             ON p.space=w.space AND p.id=w.phase
-            WHERE w.space=?1 AND (p.task=?2 OR p.project=?3) AND w.state='active')",
-    )
+            WHERE w.space=?1 AND {which} AND w.state='active'"
+    );
+    sqlx::query(&format!(
+        "UPDATE runs SET owner_stopped=1 WHERE space=?1 AND (phase, generation) IN ({these})"
+    ))
     .bind(space)
-    .bind(task)
-    .bind(project)
+    .bind(id)
     .execute(&mut *tx)
     .await?;
-    let cut_off: Vec<(String, i64)> = sqlx::query_as(
-        "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active'
-        AND phase IN (SELECT id FROM phases WHERE space=?1 AND (task=?2 OR project=?3))
-        RETURNING phase, generation",
-    )
+    let cut_off: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "UPDATE workers SET state='fenced' WHERE space=?1 AND (phase, generation) IN ({these})
+        RETURNING phase, generation"
+    ))
     .bind(space)
-    .bind(task)
-    .bind(project)
+    .bind(id)
     .fetch_all(tx)
     .await?;
     let cut_off = cut_off.into_iter().map(|(phase, generation)| Worker {

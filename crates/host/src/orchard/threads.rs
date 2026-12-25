@@ -151,10 +151,9 @@ impl Orchard {
         let _turn = self.owner_turn.lock().await;
         let phase = self.thread_view(thread).await?.phase;
         let tap = tap(owner, &stop.request_id);
-        if let Did::Now(worker) = did(self.store.stop(tap, &phase, stop.generation).await?)? {
-            fault::point("stop recorded");
-            self.halt(&worker, Why::Owner);
-        }
+        let done = did(self.store.stop(tap, &phase, stop.generation).await?)?;
+        self.end_cut_off(done.map(|one| vec![one]), "stop recorded", Why::Owner)
+            .await?;
         self.show_thread(thread).await
     }
 

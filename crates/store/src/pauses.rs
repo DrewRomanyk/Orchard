@@ -12,7 +12,7 @@ use crate::{
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
-    runs::cut_off,
+    runs::{AtWork, Of, at_work, cut_off},
     tasks::project_of,
     values::json,
 };
@@ -58,17 +58,6 @@ pub enum Running<'a> {
     MayFinish,
     /// The ones on screen, each phase with its generation. Nobody stops one that they did not see.
     Stop(&'a [(String, i64)]),
-}
-
-/// See [`Store::running_in`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InProject {
-    pub phase: String,
-    pub generation: i64,
-    /// `None` for the project's Lead.
-    pub task: Option<String>,
-    /// That of the phase.
-    pub name: String,
 }
 
 /// What something starts for, so that the pause of its project counts.
@@ -128,7 +117,7 @@ impl Store {
             .await?;
         let mut stopped = Vec::new();
         if let Some(shown) = shown {
-            stopped = cut_off(&mut tx, space, None, Some(project)).await?;
+            stopped = cut_off(&mut tx, space, Of::Project(project)).await?;
             let seen = |one: &Worker| shown.contains(&(&*one.phase, one.generation));
             if !stopped.iter().all(seen) {
                 return Ok(Refusal::Outdated.into());
@@ -143,24 +132,8 @@ impl Store {
 
     /// Every worker that runs in this project now, its Lead last, also one whose agent the Host still
     /// prepares. The page shows them before the tap that pauses, and [`Running::Stop`] takes them.
-    pub async fn running_in(&self, space: &str, project: &str) -> Result<Vec<InProject>> {
-        let found: Vec<(String, i64, Option<String>, String)> = sqlx::query_as(
-            "SELECT w.phase, w.generation, p.task, p.name FROM workers w
-            JOIN phases p ON p.space=w.space AND p.id=w.phase
-            WHERE w.space=? AND p.project=? AND w.state='active' ORDER BY p.task IS NULL, w.rowid",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_all(&self.0)
-        .await?;
-        let found = found.into_iter();
-        let found = found.map(|(phase, generation, task, name)| InProject {
-            phase,
-            generation,
-            task,
-            name,
-        });
-        Ok(found.collect())
+    pub async fn running_in(&self, space: &str, project: &str) -> Result<Vec<AtWork>> {
+        at_work(&self.0, space, Of::Project(project)).await
     }
 
     /// What starts as soon as the project goes on, because the owner approved it beforehand and it

@@ -283,15 +283,20 @@ pub(crate) async fn end_with_lead(
     Ok(())
 }
 
-/// The account is gone or has other settings, which can be another provider or bill. So what a Lead
-/// on it could accept ends in every project, also if the same settings come back. The Host found
-/// this, so no tap ended it.
+/// The settings of an account changed, or it is gone.
+pub(crate) const OTHER_SETTINGS: &str =
+    "The settings of the Lead's account changed, or you took the account away.";
+
+/// The account is gone or has other settings, which can be another provider or bill, or the owner
+/// took back their yes to it. So what a Lead on it could accept ends in every project, also if the
+/// same account comes back. No tap was about this setting, so none ended it. `why` is for a result
+/// that is with such a Lead.
 pub(crate) async fn end_with_account(
     tx: &mut SqliteConnection,
     space: &str,
     account: &str,
+    why: &str,
 ) -> Result<()> {
-    let why = "The settings of the Lead's account changed, or you took the account away.";
     to_owner(tx, space, Which::OnAccount(account), why).await?;
     sqlx::query(
         "UPDATE who_accepts SET ended_by='Orchard', ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
