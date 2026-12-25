@@ -327,8 +327,10 @@ class Runner {
     await this.close(there, file, notes, now);
     if (!notes.isForced) {
       // Twice, because a command or its answer can still have been on its way when the agent ended.
-      const are = await this.commands(there, file, notes), settles = notes.ended + this.settlesWithin - Date.now();
-      if (are !== "open" && settles > 0) return { settles };
+      const isSettled = this.isSettled(notes), are = await this.commands(there, file, notes);
+      if (are !== "open" && !isSettled) {
+        return { settles: Math.max(1, notes.ended + this.settlesWithin - Date.now()) };
+      }
       if (are !== "refused") file.add(notes, { ending: OPENED, isForced: true });
     }
     this.finish(file, notes, notes.ending);
@@ -467,6 +469,7 @@ class Runner {
     there.hurry(READS_WITHIN);
     try {
       for (let isEnd = false; !isEnd && read.item !== notes.final;) {
+        const isSettled = this.isSettled(notes);
         const page = read.item === LOST ? null : await there.since(session, read.item, notes.page);
         // What is gone is gone before the first line of an answer.
         if ((!page || page.isBroken) && read.lines.length) break;
@@ -486,7 +489,10 @@ class Runner {
         read.lines.push(...taken.lines);
         read.item = taken.place ?? read.item;
         isEnd = taken.isFull || page.isWhole || !page.data.length;
-        if (!taken.isFull && page.isWhole) this.settle(file, notes, read.item);
+        // What Orchard once heard to be the end has to stay it.
+        if (isSettled && !taken.isFull && page.isWhole && notes.final === undefined) {
+          file.add(notes, { final: read.item });
+        }
         if (page.isWhole && notes.page) file.add(notes, { page: undefined });
       }
     } catch (error) {
@@ -550,13 +556,10 @@ class Runner {
     }
   }
 
-  isSettled({ over, ended }) {
-    return Boolean(over) && Date.now() - ended >= this.settlesWithin;
-  }
-
-  /** The last item of the run. What Orchard once heard to be the end has to stay it. */
-  settle(file, notes, item) {
-    if (this.isSettled(notes) && notes.final === undefined) file.add(notes, { final: item });
+  /** Ask this before a question to Omnigent, never after its answer. That can take long, and what came meanwhile is
+   * not in it. */
+  isSettled({ ended }) {
+    return Date.now() - ended >= this.settlesWithin;
   }
 
   /** Omnigent has no lines any more. */

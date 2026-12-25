@@ -40,6 +40,8 @@ class Server(ThreadingHTTPServer):
         self.stops_after, self.on_stop, self.refuses = 0, None, None
         # Any answer that has this item takes so many seconds, or fails.
         self.slow, self.fails, self.wish = {}, set(), "Run: cargo fetch"
+        # What is on its way: from when on, and what it does.
+        self.coming = []
         # Instead of the usual ones.
         self.wishes, self.lists = None, None
         # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
@@ -71,6 +73,16 @@ class Server(ThreadingHTTPServer):
         """Its room has ended, and with it everything in there."""
         self.gone.add(host)
         self.hosts.discard(host)
+
+    def later(self, act, seconds=1):
+        """Whoever asks for items after that time finds it done, and nobody before. A timer could be late itself."""
+        self.coming.append((time.monotonic() + seconds, act))
+
+    def arrive(self):
+        due = [one for one in self.coming if one[0] <= time.monotonic()]
+        for one in due:
+            self.coming.remove(one)
+            one[1]()
 
     def running(self):
         return sum(len(one["alive"]) for one in self.sessions.values() if one["host"] not in self.gone)
@@ -177,6 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         elif way[2:] == ["side_chats"]:
             return self.tell(200, {"data": [{"id": id_} for id_, one in all_.sessions.items() if one["side_of"] == way[1]]})
         elif way[2:] == ["items"]:
+            all_.arrive()
             items = [one for one in session["items"] if "type" not in asked or of(one, "type") in asked["type"]]
             items = items if asked["order"] == ["asc"] else items[::-1]
             most, (after,) = int(asked["limit"][0]), asked.get("after", [None])
