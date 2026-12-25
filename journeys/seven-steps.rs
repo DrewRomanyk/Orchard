@@ -1190,6 +1190,109 @@ fn the_demo_does_what_the_owner_answered() {
     });
 }
 
+/// What the owner decides becomes news for the Lead, and news has numbers too, like the messages.
+#[test]
+fn the_lead_of_the_demo_answers_whatever_was_decided_before() {
+    let decisions = ["a design", "a result", "the list", "a thread"];
+    std::thread::scope(|scope| {
+        for first in 0..decisions.len() {
+            scope.spawn(move || {
+                let mut order = decisions;
+                order.rotate_left(first);
+                decide_and_ask_the_lead(order);
+            });
+        }
+    });
+}
+
+fn decide_and_ask_the_lead(order: [&str; 4]) {
+    let orchard = Orchard::demo();
+    let project = text(&orchard.get("/api/projects")[0]["id"]).to_owned();
+    let at = |what: &str| format!("/api/projects/{project}{what}");
+    let talk = || {
+        orchard
+            .get(&at("/lead/messages"))
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let ask = |says: &str, thread: Option<Value>| {
+        let lead = orchard.get("/api/projects")[0]["lead"].clone();
+        let before = talk();
+        let mut body = json!({
+            "text": says, "accountId": STAND_IN, "signedIn": STAND_IN,
+            "generation": lead["run"]["generation"].as_i64().unwrap_or(0), "working": false,
+            "newest": before.last().map_or(json!(0), |one| one["n"].clone()), "reviewed": false,
+        });
+        if let Some(thread) = thread {
+            body["thread"] = thread;
+        }
+        orchard.tap(&at("/lead/messages"), &body);
+        let began = Instant::now();
+        let run = loop {
+            let lead = orchard.get("/api/projects")[0]["lead"].clone();
+            if lead["status"] != "working" && lead["isEnding"] != true {
+                break lead["run"].clone();
+            }
+            assert!(began.elapsed().as_secs() < 60, "{order:?}: {lead:#}");
+            sleep(Duration::from_millis(100));
+        };
+        let now = talk();
+        assert_eq!(
+            now.len(),
+            before.len() + 2,
+            "{order:?}, {says}: {run:#} {now:#?}"
+        );
+        let answer = text(&now.last().unwrap()["text"]);
+        let brings_a_list = answer.starts_with("Two things are missing in Tide");
+        assert_eq!(
+            brings_a_list,
+            before.is_empty(),
+            "{order:?}, {says}: {answer}"
+        );
+        let lists = orchard.get(&at("/proposals"));
+        assert_eq!(lists.as_array().unwrap().len(), 1, "{order:?}: {lists:#}");
+    };
+    for decision in order {
+        match decision {
+            "a design" => {
+                let id = demo_task(&orchard, "Announce the last ten seconds");
+                let approval = approval(&orchard.task(&id));
+                orchard.tap(&format!("/api/tasks/{id}/approve"), &approval);
+            }
+            "a result" => {
+                let id = demo_task(&orchard, "Show hours in long durations");
+                orchard.accept(&id, "Implement", true);
+            }
+            "the list" => {
+                if talk().is_empty() {
+                    ask("What is missing?", None);
+                }
+                let list = orchard.get(&at("/proposals"))[0].clone();
+                let accept = json!({
+                    "proposal": list["number"], "base": list["base"], "flags": [], "starts": [],
+                });
+                orchard.tap(&at("/proposals/accept"), &accept);
+            }
+            _ => {
+                let begin = json!({ "text": "How?", "accountId": STAND_IN, "signedIn": STAND_IN });
+                let thread = orchard.tap("/api/threads", &begin);
+                let id = text(&thread["id"]);
+                let began = Instant::now();
+                while orchard.get(&format!("/api/threads/{id}"))["newest"] != 2 {
+                    assert!(
+                        began.elapsed().as_secs() < 60,
+                        "{order:?}: no answer in the thread"
+                    );
+                    sleep(Duration::from_millis(100));
+                }
+                ask("Do it.", Some(json!({ "threadId": id, "newest": 2 })));
+            }
+        }
+        ask("And now?", None);
+    }
+}
+
 /// The Lead already answered this one, so the stand-in must not go on as if that still held.
 #[test]
 fn the_demo_heeds_a_corrected_answer_of_the_lead() {
