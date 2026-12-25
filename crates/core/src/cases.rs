@@ -1,5 +1,3 @@
-//! The rules answer every case that the contracts list.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -230,7 +228,6 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
         let lists = case["waits"].as_object().unwrap();
         let mut tasks = case["tasks"].as_object().unwrap().clone();
         let mut words: BTreeMap<String, Value> = BTreeMap::new();
-        // What the store keeps from one event to the next.
         let mut said: BTreeMap<_, _> = tasks
             .keys()
             .map(|id| (id.clone(), case["announced"][id].as_str().map(point)))

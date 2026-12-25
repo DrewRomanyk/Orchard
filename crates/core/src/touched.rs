@@ -1,20 +1,19 @@
-//! Which files of a change can alter what a passed check says. A worker may change a test or a
-//! script in the same change that it is meant to try. No machine can tell a good change of a test
-//! from a bad one, so this only names them, by their names. See decision 012.
+//! Which files of a change can alter what a passed check says. No machine can tell a good change of
+//! a test from a bad one, so this only names them, by their names. See decision 012.
 
 use std::path::Path;
 
-/// The paths are those of the project, with `/`, in the order in which they came.
+/// With `/`, in the order in which they came.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Touched {
     /// A coding tool follows them as if the owner had written them.
     pub steering: Vec<String>,
     /// The command of a check has the name of the file in it.
     pub checks: Vec<String>,
-    /// Tests, scripts and settings by their names, without the ones above. Other files can matter
-    /// just as much, so an empty list is no proof.
+    /// By their names, without the ones above. Other files can matter just as much, so an empty
+    /// list is no proof.
     pub others: Vec<String>,
-    /// Files whose change a Lead cannot read, because it is too long or no text. The Host adds them.
+    /// Too long or no text. The Host adds them.
     pub unread: Vec<String>,
 }
 
@@ -48,7 +47,6 @@ const ENDINGS: [&str; 13] = [
     "sh", "bash", "zsh", "ps1", "bat", "mk", "toml", "ini", "cfg", "yml", "yaml", "lock", "snap",
 ];
 
-/// Whether the name says that this is a test, a script or a setting.
 fn says_so(path: &str) -> bool {
     let path = path.to_lowercase();
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
@@ -60,9 +58,9 @@ fn says_so(path: &str) -> bool {
         || words.any(|one| ["test", "tests", "spec", "conftest", "config"].contains(&one))
 }
 
-/// Whether the name of this file stands anywhere in the command, in any case. Nobody has to know what
-/// a shell makes of it, such as `cd web && ./check.sh`. A file with the same name in another folder
-/// counts too, and that only asks the owner once more.
+/// In any case and anywhere in the command, so nobody has to know what a shell makes of it, such as
+/// `cd web && ./check.sh`. A file with the same name in another folder counts too, and that only
+/// asks the owner once more.
 fn is_named(path: &str, command: &[String]) -> bool {
     let of_a_name = |c: char| c.is_alphanumeric() || "_-.".contains(c);
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
@@ -77,8 +75,8 @@ fn is_named(path: &str, command: &[String]) -> bool {
 }
 
 impl Touched {
-    /// `changed` holds each path with whether it steers a tool, which the adapters know.
-    /// `commands` are those of the project's checks.
+    /// `changed` holds each path with whether it steers a tool, which the adapters know. `commands`
+    /// are those of the project's checks.
     pub fn of(changed: &[(String, bool)], commands: &[Vec<String>]) -> Self {
         let mut touched = Self::default();
         for (path, steers) in changed {

@@ -1,7 +1,6 @@
-//! Words that make GitHub do something wherever they stand: close an issue, call a person, name
-//! somebody as an author, or turn checks off. A squash can copy a pull request's text into a
-//! commit, which is not Markdown. So backticks help only against calling, which a commit does not
-//! do. See decision 014.
+//! Words that make GitHub do something wherever they stand. A squash can copy a pull request's text
+//! into a commit, which is not Markdown. So backticks help only against calling, which a commit
+//! does not do. See decision 014.
 
 use std::ops::Range;
 
@@ -15,7 +14,7 @@ const SKIPPED: [&str; 9] = [
 ];
 const LONGEST_SKIP: usize = 40;
 const MOST_ROUNDS: usize = 8;
-/// Written for one of the signs that matter here. Every other one, such as `&lt;`, stays.
+/// Every other one, such as `&lt;`, stays.
 const SIGNS: [&str; 6] = ["commat;", "num;", "lsqb;", "lbrack;", "lowbar;", "sol;"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,24 +31,22 @@ pub enum Does {
 #[derive(Debug)]
 struct Found {
     does: Does,
-    /// All of it, for people.
     word: Range<usize>,
     /// What to put in place of what.
     place: Range<usize>,
     instead: String,
 }
 
-/// The first word in a title that does something, and what. The owner has to take it out. A title
-/// is no Markdown, so backticks are not code there.
+/// The owner has to take it out. A title is no Markdown, so backticks are not code there.
 pub fn in_title(title: &str) -> Option<(&str, Does)> {
     let found = find(title, false);
     let first = found.into_iter().find(|one| one.does != Does::Hides)?;
     Some((&title[first.word], first.does))
 }
 
-/// The same text without the signs that nobody can see, the same ones that `inert.ts` of the page
-/// marks. A word can hide behind one from everybody here and do something once it is taken out.
-/// Joiners (U+200C, U+200D) stay, because emoji and several scripts need them.
+/// Without the signs that nobody can see, the same ones that `inert.ts` of the page marks. A word
+/// can hide behind one and do something once it is taken out. Joiners (U+200C, U+200D) stay,
+/// because emoji and several scripts need them.
 pub fn seen(text: &str) -> String {
     let hidden = |c: char| {
         matches!(c, '\u{0}'..='\u{8}' | '\u{B}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
@@ -61,7 +58,7 @@ pub fn seen(text: &str) -> String {
     text.chars().filter(|c| !hidden(*c)).collect()
 }
 
-/// How long the name of a sign and its end are, right after the `&`, as in `&sol;`.
+/// Right after the `&`, as in `&sol;`, with its end.
 pub fn named_sign(rest: &str) -> Option<usize> {
     let long = rest.find(|c| !is_word(c))?;
     (long > 0 && rest[long..].starts_with(';')).then_some(long + 1)
@@ -72,9 +69,8 @@ pub fn is_mark(c: char) -> bool {
     "*_~`".contains(c)
 }
 
-/// The same text, in which no word does anything on GitHub, and without the signs that [`seen`]
-/// takes out. Ask it for the whole text at once, because a word at the end of one part does
-/// something with the start of the next one.
+/// The same text, in which no word does anything on GitHub. Ask it for the whole text at once,
+/// because a word at the end of one part does something with the start of the next one.
 pub fn apart(text: &str) -> String {
     let mut text = seen(text);
     // A space that breaks one word can end an address, and with it what the address hid.
@@ -92,7 +88,6 @@ fn replaced(text: &str, found: Vec<Found>) -> String {
     let mut done = String::new();
     let mut from = 0;
     for one in found {
-        // Of two in one place the first is enough, because the second is broken with it.
         if one.place.start < from {
             continue;
         }
@@ -136,8 +131,8 @@ fn find(text: &str, code: bool) -> Vec<Found> {
     found
 }
 
-/// Whether each two backticks of a line certainly are one piece of code. Everything that could mean
-/// something else counts as no code, so this never needs to know all of Markdown.
+/// Whether each two backticks of a line certainly are one piece of code. What could mean something
+/// else counts as no code, so this never needs to know all of Markdown.
 fn has_plain_code(text: &str) -> bool {
     let tag = |(at, _): (usize, &str)| {
         let next = text[at + 1..].chars().next();
@@ -174,8 +169,8 @@ fn calls(before: &str, rest: &str, at: usize) -> Option<Found> {
     })
 }
 
-/// Whether the address of a page began and certainly goes on until here. Many signs end one, in
-/// Markdown and in other scripts, so only those that never do may stand in it.
+/// Many signs end an address, in Markdown and in other scripts, so only those that never do may
+/// stand in it.
 fn in_address(before: &str) -> bool {
     let word = before
         .rsplit(|c: char| c.is_whitespace() || c == '(')
@@ -247,8 +242,8 @@ fn entity(rest: &str, at: usize) -> Option<Found> {
     hidden.then(|| hides(at, 1, "& "))
 }
 
-/// GitHub closes an issue that is named right after one of these words. How much may stand between
-/// them is not written down, so nothing but another word counts as enough.
+/// How much may stand between the word and the issue is not written down, so nothing but another
+/// word counts as enough.
 fn closes(rest: &str, at: usize) -> Option<Found> {
     let long = rest.find(|c| !is_word(c))?;
     if !CLOSE.contains(&&rest[..long]) {
@@ -284,8 +279,8 @@ fn closes(rest: &str, at: usize) -> Option<Found> {
     })
 }
 
-/// Where the next word begins that one can read. A sign by its name, such as `&nbsp;`, is none, and
-/// neither is a tag. `<https://…>` and `< #12 >` are no tags.
+/// A sign by its name, such as `&nbsp;`, is no word, and neither is a tag. `<https://…>` and `< #12
+/// >` are no tags.
 fn next_word(text: &str) -> Option<usize> {
     let mut at = 0;
     loop {
@@ -481,7 +476,6 @@ mod tests {
         assert_eq!(in_title(kept), Some(("@tide/bells", Does::Calls)));
     }
 
-    /// Whatever stands beside what, nothing is left that does something.
     #[test]
     fn nothing_is_left_in_any_order() {
         let parts = [
@@ -526,8 +520,7 @@ mod tests {
         }
     }
 
-    /// The whole of an address is written in these. Everything else can end it, and then what
-    /// follows is no longer a part of it.
+    /// Everything else can end an address, and then what follows is no part of it.
     #[test]
     fn a_name_is_kept_only_where_it_certainly_is_in_an_address() {
         for end in [
@@ -546,8 +539,7 @@ mod tests {
         assert_eq!(apart(kept), kept);
     }
 
-    /// Made of signs of one to four bytes. Asked in another way than `find` does it, so that both
-    /// would have to be wrong.
+    /// Asked in another way than `find` does it, so that both would have to be wrong.
     #[test]
     fn no_made_up_text_breaks_it_or_calls_anybody() {
         let parts = [
