@@ -687,3 +687,39 @@ test("a yes to an update is for the owner's own words beside it too, and the pag
   await expect(card).toContainText("You agreed");
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/kinds/orchard%2Fpull-request/agree", body: { shown: pull.shown, override: pull.override.number } });
 });
+
+test("before the yes to what stands in, the owner reads what is not so now, and whose words do the same", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  artifacts.change(["kinds", "orchard/pull-request", "override"], { text: JSON.stringify(by_bot), after: 0, files: "files-of-pull-request" } as never);
+  const pull = artifacts.get("art-pull");
+  pull.fields = pull.fields.filter(({ name }) => name !== "changes_requested");
+  pull.actions.find(({ id }) => id === "act-draft")!.sameAs = "Merge";
+  await orchard.open(PULL);
+  await doing(page, "Merge with the bot").getByRole("button", { name: "Merge with the bot…" }).click();
+  const ask = question(page);
+  await expect(ask).toContainText("“Can it be merged” is “not yet” now.");
+  await expect(ask).toContainText("Nobody knows whether “Reviewers who want changes first” is at most 0.");
+  await expect(ask.getByRole("button", { name: "Merge with the bot" })).toBeEnabled();
+  await audit(page);
+  await page.keyboard.press("Escape");
+  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
+  await expect(draft).toContainText("The worker wrote words that do the same as “Merge”.");
+  await draft.getByRole("button", { name: "Change or send…" }).click();
+  await expect(ask).toContainText("The worker wrote words that do the same as “Merge”.");
+  await audit(page);
+});
+
+test("a look before all of it goes names what happens at once", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const mine = { format: 1, kind: "orchard/flag-file", defaults: { actions: { switch: { title: "Turn it" } } } };
+  artifacts.change(["kinds", "orchard/flag-file", "override"], { text: JSON.stringify(mine), after: 0, files: "files-of-flag-file" } as never);
+  const rule = { number: 1, kindId: "orchard/flag-file", action: "switch", title: "Switch the flag", who: "by_itself", conditions: [], input: [], says: "Orchard does it.", by: "Drew", at: new Date().toISOString() } as const;
+  artifacts.rules = () => ({ rules: [{ ...rule, conditions: [], input: [] }], everywhere: [] });
+  await orchard.open("kinds");
+  const card = page.getByRole("article", { name: /flagd/ });
+  await card.getByText("What is different for you").first().click();
+  await card.getByRole("button", { name: "Take all of it away…" }).click();
+  const would = card.getByRole("region", { name: "What would change" });
+  await expect(would).toContainText("Something would happen right after your yes, without another tap, at:");
+  await expect(would.getByRole("link", { name: "Show who pays before every start" })).toBeVisible();
+});

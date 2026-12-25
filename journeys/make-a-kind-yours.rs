@@ -718,6 +718,9 @@ fn a_yes_is_also_for_the_values_that_its_program_gets() {
     let now = desk.waits(&menu);
     assert!(now["rules"][0]["rests"].is_string(), "{now}");
     assert_eq!(desk.says("menu")["column"], "Open");
+    let shipped_now = finish(&menu);
+    desk.set(&over(shipped("Sent"), json!({})));
+    assert_ne!(finish(&menu), shipped_now);
 
     // Nobody knows where the other one is, and one place has another value.
     desk.set(&over(json!({}), json!({"acme/shop": shipped("Shipped")})));
