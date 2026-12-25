@@ -156,6 +156,27 @@ pub(crate) fn only_ours(path: &Path, lock: &File) -> io::Result<()> {
     private::check(&path.join("host.lock"), &lock.metadata()?)
 }
 
+/// Whether a Host had its data in `folder/data`, and surely none has it any more. Only a running one
+/// holds the lock. Each writes its key once it holds that, so a folder without a key may belong to
+/// one that only starts.
+pub(crate) fn is_left_behind(folder: &Path) -> bool {
+    let look = || -> io::Result<bool> {
+        let data = folder.join("data");
+        for place in [folder, &data] {
+            let about = fs::symlink_metadata(place)?;
+            private::check(place, &about)?;
+            if !about.is_dir() {
+                return Ok(false);
+            }
+        }
+        read_private(&data.join("private/host.key"))?;
+        let lock = private::open_file(&data.join("host.lock"))?;
+        only_ours(&data, &lock)?;
+        Ok(lock.try_lock().is_ok())
+    };
+    look().unwrap_or(false)
+}
+
 pub(crate) fn refused(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }

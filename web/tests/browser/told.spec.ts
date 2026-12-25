@@ -200,7 +200,7 @@ test("a demo says that it is one, and takes no repository", async ({ page, orcha
   orchard.mock.demo = true;
   await orchard.open("projects/new");
   await expect(page.getByText("This is a demo.", { exact: true })).toBeVisible();
-  await expect(page.getByText("it works only in its own project")).toBeVisible();
+  await expect(page.getByText("it works only in its own projects")).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await orchard.open("tasks/t-drafts");
   await expect(page.getByText("no model is asked")).toBeVisible();

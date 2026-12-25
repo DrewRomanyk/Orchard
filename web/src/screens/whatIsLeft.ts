@@ -1,4 +1,4 @@
-import type { LeftOf, WhatIsLeft } from "../api/types.ts";
+import type { Account, LeftOf, WhatIsLeft } from "../api/types.ts";
 import { count } from "../ui/words.ts";
 
 /** From then on a number no longer reads as if it were new. */
@@ -9,6 +9,9 @@ const isGone = ({ resets }: LeftOf, readAt: number, now: number) => {
   const at = resets === undefined ? NaN : Date.parse(resets);
   return at > readAt && at <= now;
 };
+
+/** A script has no limits. The demo has one that says it has, to show how they look. */
+export const hasLimits = ({ kind, id }: Account) => kind !== "stand_in" || id === "stand-in-with-a-limit";
 
 /** The limits whose number still counts. */
 export function stillLeft({ limits, readAt }: WhatIsLeft, now: number): LeftOf[] {

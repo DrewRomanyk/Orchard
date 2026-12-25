@@ -122,7 +122,7 @@ pub struct Options {
     pub path: String,
     /// Offers the stand-in, which follows the scripts in this folder.
     pub stand_in: Option<PathBuf>,
-    /// The one repository of a demo. It takes no other, and has no account but the stand-in.
+    /// The folder of a demo. It takes no repository outside of it, and only stand-ins work there.
     pub demo: Option<PathBuf>,
 }
 
