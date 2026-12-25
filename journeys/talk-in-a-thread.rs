@@ -768,8 +768,8 @@ async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message
         .worker;
     assert!(!is_away().await?, "the owner goes on with it");
     // The agent ends without an answer. That can be put away too, and then nothing is lost of it.
-    assert!(store.confirm_stopped(&next).await?);
-    store.set_aside(&next, None).await?;
+    store.end_run(&next, Ending::Lost, "", None).await?;
+    desk.is_gone(&next).await?;
     let view = desk.thread(&id).await?;
     done(put(tap(), view.newest, true).await?);
     assert_eq!(desk.thread(&id).await?.waits, view.waits);

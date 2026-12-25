@@ -200,8 +200,8 @@ function Now({ thread, accounts }: { thread: Thread; accounts: Account[] | undef
 /** Not while an agent is at work: its answer would only bring the thread back. */
 function Away({ thread: { id, newest, away } }: { thread: Thread }) {
   const change = useChange();
-  // A new message brings it back, and then the other button stands here.
-  const shown = useShown({ newest, away: away === undefined }, { newest: "the thread, which has a new message", away: "whether it is put away" });
+  // Only the owner puts it away or takes it back, so that is no news to them. A new message is, and it brings the thread back.
+  const shown = useShown({ newest, away: away === undefined }, { newest: "the thread, which has a new message", away: () => undefined });
   return (
     <>
       {away !== undefined && <p>You put this thread away at <When at={away} />. It asks for nothing, and the next message brings it back.</p>}
