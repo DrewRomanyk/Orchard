@@ -27,6 +27,7 @@ use super::{Stop, TICK, code};
 use crate::{
     group::{Table, spawning},
     sandbox::{Id, id},
+    way_in::Inside as WayIn,
 };
 
 /// Bubblewrap waits outside for the first process of the room.
@@ -99,7 +100,12 @@ pub(super) fn inside(args: &[String]) -> io::Result<u8> {
     }
     // Its own open files are not for the check.
     close_fds::set_fds_cloexec(3, &[]);
-    let child = spawning(Command::new(program).args(args).env_remove(LEASH_END))?;
+    let mut command = Command::new(program);
+    command.args(args).env_remove(LEASH_END);
+    if let Some(way_in) = WayIn::find()? {
+        way_in.give(&mut command)?;
+    }
+    let child = spawning(&mut command)?;
     let check = Pid::from_child(&child);
     let status = loop {
         // First, because there can always be one more to collect.

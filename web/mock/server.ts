@@ -78,6 +78,8 @@ export class Mock {
   askedForModels = 0;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
+  /** Tells no page that something changed. A page that has the news before it knows of the lost answer goes on without a word. */
+  loseNews = false;
   /** Folders that belong to a repository somewhere else. */
   readonly elsewhere = new Map<string, string>();
   /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
@@ -184,6 +186,7 @@ export class Mock {
     this.#settle();
     if (this.previews.settle((id) => this.world.tasks.find((t) => t.id === id))) this.#later(1, () => this.previewIs("ended", { why: DECIDED }));
     this.#cursor++;
+    if (this.loseNews) return;
     const data: T.Changed = { tasks, projects, threads };
     for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
   }

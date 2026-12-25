@@ -175,6 +175,8 @@ test("an agent that ends while the owner only watches leaves nothing to confirm"
   orchard.mock.threads.reads(one);
   orchard.mock.threads.replies(one, "First.");
   orchard.mock.changed([], [], ["h3"]);
+  // Whoever writes already is no longer only watching.
+  await expect(page.getByRole("log").getByText("First.")).toBeVisible();
   await field(page).fill("Two");
   await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
   await expect(page.getByRole("group", { name: /What changed/ })).toHaveCount(0);

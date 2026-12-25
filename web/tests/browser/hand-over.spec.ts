@@ -175,10 +175,10 @@ test("with large letters the thread stands above the form and leaves it its room
 test("a lost answer is no loss: once the message is there, the page goes on to the Lead", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-pack");
   await wish(page).fill("Measure the first one.");
-  orchard.mock.loseAnswers = true;
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
   await hand(page).click();
   await expect(unknown(page)).toBeVisible();
-  orchard.mock.loseAnswers = false;
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
   orchard.mock.changed([], ["prj-pack"]);
   await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
   await expect(page.getByRole("group", { name: "You" })).toHaveCount(1);

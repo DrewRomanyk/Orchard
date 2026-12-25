@@ -28,6 +28,8 @@ mod serve;
 pub mod stand_in;
 mod text;
 mod toolbox;
+#[cfg(target_os = "linux")]
+mod way_in;
 mod way_out;
 
 pub use adapter::{
@@ -58,4 +60,6 @@ pub use text::plain;
 pub use toolbox::{
     Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust, small_file, try_programs,
 };
+#[cfg(target_os = "linux")]
+pub use way_in::WayIn;
 pub use way_out::{LeadsTo, MOST_TO_TOOLS, Reach, Route, Tools};
