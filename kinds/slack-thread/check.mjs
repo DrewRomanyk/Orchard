@@ -43,6 +43,7 @@ const find = async (slack, folder, text, tokens) => (await ask(slack, folder, { 
 /** What was sent to change something. */
 const changes = (slack) => slack.requests.filter(({ url }) => /postMessage|reactions/.test(url)).map(({ sent }) => sent);
 const lost = (own) => ({ ...own(), lost: true });
+const richText = (...elements) => ({ type: "rich_text", block_id: "b1", elements: [{ type: "rich_text_section", elements }] });
 const html = (status = 200, headers) => ({ status, headers, body: "<!doctype html><title>Sign in</title>" });
 const saying = (error, more) => ({ body: { ok: false, error, ...more } });
 const texts = ({ entries }) => entries.map(({ text }) => text);
@@ -82,18 +83,18 @@ const TESTS = {
 
   async "the version is about what stands in Slack and about nothing else"(folder) {
     const slack = new Slack();
-    slack.write("U0BO", "Yes, <@U0KIM>.");
+    slack.write("U0BO", "Yes, <@U0KIM>: <https://acme.example/?a=1&amp;b=2>");
     slack.write("U0KIM", "Good.");
     const { version } = await look(slack, folder);
     slack.people.U0KIM.profile.display_name = "Kim L.";
     slack.messages[0].reactions = [{ name: "eyes", users: ["U0BO"], count: 1 }];
-    slack.messages[1].attachments = [{ fallback: "A preview that came later", from_url: "https://acme.example/" }];
-    slack.messages[1].blocks = [{ type: "rich_text", elements: [] }];
+    slack.messages[1].attachments = [{ fallback: "A preview that came later", from_url: "https://acme.example/?a=1&b=2" }];
+    slack.messages[1].blocks = [richText({ type: "text", text: "Yes, " }, { type: "user", user_id: "U0KIM" }, { type: "text", text: ": " }, { type: "link", url: "https://acme.example/?a=1&b=2" })];
     slack.messages.reverse();
     const again = await look(slack, folder);
-    assert.deepEqual([again.version, texts(again)], [version, ["Do we have a new menu?", "Yes, @Kim L..", "Good."]]);
+    assert.deepEqual([again.version, texts(again)], [version, ["Do we have a new menu?", "Yes, @Kim L.: https://acme.example/?a=1&b=2", "Good."]]);
     // To a person this looks the same.
-    slack.messages.find(({ user }) => user === "U0BO").text = "Yes, @Kim L..";
+    slack.messages.find(({ user }) => user === "U0BO").text = "Yes, @Kim L.: https://acme.example/?a=1&b=2";
     const versions = [version, (await look(slack, folder)).version];
     slack.messages[0].edited = { user: "U0KIM", ts: "1782009999.000000" };
     versions.push((await look(slack, folder)).version);
@@ -124,6 +125,59 @@ const TESTS = {
     assert.deepEqual(changes(slack), []);
   },
 
+  async "blocks that say something else than the text"(folder) {
+    const say = (text, style) => richText({ type: "text", text, ...(style && { style }) });
+    const read = async (text, block, more) => {
+      const slack = new Slack();
+      slack.write("U0BO", text, { blocks: [block], ...more });
+      const { version, entries } = await look(slack, folder);
+      return [version, entries[1].text];
+    };
+    const more = "\n(Slack shows more of this message)";
+    assert.equal((await read("It is approved", say("It is approved")))[1], "It is approved");
+    const [[one, first], [other, second]] = [await read("It is approved", say("It is REJECTED")), await read("It is approved", say("It is pending"))];
+    assert.deepEqual([first, second], [`It is approved${more}`, `It is approved${more}`]);
+    assert.notEqual(one, other);
+    assert.equal((await read("It is approved", say("It is approved", { strike: true })))[1], `It is approved${more}`);
+    assert.equal((await read("It is approved", richText({ type: "text", text: "It is approved" }, { type: "something_new" })))[1], `It is approved${more}`);
+    // What a person writes stands there twice, and each part has its own shape.
+    const section = (...elements) => ({ type: "rich_text_section", elements });
+    const text = (words, style) => ({ type: "text", text: words, ...(style && { style }) });
+    const whole = { type: "rich_text", elements: [
+      section(text("Ask "), { type: "user", user_id: "U0KIM" }, text(" in "), { type: "channel", channel_id: "C1" }, text(" "), { type: "emoji", name: "+1", skin_tone: 4 }, text(" & "), text("now", { bold: true }), text(" "), { type: "link", url: "http://cafe.example", text: "cafe.example" }, text(" "), { type: "broadcast", range: "here" }),
+      { type: "rich_text_list", style: "bullet", elements: [section(text("one")), section(text("two"))] }, { type: "rich_text_list", style: "ordered", elements: [section(text("a")), section(text("b"))] },
+      { type: "rich_text_quote", elements: [text("said\nso")] }, { type: "rich_text_preformatted", elements: [text("x < 1")] },
+    ] };
+    const written = "Ask <@U0KIM> in <#C1|bar> :+1::skin-tone-4: &amp; *now* <http://cafe.example|cafe.example> <!here>\n• one\n• two\n1. a\n2. b\n&gt; said\n&gt; so\n```x &lt; 1```";
+    assert(!(await read(written, whole))[1].includes("Slack shows more"));
+    // Slack makes the blocks of an own answer, and Orchard has to know its words.
+    const slack = new Slack();
+    const { did } = await actNow(slack, folder, "answer", { text: "1) one 🍳" });
+    slack.messages.at(-1).blocks = [say("something of Slack's own")];
+    assert.equal((await look(slack, folder)).entries.find(({ id }) => id === did.entry).text, "1) one 🍳");
+  },
+
+  async "a forwarded message is no preview of a link"(folder) {
+    const link = "https://acme.slack.com/archives/C0OTHER/p1782000000000100";
+    const preview = { fallback: "The page", from_url: "https://acme.example/" };
+    const slack = new Slack();
+    slack.write("U0BO", "See <https://acme.example/>", { attachments: [preview] });
+    slack.write("U0BO", "", { attachments: [{ is_share: true, from_url: link, fallback: "Buy a stove" }] });
+    const others = [
+      ["Look", { from_url: link, is_share: true, is_msg_unfurl: true }], [`Look <${link}>`, { from_url: link, is_msg_unfurl: true }], [`Look <${link}>`, { from_url: link }], ["See <https://acme.example/>", { ...preview, is_share: true }],
+      ["See", preview], ["See <https://acme.example/other>", preview], ["See", { original_url: "https://acme.example/" }], ["See <https://acme.example/>", preview, "B0STOVE"],
+    ].map(([text, attachment, bot]) => slack.write(bot ? undefined : "U0BO", text, { attachments: [attachment], ...(bot && { bot_id: bot }) }));
+    const [, page, forwarded, ...read] = texts(await look(slack, folder));
+    // Without words of their own the words of somebody else are not theirs.
+    assert.deepEqual([page, forwarded], ["See https://acme.example/", "(a forwarded message: Buy a stove)"]);
+    const { versionOf } = await import(join(folder, "look.mjs"));
+    for (const [at, message] of others.entries()) {
+      const versions = ["Approved", "REJECTED"].map((text) => versionOf({}, {}, [{ ...message, attachments: [{ ...message.attachments[0], text }] }]));
+      assert(read[at].endsWith("\n(Slack shows more of this message)"), JSON.stringify(message));
+      assert.notEqual(versions[0], versions[1], JSON.stringify(message));
+    }
+  },
+
   async "another account, or a channel that others can read now"(folder) {
     const slack = new Slack();
     slack.accounts[KIMS] = true;
@@ -139,7 +193,7 @@ const TESTS = {
     assert.match((await seen(slack, folder, both)).unknown, /That is token 1 of 2\.$/);
     assert.deepEqual(await act(Object.assign(slack, { accounts: { [TOKEN]: true } }), folder, version, "answer", { text: "Hello" }), CHANGED);
     slack.accounts = { [TOKEN]: false };
-    for (const name of ["is_ext_shared", "is_pending_ext_shared", "is_private"]) {
+    for (const name of ["is_shared", "is_org_shared", "is_ext_shared", "is_pending_ext_shared", "is_private"]) {
       slack.channel[name] = true;
       assert.deepEqual(await act(slack, folder, version, "answer", { text: "Hello" }), CHANGED, name);
       slack.channel[name] = false;
@@ -351,6 +405,16 @@ const TESTS = {
     const { version } = await look(slack, folder);
     assert.deepEqual(await act(slack, folder, version, "answer", { text: " \n " }), { refused: "The answer has no words." });
     assert.match((await act(slack, folder, version, "answer", { text: "&".repeat(801) })).refused, /takes 4000 characters in one message, and this one has 4005/);
+    // The length comes first, because the rest reads the text more than once.
+    for (const action of ["answer", "call"]) assert.match((await act(slack, folder, version, action, { text: "@here ".repeat(2600) })).refused, /^The answer is too long/);
+    const { calls, callsEverybody } = await import(join(folder, "words.mjs"));
+    for (const part of ["a", "a.", "a-", "a@", "1_", "é", "https:", "@ ", "a.a/"]) {
+      const text = part.repeat(24_000 / part.length);
+      const from = performance.now();
+      calls(text);
+      callsEverybody(text);
+      assert(performance.now() - from < 1000, `${part} takes ${performance.now() - from} ms`);
+    }
     assert.deepEqual(changes(slack), []);
   },
 
@@ -482,17 +546,28 @@ const TESTS = {
 const FAULTS = [
   ["who began it, who answered and what they wrote", "look.mjs", "messages.filter(({ ts }) => ts !== root)", "messages"],
   ["a message written, edited or deleted before the yes", "act.mjs", "if (versionOf(at, info, messages) !== version) no(", "if (false) no("],
-  ["the version is about what stands in Slack and about nothing else", "look.mjs", "attachments.filter((one) => !one.from_url && !one.original_url)", "attachments"],
-  ["the version is about what stands in Slack and about nothing else", "look.mjs", ": [blocks, attachments]", ": []"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "attachments.filter((one) => !isPreview(message, one))", "attachments"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "if (!text) return { blocks, attachments };", "if (!text) return {};"],
   ["the version is about what stands in Slack and about nothing else", "look.mjs", "edited?.ts ?? null, ", ""],
   ["the version is about what stands in Slack and about nothing else", "look.mjs", "one - other)], sorted)", "one - other)])"],
-  ["the version is about what stands in Slack and about nothing else", "look.mjs", 'blocks.filter(({ type }) => type !== "rich_text")', "blocks"],
-  ["what an app shows besides its text, and a file that was deleted", "look.mjs", 'blocks.filter(({ type }) => type !== "rich_text")', "[]"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "again.length && saysTheSame(text, again)", "false"],
+  ["what an app shows besides its text, and a file that was deleted", "look.mjs", "again.length && saysTheSame(text, again) ? blocks.filter", "true ? [].filter"],
+  ["blocks that say something else than the text", "look.mjs", "again.length && saysTheSame(text, again)", "true"],
+  ["blocks that say something else than the text", "words.mjs", '?? "\\0"', '?? ""'],
+  ["blocks that say something else than the text", "words.mjs", "style[name] ? mark + all + mark : all", "all"],
+  ["blocks that say something else than the text", "look.mjs", "sent === undefined ? others.blocks", "true ? others.blocks"],
+  ["a forwarded message is no preview of a link", "look.mjs", "isForwarded(one) || !URL", "!URL"],
+  ["a forwarded message is no preview of a link", "look.mjs", "bot_id || isForwarded", "isForwarded"],
+  ["a forwarded message is no preview of a link", "look.mjs", "return linked(text).includes(one.from_url);", "return true;"],
+  ["a forwarded message is no preview of a link", "look.mjs", '.host.endsWith("slack.com")', '.host.endsWith("none")'],
+  ["an answer without words or longer than one message", "act.mjs", "const text = fits(written(all.input.text));", "const text = written(all.input.text);"],
+  ["an answer without words or longer than one message", "words.mjs", "(?<![\\\\p{L}\\\\p{N}.-])${WORD}", "${WORD}"],
+  ["an answer without words or longer than one message", "words.mjs", "(?<![\\\\p{L}\\\\p{N}._%+-])", ""],
   ["what an app shows besides its text, and a file that was deleted", "look.mjs", "[id, mode, is_tombstoned]", "id"],
-  ["what an app shows besides its text, and a file that was deleted", "look.mjs", "attachments.filter((one) => !one.from_url && !one.original_url)", "[]"],
+  ["what an app shows besides its text, and a file that was deleted", "look.mjs", "attachments.filter((one) => !isPreview(message, one))", "[]"],
   ["another account, or a channel that others can read now", "slack.mjs", "if (one.error) throw one.error;", "if (one.error) continue;"],
   ["another account, or a channel that others can read now", "look.mjs", "[user, bot ?? null, ", "["],
-  ["another account, or a channel that others can read now", "look.mjs", "is_private, is_ext_shared, is_pending_ext_shared];", "];"],
+  ["another account, or a channel that others can read now", "look.mjs", "is_private, is_shared, is_org_shared, is_ext_shared, is_pending_ext_shared];", "is_private, is_ext_shared, is_pending_ext_shared];"],
   ["the version is about what stands in Slack and about nothing else", "look.mjs", "return [...all.values()].sort((one, other) => one.ts - other.ts)", "return [...all.values()]"],
   ["an answer comes back with exactly the words that were sent", "words.mjs", ".replace(/[&<>]/g, (sign) => SIGNS[sign])", ""],
   ["an answer comes back with exactly the words that were sent", "words.mjs", "bare(label) === bare(what)", "label === what"],

@@ -1,7 +1,7 @@
 // Finds one thread and reads it, with everything that is so now.
 import { createHash } from "node:crypto";
 import { accountFor, isOwn, ODD, Refused } from "./slack.mjs";
-import { mentioned, plain, short, withSigns } from "./words.mjs";
+import { linked, mentioned, plain, saysTheSame, short, withSigns } from "./words.mjs";
 
 /** Stands beside an answer in Slack, where other apps can read it. It proves later which operation wrote the answer. */
 export const MARK = "orchard_operation";
@@ -83,18 +83,33 @@ export async function read(at, channel, root) {
 /** The order of keys means nothing in JSON, and Slack does not promise one. */
 const sorted = (_, value) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([one], [other]) => (one < other ? -1 : 1))) : value);
 
-/** What an app shows besides the text. What people write is in `rich_text` once more, and a preview of a link comes later than its message. */
-const besides = ({ text, blocks = [], attachments = [] }) => (text
-  ? [blocks.filter(({ type }) => type !== "rich_text"), attachments.filter((one) => !one.from_url && !one.original_url)]
-  : [blocks, attachments]);
+/** The documentation does not say how a forwarded message looks. This is what programs see that read some. */
+const isForwarded = (one) => Boolean(one.is_share || one.is_msg_unfurl);
+
+/** A preview comes later than its message and changes no word. It is one only if a person wrote the link that it is about. Whatever else is there counts. */
+function isPreview({ text, bot_id }, one) {
+  if (bot_id || isForwarded(one) || !URL.canParse(one.from_url) || new URL(one.from_url).host.endsWith("slack.com")) return false;
+  return linked(text).includes(one.from_url);
+}
+
+/** What Slack shows besides the text. */
+function besides(message) {
+  const { text, blocks = [], attachments = [] } = message;
+  if (!text) return { blocks, attachments };
+  const again = blocks.filter(({ type }) => type === "rich_text");
+  return {
+    blocks: again.length && saysTheSame(text, again) ? blocks.filter(({ type }) => type !== "rich_text") : blocks,
+    attachments: attachments.filter((one) => !isPreview(message, one)),
+  };
+}
 
 /** What a yes is about: who writes, who can read it, and every message as Slack keeps it, but not the names or reactions. Slack has no such number. */
-export function versionOf({ user, bot }, { is_private, is_ext_shared, is_pending_ext_shared }, messages) {
+export function versionOf({ user, bot }, { is_private, is_shared, is_org_shared, is_ext_shared, is_pending_ext_shared }, messages) {
   const all = messages.map((message) => {
     const { ts, user: author, bot_id, subtype, text, edited, files = [] } = message;
     return [ts, author ?? bot_id ?? null, subtype === "tombstone", text ?? "", edited?.ts ?? null, besides(message), files.map(({ id, mode, is_tombstoned }) => [id, mode, is_tombstoned])];
   });
-  const place = [user, bot ?? null, is_private, is_ext_shared, is_pending_ext_shared];
+  const place = [user, bot ?? null, is_private, is_shared, is_org_shared, is_ext_shared, is_pending_ext_shared];
   return createHash("sha256").update(JSON.stringify([place, all.sort(([one], [other]) => one - other)], sorted)).digest("hex").slice(0, 40);
 }
 
@@ -137,10 +152,17 @@ const fileCalled = ({ name, title, mode, is_tombstoned }) => (mode === "tombston
 
 function wordsOf(at, message, { nameOf }) {
   const { text, attachments = [], files = [], metadata } = message;
-  const said = plain(text || attachments.map((one) => one.fallback || one.text || one.title || "").filter(Boolean).join("\n"), nameOf);
-  const words = metadata?.event_type === MARK && isOwn(at, message) ? withSigns(said, metadata.event_payload) : said;
-  const more = text && besides(message).some(({ length }) => length) && "(Slack shows more of this message)";
-  return cut([words, ...files.map(fileCalled), more].filter(Boolean).join("\n")) || "(something that only Slack can show)";
+  const inside = (one) => {
+    const words = one.fallback || one.text || one.title || "";
+    return words && isForwarded(one) ? `(a forwarded message: ${words})` : words;
+  };
+  const said = plain(text || attachments.map(inside).filter(Boolean).join("\n"), nameOf);
+  const sent = metadata?.event_type === MARK && isOwn(at, message) ? withSigns(said, metadata.event_payload) : undefined;
+  const others = besides(message);
+  // Orchard sent no blocks, so in its own answer they are only Slack's way to keep the same words.
+  const blocks = sent === undefined ? others.blocks : others.blocks.filter(({ type }) => type !== "rich_text");
+  const more = text && blocks.length + others.attachments.length > 0 && "(Slack shows more of this message)";
+  return cut([sent ?? said, ...files.map(fileCalled), more].filter(Boolean).join("\n")) || "(something that only Slack can show)";
 }
 
 /** Who began it, and the title that follows from it. */

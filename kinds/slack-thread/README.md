@@ -59,7 +59,7 @@ The kind asks for a token by running `orchard-slack-sign-in`. **You write this s
 | `closed` | `is_archived` or `is_frozen`. |
 | `as_app` | `auth.test` names a `bot_id` for the token. |
 | `calls_without_you` | Always no. `call` wants a yes in each rule, so no rule can ever allow it. |
-| `version` | No number of Slack's, because it has none. It is a digest of the account that writes, of whether the channel is private or shared, and of all messages as Slack keeps them: time, author, text, files, the time of an edit, and what an app shows besides its text. Names and reactions are not in it. |
+| `version` | No number of Slack's, because it has none. It is a digest of the account that writes, of whether the channel is private or shared, also inside your own organization, and of all messages as Slack keeps them: time, author, text, files, the time of an edit, and what an app shows besides its text. Names and reactions are not in it. |
 
 ## What is surprising
 
@@ -76,7 +76,8 @@ The kind asks for a token by running `orchard-slack-sign-in`. **You write this s
 - **Whoever edited a message is its author here,** because the words are theirs then.
 - **If one name cannot be read now, the whole reading is unknown.** Otherwise each text with that name would look edited. A new name of a person still does that to the texts that mention them. After 60 people the rest have only their numbers.
 - **A thread of more than 200 messages has only the newest 200 as entries.** The first one still stands in the panel. With more than 4,000 the kind reads nothing and says so.
-- **What only Slack can draw is named, and not shown:** files by their name, and blocks without a text as “(something that only Slack can show)”. If an app shows more than the text of its message, the entry says “(Slack shows more of this message)”. A change of that is another version, but its words stand only in Slack. A preview of a link does not count, because it comes later.
+- **What only Slack can draw is named, and not shown:** files by their name, and blocks without a text as “(something that only Slack can show)”. If Slack shows more than the text of a message, or something else, the entry says “(Slack shows more of this message)”. A change of that is another version, but its words stand only in Slack. That is so for each block and attachment that the kind cannot explain, such as a forwarded message.
+- **Only two things beside a text do not count:** the same words once more as `rich_text`, and the preview of a link, because it comes later. It is one only if a person wrote exactly that link, and it does not lead to Slack.
 
 ## `data` for a panel
 
@@ -93,7 +94,9 @@ The documentation leaves this open:
 - Whether the `ts` of an answer gives the whole thread or only that answer. The kind takes both.
 - That metadata comes back with these scopes alone, and exactly as it was sent. If not, a lost answer stays unknown, and an answer with an emoji looks like somebody else's.
 - What else Slack changes in a text: spaces, long lists or addresses without `https://`. If a word is different, Orchard shows its own answer as somebody else's.
-- That a preview of a link has `from_url` or `original_url`, and that a deleted file has the `mode` `tombstone` or `is_tombstoned`. If not, a preview is another version, and a deleted file is not noticed.
+- How a preview and a forwarded message look. The documentation has no word about `from_url`, `is_share` and `is_msg_unfurl`, and programs that read messages show them. If `from_url` is missing or written differently, a preview is another version, and the message looks edited once.
+- How `text` writes down a list or a quote that `rich_text` has. If it is not what the kind expects, the entry says that Slack shows more, although it does not.
+- That a deleted file has the `mode` `tombstone` or `is_tombstoned`. If not, it is not noticed.
 - That the answer to `chat.postMessage` names the thread. The example in the documentation is no answer in a thread. If it does not, each answer is unknown at first and then found by its mark.
 - That it has the text as a later look has it. If not, the version that the kind names does not fit, and Orchard again takes its own answer for somebody else's.
 - The address of links in an Enterprise organization, such as `acme.enterprise.slack.com`. The kind then asks Slack for its own link of that message and compares the address.
@@ -118,7 +121,7 @@ With a thread in a channel where nothing matters, in this order:
 ## Where the facts are from
 
 - Methods: [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies), [conversations.info](https://docs.slack.dev/reference/methods/conversations.info), [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage), [reactions.add](https://docs.slack.dev/reference/methods/reactions.add), [reactions.get](https://docs.slack.dev/reference/methods/reactions.get), [auth.test](https://docs.slack.dev/reference/methods/auth.test), [users.info](https://docs.slack.dev/reference/methods/users.info), [bots.info](https://docs.slack.dev/reference/methods/bots.info), [chat.getPermalink](https://docs.slack.dev/reference/methods/chat.getPermalink)
-- [How a text is written and escaped](https://docs.slack.dev/messaging/formatting-message-text), [metadata](https://docs.slack.dev/messaging/message-metadata), [reading messages](https://docs.slack.dev/messaging/retrieving-messages), [changing them](https://docs.slack.dev/messaging/modifying-messages), [messages and their edits](https://docs.slack.dev/reference/events/message)
+- [How a text is written and escaped](https://docs.slack.dev/messaging/formatting-message-text), [metadata](https://docs.slack.dev/messaging/message-metadata), [reading messages](https://docs.slack.dev/messaging/retrieving-messages), [changing them](https://docs.slack.dev/messaging/modifying-messages), [messages and their edits](https://docs.slack.dev/reference/events/message), [`rich_text`](https://docs.slack.dev/reference/block-kit/blocks/rich-text-block), [previews of links](https://docs.slack.dev/messaging/unfurling-links-in-messages)
 - [The web API and `ok: false`](https://docs.slack.dev/apis/web-api/), [pages](https://docs.slack.dev/apis/web-api/pagination), [limits and `Retry-After`](https://docs.slack.dev/apis/web-api/rate-limits), [the lower limits since 2025](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps)
 - [Tokens](https://docs.slack.dev/authentication/tokens), [channels, private and shared](https://docs.slack.dev/apis/web-api/using-the-conversations-api), [Slack Connect](https://docs.slack.dev/apis/slack-connect), [large organizations](https://docs.slack.dev/enterprise/developing-for-enterprise-orgs)
 

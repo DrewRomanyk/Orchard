@@ -16,9 +16,14 @@ function no(why) {
   throw new Refused(why);
 }
 
+/** Before anything else reads the text, because only Slack's own number of characters counts. */
+function fits(text) {
+  if (text.length > LONGEST) no(`The answer is too long. Slack takes ${LONGEST} characters in one message, and this one has ${text.length} there.`);
+  return text;
+}
+
 async function answer({ at, info, channel, root, messages, operation, input }, text) {
   if (!input.text.trim()) no("The answer has no words.");
-  if (text.length > LONGEST) no(`The answer is too long. Slack takes ${LONGEST} characters in one message, and this one has ${text.length} there.`);
   if (isDeleted(messages, root)) no("The first message of the thread was deleted, so nobody would find an answer.");
   const { ts, message, channel: where } = await write(at, "chat.postMessage", {
     channel, thread_ts: root, text, reply_broadcast: false, unfurl_links: false, unfurl_media: false,
@@ -31,13 +36,15 @@ async function answer({ at, info, channel, root, messages, operation, input }, t
 
 const actions = {
   async answer(all) {
+    const text = fits(written(all.input.text));
     if (calls(all.input.text)) no("This text calls everybody or a group, with a word such as @here or @channel. Only you can do that, with the action “Answer and call everybody”.");
-    return { says: "The answer is there.", ...await answer(all, written(all.input.text)) };
+    return { says: "The answer is there.", ...await answer(all, text) };
   },
 
   async call(all) {
+    fits(written(all.input.text));
     if (!callsEverybody(all.input.text)) no("This text calls nobody. Write @here, @channel or @everyone in it, in small letters and as a word of its own, or choose “Answer”.");
-    return { says: "The answer is there, and Slack was asked to tell everybody.", ...await answer(all, calling(all.input.text)) };
+    return { says: "The answer is there, and Slack was asked to tell everybody.", ...await answer(all, fits(calling(all.input.text))) };
   },
 
   async react({ at, channel, messages, input: { message, emoji } }) {
