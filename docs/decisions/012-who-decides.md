@@ -101,7 +101,7 @@ Also with `lead`:
 3. A check failed, is missing or still runs, named or not. Accepting despite a check is the owner's alone.
 4. The Lead wrote any part of it, in this run or an earlier one, or nobody can tell who did. Whoever made a result never accepts it.
 5. Saying yes to a design would close an open question that only the owner can answer.
-6. Agents said no three times in a row at this checkpoint. A decision of the owner starts the count again. This ends an endless back and forth. It comes together with the "no" of the Lead.
+6. Agents said no three times in a row at this checkpoint. A decision of the owner starts the count again. This ends an endless back and forth. It belongs to the later step in which [the Lead says "no" itself](#the-no-of-the-lead).
 7. A run that started by itself made it. The right covers what the owner set going, and not a chain that goes on without them. So a phase has either a start by itself or a yes of the Lead, and the page says so.
 8. The Lead hands it up, cannot run, or did not decide [within 15 minutes](../../crates/core/src/lead.rs). An idle Lead is never a yes.
 
@@ -125,7 +125,7 @@ Most honest results name a gap, so this choice still asks often. That is meant: 
 
 ## The Host enforces it
 
-The Lead gets one tool, for one open checkpoint at a time: yes, no with a note, or hand up with a recommendation. In the same step in which the answer is stored, the Host compares all of this with the present:
+The Lead gets one tool, for one open checkpoint at a time: yes, or hand up with a recommendation. In the same step in which the answer is stored, the Host compares all of this with the present:
 
 - everything that [the owner's tap](005-join.md) for the same decision compares, such as the commit, the approval and the checks, and for a design also what it closes, stops and outdates,
 - the reviews it rests on, by the ID of each result. A review leaves no files, so a replaced one can have the same commit.
@@ -160,7 +160,7 @@ What a Lead, or a text that it reads, could try. The [rules](../../crates/core/s
 | Accept the review of a pull request, whose author can steer what the reviewer says | [Only the owner accepts it](016-review-of-others.md#the-code-of-somebody-else), whatever the setting says |
 | Pass over a doubt | [The Host looks for the signs](#what-unsure-is), not the Lead |
 | Give itself the right | No tool changes a setting. A list of tasks or a pack only suggests. |
-| Tire the owner out | After three times "no" the owner decides. This comes with the "no" of the Lead. |
+| Tire the owner out | The Lead cannot send work back, so no round goes on without a tap of the owner. A limit comes [if that changes](#the-no-of-the-lead). |
 | Come late | An ended run is refused, and a repeated call decides once |
 | Start more than the owner allowed | A yes starts nothing, except what the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). It sends nothing. |
 | Go on while the project or the task is paused, or after the task was dropped | It gets no result then, and what it already has goes to the owner. It does not come back afterwards. |
@@ -178,29 +178,18 @@ The owner chooses the command of a check. What it runs lies in the repository, s
 
 ### The "no" of the Lead
 
-Proposed on 2026-12-24. Nothing of it is built.
+**Chosen on 2026-12-24 by the project lead, not built yet: the Lead writes the words, and the owner sends them.** No worker [starts again by itself](003-dispatch.md#what-the-owner-approved-beforehand), so each repair has a tap of the owner anyway. The owner taps "Send back" and then "Continue", because deciding and starting stay two things. A "no" of the Lead itself would save the first of the two, for the price of a right, a limit and a new kind of message.
 
-**It saves less than it seems.** No worker [starts again by itself](003-dispatch.md#what-the-owner-approved-beforehand), on any account. So after a "no" the owner still taps "Continue", and agents never go back and forth alone. What the owner saves is reading a result that is not ready, and writing the note.
+- When the Lead leaves a result to the owner, it can add what is wrong, where, and how one sees that it is repaired.
+- The result comes to the owner as today. "Send back" has these words in its field already, marked as the Lead's. The owner can change or empty them, and nothing is sent without their tap.
+- The worker gets what the owner sent. The words of the Lead stay with the result, so later one can see both. They are for this result only and never stand beside a newer one.
 
-- **When:** only about a result that the Lead could also accept, by the same setting and with the same look in the step that stores it. A failed check, a gap or another doubt goes to the owner as before.
-- **What the note says:** what is wrong, where, and how one sees that it is repaired. It names the part of the design, the check or the review that it rests on. It adds no wish and allows nothing. The Host can only check that there is one, and that this run read every part.
-- **Who reads it:** the next worker, and the owner before the tap on "Continue". There they can add their own words, or take the "no" back and decide the result.
-- **What the worker gets:** the note, marked as the Lead's, with the result that it is about. It weighs as much as the Lead's answer to a question, so the design comes first.
-- **The same commit again goes to the owner.** Otherwise a Lead could ask until somebody agrees. So it can say "no" to a review once.
+**If a repair may ever start without a tap,** which is a question for Drew, the Lead needs a "no" of its own. Then this holds:
 
-**"In a row"** counts each "no" of any Lead about results of one phase of one task.
-
-| Begins anew | Goes on counting |
-|---|---|
-| The owner accepts, sends back or reopens a result of this phase, or writes a note to it | A new commit, because every repair has one |
-| A changed design is approved | "Continue", or an answer to a question of the worker. Neither says that the owner looked at the result. |
-| | Another run or account of the Lead, or a setting that was given again |
-
-**The third "no" sends nothing back.** The owner gets the result with "The Lead said no to this phase three times in a row" and the three notes, newest first, each with its commit. The count is read from the stored decisions.
-
-**A smaller way:** the result comes to the owner as today, but "Send back" has the words of the Lead in its field already, and the same tap continues the work. That is one tap for each repair too, without a new right, a limit or another kind of message. The owner sees each "no" before it counts.
-
-**Recommended:** the smaller way first. The "no" is worth its rules once a repair may start without a tap. That is a question for Drew, and what stands above holds then too.
+- It covers only what the Lead could also accept, by the same setting. It rests on the design, a check or the review, and the worker gets it as the Lead's, so the design comes first.
+- If the next result has the same commit, the owner gets it. Otherwise a Lead could ask until somebody agrees.
+- "In a row" counts each "no" of any Lead about results of one phase of one task. It begins anew when the owner decides about a result of this phase or writes a note to it, and when a changed design is approved. A new commit, an answer to a question, another Lead and a new setting do not begin it anew.
+- The third "no" sends nothing back. The owner gets the result with all three notes, each with its commit.
 
 ## Ready, merge and deploy
 
@@ -224,7 +213,7 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 
 1. **The word of a review.** Built.
 2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs), with the [routes](../../crates/host/src/orchard/accepts.rs) to see it, set it and take it back. They also say why no result ever reaches the Lead by itself, by the same rule that starts it, and what is different in a workflow that was edited since. The [page](../../web/src/screens/Accepts.tsx) came after the Lead's tool, because a tap on it would have done nothing before and would have become a real right with an update, without another look. It asks about untried results only in a project without checks, and sends the checks as a condition everywhere else. If the workflow is another one since, it shows what changed, and one tap gives the same for exactly the text that these changes lead to. What ended stays on the page as what was before, and one tap gives it again as a new right.
-3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. The yes and the handing up are built. ["No"](#the-no-of-the-lead) comes as its own step.
+3. **The tool of the Lead:** yes, or hand it up with a recommendation. Built. [Words for a repair](#the-no-of-the-lead) come next.
 4. **A fourth choice, "the checks",** so that it can be left out.
 
 | Question | For now |
