@@ -287,6 +287,12 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
   expect(orchard.sent().at(-1)?.body).toMatchObject({ shown: "newer files", uses: ["art-flag"] });
 });
 
+test("news of an artifact that is called like its task does not say the name twice", async ({ page, orchard }) => {
+  await orchard.open("");
+  await expect(page.getByRole("link", { name: "News from outside Show who pays before every start", exact: true })).toBeVisible();
+  await expect(page.getByText("News about")).toHaveCount(0);
+});
+
 test("words of others wait until the owner sends them on", async ({ page, orchard }) => {
   await orchard.open(PULL);
   const held = page.getByRole("region", { name: "Should an agent read this?" });
