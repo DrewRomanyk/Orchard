@@ -113,4 +113,4 @@ The full check of this repository runs the last two, and so does `--changed` aft
 | `a_room_holds_only…`, `an_orchard_that_has_no_rooms…`, `a_go_waits_until_its_room…`, `a_stop_gets_past_a_go…` | T3 Code runs beside Orchard and not in a room. `room` is not offered. |
 | `a_lost_line_about_what_was_sent…` | The plugin cannot see what leaves the computer, and says so in `seesSent`. |
 
-Not tried: Linux, a real Antigravity or Claude through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one.
+Not tried: Linux, a real Antigravity or Claude through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one. Nobody has tried a real message written in T3 Code's app either. That it is marked as one of a person (`user`, from `web` or `mobile`) was read in T3 Code's own program, and only made-up answers test it.
