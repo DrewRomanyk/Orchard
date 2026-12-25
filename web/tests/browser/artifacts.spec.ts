@@ -44,9 +44,8 @@ test("the owner changes what an agent prepared, and sends exactly that", async (
   await draft.getByRole("button", { name: "Change or send…" }).click();
   const ask = question(page);
   await expect(ask).toContainText("Appears as");
-  await expect(ask).toContainText("Other people see it. It cannot be taken back.");
-  await ask.getByLabel("Text, in Markdown").fill("It wraps now.");
-  await ask.evaluate((el) => Promise.all(el.getAnimations().map((one) => one.finished)));
+  await expect(ask).toContainText("Other people see it. You can take it back later.");
+  await ask.getByLabel("Text", { exact: true }).fill("It wraps now.");
   await audit(page);
   await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
   await expect(ask).toBeHidden();

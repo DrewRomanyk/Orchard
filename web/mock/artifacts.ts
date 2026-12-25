@@ -85,7 +85,7 @@ function pullRequest(): Kept {
     actions: [{
       id: "act-draft", artifactId: "art-pull", artifact: "Show who pays before every start", action: "answer", title: comment.title, state: "asks", by: "agent", taskId: "t-pays", at: at(12), version: VERSION,
       input: [{ name: "comment", value: "line-501" }, { name: "text", value: text }],
-      changes: comment.changes, protects: comment.protects, ...(comment.risk && { risk: comment.risk }), seenByOthers: true, canBeUndone: false, actsAs: "drew",
+      changes: comment.changes, protects: comment.protects, ...(comment.risk && { risk: comment.risk }), seenByOthers: comment.seenByOthers, canBeUndone: comment.canBeUndone, actsAs: "drew",
       why: "mira asked whether a long account name still fits. The change is in the last commit.",
     }],
     data: JSON.stringify({
