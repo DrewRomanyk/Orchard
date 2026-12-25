@@ -94,6 +94,8 @@ const SPACE: &str = "home";
 /// How often to look for questions a Lead had too long and branches the owner's repository does
 /// not have.
 const TICK: Duration = Duration::from_secs(5);
+/// How often to look at everything that nobody told Orchard about.
+const SWEEP: Duration = Duration::from_secs(60);
 
 /// How long an owner waits for a tool to say whether it is ready. The page gives up after 40
 /// seconds without an answer.
@@ -122,7 +124,7 @@ pub struct Options {
     pub path: String,
     /// Offers the stand-in, which follows the scripts in this folder.
     pub stand_in: Option<PathBuf>,
-    /// The one repository of a demo. It takes no other, and has no account but the stand-in.
+    /// The folder of a demo. It takes no repository outside of it, and only stand-ins work there.
     pub demo: Option<PathBuf>,
 }
 
@@ -537,7 +539,8 @@ impl Orchard {
     /// What has to happen without anyone asking.
     async fn look_after(self) {
         let mut closing = self.closing.subscribe();
-        let mut round = 0_u32;
+        let tick = fault::limit("look around", TICK);
+        let mut swept: Option<tokio::time::Instant> = None;
         let mut giving: Option<JoinHandle<()>> = None;
         let mut looking: Option<JoinHandle<()>> = None;
         loop {
@@ -547,7 +550,8 @@ impl Orchard {
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
             }
-            if round.is_multiple_of(12) {
+            if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
+                swept = Some(tokio::time::Instant::now());
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
                     giving = Some(self.spawn(give));
@@ -564,9 +568,8 @@ impl Orchard {
                     );
                 }
             }
-            round = round.wrapping_add(1);
             tokio::select! {
-                () = tokio::time::sleep(TICK) => {}
+                () = tokio::time::sleep(tick) => {}
                 () = self.look_soon.notified() => {}
                 _ = closing.wait_for(|closing| *closing) => return,
             }

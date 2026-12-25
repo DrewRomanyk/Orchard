@@ -365,7 +365,7 @@ async fn host(
         own_kinds: demo.map_or_else(|| own.join("kinds"), Demo::own_kinds),
         path,
         stand_in: serve.stand_in.clone(),
-        demo: demo.map(Demo::repository),
+        demo: demo.map(|demo| demo.folder().into()),
     };
     let stop = told_to_stop()?;
     let orchard = Orchard::open(options).await?;
@@ -375,16 +375,19 @@ async fn host(
     orchard.begin(&host, key).await?;
     println!("Orchard runs at http://{}", own_name(host.port()));
     println!("{}", orchard.about_checks().await);
-    match demo {
+    let filled = match demo {
         Some(demo) => {
-            orchard.play_demo(demo, &owner);
             println!(
-                "This is a demo. Its project is in {}",
-                demo.repository().display()
+                "This is a demo. Its projects are in {}",
+                demo.folder().display()
             );
+            Some(orchard.play_demo(demo, &owner))
         }
-        None => println!("It keeps its data in {}", data.path().display()),
-    }
+        None => {
+            println!("It keeps its data in {}", data.path().display());
+            None
+        }
+    };
     if let Some(told) = from_elsewhere {
         println!("{told}");
     }
@@ -403,7 +406,18 @@ async fn host(
     }
     orchard.tell_attached();
     if serve.print_link || io::stdout().is_terminal() {
-        offer_links(host.door(), host.port());
+        let (door, port) = (host.door(), host.port());
+        match filled {
+            None => offer_links(door, port),
+            // A half empty page would jump until its stand-ins are done.
+            Some(filled) => {
+                println!("Stand-ins fill it with work. The link comes in about half a minute.");
+                tokio::spawn(async move {
+                    let _ = filled.await;
+                    offer_links(door, port);
+                });
+            }
+        }
     } else {
         let own = Some(data.path()) != DataFolder::standard().as_deref();
         let own = own.then(|| format!(" --data {}", quoted(data.path())));

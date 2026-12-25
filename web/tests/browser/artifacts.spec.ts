@@ -1,5 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { audit, expect, test } from "./orchard.ts";
+import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
 const FLAG = "tasks/t-pays?artifact=art-flag";
@@ -287,6 +288,12 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
   expect(orchard.sent().at(-1)?.body).toMatchObject({ shown: "newer files", uses: ["art-flag"] });
 });
 
+test("news of an artifact that is called like its task does not say the name twice", async ({ page, orchard }) => {
+  await orchard.open("");
+  await expect(page.getByRole("link", { name: "News from outside Show who pays before every start", exact: true })).toBeVisible();
+  await expect(page.getByText("News about")).toHaveCount(0);
+});
+
 test("words of others wait until the owner sends them on", async ({ page, orchard }) => {
   await orchard.open(PULL);
   const held = page.getByRole("region", { name: "Should an agent read this?" });
@@ -294,6 +301,122 @@ test("words of others wait until the owner sends them on", async ({ page, orchar
   await held.getByRole("button", { name: "Send it to the agent" }).click();
   await expect(held).toBeHidden();
   expect(orchard.sent().find(({ path }) => path === "/api/links/link-pull/news")?.body).toMatchObject({ news: [4, 5], send: true });
+});
+
+/** What somebody writes there while the owner looks at it. */
+const writes = (artifacts: Artifacts, text: string) => {
+  const pull = artifacts.all.get("art-pull")!;
+  const last = pull.news[0]!;
+  pull.news.unshift({ ...last, id: last.id + 1, entry: { ...last.entry!, text } });
+  artifacts.changed(pull);
+};
+
+test("the page stays where the owner answered, and the question that follows is in sight", async ({ page, orchard }) => {
+  orchard.mock.artifacts.all.get("art-pull")!.seen = 5;
+  await orchard.open(PULL);
+  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
+  const top = async () => (await page.locator("#artifact").boundingBox())!.y;
+  await draft.scrollIntoViewIfNeeded();
+  const before = await top();
+  await draft.getByRole("button", { name: "Change or send…" }).click();
+  await question(page).getByRole("button", { name: "Answer a comment on a line" }).click();
+  await expect(draft).toBeHidden();
+  await expect(page.locator("#artifact")).toBeFocused();
+  writes(orchard.mock.artifacts, "Thanks. Approved.");
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).toBeInViewport();
+  expect(await top()).toBe(before);
+  // The same for what the owner says about an action that may have happened.
+  orchard.mock.artifacts.ends = { state: "unsure", says: "It ended too early." };
+  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  const unsure = page.getByRole("region", { name: "Did it happen: Write a comment?" });
+  await page.getByRole("button", { name: "Show the question" }).click();
+  await expect(unsure).toBeInViewport();
+  const there = await top();
+  await unsure.getByRole("button", { name: "It did not" }).click();
+  await expect(unsure).toBeHidden();
+  await expect(page.locator("#artifact")).toBeFocused();
+  expect(await top()).toBe(there);
+});
+
+/** The line at the edge of the page that leads to what is out of sight. */
+const edge = (page: Page) => page.getByRole("status").filter({ has: page.getByRole("button", { name: /^Show (the question|what happened)$/ }) });
+
+test("a question that was there before is not named again", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
+  // The mock forgets what waits once the page has seen it.
+  Object.defineProperty(orchard.mock.artifacts.all.get("art-pull")!, "seen", { get: () => 3, set: () => {} });
+  await orchard.open(PULL);
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
+  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  // A question would go before it.
+  await expect(edge(page)).toContainText("It stands there now.");
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
+});
+
+test("a line that goes by itself keeps its place for a finger on its way, and stays short", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const pull = artifacts.all.get("art-pull")!;
+  pull.seen = 5;
+  artifacts.ends = { state: "refused", says: "It is long. ".repeat(40) };
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  await expect(edge(page)).toContainText("It is long.");
+  expect((await edge(page).getByRole("paragraph").boundingBox())!.height).toBeLessThan(50);
+  writes(artifacts, "Is it for everybody?");
+  const shows = page.getByRole("button", { name: "Show the question" });
+  await expect(shows).toBeVisible();
+  // Watches before anything goes.
+  const kept = await shows.evaluateHandle((button) => ({ ended: new Promise<{ there: boolean; ms: number }>((done) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    let off: { there: boolean; at: number } | undefined;
+    new MutationObserver((_, watch) => {
+      const waits = button.isConnected && button.ariaDisabled === "true";
+      if (!off && (waits || !button.isConnected || !button.textContent.includes("question"))) {
+        off = { there: button.contains(document.elementFromPoint(x + width / 2, y + height / 2)), at: performance.now() };
+      }
+      if (waits || !off) return;
+      watch.disconnect();
+      done({ there: off.there, ms: performance.now() - off.at });
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  }) }));
+  artifacts.settled.add("link-pull 6");
+  artifacts.changed(pull);
+  const { there, ms } = await kept.evaluate(({ ended }) => ended);
+  expect(there).toBe(true);
+  expect(ms).toBeGreaterThan(600);
+});
+
+test("what comes in a part of the page that is out of sight is named, with a way there", async ({ page, orchard }) => {
+  orchard.mock.artifacts.all.get("art-pull")!.seen = 5;
+  await orchard.open(PULL);
+  const comment = page.getByRole("button", { name: "Write a comment…" });
+  await comment.scrollIntoViewIfNeeded();
+  const top = async () => (await comment.boundingBox())!.y;
+  const before = await top();
+  await comment.click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  await expect(question(page)).toBeHidden();
+  const line = edge(page);
+  await expect(line).toContainText("It stands there now.");
+  await expect(line.getByRole("button", { name: "Show what happened" })).toBeInViewport({ ratio: 1 });
+  writes(orchard.mock.artifacts, "Is it for everybody?");
+  await expect(line).toContainText("Should an agent read this?");
+  await expect(comment).toBeFocused();
+  // The browser itself keeps the place, to a few pixels.
+  expect(Math.abs(await top() - before)).toBeLessThan(10);
+  await expect(comment).toBeInViewport();
+  await audit(page);
+  await line.getByRole("button", { name: "Show the question" }).click();
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("region", { name: "Should an agent read this?" }).getByText("Is it for everybody?")).toBeInViewport();
 });
 
 test("a panel that nobody tapped gets no question, only a word that the owner may look at", async ({ page, orchard }) => {
@@ -506,4 +629,28 @@ test("what a kind always wants checked stands in a rule, and nobody can take it 
   await ask.getByRole("button", { name: "Let this happen" }).click();
   await expect(ask).toBeHidden();
   await expect(page.getByRole("list", { name: "What it waits for" })).toContainText("“Can it be merged” is “yes”");
+});
+
+test("what decides in a dialog is in sight on a phone, and never covers the end of what it is about", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "A phone has the least room.");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const ask = question(page);
+  const inSight = async (decides: Locator, last: Locator) => {
+    await expect(decides).toBeInViewport({ ratio: 1 });
+    await ask.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(decides).toBeInViewport({ ratio: 1 });
+    await last.click({ trial: true, position: { x: 2, y: (await last.boundingBox())!.height - 2 } });
+  };
+  orchard.mock.artifacts.all.get("art-pull")!.link = `https://example.com/${"a-long-way/".repeat(200)}`;
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Merge…", exact: true }).click();
+  await inSight(ask.getByRole("button", { name: "Merge", exact: true }), ask.getByRole("listitem").last());
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  await ask.getByRole("radio", { name: /^By itself/ }).check();
+  await inSight(ask.getByRole("button", { name: "Let this happen" }), ask.getByLabel("The whole rule"));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Open it outside" }).click();
+  await inSight(ask.getByRole("link", { name: "Open it" }), ask.getByText("https://example.com/"));
 });

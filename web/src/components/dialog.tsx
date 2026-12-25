@@ -23,7 +23,7 @@ export function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-5 font-sans text-base text-foreground shadow-pop transition-[scale,opacity] duration-150 outline-none data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:scale-97 data-ending-style:opacity-0",
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-5 font-sans text-base text-foreground shadow-pop transition-[scale,opacity] duration-150 outline-none has-data-[slot=dialog-footer]:scroll-pb-24 has-data-[slot=dialog-footer]:pb-0 data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:scale-97 data-ending-style:opacity-0",
           className,
         )}
         {...props}
@@ -43,8 +43,9 @@ export function DialogHeader({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="dialog-header" className={cn("grid gap-1.5 pr-9", className)} {...props} />;
 }
 
+/** Holds what decides. It stays in sight however long the dialog is, so nobody has to look for it below. */
 export function DialogFooter({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="dialog-footer" className={cn("flex flex-wrap justify-end gap-2.5", className)} {...props} />;
+  return <div data-slot="dialog-footer" className={cn("sticky bottom-0 -mx-5 flex flex-wrap items-start justify-end gap-2.5 border-t border-border bg-popover px-5 py-3", className)} {...props} />;
 }
 
 export function DialogTitle({ className, ...props }: Styled<DialogPrimitive.Title.Props>) {

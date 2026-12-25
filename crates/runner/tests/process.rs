@@ -9,7 +9,7 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Mutex, mpsc::Receiver},
+    sync::mpsc::Receiver,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -336,8 +336,13 @@ fn an_agent_and_everything_below_it_has_limits() {
     assert!(!stage.path("work/raised").exists());
 }
 
-/// For tests that count or fill the processes of this account.
-static COUNTED: Mutex<()> = Mutex::new(());
+/// For tests that count or fill the processes of this account, each of which can be a process of its own.
+fn counted() -> fs::File {
+    let turn =
+        fs::File::create(Path::new(env!("CARGO_TARGET_TMPDIR")).join("counted.lock")).unwrap();
+    turn.lock().unwrap();
+    turn
+}
 
 /// A guard that already has the owner's own limits.
 fn limited_guard(limits: &str) -> GuardCommand {
@@ -378,7 +383,7 @@ fn an_own_limit_is_never_loosened() {
 
 #[test]
 fn too_few_processes_for_an_agent_are_told_plainly() {
-    let _alone = COUNTED.lock();
+    let _alone = counted();
     let (_, ended) = with_own_limits(&Stage::new(), &few_processes());
     let ending = format!("{:?}", ended.ending);
     assert!(ending.contains("too few processes are left"), "{ending}");

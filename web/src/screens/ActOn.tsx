@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ActOnArtifact, Artifact, ArtifactAction, ArtifactEntry, DeclineAction, InputValue, Kind, KindAction, KindInput, SettleAction } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { changesSaid, clean, impossible, valueSaid, wrong } from "../ui/kinds.ts";
@@ -32,21 +32,29 @@ export interface Question {
 
 export const keyOf = (artifact: Artifact, { action, from, againOf, after }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? after ?? ""}`;
 
-export function AskToAct({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void }) {
+export function AskToAct({ artifact, kind, question, close, tell }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void; tell: (came: string) => void }) {
+  const opened = question !== undefined;
+  const from = useRef<Element>(null);
+  useLayoutEffect(() => { if (opened) from.current = document.activeElement; }, [opened]);
   return (
-    <Dialog open={question !== undefined} onOpenChange={(open) => {
+    <Dialog open={opened} onOpenChange={(open) => {
       if (open) return;
       question?.answered?.({ state: "declined", says: "" });
       close();
     }}>
-      <DialogContent className="max-w-lg">
-        {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} />}
+      <DialogContent className="max-w-lg" finalFocus={() => {
+        // A draft goes away with its button once it is sent.
+        if (from.current?.isConnected) return true;
+        document.getElementById("artifact")?.focus({ preventScroll: true });
+        return false;
+      }}>
+        {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} tell={tell} />}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question; close: () => void }) {
+function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; kind: Kind; question: Question; close: () => void; tell: (came: string) => void }) {
   const { action, from, againOf, answered } = question;
   const draft = typeof from === "string" ? undefined : from;
   const key = keyOf(artifact, question);
@@ -70,6 +78,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
   const off = impossible(action, artifact) ?? wrong(action.input, sent, artifact.entries) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
   const afterwards = changesSaid(action.changes, named(sent, action.input, artifact), action.input);
   const early = useEarly(answered !== undefined);
+  const became = ({ state, says = "" }: ArtifactAction) => (state === "did" ? says || `Done: ${action.title}` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened.");
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
     <>
@@ -92,19 +101,21 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
           <li className="text-muted-foreground"><Inert text={action.protects} /></li>
         </ul>],
       ]} />
-      <div className="flex flex-wrap items-start gap-2.5">
+      <DialogFooter className="justify-start">
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
             action: action.name, input: sent, version: was.version, reading: seen.reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
           }, {
-            say: ({ state, says = "" }) => (state === "did" ? says || `Done: ${action.title}` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened. Look at it below."), sent: key,
-            done: ({ state, says = "" }) => {
+            say: became, sent: key,
+            done: (ended) => {
+              const { state, says = "" } = ended;
+              tell(became(ended));
               answered?.({ state: state === "did" || state === "refused" ? state : "unsure", says });
               close();
-            }, focus: "happened",
+            },
           })}><Inert text={action.title} /></Act>
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
-      </div>
+      </DialogFooter>
     </>
   );
 }
@@ -161,7 +172,7 @@ export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction;
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`draft-${draft.id}`}>
       <div className="grid gap-0.5">
-        <h3 id={`draft-${draft.id}`} className="text-lg font-semibold">{whoProposed(draft)} wants to: <Inert text={draft.title} /></h3>
+        <h3 id={`draft-${draft.id}`} tabIndex={-1} className="text-lg font-semibold">{whoProposed(draft)} wants to: <Inert text={draft.title} /></h3>
         <p className="text-sm text-muted-foreground">{draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} /></p>
       </div>
       {long && <blockquote className="rounded-md bg-muted px-3 py-2.5 whitespace-pre-wrap wrap-anywhere"><Inert text={String(long.value)} /></blockquote>}
@@ -179,11 +190,11 @@ export function Unsure({ action, of, ask }: { action: ArtifactAction; of: KindAc
   const change = useChange();
   const shown = useShown({ id: action.id }, { id: "the action" });
   const settle = (yes: boolean) => ({ id }: { id: string }) => {
-    void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: it happened" : "Noted: it did not happen", focus: "happened" });
+    void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: it happened" : "Noted: it did not happen" });
   };
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
-      <h3 id={`unsure-${action.id}`} className="text-lg font-semibold">Did it happen: <Inert text={action.title} />?</h3>
+      <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">Did it happen: <Inert text={action.title} />?</h3>
       <p>Its program ended without an answer. Orchard does not try it again by itself. Look there, and say what you see.{action.says && <> It said: <Quote text={action.says} /></>}</p>
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>

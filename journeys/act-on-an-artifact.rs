@@ -358,10 +358,33 @@ fn what_the_owner_did_is_no_news_of_a_stranger() {
     assert!(!told.to_string().contains("Do as I say"), "{told}");
 
     // The same from outside is somebody else's.
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    let namesake = host.add_task(&project, "new-menu");
+    link(&host, &outside, "new-menu", &namesake);
     outside.change("new-menu", |switch| switch["percent"] = 30.into());
     let seen = look(&host, &artifact);
     assert_eq!(seen["news"][0].get("actionId"), None, "{seen}");
     assert_ne!(seen["unseen"], 0, "{seen}");
+
+    // Words of others wait for the owner, and the row does not say the name of the task again.
+    outside.change("new-menu", |switch| switch["owner"] = "Somebody".into());
+    look(&host, &artifact);
+    let items = host.get("/api/inbox")["items"].clone();
+    let title_in = |task: &str| {
+        let mut items = items.as_array().unwrap().iter();
+        let item = items.find(|item| item["kind"] == "news" && item["taskId"] == task);
+        item.map(|item| text(&item["title"]).to_owned())
+    };
+    assert_eq!(
+        title_in(&task).as_deref(),
+        Some("News about new-menu"),
+        "{items}"
+    );
+    assert_eq!(
+        title_in(&namesake).as_deref(),
+        Some("News from outside"),
+        "{items}"
+    );
 }
 
 /// "Waiting since" is about the thing that waits. A task changes for many other reasons.
@@ -656,7 +679,7 @@ fn orchard_looks_by_itself_and_one_that_fails_fails_alone() {
         )
     });
     outside.switch("breaks", 1, "Kim");
-    let host = Orchard::start(&outside.place);
+    let host = Orchard::start_as(&outside.place, REAL_LIMITS);
     let task = a_task(&host, &outside);
     agree(&host);
     let good = link(&host, &outside, "new-menu", &task);

@@ -257,12 +257,23 @@ impl Table {
     /// process seems to have started at another time, and a worker would no longer be recognized.
     #[cfg(target_os = "linux")]
     pub fn read() -> io::Result<Self> {
+        Self::read_after(|_| {})
+    }
+
+    /// `first` gets each process right before this looks at it. So what it reads is there for each
+    /// one in the table, also if that ends soon.
+    #[cfg(target_os = "linux")]
+    pub fn read_after(mut first: impl FnMut(u32)) -> io::Result<Self> {
         // Each is read right after it was listed, so that few of them end in between.
         let all = std::fs::read_dir("/proc")?.filter_map(|entry| {
             let name = entry.map(|entry| entry.file_name());
             name.map(|name| name.to_str()?.parse().ok()).transpose()
         });
-        Self::of(all)
+        Self::of(all.inspect(|pid| {
+            if let Ok(pid) = pid {
+                first(*pid);
+            }
+        }))
     }
 
     #[cfg(target_os = "linux")]
@@ -932,6 +943,23 @@ mod number_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    /// After a guard was killed, a stranger that had just ended counted as something left of its run.
+    #[test]
+    fn a_process_that_ends_after_it_was_asked_about_is_in_no_table() {
+        let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let id = child.id();
+        let mut asked = false;
+        let table = Table::read_after(|one| {
+            if one == id {
+                asked = true;
+                child.kill().unwrap();
+                child.wait().unwrap();
+            }
+        });
+        child.wait().unwrap();
+        assert!(asked && table.unwrap().started(id).is_none());
+    }
 
     /// What the system tells about a process, with a name that a worker chose.
     fn stat(state: &str, threads: u32) -> String {

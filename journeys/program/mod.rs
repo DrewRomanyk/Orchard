@@ -36,6 +36,12 @@ use tempfile::TempDir;
 pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// Limits of the Host that no test here is about. One that is starts it with [`REAL_LIMITS`].
+const LIMITS: &str = "look around=1000|ask a plugin again=1000|last words=6000|last calls=1000|\
+    stop again=1000|look for what is left=1000";
+/// The Host as an owner has it.
+pub const REAL_LIMITS: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", ""));
+
 pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
@@ -340,6 +346,8 @@ pub struct Orchard {
     name: String,
     cookie: String,
     page_key: String,
+    /// Where a demo makes its folder.
+    _temporary: Option<TempDir>,
 }
 
 impl Drop for Orchard {
@@ -574,9 +582,20 @@ impl Orchard {
     }
 
     /// A made-up project in a folder of its own, for a first look.
+    ///
+    /// It removes what other demos left behind. So it gets a temporary folder of its own, or a fault
+    /// in that would reach the demos of everybody who works on this computer.
     pub fn demo() -> Self {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut demo = Self::demo_in(temporary.path());
+        demo._temporary = Some(temporary);
+        demo
+    }
+
+    pub fn demo_in(temporary: &Path) -> Self {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        Self::serve(&program, &["--demo".as_ref()], &[], &path())
+        let variables = [("TMPDIR", temporary.to_str().unwrap())];
+        Self::serve(&program, &["--demo".as_ref()], &variables, &path())
     }
 
     fn serve(program: &Path, more: &[&OsStr], variables: &[(&str, &str)], path: &str) -> Self {
@@ -593,6 +612,7 @@ impl Orchard {
             )
             .env("PATH", path)
             .env("USER", "Drew")
+            .env("ORCHARD_LIMITS", LIMITS)
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
         command.envs(variables.iter().copied());
@@ -627,6 +647,7 @@ impl Orchard {
             name: name.into(),
             cookie: String::new(),
             page_key: String::new(),
+            _temporary: None,
         };
         let (status, head, session) = orchard
             .ask("POST", "/api/session", Some(&json!({ "code": code })))
