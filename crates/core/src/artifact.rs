@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::wait::and;
+
 /// What Orchard says itself about each artifact. No kind can have an event of this name.
 pub const GONE: &str = "gone";
 /// There may be entries that nobody read.
@@ -725,84 +727,127 @@ pub fn check_choice(choice: &Choice, inputs: &[Input], fields: &[Titled]) -> Res
     Ok(())
 }
 
-/// The whole choice in one or two sentences, for the page and for the record of each action.
-pub fn says(choice: &Choice, action: &str, inputs: &[Input], fields: &[Titled]) -> String {
-    let title = |name: &str| {
-        let field = fields.iter().find(|one| one.field.name == name);
-        field.map_or_else(|| name.to_owned(), |one| one.title.clone())
-    };
-    let who = match choice.who {
-        Who::Owner => return format!("Only you: {action}."),
-        Who::Lead => "The Lead may",
-        Who::Worker => "The worker may",
-        Who::ByItself => "By itself",
-    };
-    let mut limits = vec![];
-    for input in inputs {
-        let Some(limit) = choice.input.get(&input.name) else {
-            continue;
-        };
-        let bounds = |least: &Option<f64>, most: &Option<f64>| {
-            let least = least.map(|n| format!("at least {n}"));
-            let most = most.map(|n| format!("at most {n}"));
-            least.into_iter().chain(most).collect::<Vec<_>>()
-        };
-        let what = match limit {
-            Limit::Is(value) => shown(value, &input.value_titles),
-            Limit::Open => "open".into(),
-            Limit::Within { at_least, at_most } => match bounds(at_least, at_most) {
-                none if none.is_empty() => "any number".into(),
-                some => some.join(", "),
-            },
-            Limit::Step {
-                from,
-                step,
-                at_least,
-                at_most,
-            } => {
-                let word = if *step < 0.0 { "less" } else { "more" };
-                let first = format!("{} {word} than {}", step.abs(), title(from));
-                let all = [vec![first], bounds(at_least, at_most)].concat();
-                all.join(", ")
-            }
-        };
-        limits.push(format!("{}: {what}", input.title));
-    }
-    let conditions = choice
-        .conditions
-        .iter()
-        .map(|one| condition_says(one, fields));
-    let conditions: Vec<_> = conditions.collect();
-    let mut all = format!("{who}: {action}");
-    if !limits.is_empty() {
-        all += &format!(" ({})", limits.join("; "));
-    }
-    if !conditions.is_empty() {
-        all += &format!(", if {}", conditions.join(" and "));
-    }
-    all.push('.');
-    match choice.every_hours {
-        Some(1) => all += " Once an hour at most.",
-        Some(hours) => all += &format!(" Once in {hours} hours at most."),
-        None => {}
-    }
-    all
+/// Where a choice counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Project,
+    Task,
+    Artifact,
 }
 
-/// Such as "Test is passed".
+/// The whole choice in one or two sentences, for the page and for the record of each action. While the
+/// owner still chooses, the page writes the same ones itself: `ruleSaid` in `web/src/ui/kinds.ts`.
+pub fn says(
+    choice: &Choice,
+    reach: Reach,
+    action: &str,
+    inputs: &[Input],
+    fields: &[Titled],
+) -> String {
+    let place = match reach {
+        Reach::Project => "",
+        Reach::Task => " for this task",
+        Reach::Artifact => " for this one",
+    };
+    let limits = inputs.iter().filter_map(|input| {
+        let limit = choice.input.get(&input.name)?;
+        Some(limit_says(limit, input, fields))
+    });
+    let limits = and(&limits.collect::<Vec<_>>());
+    let conditions = choice.conditions.iter();
+    let conditions = conditions.map(|one| condition_says(one, fields));
+    let conditions = and(&conditions.collect::<Vec<_>>());
+    let every = match choice.every_hours {
+        None => String::new(),
+        Some(1) => ", at most every hour".into(),
+        Some(hours) => format!(", at most every {hours} hours"),
+    };
+    let who = match (choice.who, reach) {
+        (Who::Owner, _) => return format!("“{action}” waits for you each time{place}."),
+        (Who::ByItself, _) => {
+            let with = match &*limits {
+                "" => String::new(),
+                limits => format!(", with {limits},"),
+            };
+            return format!(
+                "Orchard does “{action}” by itself{place}{with} as soon as {conditions}. It does it \
+                 for exactly the version that it checked, and once for each version{every}."
+            );
+        }
+        (Who::Lead, _) => "The Lead",
+        (Who::Worker, Reach::Project) => "The worker of a linked task",
+        (Who::Worker, _) => "The worker",
+    };
+    let mut all = format!("{who} may do “{action}”{place} without asking you");
+    if !limits.is_empty() {
+        all += &format!(", with {limits}");
+    }
+    if !conditions.is_empty() {
+        all += &format!(", if {conditions}");
+    }
+    format!("{all}{every}. Otherwise it is a draft for you.")
+}
+
+fn limit_says(limit: &Limit, input: &Input, fields: &[Titled]) -> String {
+    let title = &input.title;
+    let bounds = |least: &Option<f64>, most: &Option<f64>| {
+        let least = least.map(|n| format!("at least {n}"));
+        let most = most.map(|n| format!("at most {n}"));
+        and(&least.into_iter().chain(most).collect::<Vec<_>>())
+    };
+    match limit {
+        Limit::Is(value) => {
+            let value = in_words(value, input.of, &input.value_titles);
+            format!("“{value}” as “{title}”")
+        }
+        Limit::Open => format!("any “{title}”"),
+        Limit::Within { at_least, at_most } => match &*bounds(at_least, at_most) {
+            "" => format!("any “{title}”"),
+            bounds => format!("“{title}” {bounds}"),
+        },
+        Limit::Step {
+            from,
+            step,
+            at_least,
+            at_most,
+        } => {
+            let field = fields.iter().find(|one| one.field.name == *from);
+            let from = field.map_or(from, |one| &one.title);
+            let word = if *step < 0.0 { "below" } else { "above" };
+            let first = format!("“{title}” {} {word} “{from}”", step.abs());
+            match &*bounds(at_least, at_most) {
+                "" => first,
+                bounds => format!("{first}, {bounds}"),
+            }
+        }
+    }
+}
+
+/// Such as “Test” is “passed”.
 pub fn condition_says(condition: &Condition, fields: &[Titled]) -> String {
     let field = fields.iter().find(|one| one.field.name == condition.field);
     let title = field.map_or(&condition.field, |one| &one.title);
     match &condition.test {
+        Test::Is(Value::Number(n)) => format!("“{title}” is {n}"),
         Test::Is(value) => {
             let value = field.map_or_else(
                 || shown(value, &ValueTitles::new()),
-                |one| within(value, &one.value_titles),
+                |one| in_words(value, one.field.of, &one.value_titles),
             );
-            format!("{title} is {value}")
+            format!("“{title}” is “{value}”")
         }
-        Test::AtLeast(n) => format!("{title} is at least {n}"),
-        Test::AtMost(n) => format!("{title} is at most {n}"),
+        Test::AtLeast(n) => format!("“{title}” is at least {n}"),
+        Test::AtMost(n) => format!("“{title}” is at most {n}"),
+    }
+}
+
+/// As the page shows it between quotes: a choice without words of its own has no underscores.
+fn in_words(value: &Value, of: Type, titles: &ValueTitles) -> String {
+    match value {
+        Value::Text(text) if of == Type::Choice && !titles.contains_key(text) => {
+            text.replace('_', " ")
+        }
+        _ => shown(value, titles),
     }
 }
 

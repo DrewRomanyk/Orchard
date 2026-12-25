@@ -936,6 +936,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         request_id: full.then(|| s("q-1")),
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
+        why: full.then(|| s("The test passed.")),
     }
 }
 
@@ -2106,9 +2107,11 @@ pub fn artifact() -> Artifact {
             number: 1,
             action: s("set_percent"),
             who: WhoMay::ByItself,
-            says: s("By itself: Change how many people get it, if Test is passed."),
+            says: s(
+                "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+            ),
             conditions: vec![ConditionHere {
-                says: s("Test is passed"),
+                says: s("“Test” is “passed”"),
                 holds: Some(true),
             }],
             rests: Some(s("The files of its kind have changed.")),
@@ -2146,7 +2149,9 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         task_id: Some(s("t-1")),
         why: Some(s("The test passed.")),
         decided_by: Some(s("Drew")),
-        rule: Some(s("By itself: Change how many people get it.")),
+        rule: Some(s(
+            "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        )),
         decided_at: Some(s(AT)),
         ended_at: Some(s(AT)),
         says: Some(s("25 % of the people get it now.")),
@@ -2170,7 +2175,9 @@ pub fn action_rule() -> ActionRule {
             at_least: None,
             at_most: Some(Scalar::Number(50.into())),
         }],
-        says: s("By itself: Change how many people get it, if Test is passed."),
+        says: s(
+            "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        ),
         by: s("Drew"),
         at: s(AT),
         number: 1,

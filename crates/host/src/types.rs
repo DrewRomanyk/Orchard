@@ -1215,6 +1215,8 @@ sent! {
         project: String,
         at: String,
         ; phase_id: Id, request_id: Id, artifact_id: Id, action_id: Id,
+        /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
+        why: String,
     }
 
     struct Inbox {

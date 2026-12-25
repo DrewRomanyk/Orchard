@@ -446,7 +446,7 @@ sent! {
     }
 
     struct ConditionHere {
-        /// In words of Orchard's, such as "Test is passed".
+        /// In words of Orchard's, such as “Test” is “passed”.
         says: String,
         ;
         /// Absent if nobody knows it now. Then it does not hold.

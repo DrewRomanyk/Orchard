@@ -102,7 +102,7 @@ fn by_itself_it_happens_once_for_what_orchard_saw_right_before() {
     assert!(host.refused(&desk.at(""), &no).1.contains("Percent"));
 
     let there = desk.let_act("by_itself", if_passed(50));
-    let says = "By itself";
+    let says = "Orchard does “Change how many people get it” by itself, with";
     assert!(
         text(&there["rules"][0]["says"]).starts_with(says),
         "{there}"
@@ -114,7 +114,7 @@ fn by_itself_it_happens_once_for_what_orchard_saw_right_before() {
     // Nobody knows the result of the test, and that is no yes.
     let shown = host.get(&at(&artifact, ""));
     let test = &shown["rules"][0]["conditions"][0];
-    assert_eq!(test["says"], "Test is passed", "{shown}");
+    assert_eq!(test["says"], "“Test” is “passed”", "{shown}");
     assert_eq!(test.get("holds"), None, "{shown}");
 
     // Somebody changes it in the moment after Orchard looked.
@@ -240,7 +240,11 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
         (&one["by"], &one["decidedBy"]),
         (&json!("agent"), &json!("Drew"))
     );
-    assert!(text(&one["rule"]).starts_with("The worker may"), "{one}");
+    assert_eq!(
+        one["rule"],
+        "The worker of a linked task may do “Change how many people get it” without asking you, with \
+         “Percent” at most 30, if “State” is “on”. Otherwise it is a draft for you."
+    );
     assert_eq!(propose(id, "40")["state"], "asks", "it is too much");
 
     // One that the agent linked itself waits until the owner has seen it.
@@ -256,7 +260,7 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     // The kind says what every rule needs. Nobody chose it here, and the owner reads it.
     let there = host.get(&desk.at(""));
     let says = text(&there["rules"][0]["says"]);
-    assert!(says.contains("State is on"), "{says}");
+    assert!(says.contains("“State” is “on”"), "{says}");
     desk.outside
         .change("other", |switch| switch["on"] = false.into());
     assert_eq!(propose(&other["artifact"], "23")["state"], "asks");
@@ -265,7 +269,11 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     assert_eq!(own["state"], "did", "the owner's own tap needs none of it");
 
     // An exception for one artifact counts more than the choice for the project.
-    desk.let_act("owner", json!({"artifactId": id}));
+    let there = desk.let_act("owner", json!({"artifactId": id}));
+    let mut rules = there["rules"].as_array().unwrap().iter();
+    let here = rules.find(|rule| rule["artifactId"] == *id).unwrap();
+    let says = "“Change how many people get it” waits for you each time for this one.";
+    assert_eq!(here["says"], says);
     assert_eq!(propose(id, "22")["state"], "asks");
     assert_eq!(desk.outside.says("new-menu")["percent"], 20);
     assert_eq!(desk.acts(), 3);

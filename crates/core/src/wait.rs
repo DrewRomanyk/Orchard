@@ -521,7 +521,7 @@ pub fn accepted(without: &[&str]) -> String {
     format!("accepted, without {}", and(&names))
 }
 
-fn and(parts: &[String]) -> String {
+pub(crate) fn and(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
         [one] => one.clone(),

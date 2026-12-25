@@ -343,6 +343,10 @@ fn an_agent_proposes_and_the_owner_decides() {
         "twice is once"
     );
     assert_eq!(drafts(), 1);
+    let items = host.get("/api/inbox")["items"].clone();
+    let mut items = items.as_array().unwrap().iter();
+    let item = items.find(|item| item["kind"] == "action").unwrap();
+    assert_eq!(item["why"], "The test passed.", "{item}");
     let shown = host.get(&at(&artifact, ""));
     let draft = &shown["actions"][0];
     assert_eq!(

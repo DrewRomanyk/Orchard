@@ -1666,6 +1666,7 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         request_id: None,
         artifact_id: None,
         action_id: None,
+        why: None,
     }
 }
 
@@ -1711,6 +1712,10 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
                 _ if same => "This waits for your yes.".into(),
                 _ => format!("{title}?"),
             },
+            why: one
+                .why
+                .clone()
+                .filter(|_| one.state == store::ActionState::Asks),
             artifact_id: Some(one.artifact.clone()),
             action_id: Some(one.id.clone()),
             at: moment(one.ended_at.unwrap_or(one.at)),

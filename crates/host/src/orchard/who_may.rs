@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::artifact::{
-    Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Standing, Test, Value, Values, Who,
+    Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Reach, Standing, Test, Value, Values, Who,
     check_choice, check_input, condition_says, says,
 };
 use orchard_store::{self as store, Allowed, ByRule, NewRule, RulePlace, RuleView, ToActFor};
@@ -40,6 +40,11 @@ impl Orchard {
             (Some(task), None) => RulePlace::Task(task),
             (None, Some(artifact)) => RulePlace::Artifact(artifact),
             _ => return refuse("An exception is for a task or for an artifact.".into()),
+        };
+        let reach = match place {
+            RulePlace::Project => Reach::Project,
+            RulePlace::Task(_) => Reach::Task,
+            RulePlace::Artifact(_) => Reach::Artifact,
         };
         let all = self.all_kinds().await?;
         // To keep or take back a right always works, also if the kind is broken or gone.
@@ -83,11 +88,20 @@ impl Orchard {
                         return refuse(why);
                     }
                 }
-                let says = says(&choice, &action.title, &action.inputs, &known.kind.fields);
+                let says = says(
+                    &choice,
+                    reach,
+                    &action.title,
+                    &action.inputs,
+                    &known.kind.fields,
+                );
                 Some((choice, says))
             }
             (Some(_), None) if loosens => return Err(nothing_here("action")),
-            (Some(choice), None) => Some((choice, format!("Only you: {}.", new.action))),
+            (Some(choice), None) => {
+                let says = says(&choice, reach, &new.action, &[], &[]);
+                Some((choice, says))
+            }
             (None, _) => None,
         };
         let rule = NewRule {

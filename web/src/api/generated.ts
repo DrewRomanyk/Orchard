@@ -729,7 +729,7 @@ export type Condition = {
 };
 
 export type ConditionHere = {
-  /** In words of Orchard's, such as "Test is passed". */
+  /** In words of Orchard's, such as “Test” is “passed”. */
   says: string,
   /** Absent if nobody knows it now. Then it does not hold. */
   holds?: boolean,
@@ -1186,6 +1186,8 @@ export type InboxItem = {
   requestId?: string,
   artifactId?: string,
   actionId?: string,
+  /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
+  why?: string,
 };
 
 /**
