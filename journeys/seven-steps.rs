@@ -721,6 +721,29 @@ fn a_tap_starts_nothing_for_somebody_the_page_did_not_know() {
     assert!(orchard.stop().success());
 }
 
+/// Claude Code gets its brief in one piece. Without it, it worked without the design.
+#[test]
+fn no_tool_ends_a_phase_without_its_brief() {
+    let place = Place::lasting();
+    let says = made_up(&place, "claude");
+    says(
+        "case \"$*\" in *--mcp-config*) exec sleep 600 ;; esac\n\
+         echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"a@example.invalid\"}'",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.tap("/api/accounts/claude/ask", &json!({}));
+    let (path, mut body) = start(&orchard.task(&task), "Implement");
+    orchard.choose(&mut body, "claude");
+    orchard.tap(&path, &body);
+    let view = orchard.until_status(&task, "Implement", "working");
+    let done = json!({ "summary": "Done", "gaps": [] });
+    ends_only_with_its_brief(&place, phase(&view, "Implement"), "finish_phase", &done);
+    orchard.until_status(&task, "Implement", "result");
+    assert!(orchard.stop().success());
+}
+
 /// Between the look at who is signed in and the start, the Host prepares the Lead's notes. Whoever
 /// signs in meanwhile was never on the owner's screen.
 #[test]
@@ -1693,7 +1716,7 @@ fn a_reviewed_result_is_the_leads_until_the_owner_takes_that_back() {
     let result = until_result(&orchard, &place, &task, "Implement");
     let lead = lead_at_work(&place);
     accepts_it(&place, &lead, &result);
-    call(&place, &lead, "finish", &json!({ "note": "Accepted one" })).unwrap();
+    ends_only_with_its_brief(&place, &lead, "finish", &json!({ "note": "Accepted one" }));
     until_there(
         &place,
         "SELECT ending FROM runs JOIN phases ON id=phase

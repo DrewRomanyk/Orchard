@@ -53,6 +53,7 @@ An agent tool can cut a long answer or put it into a file, and Orchard does not 
 
 - **All parts belong to one text.** Orchard writes the brief again for each part and compares it. If it changed since part 1, the agent is told to begin again. The messages and the plan stay as they were at part 1, and news comes with the next call without `part`.
 - **The same call brings the same part again.**
+- **Nothing ends without the brief.** `finish_phase` and `finish` are refused until the run called `get_brief`, whatever its tool is, also for a Lead and in a thread. Work without it is work without the design.
 - **Nothing ends before the last part was handed out.** `finish_phase` and `finish` are refused while a part of the brief or the messages is missing, and no message can be marked as handled or answered. The refusal names the next part. An agent can still ask for help.
 - Orchard keeps in memory what was read. After a restart the agent begins again.
 - That a part was handed out does not prove that a model read it.

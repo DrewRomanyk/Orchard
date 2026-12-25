@@ -352,6 +352,14 @@ impl Live {
         reading.map(Reading::missing).unwrap_or_default()
     }
 
+    /// Whether this run never asked this tool for its answer. What is not here is for the store to
+    /// decide.
+    pub fn never_got(&self, worker: &Worker, tool: Tool) -> bool {
+        let live = lock(&self.0);
+        let run = live.get(&key(worker));
+        run.is_some_and(|run| !run.answers.contains_key(&tool))
+    }
+
     pub fn has_called(&self, worker: &Worker) -> bool {
         let live = lock(&self.0);
         live.get(&key(worker)).is_some_and(|one| one.called)
