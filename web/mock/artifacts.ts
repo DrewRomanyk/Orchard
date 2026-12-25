@@ -163,10 +163,10 @@ export class Artifacts {
   }
 
   /** What of it needs the owner. */
-  inbox(): Omit<T.InboxItem, "id" | "project">[] {
+  inbox(titleOf: (task: string) => string | undefined): Omit<T.InboxItem, "id" | "project">[] {
     return [...this.all.values()].flatMap((one) => [
       ...one.actions.filter(({ state, taskId }) => (state === "asks" || state === "unsure") && taskId !== undefined).map((action) => ({
-        section: "needs_you" as const, kind: "action" as const, title: `${action.title}: ${one.title}`, detail: action.why ?? action.changes, taskId: action.taskId!, artifactId: one.id, actionId: action.id, at: action.at,
+        section: "needs_you" as const, kind: "action" as const, title: one.title === titleOf(action.taskId!) ? action.title : `${action.title}: ${one.title}`, detail: action.why ?? action.changes, taskId: action.taskId!, artifactId: one.id, actionId: action.id, at: action.at,
       })),
       ...one.links.flatMap(({ taskId, id }) => this.of(taskId).filter(({ linkId, held }) => linkId === id && held.length > 0).map(({ held }) => ({
         section: "needs_you" as const, kind: "news" as const, title: one.title, detail: `${held.length === 1 ? held[0]!.says : `${held.length} news`} at “${one.title}”`, taskId, artifactId: one.id, at: held[0]!.at,

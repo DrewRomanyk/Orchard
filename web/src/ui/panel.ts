@@ -40,7 +40,7 @@ export function hear(data: unknown): Asked | undefined {
   if (!plain(data) || JSON.stringify(data).length > LONGEST) return { what: "nothing", id, why: "This message is too large.", code: -32600 };
   if (method === "ui/notifications/initialized") return { what: "ready" };
   const params = object(data.params) ? data.params : {};
-  if (method === "ui/notifications/size-changed" && typeof params.height === "number") return { what: "size", height: params.height };
+  if (method === "ui/notifications/size-changed" && typeof params.height === "number" && Number.isFinite(params.height)) return { what: "size", height: params.height };
   const no = (why: string, code = -32602): Asked => ({ what: "nothing", id, why, code });
   if (id === undefined) return no("Orchard does nothing with this.", -32601);
   switch (method) {
