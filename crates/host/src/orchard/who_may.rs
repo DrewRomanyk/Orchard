@@ -384,26 +384,11 @@ impl Orchard {
             return Ok(());
         };
         let of_kind = known.of_kind(&there);
-        // What this agent may do anyway.
-        let mut may = Vec::new();
-        if let Some(draft) = &what.draft {
-            let here = self
-                .store
-                .rules_here(SPACE, what.artifact, &of_kind, now())
-                .await?;
-            let here = here.into_iter().filter(|one| {
-                let choice = &one.rule.choice;
-                let allowed = choice.allows(draft.asker, &Values::new(), &one.fields, one.standing);
-                one.task == what.task && allowed.is_ok()
-            });
-            may.extend(here.map(|one| one.rule.action));
-        }
         let nameable = self.nameable(what.artifact).await?;
         let operation = operation();
         let by_agent = what.draft.is_some();
         let said = |given: &Values, version: &str| {
-            let may = |name: &str| may.iter().any(|one| one == name);
-            if by_agent && let Some(same) = known.same_as(&there, (&action, given), &may) {
+            if by_agent && let Some(same) = known.same_as(&there, (&action, given)) {
                 return Err(format!("This does the same as “{same}”."));
             }
             let input = action.sent(given, version)?;

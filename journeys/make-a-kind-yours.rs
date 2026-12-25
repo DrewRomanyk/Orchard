@@ -497,6 +497,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
         ("  /FINISH now", "Finish"),
         ("I would `/finish` it.", "Finish"),
         ("Dear @acme-bot, thank you", "Ask everybody"),
+        ("Thank you too", "Say thanks"),
     ] {
         let draft = propose("comment", words(order)).unwrap();
         assert_eq!(draft["state"], "asks", "{order}: {draft}");
@@ -508,12 +509,14 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     assert_eq!(propose("thank", words("/finish")).unwrap()["state"], "asks");
     assert_eq!(propose("finish", json!([])).unwrap()["state"], "asks");
     assert_eq!(desk.comments("menu"), [""; 0]);
-    let polite = propose("comment", words("Thank you, I would finish it.")).unwrap();
+    let polite = propose("comment", words("I would finish it.")).unwrap();
     assert_eq!(polite["state"], "did", "{polite}");
-    assert_eq!(propose("thank", json!([])).unwrap()["state"], "did");
+    // Its own words are its own, and nobody else's.
+    let thanks = propose("thank", words("Thank you all")).unwrap();
+    assert_eq!(thanks["state"], "did", "{thanks}");
     assert_eq!(
         desk.comments("menu"),
-        ["Thank you", "Thank you, I would finish it."]
+        ["Thank you all", "I would finish it."]
     );
 
     // Nobody can reach a hidden one: no agent, no page from before, no rule.
@@ -636,7 +639,9 @@ fn after_a_crash_orchard_asks_about_what_it_sent_and_not_about_what_counts_now()
     desk.link("menu");
     let mut mine = by_bot(json!({"may": "by_itself"}));
     mine["settings"] = json!({"column_done": "Shipped"});
-    desk.set(&over(mine, json!({})));
+    // It can be gone before it answers.
+    let new = desk.new_text(&over(mine, json!({})));
+    desk.host.try_tap(&format!("{KIND}/override"), &new);
     let Desk { place, host, .. } = desk;
     host.died();
     let other = over(

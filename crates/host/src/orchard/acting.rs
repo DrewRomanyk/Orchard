@@ -312,7 +312,7 @@ impl Orchard {
                 .and_then(|known| {
                     let action = known.action_at(there, &view.action)?;
                     let given = action.given(&view.input);
-                    known.same_as(there, (&action, &given), &|_| false)
+                    known.same_as(there, (&action, &given))
                 });
             ArtifactAction {
                 same_as,

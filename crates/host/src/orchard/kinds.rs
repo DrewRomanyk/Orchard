@@ -179,19 +179,8 @@ impl Known {
     }
 
     /// The title of another action here that these words would trigger as well, see [`same_as`].
-    pub fn same_as(
-        &self,
-        there: &ArtifactView,
-        what: (&Effective, &Values),
-        may: &dyn Fn(&str) -> bool,
-    ) -> Option<String> {
-        same_as(
-            &self.kind.actions,
-            self.over()?,
-            self.place(there),
-            what,
-            may,
-        )
+    pub fn same_as(&self, there: &ArtifactView, what: (&Effective, &Values)) -> Option<String> {
+        same_as(&self.kind.actions, self.over()?, self.place(there), what)
     }
 
     /// Why this cannot work now, as far as the last look knows.

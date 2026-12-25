@@ -651,14 +651,13 @@ fn text<'a>(input: &Input, value: &'a Value) -> Option<&'a String> {
 
 /// The title of another action here that these words would trigger as well, because the owner gave it the
 /// same ones. An agent that writes them would go around the owner's choice for that action, also if it is
-/// hidden. It can do that with each action that others listen to. `may` says whether whoever writes may
-/// trigger an action that has a name of its own, so its words are no way around anything.
+/// hidden. It can do that with each action that others listen to. That holds also for an action that the agent may
+/// trigger: as a comment, its words would pass by `everyHours` and by the conditions of its rule.
 pub fn same_as(
     kind: &[Action],
     over: &Override,
     place: Place<'_>,
     (action, given): (&Effective, &Values),
-    may: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
     let mut stacks = vec![over.layers(place)];
     if place == Place::Unknown {
@@ -682,7 +681,6 @@ pub fn same_as(
             if said.does == name
                 || name == action.name
                 || said.does != action.runs && !(heard(said.does) && heard(&action.runs))
-                || of_kind.is_none() && may(name)
             {
                 continue;
             }
@@ -1140,7 +1138,7 @@ mod tests {
     fn does(over: &Override, place: Place<'_>, (runs, text): (&str, &str)) -> Option<String> {
         let given = [("text".into(), Value::Text(text.into()))].into();
         let action = &at(over, place)[runs];
-        same_as(&kind(), over, place, (action, &given), &|_| false)
+        same_as(&kind(), over, place, (action, &given))
     }
 
     #[test]
@@ -1221,7 +1219,7 @@ mod tests {
         let is = |kind: &[Action], over: &Override| {
             let all = there(kind, Some(over), site);
             let answer = all.iter().find(|one| one.name == "answer").expect("there");
-            same_as(kind, over, site, (answer, &given), &|_| true).is_some()
+            same_as(kind, over, site, (answer, &given)).is_some()
         };
         assert!(is(&kind, &over));
         let merge = over.defaults.actions.get_mut("merge").expect("it is there");
@@ -1232,16 +1230,13 @@ mod tests {
     }
 
     #[test]
-    fn an_action_of_the_owner_s_own_is_no_order_for_whoever_may_trigger_it() {
+    fn the_words_of_an_action_are_an_order_for_every_other_one() {
         let site = Place::At("github.com/acme/site");
-        let given = [("text".into(), Value::Text("Now /ci all".into()))].into();
-        let same = |may: bool| {
-            let comment = &at(&acme(), site)["comment"];
-            same_as(&kind(), &acme(), site, (comment, &given), &|name| {
-                may && name == "run_ci"
-            })
-        };
-        assert_eq!((same(false), same(true)), (Some("run_ci".into()), None));
+        let does = |action: &str| does(&acme(), site, (action, "Now /ci all"));
+        assert_eq!(
+            (does("comment"), does("run_ci")),
+            (Some("run_ci".into()), None)
+        );
     }
 
     #[test]
