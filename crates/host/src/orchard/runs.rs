@@ -18,7 +18,7 @@ use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
     LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset,
-    Run, RunFolder, Seen, Stopped, TokenCommand, Waiting, park, stop_guarded,
+    Run, RunFolder, Seen, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded, stop_hidden,
 };
 use orchard_store::{
     Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
@@ -1020,12 +1020,29 @@ impl Orchard {
     /// have left the group.
     async fn make_sure(&self, worker: &Worker, process: Recorded, seen: Vec<Seen>) -> Reply<()> {
         let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
+        let traces = Traces {
+            folder: self.places.work(worker),
+            scratch: Some(self.places.scratch(worker)),
+        };
         self.remember(worker, &seen).await?;
+        let near = Arc::new(Mutex::new(None));
+        let found = near.clone();
         self.until_gone(worker, still_running, move |known| {
             let record = RunFolder::open(&runs, &name)?.guard_record();
-            Ok(stop_guarded(&process, &record, known, GRACE)?)
+            let stopped = stop_guarded(&process, &record, known, GRACE)?;
+            if !stopped.confirmed {
+                return Ok(stopped);
+            }
+            let (stopped, near) = stop_hidden(&process, &traces)?;
+            *lock(&found) = near;
+            Ok(stopped)
         })
-        .await
+        .await?;
+        let near = lock(&near).take();
+        if let Some(near) = near {
+            self.write_down(worker, &[(LogKind::Problem, &near)]).await;
+        }
+        Ok(())
     }
 
     /// `end` gets what earlier tries saw. `words` say what the owner reads if it did not work, with

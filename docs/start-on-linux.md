@@ -68,15 +68,32 @@ It should say "Checks run in a sandbox made by /usr/bin/bwrap". If not, it says 
 
 ## 4. Open it on your laptop
 
-Orchard answers only on the machine itself. In a second terminal **on the laptop**, make its port reachable there, and leave that open too. It opens on the laptop only, for nobody else in the network:
+Orchard answers only on the machine itself. Make its port reachable **on the laptop**, there only and for nobody else in the network. Write this into `~/.ssh/config` on the laptop, once, with your user and machine:
+
+```
+Host orchard-page
+    HostName <machine>
+    User <user>
+    ExitOnForwardFailure yes
+    LocalForward 127.0.0.1:4777 127.0.0.1:4777
+    LocalForward [::1]:4777 127.0.0.1:4777
+    LocalForward 127.0.0.1:21800 127.0.0.1:21800
+    LocalForward [::1]:21800 127.0.0.1:21800
+```
+
+Then start this in a second terminal on the laptop, and leave that open too:
 
 ```sh
-ssh -N -L 4777:127.0.0.1:4777 <user>@<machine>
+ssh -N orchard-page
 ```
 
 Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one. You also need a new one after you quit the browser.
 
-- **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and forward `4801:127.0.0.1:4801`.
+- **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and write 4801 in place of 4777 everywhere in the block.
+- **The second port is for "Try it",** which opens the page of your project as a result changes it. Orchard always takes the first free number from 21800, and the page names it beside the link. If it is another one, write that one in place of 21800.
+- **`bind … Address already in use`** means that a program on the laptop has this number, and `ssh` has ended. Stop that program, or for 4777 take another port, and start `ssh` again.
+- **`bind [::1]… Cannot assign requested address`** means that the laptop has no IPv6. Leave out the two lines with `[::1]`.
+- **Keep all four lines otherwise.** A browser may ask at either address. With `ssh -L 4777:127.0.0.1:4777`, `ssh` says nothing if a program on the laptop has one of them, and the browser can then show that program and not the page from the machine.
 - `channel … open failed: administratively prohibited` means that the machine's administrator does not allow forwards.
 
 ## 5. Your first task
@@ -120,7 +137,7 @@ You need a new one after each start of Orchard, because that signs everyone out.
 | Stop, start | `systemctl --user stop orchard`, `systemctl --user start orchard`. Agents are stopped, and their unsaved edits are kept apart. A check that ran starts again. |
 | Another port | `systemctl --user edit orchard`, with the three lines below, between the two comments that the editor shows. Then `systemctl --user restart orchard`. `orchard link` finds the new port by itself. Forward that one from the laptop. |
 | It says `failed`, and `start-limit-hit` | It started more than five times in five minutes, for example because an Orchard in a terminal still had the data. The log says why. Repair that, then `systemctl --user reset-failed orchard` and start it. |
-| A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself. There is no way back, so copy `~/.local/share/orchard` before, while it is stopped. |
+| A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself, and [you can go back](#go-back-to-the-older-orchard). |
 
 ```ini
 [Service]
@@ -149,3 +166,19 @@ ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --room-proxy ht
 Orchard reaches servers in your own network and on this computer directly, and all others through the proxy. The Accounts page shows which is which, and asks you again if you change the proxy. Orchard cannot sign in at a proxy yet. If yours wants that, connections fail and the run's log says so. Don't write a password into the address: Orchard refuses it and doesn't start, and others on this computer could read it. `HTTPS_PROXY` changes nothing here. An account that you pay by use [names its proxy itself](pay-by-use.md#behind-a-proxy).
 
 **Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. We tried them: they give the service its own view of the files, and then no check can build its sandbox. Orchard says so when it starts.
+
+### Go back to the older Orchard
+
+An older Orchard refuses data that a newer one has changed. So Orchard makes a copy before it changes older data, and says where. If that does not work, it changes nothing and says why. The way back is the same on a Mac:
+
+1. Stop Orchard.
+2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If you start Orchard with `--data`, use the same here. If it breaks off, run it again.
+3. Go back to the older program. `git reflog` in `~/orchard` shows which commit you had. Check that one out, [build it](../README.md#build) and start it.
+
+If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. The older one does not know them and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
+
+**What you took back since the copy counts again,** such as the access of a connected tool, an account, or your yes to work that starts by itself. That work can start, and cost, as soon as the older Orchard runs. Look there first.
+
+**What you did with the newer Orchard is not there afterwards.** It is in a folder with a name like `newer-2026-12-24-213005` in `~/.local/share/orchard/private`, on a Mac in `~/Library/Application Support/Orchard/private`. Delete that once you are sure that you need nothing in it. What already reached your repository or GitHub stays there.
+
+**The newest three copies stay,** in the folder `before` beside it. They are on the same disk, so this is no backup. A copy also has what you removed later, such as an account or a text. You may delete each `data-<number>` there.

@@ -76,14 +76,14 @@ const LONGEST_NAME: usize = 100;
 static FILES: AtomicUsize = AtomicUsize::new(0);
 
 /// The most that [`FILES`] may be.
-fn for_all() -> usize {
+pub(crate) fn for_all() -> usize {
     let half = getrlimit(Resource::Nofile).current.unwrap_or(4096) / 2;
     usize::try_from(half).unwrap_or(usize::MAX)
 }
 
 /// How many connections one room may have at the same time, of these files for all rooms. Each takes
 /// two, so a full room leaves most of them to the others.
-fn share(for_all: usize) -> usize {
+pub(crate) fn share(for_all: usize) -> usize {
     (for_all / 16).clamp(1, MOST)
 }
 
@@ -91,7 +91,7 @@ fn share(for_all: usize) -> usize {
 pub(crate) struct Files(usize);
 
 impl Files {
-    fn take(count: usize) -> Option<Self> {
+    pub(crate) fn take(count: usize) -> Option<Self> {
         let most = for_all();
         let add = |now: usize| now.checked_add(count).filter(|now| *now <= most);
         let taken = FILES.fetch_update(Ordering::SeqCst, Ordering::SeqCst, add);
@@ -825,7 +825,7 @@ impl Placed {
 }
 
 /// Waits until this connection stands.
-fn stands(to: &TcpStream, end: Instant) -> io::Result<()> {
+pub(crate) fn stands(to: &TcpStream, end: Instant) -> io::Result<()> {
     loop {
         let left = end.saturating_duration_since(Instant::now());
         let left = Timespec::try_from(left).map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -952,7 +952,16 @@ fn named(server: &str) -> Option<String> {
 }
 
 /// Passes everything on, one way, and says how much. A reader that is slow holds up only this.
-fn pass(mut from: &TcpStream, mut to: &TcpStream) -> u64 {
+pub(crate) fn pass(from: &TcpStream, mut to: &TcpStream) -> u64 {
+    pass_by(from, to, |bytes| to.write_all(bytes))
+}
+
+/// The same, and `send` says how something gets to the other side.
+pub(crate) fn pass_by(
+    mut from: &TcpStream,
+    to: &TcpStream,
+    mut send: impl FnMut(&[u8]) -> io::Result<()>,
+) -> u64 {
     let mut buffer = [0; 16 * 1024];
     let mut all = 0;
     loop {
@@ -966,7 +975,7 @@ fn pass(mut from: &TcpStream, mut to: &TcpStream) -> u64 {
                 let _ = to.shutdown(Shutdown::Write);
                 return all;
             }
-            Ok(count) => to.write_all(&buffer[..count]).map(|()| count),
+            Ok(count) => send(&buffer[..count]).map(|()| count),
             Err(error) => Err(error),
         };
         let Ok(count) = passed else {
