@@ -1422,3 +1422,57 @@ async fn random_orders_lose_nothing_and_repeat_nothing() -> Result<()> {
     }
     Ok(())
 }
+
+/// Nobody can tell whether the same answer hides something new each time, so it is said once.
+#[tokio::test]
+async fn a_reading_that_has_none_of_its_entries_tells_one_gap() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.ready("home", "write").await?;
+    let ids = followed(&desk, "home", "write", &first()).await?;
+    let cut = Letter {
+        more: true,
+        ..first()
+    };
+    assert_eq!(desk.see(&ids, 3, &cut).await?, 1);
+    assert_eq!(desk.see(&ids, 4, &cut).await?, 0);
+    assert_eq!(desk.see(&ids, 5, &cut).await?, 0);
+    let one = cut.clone().remark("r1", "sam", "Softer");
+    assert_eq!(desk.see(&ids, 6, &one).await?, 2, "it and the gap before");
+    assert_eq!(desk.see(&ids, 7, &one).await?, 0);
+    assert_eq!(desk.see(&ids, 8, &cut).await?, 1, "none of them again");
+    assert_eq!(desk.see(&ids, 9, &cut).await?, 0);
+
+    // The first reading is only the state.
+    let task = task_of(&desk, "home", "write").await?;
+    let two = link(&desk, "home", letter("two", &task)).await?;
+    assert_eq!(desk.see(&two, 3, &cut).await?, 0);
+    assert_eq!(desk.see(&two, 4, &cut).await?, 0);
+    Ok(())
+}
+
+/// A source gives its newest entries, and an answer can be about an older one.
+#[tokio::test]
+async fn an_entry_is_there_until_a_whole_reading_leaves_it_out() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.ready("home", "write").await?;
+    let old = first().remark("old", "sam", "Softer");
+    let ids = followed(&desk, "home", "write", &old).await?;
+    let mut busy = Letter {
+        more: true,
+        ..first()
+    };
+    for n in 0..201 {
+        busy = busy.remark(&format!("r{n}"), "sam", "And this");
+    }
+    desk.see(&ids, 3, &busy).await?;
+    let shown = desk.artifact("home", &ids.artifact).await?.unwrap().entries;
+    assert_eq!(shown.len(), 200);
+    assert!(shown.iter().all(|one| one.id != "old"));
+    let there = desk.entries_there("home", &ids.artifact).await?;
+    assert_eq!((there.len(), &*there["old"]), (202, "remark"));
+    busy.more = false;
+    desk.see(&ids, 4, &busy).await?;
+    let there = desk.entries_there("home", &ids.artifact).await?;
+    assert_eq!((there.len(), there.get("old")), (201, None));
+    Ok(())
+}

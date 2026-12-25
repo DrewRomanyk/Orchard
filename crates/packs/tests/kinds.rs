@@ -262,8 +262,16 @@ fn a_kind_that_says_something_else_than_its_cases_does_not_fit() {
     );
 }
 
+fn change_program(folder: &TempDir, change: impl FnOnce(&str) -> String) {
+    let program = folder.path().join("main.mjs");
+    let before = fs::read_to_string(&program).unwrap();
+    let after = change(&before);
+    assert_ne!(before, after);
+    fs::write(program, after).unwrap();
+}
+
 #[test]
-fn a_case_names_an_entry_of_its_last_reading() {
+fn a_case_names_an_entry_that_it_has_read() {
     let folder = example();
     change(&folder, "kind.json", |kind| {
         let about = json!({"name": "about", "title": "Because of", "type": "text", "optional": true, "entries": ["remark"]});
@@ -313,13 +321,13 @@ fn a_case_names_an_entry_of_its_last_reading() {
     assert_eq!(check(&folder).map_err(|_| why(&folder)), Ok((6, 20)));
 
     // What the program proposes in a moment names one that is there too.
-    let program = folder.path().join("main.mjs");
-    let text = fs::read_to_string(&program).unwrap();
-    let proposes = text.replace("{ percent: 10 }", r#"{ percent: 10, about: "r1" }"#);
-    assert_ne!(proposes, text);
-    fs::write(&program, proposes).unwrap();
-    let look = |remarks: Value| {
+    change_program(&folder, |text| {
+        text.replace("{ percent: 10 }", r#"{ percent: 10, about: "r1" }"#)
+    });
+    let moment = read(&folder.path().join("cases/moment.json"));
+    let look_twice = |remarks: Value, again: bool, more: bool| {
         change(&folder, "cases/moment.json", |case| {
+            *case = moment.clone();
             let steps = case["steps"].as_array_mut().unwrap();
             let mut moment = steps.pop().unwrap();
             moment["answers"][0]["proposals"][0]["input"]["about"] = "r1".into();
@@ -340,9 +348,23 @@ fn a_case_names_an_entry_of_its_last_reading() {
                 "ask": {"question": "look", "artifacts": [{"id": id}]},
                 "answers": [{"id": id, "reading": reading}],
             });
-            *steps = vec![look, moment];
+            let mut cut = look.clone();
+            let file = &mut cut["files"]["menu.switch.json"];
+            file["remarks"] = json!([]);
+            file["cut"] = more.into();
+            let reading = &mut cut["answers"][0]["reading"];
+            reading["entries"] = json!([]);
+            if more {
+                reading["more"] = true.into();
+                cut["events"] = json!(["gap"]);
+            }
+            *steps = match again {
+                true => vec![look, cut, moment],
+                false => vec![look, moment],
+            };
         });
     };
+    let look = |remarks: Value| look_twice(remarks, false, false);
     look(json!([{"id": "r1", "by": {"id": "kim", "name": "Kim"}, "text": "Why?"}]));
     assert_eq!(check(&folder).map_err(|_| why(&folder)), Ok((6, 21)));
     look(json!([]));
@@ -352,6 +374,20 @@ fn a_case_names_an_entry_of_its_last_reading() {
             && refused.contains("Because of names nothing"),
         "{refused}"
     );
+
+    // An older one stays there until a whole reading leaves it out.
+    change_program(&folder, |text| {
+        text.replace("test, last, ...own", "test, last, cut, ...own")
+            .replace(
+                "reading: {",
+                "reading: { ...(file.all.cut && { more: true }),",
+            )
+    });
+    let remark = json!([{"id": "r1", "by": {"id": "kim", "name": "Kim"}, "text": "Why?"}]);
+    look_twice(remark.clone(), true, true);
+    assert_eq!(check(&folder).map_err(|_| why(&folder)), Ok((6, 22)));
+    look_twice(remark, true, false);
+    assert!(why(&folder).contains("Because of names nothing"));
 }
 
 /// Asks the outside with `fetch`, and says what it got as the title.

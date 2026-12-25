@@ -2,7 +2,10 @@
 //! the same step as what happened, so none is lost. A kind can answer with drafts for the owner.
 
 use orchard_core::artifact::Values;
-use sqlx::{Result, Row, sqlite::SqliteRow};
+use sqlx::{
+    Result, Row,
+    sqlite::{SqliteConnection, SqliteRow},
+};
 
 use crate::{
     Store,
@@ -44,21 +47,8 @@ pub struct KindProposes {
 }
 
 impl Store {
-    /// The oldest first. One whose reason is over is gone.
+    /// The oldest first.
     pub async fn moments(&self, space: &str, now: i64) -> Result<Vec<MomentView>> {
-        let old: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM moments_now WHERE space=? AND told=0 AND counts=0)",
-        )
-        .bind(space)
-        .fetch_one(&self.0)
-        .await?;
-        if old {
-            let gone = sqlx::query(
-                "DELETE FROM artifact_moments WHERE number IN
-                    (SELECT number FROM moments_now WHERE space=? AND told=0 AND counts=0)",
-            );
-            self.change(gone.bind(space)).await?;
-        }
         let rows = sqlx::query(
             "SELECT m.number, m.name, m.at, a.kind, a.id AS artifact, a.theirs, a.version,
                 t.id AS task, t.title, p.id AS phase, p.name AS phase_name, r.files
@@ -86,32 +76,47 @@ impl Store {
         Ok(())
     }
 
-    /// Its program gave no answer. After some tries nobody asks again.
-    pub async fn moment_failed(&self, space: &str, number: i64, now: i64) -> Result<()> {
+    /// Call this before the program is asked. The try counts from here, so a Host that dies during one
+    /// does not repeat it for ever. False if nobody may ask now, or any more.
+    pub async fn begin_moment(&self, space: &str, number: i64, now: i64) -> Result<bool> {
         let mut tx = self.write().await?;
         let tries: Option<i64> = sqlx::query_scalar(
             "UPDATE artifact_moments SET tries=tries+1 WHERE space=? AND number=? AND told=0
-            RETURNING tries",
+            AND not_before<=? RETURNING tries",
+        )
+        .bind(space)
+        .bind(number)
+        .bind(now)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(tries) = tries else {
+            return Ok(false);
+        };
+        rest(&mut tx, number, tries, TRIES, now).await?;
+        tx.commit().await?;
+        Ok(tries <= TRIES)
+    }
+
+    /// Its program gave no answer. After the last try nobody asks again.
+    pub async fn moment_failed(&self, space: &str, number: i64, now: i64) -> Result<()> {
+        let mut tx = self.write().await?;
+        let tries: Option<i64> = sqlx::query_scalar(
+            "SELECT tries FROM artifact_moments WHERE space=? AND number=? AND told=0",
         )
         .bind(space)
         .bind(number)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(tries) = tries else {
-            return Ok(());
-        };
-        let last = tries >= TRIES;
-        let then = match last {
-            true => "DELETE FROM artifact_moments WHERE number=?1 AND ?2>0",
-            false => "UPDATE artifact_moments SET not_before=?2 WHERE number=?1",
-        };
-        let wait = FIRST_WAIT * 5_i64.pow(u32::try_from(tries - 1).unwrap_or(0).min(4));
-        sqlx::query(then)
-            .bind(number)
-            .bind(now + wait)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
+        if let Some(tries) = tries {
+            rest(&mut tx, number, tries, TRIES - 1, now).await?;
+        }
+        tx.commit().await
+    }
+
+    /// Nobody can say that its program gave no answer, so that try does not count.
+    pub async fn moment_was_not_told(&self, space: &str, number: i64) -> Result<()> {
+        let again = sqlx::query(NOT_TOLD).bind(space).bind(number);
+        self.change(again).await?;
         Ok(())
     }
 
@@ -138,7 +143,9 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if still != Some(true) {
-            return Ok(());
+            let again = sqlx::query(NOT_TOLD).bind(space).bind(moment.number);
+            again.execute(&mut *tx).await?;
+            return tx.commit().await;
         }
         let mut kept = false;
         for one in proposed {
@@ -180,6 +187,31 @@ impl Store {
         over.execute(&mut *tx).await?;
         tx.commit().await
     }
+}
+
+const NOT_TOLD: &str = "UPDATE artifact_moments SET tries=max(tries-1,0), not_before=0
+    WHERE space=? AND number=? AND told=0";
+
+/// Lets the moment wait for its next try, or forgets it after more than `most` of them.
+async fn rest(
+    tx: &mut SqliteConnection,
+    number: i64,
+    tries: i64,
+    most: i64,
+    now: i64,
+) -> Result<()> {
+    if tries > most {
+        let gone = sqlx::query("DELETE FROM artifact_moments WHERE number=?");
+        gone.bind(number).execute(tx).await?;
+        return Ok(());
+    }
+    let wait = FIRST_WAIT * 5_i64.pow(u32::try_from(tries - 1).unwrap_or(0).min(4));
+    sqlx::query("UPDATE artifact_moments SET not_before=? WHERE number=?")
+        .bind(now + wait)
+        .bind(number)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 fn view(row: &SqliteRow) -> Result<MomentView> {

@@ -166,6 +166,8 @@ pub struct Known {
     pub fields: Values,
     /// The text of every entry that was ever read.
     pub entries: BTreeMap<String, String>,
+    /// The last reading had no entry, and said that there are more.
+    pub none_of_more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -205,6 +207,7 @@ impl Known {
             entries: before
                 .map(|known| known.entries.clone())
                 .unwrap_or_default(),
+            none_of_more: now.more && now.entries.is_empty(),
         };
         for field in fields {
             let old = of_old(&field.name).filter(|_| !(moved && field.per_version));
@@ -274,7 +277,9 @@ impl Known {
             news.extend(one);
         }
         let is_known = |entry: &Entry| known.entries.contains_key(&entry.id);
-        if now.more && !now.entries.iter().any(is_known) {
+        // The next look at the same tells nothing new.
+        let is_told = next.none_of_more && known.none_of_more;
+        if now.more && !is_told && !now.entries.iter().any(is_known) {
             news.push(News::own(GAP));
         }
         (next, news)
@@ -674,8 +679,8 @@ pub fn check_input(inputs: &[Input], given: &Values) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether each input that names an entry names one that is there. `sort_of` gives the sort of an
-/// entry in the reading that somebody decided on. The error names the first that does not.
+/// Whether each input that names an entry names one that `sort_of` knows, with one of the sorts that it
+/// takes. The error names the first that does not.
 pub fn check_entries<'a>(
     inputs: &[Input],
     given: &Values,
@@ -689,7 +694,10 @@ pub fn check_entries<'a>(
             _ => false,
         };
         if given.get(&input.name).is_some_and(|value| !names(value)) {
-            return Err(format!("{} names nothing that is there now.", input.title));
+            return Err(format!(
+                "{} names nothing that Orchard has read, or something that is gone.",
+                input.title
+            ));
         }
     }
     Ok(())

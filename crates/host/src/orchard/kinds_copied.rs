@@ -24,6 +24,8 @@ use super::{
 use crate::{data, secret, types::*};
 
 const LIST: &str = "copies.json";
+/// Where the files of somebody else lie until all of them are there. No kind has such a name.
+const UNFINISHED: &str = ".new-";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Copy {
@@ -40,9 +42,10 @@ pub(super) struct Copies {
 }
 
 impl Copies {
-    /// Those of every kind.
+    /// Those of every kind. A list in an unfinished copy is not Orchard's.
     pub fn read(place: &Path) -> Vec<Self> {
         let entries = fs::read_dir(place).into_iter().flatten().flatten();
+        let entries = entries.filter(|entry| !is_unfinished(entry));
         let mut all: Vec<_> = entries.map(|entry| Self::at(entry.path())).collect();
         all.retain(|one| !one.all.is_empty());
         all.sort_by(|a, b| a.folder.cmp(&b.folder));
@@ -123,6 +126,25 @@ impl Copies {
     }
 }
 
+fn is_unfinished(entry: &fs::DirEntry) -> bool {
+    let name = entry.file_name();
+    name.as_encoded_bytes().starts_with(UNFINISHED.as_bytes())
+}
+
+/// Deletes what a Host left that died while it copied. Nothing copies while Orchard opens.
+fn drop_unfinished(place: &Path) -> io::Result<()> {
+    if !place.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(place)? {
+        let entry = entry?;
+        if is_unfinished(&entry) {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn is_intact(copy: &Path, digest: &str) -> bool {
     let known = packs::Kind::load(copy).and_then(|kind| Known::of(kind, false, None));
     known.is_ok_and(|known| known.digest == digest)
@@ -183,6 +205,17 @@ impl Orchard {
         self.places.root().join("kinds-copied")
     }
 
+    pub(super) async fn drop_unfinished_copies(&self) {
+        let place = self.copied_kinds();
+        let dropped = blocking(move || drop_unfinished(&place)).await;
+        let why = match dropped {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(refusal) => refusal.message,
+        };
+        eprintln!("An unfinished copy of a kind is still there: {why}");
+    }
+
     /// Copies the folder that the owner named. Nothing of it runs, and what they agreed to before stays
     /// in force until they agree to the new files.
     pub(super) async fn copy_kind(&self, new: BringKind) -> Reply<Kinds> {
@@ -196,7 +229,7 @@ impl Orchard {
         let place = self.copied_kinds();
         let (name, copies) = blocking(move || {
             data::private_folder(&place)?;
-            let new = place.join(format!(".new-{}", secret::random::<8>()));
+            let new = place.join(format!("{UNFINISHED}{}", secret::random::<8>()));
             let done = copy_in(&place, &new, &from, &all);
             if new.exists() {
                 fs::remove_dir_all(&new)?;

@@ -249,7 +249,7 @@ struct Play<'a> {
     events: Vec<Event>,
     /// Of each artifact, and whether it is gone.
     known: BTreeMap<String, (Option<Known>, bool)>,
-    /// The entries in the last reading of each artifact, with their sorts.
+    /// The entries of each artifact that were read and are not known to be gone, with their sorts.
     entries: BTreeMap<String, BTreeMap<String, String>>,
 }
 
@@ -470,9 +470,12 @@ impl<'a> Play<'a> {
             let (known, gone) = self.known.entry(id.clone()).or_default();
             match seen {
                 Seen::Reading(look) => {
+                    let there = self.entries.entry(id).or_default();
+                    if !look.reading.more {
+                        there.clear();
+                    }
                     let entries = look.reading.entries.iter();
-                    let entries = entries.map(|one| (one.id.clone(), one.sort.clone()));
-                    self.entries.insert(id, entries.collect());
+                    there.extend(entries.map(|one| (one.id.clone(), one.sort.clone())));
                     shown.reading = true;
                     let before = known.as_ref();
                     let (next, news) =

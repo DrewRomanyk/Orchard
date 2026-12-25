@@ -123,7 +123,7 @@ Each has a `name`, what it `says`, and one rule in `when`:
 
 The field `version` is always there. Each event says at most once per reading what it says, apart from entries, which come one by one.
 
-**The names belong to the kind.** They never establish a fact of Orchard's, a permission or a start. Orchard adds two of its own to each kind: `gone`, and `gap` if entries may be missing.
+**The names belong to the kind.** They never establish a fact of Orchard's, a permission or a start. Orchard adds two of its own to each kind: `gone`, and `gap` if entries may be missing. A reading that has none of its entries and says `"more": true` tells that once, and not at each look.
 
 `suggests` is how a task gets it if nobody chose something else, with the same words as before:
 
@@ -182,7 +182,7 @@ An answer is about one comment, and nobody can read or remember the ID of one. S
 
 The program gets the ID of the entry. The owner chooses it from a list with who wrote it, when, where and what, and `{comment}` in `changes` shows them its first words. An agent reads the title of the sort in `entries` of that input, and sends the `id` of an entry with this `sort`.
 
-**Orchard refuses an ID that is not in its last reading, or that is an entry of another sort**, whoever sends it: the owner, an agent, or a rule right after its own look. A reading has only [the newest ones](#readings), so an older entry cannot be named. If the entry was edited while the owner's question is open, the question says so. Between the last look and the change only your program can check, so do that.
+**The entry has to be one that Orchard has read and that is not known to be gone.** Orchard refuses any other ID, and an entry of another sort, whoever sends it: the owner, an agent, a rule right after its own look, or your own proposal at a moment. A reading has only [the newest ones](#readings), so an older entry can still be named while each reading says `"more": true`. One without `more` is complete, and what it leaves out is gone. If the entry was edited while the owner's question is open, the question says so. Between the last look and the change only your program can check, so do that.
 
 
 - **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks. `entry` is the ID of what it wrote, such as a comment.
@@ -348,7 +348,7 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 - **Requests to the outside are recorded too.** If `ORCHARD_OUTSIDE` is there, the program sends each request to `$ORCHARD_OUTSIDE/<the whole address>`, such as `http://127.0.0.1:4000/https://api.example.com/items/7`. It gets the answer that stands in `outside`. Each answer is for one request. If the same one is sent twice, the first gets the first answer. A request that is not there fails the case, and so does one that was not sent. Without `method` it is a `GET`. `sends` is what has to be in the JSON that it sends, and other fields may be there too. Orchard itself never sets this variable.
 - Programs in `cases/bin` come first in `PATH`, for a kind that uses a command line tool. **They also do what a case cannot say,** such as the time of a file or one that is too large to write down: give one the name of the program in `command`, such as `python3`. It reads the question, prepares the files that it names, and hands the question to the real program by its full path.
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
-- An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against the last reading.
+- An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against what its looks have read and what is not known to be gone.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
 - The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`.
 

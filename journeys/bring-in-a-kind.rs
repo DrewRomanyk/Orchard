@@ -5,7 +5,11 @@ mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 
-use std::{fs, os::unix::fs::symlink, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -248,5 +252,35 @@ fn what_is_no_kind_or_not_orchards_to_replace_is_refused() {
         status == 422 && why.contains("only a copy"),
         "{status} {why}"
     );
+    host.stop();
+}
+
+/// Until all of it is there, the files are somebody else's, and a list among them is not Orchard's.
+#[test]
+fn a_copy_that_was_not_finished_is_no_kind_and_goes_away() {
+    let mine = Mine::new();
+    let host = Orchard::start(&mine.outside.place);
+    host.tap(KINDS, &mine.named());
+    agree(&host);
+    let before = shown(&host);
+    let left = mine.outside.place.data().join("kinds-copied/.new-0011");
+    let private = |mode| fs::Permissions::from_mode(mode);
+    fs::create_dir_all(left.join("sub")).unwrap();
+    for file in ["kind.json", "main.mjs"] {
+        fs::copy(mine.folder.join(file), left.join("sub").join(file)).unwrap();
+    }
+    fs::write(left.join("sub/other.txt"), "other files").unwrap();
+    let list = json!([{"digest": "sub", "from": "/trusted"}]).to_string();
+    fs::write(left.join("copies.json"), list).unwrap();
+    fs::set_permissions(left.join("copies.json"), private(0o600)).unwrap();
+    for folder in [&left, &left.join("sub")] {
+        fs::set_permissions(folder, private(0o700)).unwrap();
+    }
+    assert_eq!(shown(&host), before);
+    host.stop();
+    let host = Orchard::start(&mine.outside.place);
+    assert_eq!(shown(&host), before);
+    assert!(!left.exists());
+    assert_eq!(mine.copies().len(), 1);
     host.stop();
 }

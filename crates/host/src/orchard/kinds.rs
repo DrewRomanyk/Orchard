@@ -224,11 +224,16 @@ impl Orchard {
                 known.kind.title
             ));
         }
-        let now = known.clone();
+        // Its program starts by path, so the folder that is there now counts, and not the one that was
+        // opened before.
+        let before = known.clone();
         let same = blocking(move || {
-            now.kind
-                .files()
-                .is_ok_and(|now_there| digest(&now_there) == now.digest)
+            let folder = before.kind.folder();
+            let now = packs::Kind::load(folder).and_then(|kind| {
+                let same_place = kind.folder() == folder;
+                Ok(same_place && digest(&kind.files()?) == before.digest)
+            });
+            now.unwrap_or(false)
         });
         match same.await {
             Ok(true) => Ok(()),

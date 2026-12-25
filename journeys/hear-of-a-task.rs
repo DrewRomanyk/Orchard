@@ -9,7 +9,7 @@ mod outside;
 use desk::*;
 use orchard_core::artifact::{Value, Values};
 use orchard_store::{
-    ActionBy, ActionState, ActionWords, Ending, KindProposes, LinkIds, MomentView, Tapped,
+    ActionBy, ActionState, ActionWords, Ending, KindProposes, LinkIds, MomentView, Seen, Tapped,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -76,6 +76,12 @@ impl Desk {
     async fn drafts(&self, ids: &LinkIds) -> Result<Vec<(ActionState, Option<String>)>> {
         let all = self.store.actions_of("home", &ids.artifact).await?;
         Ok(all.into_iter().map(|one| (one.state, one.why)).collect())
+    }
+
+    /// How many moments nobody has told yet, whether they count now or not.
+    async fn waiting(&self) -> Result<i64> {
+        let count = "SELECT count(*) FROM artifact_moments WHERE told=0";
+        sqlx::query_scalar(count).fetch_one(&self.raw).await
     }
 
     async fn unlink(&self, ids: &LinkIds) -> Result<()> {
@@ -267,21 +273,118 @@ async fn an_end_is_a_reason_until_it_is_taken_back() -> Result<()> {
     Ok(())
 }
 
+/// Whoever asks only now what still holds would take an older moment for the new one.
+#[tokio::test]
+async fn a_moment_that_waits_ends_with_its_reason_for_good() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Write to the baker").await?;
+    let ids = desk.letter("one", &task).await?;
+    let linked = desk.only("linked").await?;
+    desk.unlink(&ids).await?;
+    let first = desk.only("unlinked").await?;
+    assert_eq!(desk.waiting().await?, 1, "not that it was linked");
+    let again = link(&desk.store, "home", outside::letter("one", &task)).await?;
+    desk.only("linked").await?;
+    desk.unlink(&again).await?;
+    let second = desk.only("unlinked").await?;
+    assert!(linked.number < first.number && first.number < second.number);
+
+    let ids = link(&desk.store, "home", outside::letter("one", &task)).await?;
+    desk.drop(&task).await?;
+    let first = desk.only("task_dropped").await?;
+    desk.take_up(&task).await?;
+    assert_eq!(desk.waiting().await?, 0, "also that it was linked");
+    desk.drop(&task).await?;
+    assert_ne!(desk.only("task_dropped").await?.number, first.number);
+    desk.take_up(&task).await?;
+
+    let handed = done(desk.start(&task, 0).await?);
+    desk.only("phase_started").await?;
+    let look = desk.store.begin_look("home", &ids.artifact, 3).await?;
+    let kind = outside::letters("files");
+    let gone = Seen::Gone("Lost.");
+    let kept = desk
+        .store
+        .keep_look("home", &ids.artifact, look.unwrap(), &kind, gone, 3);
+    kept.await?;
+    assert_eq!(desk.waiting().await?, 0);
+    desk.write(&ids, 1).await?;
+    assert_eq!(desk.store.moments("home", i64::MAX).await?, []);
+
+    let result = desk.propose(&handed).await?;
+    desk.only("result_ready").await?;
+    done(desk.decide(&desk.store, tap(), &result).await?);
+    desk.accept_all(&task).await?;
+    let before = desk.waiting().await?;
+    desk.take_back(&task).await?;
+    assert!(desk.waiting().await? < before);
+    desk.accept_all(&task).await?;
+    desk.told().await?;
+    desk.merged(&task, true).await?;
+    desk.only("task_done").await?;
+    let open = sqlx::query("UPDATE plans SET done=NULL WHERE task=?").bind(&task);
+    open.execute(&desk.raw).await?;
+    assert_eq!(desk.waiting().await?, 0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_program_without_an_answer_is_asked_later_and_not_for_ever() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.ready("Write to the baker").await?;
     desk.letter("one", &task).await?;
+    let one = desk.only("linked").await?.number;
+    let begin = |now| desk.store.begin_moment("home", one, now);
     let mut now = 0;
     for wait in [1, 5, 25, 125] {
-        let one = desk.store.moments("home", now).await?.remove(0);
-        desk.store.moment_failed("home", one.number, now).await?;
+        assert!(begin(now).await?);
+        // It took a second to fail.
+        desk.store.moment_failed("home", one, now + 1000).await?;
+        let next = now + 1000 + wait * MINUTE;
+        assert_eq!(desk.store.moments("home", next - 1).await?, []);
+        assert!(!begin(next - 1).await?);
+        now = next;
+    }
+    assert!(begin(now).await?);
+    desk.store.moment_failed("home", one, now).await?;
+    assert_eq!(desk.store.moments("home", i64::MAX).await?, []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_try_counts_also_if_the_host_dies_during_it() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Write to the baker").await?;
+    desk.letter("one", &task).await?;
+    let one = desk.only("linked").await?.number;
+    // The owner stopped the Host, which says nothing about the program.
+    for _ in 0..9 {
+        assert!(desk.store.begin_moment("home", one, 0).await?);
+        desk.store.moment_was_not_told("home", one).await?;
+    }
+    let mut now = 0;
+    for wait in [1, 5, 25, 125, 625] {
+        assert!(desk.store.begin_moment("home", one, now).await?);
         let next = now + wait * MINUTE;
         assert_eq!(desk.store.moments("home", next - 1).await?, []);
         now = next;
     }
-    let one = desk.store.moments("home", now).await?.remove(0);
-    desk.store.moment_failed("home", one.number, now).await?;
-    assert_eq!(desk.store.moments("home", i64::MAX).await?, []);
+    assert!(!desk.store.begin_moment("home", one, now).await?);
+    assert_eq!(desk.waiting().await?, 0);
+    Ok(())
+}
+
+/// Its answer was about a version that is not there any more, and it did nothing wrong.
+#[tokio::test]
+async fn an_answer_that_came_too_late_is_asked_for_again_at_once() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Write to the baker").await?;
+    let ids = desk.letter("one", &task).await?;
+    let linked = desk.only("linked").await?;
+    assert!(desk.store.begin_moment("home", linked.number, 0).await?);
+    desk.write(&ids, 2).await?;
+    desk.keep(&linked, &[proposes(1.0)]).await?;
+    assert_eq!(desk.drafts(&ids).await?, []);
+    assert_eq!(names(&desk.store.moments("home", 0).await?), ["linked"]);
     Ok(())
 }

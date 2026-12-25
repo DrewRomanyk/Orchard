@@ -412,6 +412,7 @@ impl Orchard {
         self.tools.listens_at(host.port());
         self.tell_readers().await?;
         self.store.end_old_drafts().await?;
+        self.drop_unfinished_copies().await;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(|orchard| async move {

@@ -444,7 +444,7 @@
                   "$ref": "#/$defs/name"
                 },
                 "entries": {
-                  "description": "The value is the ID of an entry of one of these sorts, by their `name` in `entries` of the kind. Orchard lets the owner choose one, and refuses an ID that the last reading does not have.",
+                  "description": "The value is the ID of an entry of one of these sorts, by their `name` in `entries` of the kind. Orchard lets the owner choose one, and refuses an ID that it has not read or that is known to be gone.",
                   "type": "array",
                   "minItems": 1,
                   "maxItems": 16,
