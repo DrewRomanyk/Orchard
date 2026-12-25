@@ -1,16 +1,19 @@
 use std::{
-    fs,
+    fs, mem,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind,
-    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at,
-    check, environment, failure, for_commands, gateway, installed, instructions_stay_inside,
-    models, probe, ran, started_by, steers, text,
+    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhatIsLeft,
+    WhyNot, at, check, environment, failure, for_commands, gateway, installed,
+    instructions_stay_inside, left, models,
+    probe::{self, Next, Talked},
+    ran, started_by, steers, text,
 };
 use crate::{
     error::{Result, refused},
@@ -50,12 +53,16 @@ const OFF: &[&str] = &[
     "workspace_dependencies",
 ];
 
+/// Also when it is only asked something.
+const QUIET: &[&str] = &[
+    "check_for_update_on_startup=false",
+    "analytics.enabled=false",
+];
+
 const SETTINGS: &[&str] = &[
     "approval_policy=\"never\"",
     "web_search=\"disabled\"",
     "allow_login_shell=false",
-    "check_for_update_on_startup=false",
-    "analytics.enabled=false",
     "history.persistence=\"none\"",
     "skills.bundled.enabled=false",
     "skills.include_instructions=false",
@@ -241,6 +248,45 @@ impl Adapter for Codex {
         models::of_codex(&answer.out)
     }
 
+    /// Its help calls the app server experimental. With 0.179.0 it started no thread for this.
+    fn what_is_left(&self, stop: &AtomicBool) -> std::result::Result<WhatIsLeft, WhyNot> {
+        if self.by_use.is_some() {
+            let why = "Orchard does not know the limits of an account that is paid by use";
+            return Err(WhyNot::definite(why));
+        }
+        let mut args = vec!["app-server", "--listen", "stdio://"];
+        // It has no switch that leaves out the owner's own setup, so turn off what a run does too.
+        args.extend(QUIET.iter().flat_map(|setting| ["--config", setting]));
+        args.extend(OFF.iter().flat_map(|feature| ["--disable", feature]));
+        let command = probe::question(&self.program, &args, OWN, &[]);
+        let about =
+            json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
+        let hello = json!({ "id": 1, "method": "initialize",
+            "params": { "clientInfo": about, "capabilities": null } });
+        let begin = json!({ "method": "initialized" });
+        let ask = json!({ "id": 2, "method": "account/rateLimits/read" });
+        let mut has_begun = false;
+        let talked = probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
+            let said: Value = serde_json::from_str(line).unwrap_or_default();
+            match (said["id"].as_i64(), said.get("result")) {
+                // It only tells something.
+                (None, _) if said["id"].is_null() => Next::Wait,
+                (Some(1), Some(_)) if !mem::replace(&mut has_begun, true) => {
+                    Next::Say(format!("{begin}\n{ask}\n"))
+                }
+                (Some(2), Some(limits)) => Next::Done(left::of_codex(limits)),
+                // It wants something, such as a sign-in, or it does not know the question.
+                _ => Next::Stop,
+            }
+        });
+        match talked {
+            Err(_) => Err(WhyNot::no_version(&self.program, "Codex")),
+            Ok(Talked::TooSlow) => Err(WhyNot::slow("Codex")),
+            Ok(Talked::Said(Some(left))) => Ok(left),
+            Ok(Talked::Said(None) | Talked::Stopped) => Err(WhyNot::not_left("Codex")),
+        }
+    }
+
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
         instructions_stay_inside(&assignment.folder, steers::CODEX)?;
@@ -270,7 +316,7 @@ impl Adapter for Codex {
         }
         let effort = assignment.effort.as_ref();
         let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
-        let settings = SETTINGS.iter().map(|s| (*s).to_owned());
+        let settings = SETTINGS.iter().chain(QUIET).map(|s| (*s).to_owned());
         let own = [
             Self::variables(assignment),
             Self::permissions(assignment, &program),

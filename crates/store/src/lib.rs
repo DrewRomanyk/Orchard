@@ -555,6 +555,14 @@ mod tests {
         sqlx::query(change).execute(&store.1).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn a_moment_of_somebody_else_is_written_like_all_others() {
+        let (_dir, store) = store().await;
+        let at = store.moment(1_798_162_942).await.unwrap();
+        assert_eq!(at.as_deref(), Some("2026-12-25T01:42:22Z"));
+        assert_eq!(store.moment(i64::MAX).await.unwrap(), None);
+    }
+
     /// One writer without a break kept the others out until they gave up, after 5 seconds.
     #[tokio::test]
     async fn changes_are_written_in_the_order_they_came() {
