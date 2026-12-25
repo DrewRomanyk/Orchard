@@ -3196,10 +3196,9 @@ async fn an_account_whose_yes_was_taken_back_is_as_new_and_nothing_starts_on_it(
     assert_eq!(back.accounts, team.two.plugin_accounts("home").await?);
     let stopped = back.cut_off;
     assert_eq!(team.two.still_cut_off("home").await?.len(), 2);
-    done(team.two.stop(tap(), &elsewhere.phase, 1).await?);
     team.two.end_run(&first, Ending::Finished, "", None).await?;
     let left = team.two.still_cut_off("home").await?;
-    assert!(left.contains(&late) && left.contains(&elsewhere) && left.len() == 2);
+    assert_eq!(left, std::slice::from_ref(&late), "the other one is over");
     assert_eq!(of(&stopped.iter().collect::<Vec<_>>()).len(), 2);
     assert!(!works(&first).await? && !works(&late).await?);
     assert!(works(&elsewhere).await?, "that is another account");
@@ -3386,11 +3385,8 @@ async fn a_start_and_a_taking_back_at_once_never_both_happen() -> Result<()> {
             }
             (start, back) => {
                 let denied = Tapped::Refused(Refusal::Handoff(Blocked::Denied));
-                assert_eq!(
-                    (start, back),
-                    (denied, Tapped::Done(vec![])),
-                    "round {round}"
-                );
+                assert_eq!(start, denied, "round {round}");
+                assert_eq!(done(back).cut_off, [], "round {round}");
                 if plugin {
                     done(
                         team.one

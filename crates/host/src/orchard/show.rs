@@ -1171,7 +1171,7 @@ pub fn at_work(
             title: title.or_else(|| thread.map(|thread| thread.begins.clone())),
             phase_id: one.phase,
             generation: one.generation,
-            name: one.name,
+            name: thread.map_or(one.name, |_| "Thread".into()),
             project_id: one.project,
             task_id: one.task,
             thread_id: thread.map(|thread| thread.id.clone()),

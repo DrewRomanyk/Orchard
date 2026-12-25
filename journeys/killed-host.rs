@@ -973,12 +973,13 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let lead = json!({ "accountId": "stand-in", "startsItself": false });
     let set = format!("/api/projects/{project}/lead");
     host.tap(&set, &lead);
-    let hello = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
+    let hello = json!({ "text": "Hello.", "accountId": "stand-in", "signedIn": "stand-in",
+        "generation": 0, "working": false, "newest": 0,
         "reviewed": false });
     host.tap(&format!("{set}/messages"), &hello);
     until("the Lead works", &|| agents() == 1);
     let was = host.get("/api/projects")[0]["lead"].clone();
-    let off = json!({ "was": { "accountId": was["accountId"], "startsItself": false },
+    let off = json!({ "startsItself": false, "was": { "accountId": was["accountId"], "startsItself": false },
         "working": 1 });
     breaks_off(&set, &off, None);
 
