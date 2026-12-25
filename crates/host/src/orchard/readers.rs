@@ -193,15 +193,12 @@ fn count(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// Who wrote the title of each task.
-struct Titles(BTreeSet<String>);
+/// Who wrote the title of each task, if it was not the owner.
+struct Titles(BTreeMap<String, WrittenBy>);
 
 impl Titles {
     fn of(&self, id: &str, title: &str) -> NamedTask {
-        let by = match self.0.contains(id) {
-            true => WrittenBy::Lead,
-            false => WrittenBy::Owner,
-        };
+        let by = self.0.get(id).copied().unwrap_or(WrittenBy::Owner);
         NamedTask {
             id: id.into(),
             title: words(by, title),
@@ -288,6 +285,7 @@ impl ReaderDesk for Orchard {
         let (known, inbox) = self.needs().await?;
         let tasks = &known.tasks;
         let titles = self.titles().await?;
+        let strange = self.store.reviews_for_strangers(SPACE).await?;
         let projects = self.store.projects(SPACE).await?;
         let mut standing: BTreeMap<&str, StandingProject> = BTreeMap::new();
         for project in &projects {
@@ -335,6 +333,8 @@ impl ReaderDesk for Orchard {
             let Some((what, said)) = asked(&item, by_lead) else {
                 continue;
             };
+            // A connected tool can reach all that the owner can, so like a Lead it hears nothing of it.
+            let said = said.filter(|_| !strange.contains(&task.id));
             project.needs_you += 1;
             let phase = item.phase_id.as_ref();
             let phase = phase.and_then(|id| task.phases.iter().find(|phase| phase.id == *id));
@@ -525,8 +525,11 @@ impl Orchard {
     }
 
     async fn titles(&self) -> Reply<Titles> {
-        let proposed = self.store.proposed_tasks(SPACE).await?;
-        Ok(Titles(proposed.into_iter().collect()))
+        let proposed = self.store.proposed_tasks(SPACE).await?.into_iter();
+        let others = self.store.titled_by_others(SPACE).await?.into_iter();
+        let proposed = proposed.map(|task| (task, WrittenBy::Lead));
+        let others = others.map(|task| (task, WrittenBy::Others));
+        Ok(Titles(proposed.chain(others).collect()))
     }
 }
 

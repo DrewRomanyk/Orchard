@@ -427,8 +427,16 @@ impl Orchard {
         fault::point("copied");
         if let RunFor::Task { project, .. } = &standing.is_for {
             let project = self.project_view(project).await?;
-            self.try_programs(worker, account, &project, adapter.clone(), &assignment)
-                .await?;
+            let strange = standing.before.is_some();
+            self.try_programs(
+                worker,
+                account,
+                &project,
+                adapter.clone(),
+                &assignment,
+                strange,
+            )
+            .await?;
         }
         if stopped(told) {
             return Ok(None);
@@ -524,7 +532,7 @@ impl Orchard {
         standing: &Standing,
     ) -> Reply<Assignment> {
         let copy = self.copy_for(standing).await?;
-        let commit = Commit::parse(&standing.files)?;
+        let start = standing.clone();
         let (role, task, project) = match &standing.is_for {
             RunFor::Task { .. } => (Role::Worker, WORKER, None),
             RunFor::Lead { project } => {
@@ -548,12 +556,20 @@ impl Orchard {
         let orchard_store::Asks { model, effort } = standing.asks.clone();
         let orchard = self.clone();
         runner(move || {
-            copy.copy(&commit, &folder)?;
+            let files = laid_out(&copy, &start)?;
+            let strange = start.before.is_some();
+            match strange {
+                true => copy.copy_to_review(&files, &folder)?,
+                false => copy.copy(&files, &folder)?,
+            }
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
-            let tools = orchard
-                .programs
-                .of(&orchard.options.path, &orchard.places, &folder);
+            let tools = orchard.programs.of_worker(
+                &orchard.options.path,
+                &orchard.places,
+                &folder,
+                strange,
+            );
             let mut read = tools.readable;
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;
@@ -822,8 +838,11 @@ impl Orchard {
                 self.make_sure(worker, process, known).await?;
             }
             Some(Remains::Plugin(run, room)) => {
-                self.end_room_of(worker, room).await?;
-                fault::point("room ended");
+                // Only a run that was about to have one has one to end.
+                if let Some(since) = &run.room {
+                    self.end_room_of(worker, since, room).await?;
+                    fault::point("room ended");
+                }
                 self.end_through_plugin(worker, &run).await?;
             }
             None => {}
@@ -909,7 +928,6 @@ impl Orchard {
     async fn keep_edits(&self, worker: &Worker) -> Reply<()> {
         let standing = self.standing(worker).await?;
         let copy = self.copy_for(&standing).await?;
-        let last = Commit::parse(&standing.files)?;
         let (folder, keep) = (self.places.work(worker), self.places.kept(worker));
         let (phase, run) = (
             places::name(&worker.phase)?,
@@ -919,6 +937,7 @@ impl Orchard {
             if fs::symlink_metadata(&folder).is_err() {
                 return Ok(Edits::default());
             }
+            let last = laid_out(&copy, &standing)?;
             match copy.set_aside(&folder, &last, &phase, run) {
                 Ok(aside) => {
                     let kept = aside.kept.map(|kept| {
@@ -1017,11 +1036,11 @@ impl Orchard {
         if folder.exists() {
             let standing = self.standing(worker).await?;
             let copy = self.copy_for(&standing).await?;
-            let last = Commit::parse(&standing.files)?;
             let keep = self.places.kept(worker);
             let phase = places::name(&worker.phase)?;
             let run = worker.generation.unsigned_abs();
             runner(move || {
+                let last = laid_out(&copy, &standing)?;
                 copy.clean(&folder, &last, &phase, run, &keep)?;
                 copy.discard(&folder, &last)
             })
@@ -1068,6 +1087,15 @@ impl Orchard {
             None => "own words".into(),
         });
         Ok((task.title.clone(), phase.name.clone(), answer))
+    }
+}
+
+/// What the folder of a worker has before it changes anything.
+fn laid_out(copy: &Project, standing: &Standing) -> orchard_runner::Result<Commit> {
+    let files = Commit::parse(&standing.files)?;
+    match &standing.before {
+        Some(before) => copy.as_before(&files, &Commit::parse(before)?),
+        None => Ok(files),
     }
 }
 

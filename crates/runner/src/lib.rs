@@ -43,7 +43,7 @@ pub use git::{
     Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack, Upstream,
     Words, WouldJoin, Written, author, incoming, park, remove,
 };
-pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
+pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
 pub use guard::stop_guarded;
 pub use port::{Listening, free_port};
 pub use private::{RunFolder, TOOL_LOG};
@@ -52,6 +52,6 @@ pub use sandbox::{CheckRoom, Network, Sandbox};
 pub use serve::Served;
 pub use text::plain;
 pub use toolbox::{
-    Outcome, Toolbox, Tried, Where, before_mise, mise_trust, small_file, try_programs,
+    Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust, small_file, try_programs,
 };
 pub use way_out::{MOST_TO_TOOLS, Reach, Tools};

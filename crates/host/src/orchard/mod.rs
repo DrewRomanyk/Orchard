@@ -4,6 +4,7 @@
 //! The database is what is true. Work on files and processes is recorded before it starts or
 //! right after it is done, always in an order that [`repair`] can finish after a crash.
 
+mod accepts;
 mod accounts;
 mod asks;
 mod attached;
@@ -33,6 +34,7 @@ mod projects;
 mod readers;
 mod reading;
 mod repair;
+mod reviews;
 mod rooms;
 mod runs;
 mod sending;
@@ -146,6 +148,8 @@ pub struct Parts {
     /// How asking about each opened pull request went.
     followed: Mutex<HashMap<String, follow::Followed>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
+    /// The newest look at a pull request in each project, for a while.
+    offered: Mutex<HashMap<String, Arc<reviews::Offered>>>,
     /// The last look for merges in each project that ended.
     looks: Mutex<HashMap<String, merges::Look>>,
     /// The last answer in each project.
@@ -300,6 +304,7 @@ impl Orchard {
             unsure: Mutex::default(),
             followed: Mutex::default(),
             looked: Mutex::default(),
+            offered: Mutex::default(),
             looks: Mutex::default(),
             fits: Mutex::default(),
             too_slow: Mutex::default(),

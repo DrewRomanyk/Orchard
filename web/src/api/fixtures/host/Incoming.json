@@ -2,7 +2,16 @@
   {
     "author": "sam",
     "base": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "checks": [
+      "Tests"
+    ],
     "copy": "sam/timer",
+    "design": "What is wrong with it?",
+    "earlier": {
+      "taskId": "t1",
+      "title": "Review #12: Ring later",
+      "version": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+    },
     "files": [
       {
         "holds": "ordinary",
@@ -34,7 +43,11 @@
       "name": "12",
       "scope": "tide/timer"
     },
+    "keptOut": [
+      "Browser"
+    ],
     "link": "https://github.com/tide/timer/pull/12",
+    "look": "look-1",
     "more": 0,
     "onto": "next",
     "readAt": "2026-12-24T10:00:00.000Z",
@@ -47,6 +60,10 @@
   },
   {
     "base": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "checks": [
+      "Tests"
+    ],
+    "design": "What is wrong with it?",
     "files": [
       {
         "holds": "ordinary",
@@ -78,7 +95,11 @@
       "name": "12",
       "scope": "tide/timer"
     },
+    "keptOut": [
+      "Browser"
+    ],
     "link": "https://github.com/tide/timer/pull/12",
+    "look": "look-1",
     "more": 0,
     "onto": "next",
     "readAt": "2026-12-24T10:00:00.000Z",

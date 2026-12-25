@@ -9,7 +9,7 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, try_programs,
+    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, try_programs,
 };
 use orchard_store::{ProjectView, Worker};
 
@@ -47,6 +47,16 @@ impl Programs {
             Toolbox::new(path, &home).with_choice_for_npm(path, &home, &places.private())
         });
         here.for_project(project, &home)
+    }
+
+    /// For a worker in this folder, wherever its commands run. `strange` means that somebody else
+    /// can have written what is in there. Blocks.
+    pub fn of_worker(&self, path: &str, places: &Places, folder: &Path, strange: bool) -> Toolbox {
+        let mut tools = self.of(path, places, folder);
+        if strange {
+            tools.env.extend(mise_ignores(folder));
+        }
+        tools
     }
 
     /// The brief of a run through a plugin. Its commands run in the shell of that product, which
@@ -99,6 +109,7 @@ fn home() -> PathBuf {
 impl Orchard {
     /// Tries the usual programs and those of the project's checks in this worker's sandbox,
     /// unless that was done for this project and account, and puts the answer into its brief.
+    /// `strange` means that somebody else can have written what is in its folder.
     pub(super) async fn try_programs(
         &self,
         worker: &Worker,
@@ -106,6 +117,7 @@ impl Orchard {
         project: &ProjectView,
         adapter: Arc<dyn Adapter>,
         assignment: &Assignment,
+        strange: bool,
     ) -> Reply<()> {
         let (orchard, folder) = (self.clone(), assignment.folder.clone());
         let scratch = assignment.scratch.clone();
@@ -119,7 +131,15 @@ impl Orchard {
             )
         });
         let (tools, trust) = tools.await?;
-        let first = trust.map(|set| first(&set));
+        let first = trust.map(|set| match strange {
+            // They can name any command, or a script that is somebody else's now.
+            true => {
+                "This project has settings for mise, and somebody else can have changed what they \
+                     start. So mise reads none of them for you. Leave it like that."
+                    .into()
+            }
+            false => first(&set),
+        });
         let question = Question {
             project: project.id.clone(),
             account: account.into(),
@@ -203,7 +223,7 @@ fn pinned(tools: &Toolbox, (path, env): (&str, &[(String, String)])) -> Option<S
     }
     (!sets.is_empty()).then(|| {
         format!(
-            "This project pins its programs, and your shell can miss them or find others. Begin \
+            "Your shell can miss what Orchard sets for this project, or find other programs. Begin \
              each command line with `export {};`",
             sets.join(" ")
         )

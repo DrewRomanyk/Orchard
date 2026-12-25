@@ -19,7 +19,12 @@ const MOST_PARTS: usize = 32;
 
 /// The skills of `packs/orchard`. A test compares them. An agent must not take a skill of a bundle
 /// for one about Orchard.
-const OWN_SKILLS: [&str; 3] = ["work-on-orchard", "extend-orchard", "project-lead"];
+const OWN_SKILLS: [&str; 4] = [
+    "work-on-orchard",
+    "extend-orchard",
+    "project-lead",
+    "review-a-pull-request",
+];
 
 const TOKEN: &str = "token must hold commands under read and act, such as \
     [\"desk-login\", \"token\"], and never a token itself";

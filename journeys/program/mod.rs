@@ -1068,14 +1068,18 @@ pub fn answer(task: &Value, question: &Value) -> (String, Value) {
 /// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
 pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
-    let run = format!("private/runs/{id}-{generation}/secret/token");
-    let path = place.data().join(run);
+    let run = format!("private/runs/{id}-{generation}");
+    // A run in a closed room has the second one.
+    let paths = ["secret/token", "for-room/token"].map(|token| place.data().join(&run).join(token));
     let began = Instant::now();
-    while !path.is_file() {
+    let path = loop {
+        if let Some(path) = paths.iter().find(|path| path.is_file()) {
+            break path;
+        }
         assert!(began.elapsed().as_secs() < 20, "no run");
         sleep(Duration::from_millis(30));
-    }
-    let run = orchard_host::RunFile::read(&path).unwrap();
+    };
+    let run = orchard_host::RunFile::read(path).unwrap();
     let (host, token, body) = (run.host, &run.token, given.to_string());
     let request = format!(
         "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\

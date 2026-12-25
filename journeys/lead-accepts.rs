@@ -313,6 +313,18 @@ impl Trial {
         Ok(lead.worker)
     }
 
+    /// The task reviews the pull request of a stranger, whose words the worker has read.
+    async fn reviews(&self, task: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
+            VALUES ('home',?1,'github.com','tide/timer','12',?1,'start',0,'others_copy')",
+        )
+        .bind(task)
+        .execute(&self.desk.raw)
+        .await?;
+        Ok(())
+    }
+
     async fn yes(&self, lead: &Worker, result: &str) -> Result<LeadAnswer> {
         let yes = (self.desk.store).accept_as_lead(lead, result, YES, order().policy);
         yes.await
@@ -930,4 +942,23 @@ async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
     );
     assert_eq!(trial.decided(&next).await?, None);
     Ok(())
+}
+
+#[tokio::test]
+async fn only_the_owner_accepts_the_review_of_a_pull_request() -> Result<()> {
+    let trial = Trial::open().await?;
+    let why = "It reviews a pull request. Whoever wrote that can steer what the reviewer says, so \
+               only you accept it.";
+    let (task, result) = trial.built().await?;
+    trial.reviews(&task).await?;
+    assert!(!trial.offer(&result, &nothing()).await?);
+    assert_eq!(trial.view(&result).await?.because, why);
+    assert!(!matches!(trial.start_lead().await?, LeadStarted::New(_)));
+
+    // Also the step that stores a yes looks for itself, however the Lead came to the result.
+    let (task, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    trial.reviews(&task).await?;
+    let owner = LeadAnswer::OwnerHasIt(why.into());
+    trial.refused(&lead, &result, owner).await
 }
