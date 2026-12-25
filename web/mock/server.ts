@@ -1133,6 +1133,9 @@ export class Mock {
     const create = onto ? undefined : this.artifacts.opening(upstream);
     const begins = (from: "fixed" | "starts") => Object.fromEntries((create?.[from] ?? []).map(({ name, value }) => [name, value]));
     const { draft, ...words }: Partial<Pick<T.SendPullRequest, "title" | "text" | "draft">> = { ...begins("starts"), ...(before && { title: before.title, text: before.text.includes(over) ? before.text : `${over}${before.text}` }), ...begins("fixed") };
+    // Less than the Host knows, as with the title.
+    const does = [/@\w+/, /\bfixes #\d+/i].map((one, i) => [one.exec(words.text ?? "")?.[0], i ? "would close that issue" : "would call them"]).filter(([word]) => word);
+    const textDoes = does.length ? `On GitHub, ${does.map(([word, what]) => `“${word}” ${what}`).join(", ")}.` : undefined;
     const parent = onto ? (earlier?.state === "half" ? this.#texts.get(task.id)?.parent : earlier?.commit) : earlier?.stands === "merged" ? earlier.commit : task.phaseDetails[0]?.baseCommit;
     return {
       sends: {
@@ -1142,7 +1145,7 @@ export class Mock {
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: onto ? last.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, ...(onto && { stays: this.words.get(task.id) ?? { title: task.title, text: "" } }), text: onto ? "" : `${over}${task.outcome}\n\n${last.result.summary}${last.result.decision?.note ? `\n\n**What the owner tested**\n\n${last.result.decision.note}` : ""}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
-      leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...words, ...(create && { create }), ...(draft === true && { draft }), ...more,
+      leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...words, ...(textDoes && { textDoes }), ...(create && { create }), ...(draft === true && { draft }), ...more,
     };
   }
 

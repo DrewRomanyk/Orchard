@@ -99,7 +99,7 @@ In a file that two touch, whoever is not the owner adds and moves nothing. The n
 
 ### C also does
 
-Ca has the cases C1 to C4, C8, C11 to C13 and C15 to C19, and Cb the others.
+Ca has the cases C1 to C4, C8, C11 to C13 and C15 to C22, and Cb the others.
 
 - Cb: `NewSending` makes the commit from `title` and `credit`. A title of its own for the pull request must not get into the commit, so it is another column.
 
@@ -238,6 +238,9 @@ CREATE TABLE create_wishes (
 | C17 | **No:** GitHub calls the repository something else now | Nothing is sent. Of one whose kind does not say where it is, nothing happens by itself. |
 | C18 | **No:** an override calls it a request, or wants more than one try | Refused with the line. Orchard looks at the place itself, so there is no outcome to wait for. |
 | C19 | A rule asks a bot to merge what was just opened | It is read at once, and the bot is asked. No later commit goes there before that has an end. |
+| C20 | **No:** while the commit is on its way, the owner hides Create, changes how the kind opens it, or chooses somebody else | The branch is there, and nobody opens anything. The page says so and offers to send it anew. |
+| C21 | **No:** somebody else opened one from our branch with our commit, before us or after a lost answer | It is linked, and no rule acts before the owner says that it belongs here |
+| C22 | **No:** the kind gives our address the ID of another artifact | Nothing is linked. Orchard asks again later. |
 
 ## Left open
 

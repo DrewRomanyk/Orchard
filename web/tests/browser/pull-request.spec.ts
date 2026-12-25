@@ -618,6 +618,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   await part.getByRole("button", { name: "Send the later result…" }).click();
   await expect(part).toContainText("it merges nothing with this tap.Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once. Close without a merge and Merge can then happen by themselves, by your rules.");
   await expect(part).toContainText("Orchard adds the commit to the branch of #7, as you on GitHub.");
+  await expect(part).toContainText("Mails about it cannot be taken back.");
   await audit(page);
 });
 
@@ -641,6 +642,7 @@ test("one that was open already is linked by Orchard, and the owner still says t
   mock.project("prj-orchard").upstream!.opens = "gh";
   const part = await look(page, orchard);
   await expect(part).toContainText("Orchard sends the branch and opens the pull request, as you on GitHub.");
+  await expect(part.getByText("Mails about it cannot be taken back.")).toHaveCount(1);
   await part.getByRole("button", { name: "Send it to tide/timer" }).click();
   await expect(part).toContainText("Orchard is sending it");
   mock.kindFinds = false;
@@ -662,7 +664,7 @@ function differs({ mock }: Orchard, places: Record<string, object>) {
 
 test("how the owner wants it opened at this repository stands before the tap, and at another one nothing does", async ({ page, orchard }) => {
   accepted(orchard);
-  const mine = { title: "Open it for the shop", says: "Opens it with the template.", with: { draft: true }, starts: { text: "Why?" } };
+  const mine = { title: "Open it for the shop", says: "Opens it with the template.", with: { draft: true }, starts: { text: "Ask @kim. Fixes #12" } };
   differs(orchard, { "github.com/tide/clock": mine });
   let part = await look(page, orchard);
   const draft = () => part.getByRole("checkbox", { name: "As a draft" });
@@ -681,12 +683,17 @@ test("how the owner wants it opened at this repository stands before the tap, an
   await expect(draft()).toBeChecked();
   await expect(draft()).toBeDisabled();
   await expect(part).toContainText("It is always this, from you, for github.com/tide/timer.");
-  await expect(part.getByLabel("Text")).toHaveValue("Why?");
-  await expect(part.getByLabel("Text")).toBeEditable();
+  const words = part.getByLabel("Text");
+  await expect(words).toHaveValue("Ask @kim. Fixes #12");
+  await expect(words).toBeEditable();
+  await expect(words).toHaveAccessibleDescription("It begins with your own words, from you, for github.com/tide/timer. It is sent as it is.");
+  await expect(part).not.toContainText("Orchard took words apart");
+  const does = "On GitHub, “@kim” would call them, “Fixes #12” would close that issue.";
+  await expect(part).toContainText(does);
   await audit(page);
   await part.getByRole("button", { name: "Send it to tide/timer" }).click();
   await expect(part).toContainText("Orchard is sending it");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, text: "Why?", sends: { becomes: { opens: true, shown: expect.stringContaining("for the shop") } } });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, text: "Ask @kim. Fixes #12", sends: { becomes: { opens: true, shown: expect.stringContaining("for the shop") } } });
 });
 
 test("one that begins as a draft can be sent as none, and a fixed text stays", async ({ page, orchard }) => {

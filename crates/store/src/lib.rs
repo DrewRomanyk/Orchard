@@ -95,7 +95,8 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
-    Arrived, Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There, Unlinked,
+    Arrived, Before, LeftBranch, LinkedSending, NewSending, SendingState, SendingView, Stood,
+    There, Unlinked,
 };
 pub use sessions::Role;
 pub use sqlx::Error;
@@ -533,6 +534,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "sendings",
             "verified",
             "INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1))",
+        ),
+        (
+            "sendings",
+            "by_us",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1))",
         ),
         ("upstreams", "opens", "TEXT"),
     ] {

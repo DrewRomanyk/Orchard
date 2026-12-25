@@ -41,7 +41,7 @@ switch-file/
 
 Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
 
-- It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else.
+- It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else. With the last two its `gh` finds the same sign-in as the one that Orchard pushes with.
 - Orchard compares the files with your yes before each start of the program; this is a look and no lock, so a start that is on its way can still run what changes right then, and a kind does not belong in a folder where an agent can write, such as `/tmp`.
 - Changed files are noticed everywhere in the folder, but for `.DS_Store`, which the Finder of macOS writes. A folder with `.git` at its top is no kind, so copy one out of its repository. It may lie further down in one. If the owner [brings the folder in](../../kinds/README.md), Orchard leaves `.git` and `.DS_Store` out of its copy, so such a folder is fine there.
 - It says nothing if it does not end well: with another exit code than 0, without `done`, after the time limit, or with more than 4 MiB. That is for the whole answer, which can be about 16 artifacts, so keep each below 256 KiB. Its whole process group ends with it.
@@ -407,15 +407,15 @@ It answers `did` with `made` (`id`, `title`, `link` and the same `place`), `refu
 |---|---|
 | Before the push, or in it | The owner taps "Finish". Orchard pushes the same commit with the same ID, or finds it there. |
 | Before the answer to `create` | Looks. Found: it goes on. Not found: that proves nothing for ten minutes, and "Finish" is refused until then. After that the owner decides. |
-| Opened, but not linked | Asks `find` with the address, and links what has **exactly this address as its `link`**. Anything else is not linked. Only this is repeated, each time later, once an hour in the end. |
+| Opened, but not linked | Asks `find` with the address, and links what has **exactly this address as its `link`**. Anything else is not linked, and neither is an `id` that Orchard already knows with another address. Only this is repeated, each time later, once an hour in the end. |
 
 **First Orchard stores the pull request that it looked at itself, and then it links it** with the role "The pull request of this work". From then on its news comes to the task, and the choices for this kind count for it. The task shows one card for both. Until then the card says that Orchard does not follow it yet. A link that the owner ended never comes back by itself.
 
-**The link is confirmed if the yes that opened it named the kind and it is what the owner sent,** also if `gh` opened it. When Orchard first saw it, it was open, had exactly the commit that was sent, and was a draft or none as the owner said. With another commit on top, or without the draft, the page says what is there, and the link waits for the owner's word, so no rule acts there. The same goes if the yes named no kind, because none was allowed at that moment or the pull request is older than this. If it named one that may not run right now, Orchard waits for that one and asks no other.
+**The link is confirmed if the yes that opened it named the kind and it is what the owner sent,** also if `gh` opened it. When Orchard first saw it, it was open, had exactly the commit that was sent, and was a draft or none as the owner said. With another commit on top, or without the draft, the page says what is there, and the link waits for the owner's word, so no rule acts there. **The same goes if somebody else may have opened it.** After a lost answer, or if somebody was faster, the right branch and commit prove nothing. It counts as the owner's if the `link` in `made` has its number, or if the owner's account opened it with exactly the title and text that were sent. The same goes if the yes named no kind, because none was allowed at that moment or the pull request is older than this. If it named one that may not run right now, Orchard waits for that one and asks no other.
 
 **A later commit keeps that yes,** also if nobody has linked the first one yet. The page names before each of these taps what a rule lets happen by itself then.
 
-**Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself. If the owner chooses another one after they read what would be sent, nothing is sent, and "Finish" is refused too. The same goes if how the kind opens it became another one: its files, its settings there, or what the owner changed about it.
+**Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself. If the owner chooses another one after they read what would be sent, nothing is sent, and "Finish" is refused too. The same goes if how the kind opens it became another one: its files, its settings there, or what the owner changed about it. **Orchard compares all of this once more right before the kind or `gh` is asked,** because the push before it can take minutes. Then the branch is there and nothing is opened, and the page says so and offers to send it anew. If the owner chose a kind that may not run right now, nobody opens one either.
 
 ## What is different for the owner
 
@@ -483,8 +483,8 @@ An action has a name of its own, such as `run_ci`. Then it is one more. Or it ha
 
 [`creates`](#create) is an action with the name `create`, with `title`, `says`, `with`, `starts` and `hide`, everywhere or for one place, and its program gets the `settings` of that place. The place is the repository that the project's work goes to, and GitHub itself confirms its name before each question. If it is called something else there now, nothing is sent.
 
-- **Hidden, or an entry that does not fit any more, means that nobody opens one there,** also not `gh` in its place. The owner can still choose `gh` in the project's settings.
-- `with` can fix `draft`, `title` and `text`, and `starts` say what they begin with. `{version}` is refused, because nothing is there yet.
+- **Hidden, or an entry that does not fit any more, means that nobody opens one there,** also not `gh` in its place. That stays so while the files of the kind changed or cannot be read. The owner can still choose `gh` in the project's settings.
+- `with` can fix `draft`, `title` and `text`, and `starts` say what they begin with. These are the owner's own words, so Orchard takes none of them apart, and the page names each that would call somebody or close an issue. `{version}` is refused, because nothing is there yet.
 - Nothing can stand in for it, and no action can have `"does":"create"`. `who` can only be `owner` [for now](additions.md).
 - **It is no request,** so it has no `later`, and nothing opens one a second time by itself. If nobody knows how it went, Orchard [looks there](#create), so the owner is not asked whether it happened.
 

@@ -2450,12 +2450,14 @@ impl There {
     /// number 7. `then` is what it does after that. `parts-9` has the commits of number 9.
     fn gh(&self, then: &str) {
         let opened = format!(
-            r#"{{"number":7,"state":"open","merged_at":null,"head":{{"sha":"{}","repo":{{"full_name":"tide/timer"}}}},"base":{{"ref":"main"}}}}"#,
+            r#"{{"number":7,"title":"Alarms","body":"They \"ring\".\r\n","user":{{"login":"kim"}},"state":"open","merged_at":null,"head":{{"sha":"{}","repo":{{"full_name":"tide/timer"}}}},"base":{{"ref":"main"}}}}"#,
             self.one.commit
         );
         let script = format!(
             "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\ncase \"$*\" in\n\
-             *POST*) cat > posted; echo '[{opened}]' > all; {then}\necho '{opened}';;\n\
+             *POST*) cat > posted; printf '%s' '[{opened}]' > all; {then}\nprintf '%s' '{opened}';;\n\
+             *'GET user') [ ! -e app ] || {{ echo 'gh: Resource not accessible (HTTP 403)' >&2; exit 1; }}\n\
+             echo '{{\"login\":\"kim\"}}';;\n\
              */commits*) n=${{6%/commits}}; cat parts-${{n##*/}};;\n\
              *pulls/7) . ./instead; cat one;;\n\
              *state=all*head=tide:orchard/t1-alarms*) [ ! -e away ] || exit 1; cat all;;\n\
@@ -2479,7 +2481,7 @@ impl There {
     fn send_after(&self, got: Got) -> Result<Opened, orchard_runner::Half> {
         match self.desk.project.bring(&self.one, got)? {
             Some(opened) => Ok(opened),
-            None => self.desk.project.ask_for(&self.one, got),
+            None => (self.desk.project).ask_for(&self.one, got, || Ok(())),
         }
     }
 
@@ -2623,6 +2625,7 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
         )
         .unwrap();
     };
+    let did = || Said::Did(Some(7));
     let unsure = || Said::Unsure("No answer.".into());
     let refused = || Said::Refused("Not today.".into());
     let ask = |before, open: &dyn Fn() -> Said| project.ask_for_through(&there.one, before, open);
@@ -2630,7 +2633,7 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     let maybe = got(Known::Yes, Known::Maybe);
     assert_eq!(project.bring(&there.one, Got::NOTHING), Ok(None));
 
-    let half = ask(nothing, &|| Said::Did).unwrap_err();
+    let half = ask(nothing, &|| did()).unwrap_err();
     assert_eq!(half.got, maybe);
     assert!(half.why.contains("nobody found one"), "{half:?}");
     assert_eq!(ask(nothing, &unsure).unwrap_err().got, maybe);
@@ -2641,7 +2644,7 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     // It opened one, and somebody had put something else into it.
     let half = ask(nothing, &|| {
         listed(7, &"3".repeat(40));
-        Said::Did
+        did()
     });
     let half = half.unwrap_err();
     assert_eq!(half.got, maybe);
@@ -2650,13 +2653,18 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
             .contains("#7 at tide/timer is from this branch, but without")
     );
 
-    for said in [Said::Did, unsure(), refused()] {
+    for said in [did(), unsure(), refused()] {
         fs::write(there.path("all"), "[]").unwrap();
         let opened = ask(nothing, &|| {
             listed(7, commit);
             said.clone()
         });
-        assert_eq!(opened, Ok(ours(7)));
+        // Without a number of its own it can be the one of somebody else.
+        let opened_7 = Opened {
+            by_us: said == did(),
+            ..ours(7)
+        };
+        assert_eq!(opened, Ok(opened_7));
     }
     assert!(!there.path("posted").exists(), "gh opened nothing");
 
@@ -2667,7 +2675,7 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
         listed(7, &on_top);
         let both = serde_json::json!([{ "sha": commit }, { "sha": on_top }]);
         fs::write(there.path("parts-7"), both.to_string()).unwrap();
-        Said::Did
+        did()
     });
     let more = Opened {
         as_sent: false,
@@ -2680,6 +2688,50 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     git(&there.git, &now_main);
     let half = ask(nothing, &|| panic!("nobody may open this")).unwrap_err();
     assert_eq!(half.got, nothing);
+}
+
+/// Somebody else can open one from our branch as soon as it is there. Theirs is never taken for ours.
+#[test]
+fn only_the_one_with_our_account_and_our_words_is_ours_after_a_lost_answer() {
+    let by_us = |change: &dyn Fn(&mut serde_json::Value), files: &[&str]| {
+        let there = There::new();
+        files
+            .iter()
+            .for_each(|name| fs::write(there.path(name), "").unwrap());
+        there.gh("exit 1");
+        assert_eq!(there.send().unwrap().by_us, files.is_empty());
+        let mut all: serde_json::Value =
+            serde_json::from_slice(&fs::read(there.path("all")).unwrap()).unwrap();
+        change(&mut all[0]);
+        fs::write(there.path("all"), all.to_string()).unwrap();
+        let look = there.desk.project.look(&there.one, Got::UNKNOWN, false);
+        let Found::Ours(opened) = look.unwrap().found else {
+            panic!("it has our commit")
+        };
+        assert_eq!(opened.number, all[0]["number"].as_u64().unwrap());
+        opened.by_us
+    };
+    assert!(by_us(&|_| {}, &[]));
+    assert!(!by_us(&|one| one["user"]["login"] = "sam".into(), &[]));
+    assert!(!by_us(&|one| one["user"] = serde_json::Value::Null, &[]));
+    assert!(!by_us(&|one| one["title"] = "Alarms, soon".into(), &[]));
+    assert!(!by_us(&|one| one["body"] = "Mine".into(), &[]));
+    // GitHub does not say who this sign-in is.
+    assert!(!by_us(&|_| {}, &["app"]));
+
+    // Of two with our commit it is the one of ours, wherever it stands in the list.
+    let there = There::new();
+    there.send().unwrap();
+    let mut all: serde_json::Value =
+        serde_json::from_slice(&fs::read(there.path("all")).unwrap()).unwrap();
+    let mut theirs = all[0].clone();
+    theirs["number"] = 9.into();
+    theirs["state"] = "closed".into();
+    theirs["user"]["login"] = "sam".into();
+    all.as_array_mut().unwrap().insert(0, theirs);
+    fs::write(there.path("all"), all.to_string()).unwrap();
+    let look = there.desk.project.look(&there.one, Got::UNKNOWN, false);
+    assert_eq!(look.unwrap().found, Found::Ours(ours(7)));
 }
 
 #[test]
@@ -2734,6 +2786,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
         draft: false,
         as_sent: false,
         merged_as: None,
+        by_us: false,
     };
     assert_eq!(there.send_after(sent), Ok(found));
 
@@ -2795,6 +2848,7 @@ fn ours(number: u64) -> Opened {
         draft: false,
         as_sent: true,
         merged_as: None,
+        by_us: true,
     }
 }
 
@@ -2844,7 +2898,11 @@ fn a_branch_that_was_merged_and_removed_does_not_come_back() {
         { "number": 5, "state": "open", "head": head(commit), "base": { "ref": "main" } },
     ]);
     fs::write(there.path("all"), all.to_string()).unwrap();
-    assert_eq!(there.send(), Ok(ours(5)));
+    let theirs = Opened {
+        by_us: false,
+        ..ours(5)
+    };
+    assert_eq!(there.send(), Ok(theirs));
     assert_eq!((there.branches(), there.posts()), (main, 0));
 
     fs::write(
@@ -2899,6 +2957,7 @@ fn what_somebody_changed_in_between_is_said() {
         draft: false,
         as_sent: false,
         merged_as: None,
+        by_us: true,
     };
     assert_eq!(has(&[ours_there, &other]), Ok(opened));
     let without = has(&[&other]).unwrap_err();
@@ -2916,9 +2975,19 @@ fn what_somebody_changed_in_between_is_said() {
     assert_eq!(project.bring(&there.one, Got::NOTHING), Ok(None));
     let now_main = ["update-ref", "refs/heads/orchard/t1-alarms", "main"];
     git(&there.git, &now_main);
-    let half = project.ask_for(&there.one, Got::NOTHING).unwrap_err();
+    let ask = |may_open| project.ask_for(&there.one, Got::NOTHING, || may_open);
+    let half = ask(Ok(())).unwrap_err();
     assert_eq!(half.got, got(Known::Yes, Known::No));
     assert!(half.why.contains("something else"), "{half:?}");
+    // The owner does not want it any more since the push.
+    let back = format!("refs/heads/orchard/t1-alarms {}", there.one.commit);
+    let back: Vec<_> = ["update-ref"].into_iter().chain(back.split(' ')).collect();
+    git(&there.git, &back);
+    let half = ask(Err("Not any more.".into())).unwrap_err();
+    assert_eq!(
+        (&*half.why, half.got),
+        ("Not any more.", got(Known::Yes, Known::No))
+    );
     assert_eq!(there.posts(), 0);
 
     // The only one with our commit is for another branch.
@@ -3015,7 +3084,7 @@ fn a_later_commit_goes_onto_the_open_pull_request() {
     fs::write(there.path("head"), main.trim()).unwrap();
     for state in ["open", "closed"] {
         fs::write(there.path("state"), state).unwrap();
-        let half = there.desk.project.ask_for(&there.one, Got::NOTHING);
+        let half = (there.desk.project).ask_for(&there.one, Got::NOTHING, || Ok(()));
         let half = half.unwrap_err();
         assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
         assert!(half.why.contains("does not show"), "{half:?}");

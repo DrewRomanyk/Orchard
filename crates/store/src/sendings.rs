@@ -5,7 +5,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    artifact_links::{About, LinkIds, Linked, LinkedBy, NewLink, link},
+    artifact_links::{About, Linked, LinkedBy, NewLink, link},
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
@@ -57,6 +57,16 @@ pub struct NewSending {
     pub operation: String,
 }
 
+/// What became of a link that Orchard makes for what it opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkedSending {
+    Linked,
+    /// There is nothing to link any more, or the owner took it off the task.
+    Over,
+    /// The ID belongs to an artifact with another address, so nobody knows which one the kind means.
+    Another,
+}
+
 /// An opened one that no kind follows yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unlinked {
@@ -103,6 +113,9 @@ pub enum SendingState {
         /// The commit that has the work since the merge, as the place says. `None` if it was not
         /// merged, or something else than what was sent was.
         merged_as: Option<String>,
+        /// `false` if somebody else may have opened it, as far as Orchard could tell when it first
+        /// saw it.
+        by_us: bool,
     },
 }
 
@@ -326,6 +339,7 @@ pub(crate) async fn sending(
                 draft: row.try_get("is_draft")?,
                 stood: stood(&row)?,
                 merged_as: row.try_get("merged_as")?,
+                by_us: row.try_get("by_us")?,
             },
             (None, "sending") => SendingState::Sending,
             _ => SendingState::Half {
@@ -682,11 +696,14 @@ impl Store {
                 ..
             } => ("opened", Some(*number), *as_sent, Some(*stood), "", ""),
         };
-        let (merged_as, draft) = match state {
+        let (merged_as, draft, by_us) = match state {
             SendingState::Opened {
-                merged_as, draft, ..
-            } => (merged_as.as_deref(), *draft),
-            _ => (None, false),
+                merged_as,
+                draft,
+                by_us,
+                ..
+            } => (merged_as.as_deref(), *draft, *by_us),
+            _ => (None, false, true),
         };
         let stood = Stood::ALL.iter().find(|(one, _)| Some(*one) == stood);
         let mut tx = self.write().await?;
@@ -697,8 +714,9 @@ impl Store {
                 unsure_since=iif('maybe' IN (iif(branch_there='yes','yes',?5), ?6),
                     iif(state='half', coalesce(unsure_since,?7), ?7), NULL),
                 branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9,
-                merged_as=?13, is_draft=?14,
-                verified=(?1='opened' AND ?3 AND ?4 IS 'open' AND (onto IS NOT NULL OR draft=?14))
+                merged_as=?13, is_draft=?14, by_us=?15,
+                verified=(?1='opened' AND ?3 AND ?15 AND ?4 IS 'open'
+                    AND (onto IS NOT NULL OR draft=?14))
             WHERE space=?10 AND id=?11 AND tries=?12 AND state IN ('sending','half')",
         )
         .bind(name)
@@ -714,7 +732,8 @@ impl Store {
         .bind(id)
         .bind(tries)
         .bind(merged_as)
-        .bind(draft);
+        .bind(draft)
+        .bind(by_us);
         changed.execute(&mut *tx).await?;
         tx.commit().await
     }
@@ -908,14 +927,13 @@ impl Store {
     /// Links what a kind found for the opened one `id` to its task, once. If the owner's yes did not name
     /// this kind, or Orchard saw something else there than they agreed to, they have to confirm the
     /// link, so that no rule acts.
-    /// `None` if there is nothing to link any more.
     pub async fn link_sending(
         &self,
         space: &str,
         id: &str,
         (kind, theirs, title, address): (&str, &str, &str, Option<&str>),
         now: i64,
-    ) -> Result<Option<LinkIds>> {
+    ) -> Result<LinkedSending> {
         let mut tx = self.write().await?;
         let one: Option<(String, String, Option<String>, String)> = sqlx::query_as(
             "SELECT task, result, iif(verified AND as_sent, confirms, NULL), sent_by
@@ -927,11 +945,24 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let Some((task, result, confirms, who)) = one else {
-            return Ok(None);
+            return Ok(LinkedSending::Over);
         };
         let touches = Touches::Accepted(&result);
         if touches.refused(&mut tx, space).await?.is_some() {
-            return Ok(None);
+            return Ok(LinkedSending::Over);
+        }
+        let is_another: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM artifacts WHERE space=?1 AND kind=?2 AND theirs=?3
+                AND lower(link) IS NOT lower(?4))",
+        )
+        .bind(space)
+        .bind(kind)
+        .bind(theirs)
+        .bind(address)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_another {
+            return Ok(LinkedSending::Another);
         }
         let taken_off: Option<String> = sqlx::query_scalar(
             "SELECT a.id FROM artifacts a WHERE a.space=? AND a.kind=? AND a.theirs=?
@@ -947,7 +978,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let (artifact, linked) = match taken_off {
-            Some(artifact) => (artifact, None),
+            Some(artifact) => (artifact, LinkedSending::Over),
             None => {
                 let new = NewLink {
                     kind,
@@ -967,7 +998,7 @@ impl Store {
                         Linked::New(ids) => (ids, Some(named)),
                         // What the owner confirmed already stays so.
                         Linked::Already(ids) => (ids, named.then_some(true)),
-                        _ => return Ok(None),
+                        _ => return Ok(LinkedSending::Over),
                     };
                 sqlx::query(
                     "UPDATE artifact_links SET confirmed=?1 WHERE space=?2 AND id=?3
@@ -978,7 +1009,7 @@ impl Store {
                 .bind(&ids.link)
                 .execute(&mut *tx)
                 .await?;
-                (ids.artifact.clone(), Some(ids))
+                (ids.artifact, LinkedSending::Linked)
             }
         };
         sqlx::query("UPDATE sendings SET artifact=? WHERE space=? AND id=?")

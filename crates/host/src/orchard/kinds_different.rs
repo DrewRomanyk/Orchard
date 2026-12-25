@@ -31,7 +31,7 @@ pub(super) struct Different {
 
 impl Different {
     pub fn of(kind: &packs::Kind, view: OverrideView) -> Self {
-        let says = parse_override(kind, &view.text).map_err(|why| {
+        let says = parse_override(&kind.name, &view.text).map_err(|why| {
             let why = said(why).into_iter().map(|one| one.why);
             format!(
                 "What is different for you cannot be read any more: {}. Change it in Settings.",

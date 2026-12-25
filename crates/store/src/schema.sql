@@ -1860,7 +1860,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- one there when the owner agreed, with its files and all that they changed about it.
 -- `confirms` is the kind that the owner saw it become an artifact of, so their yes counts for that link.
 -- That holds only if it is `verified`: when Orchard first saw it, it was open, had exactly `commit_id`,
--- and was a draft or none as the owner had sent it. `is_draft` is what it was then.
+-- was a draft or none as the owner had sent it, and was opened `by_us`. That is 0 if somebody else may
+-- have opened it. `is_draft` is what it was then.
 -- `artifact` is what it became for the task. It is written in the step that links it, and stays if the
 -- owner takes that off the task, so nothing links it a second time.
 CREATE TABLE IF NOT EXISTS sendings (
@@ -1908,6 +1909,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     artifact TEXT,
     is_draft INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1)),
     verified INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),
+    by_us INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

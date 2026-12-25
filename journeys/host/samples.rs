@@ -1832,6 +1832,7 @@ pub fn pull_request() -> PullRequest {
             text: s("They ring at eight."),
         }),
         title_problem: Some(s("The title says \"fixes #12\".")),
+        text_does: Some(s("On GitHub, “@kim” would call them.")),
         programs_unsure: Some(true),
         merged_unsure: Some(true),
         instead: Some(sending_shown()),

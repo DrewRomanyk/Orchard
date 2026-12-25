@@ -111,6 +111,9 @@ pub struct Opened {
     /// The commit that has our work since the merge, as GitHub says. After a squash or a rebase
     /// nothing else leads to it. `None` if something else than ours was merged.
     pub merged_as: Option<Commit>,
+    /// `false` if somebody else may have opened it from our branch. It is certain only if its number
+    /// is an answer to our own opening, or if the same account opened it with exactly our words.
+    pub by_us: bool,
 }
 
 /// The owner can have changed both since it was opened.
@@ -149,8 +152,8 @@ pub struct Looked {
 /// look tells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
-    /// That it is open.
-    Did,
+    /// That it is open, and under which number.
+    Did(Option<u64>),
     /// Why nothing happened.
     Refused(String),
     /// Why nobody knows.
@@ -223,7 +226,15 @@ pub(super) struct Base {
 }
 
 impl Listed {
-    fn opened(&self, sent: &Commit) -> Opened {
+    /// GitHub can change how a line ends, and leaves out what stands behind the last word.
+    fn has_words(&self, title: &str, text: &str) -> bool {
+        let there = self.body.as_deref().unwrap_or_default();
+        let there = there.replace("\r\n", "\n");
+        self.title.as_deref() == Some(title)
+            && there.trim_end() == text.replace("\r\n", "\n").trim_end()
+    }
+
+    fn opened(&self, sent: &Commit, by_us: bool) -> Opened {
         // Somebody can change the branch at any time.
         let as_sent = self.head.sha == sent.as_str();
         let became = self.merge_commit_sha.as_deref();
@@ -234,6 +245,7 @@ impl Listed {
             draft: self.draft,
             as_sent,
             merged_as: became.and_then(|id| Commit::parse(id).ok()),
+            by_us,
         }
     }
 
@@ -306,7 +318,7 @@ impl Project {
             why: error.to_string(),
         };
         // First, because the branch of a merged one can be gone, and must not come back.
-        let found = one.find(got.branch == Known::Yes);
+        let found = one.find(got.branch == Known::Yes, None);
         match found.map_err(|error| half(got, error))? {
             Found::Ours(opened) => return Ok(Some(opened)),
             // Of one whose answer was lost, this proves nothing yet. See [`Project::look`].
@@ -388,7 +400,7 @@ impl Project {
                 },
             });
         }
-        let found = one.find(branch == Known::Yes)?;
+        let found = one.find(branch == Known::Yes, None)?;
         let request = match found {
             Found::Ours(_) => Known::Yes,
             _ => missing(got.request),
@@ -472,13 +484,20 @@ impl Project {
 
     /// Opens the pull request for the branch that [`Project::bring`] left there, but only if the
     /// branch still has our commit. After that look somebody can change it within the same second,
-    /// and then this says what was opened. Or waits until the open one has a later commit.
-    pub fn ask_for(&self, one: &Request, mut got: Got) -> std::result::Result<Opened, Half> {
+    /// and then this says what was opened. Or waits until the open one has a later commit. `may_open`
+    /// is asked right before a new one is opened, because the push can have taken minutes.
+    pub fn ask_for(
+        &self,
+        one: &Request,
+        mut got: Got,
+        may_open: impl FnOnce() -> std::result::Result<(), String>,
+    ) -> std::result::Result<Opened, Half> {
         got.branch = Known::Yes;
         if let Some(onto) = &one.onto {
             return one.has_arrived(onto);
         }
         self.is_still_ours(one, got)?;
+        may_open().map_err(|why| Half { got, why })?;
         let NotOpened { error, refused } = match one.ask_to_open() {
             Ok(listed) => return one.as_opened(&listed, got),
             Err(why) => why,
@@ -486,7 +505,7 @@ impl Project {
         // Only the answer was lost, or GitHub refuses it because the one before arrived. By then
         // somebody can have gone on with the branch.
         if (!refused || got.request == Known::Maybe)
-            && let Ok(Found::Ours(opened)) = one.find(true)
+            && let Ok(Found::Ours(opened)) = one.find(true, None)
         {
             return Ok(opened);
         }
@@ -507,6 +526,10 @@ impl Project {
         got.branch = Known::Yes;
         self.is_still_ours(one, got)?;
         let said = open();
+        let made = match said {
+            Said::Did(number) => number,
+            _ => None,
+        };
         let refused = matches!(said, Said::Refused(_));
         if !refused {
             got.request = Known::Maybe;
@@ -516,7 +539,7 @@ impl Project {
         let mut found = Ok(Found::Nothing);
         for pause in pauses {
             std::thread::sleep(*pause);
-            found = one.find(true);
+            found = one.find(true, made);
             match found {
                 Ok(Found::Ours(opened)) => return Ok(opened),
                 Ok(Found::Nothing) => {}
@@ -528,7 +551,7 @@ impl Project {
             Err(error) => Some(error.to_string()),
         };
         let why = match (said, there) {
-            (Said::Did, there) => format!(
+            (Said::Did(_), there) => format!(
                 "It was said to be open, but nobody found one with your commit at {}.{}",
                 one.place.repository,
                 there.map_or(String::new(), |there| format!(" {there}")),
@@ -631,7 +654,7 @@ impl Request {
             Ok(one) => one,
             Err(why) => return refused(why),
         };
-        let opened = one.opened(&self.commit);
+        let opened = one.opened(&self.commit, true);
         let only_before = one.head.sha == onto.before.as_str();
         Ok(Now {
             // Somebody can have gone on with the branch.
@@ -692,8 +715,9 @@ impl Request {
     }
 
     /// The pull request that was opened for exactly this commit, also if it is closed or merged.
-    /// `sent` if our branch was there. Then somebody can have gone on with it since.
-    pub fn find(&self, sent: bool) -> Result<Found> {
+    /// `sent` if our branch was there. Then somebody can have gone on with it since. `made` is the
+    /// number that our own opening was answered with.
+    fn find(&self, sent: bool, made: Option<u64>) -> Result<Found> {
         let repository = &self.place.repository;
         let owner = repository.split('/').next().unwrap_or_default();
         let head = format!("head={owner}:{}", self.branch);
@@ -705,9 +729,9 @@ impl Request {
         let here: Vec<_> = here.collect();
         let exactly = here.iter().copied();
         let exactly = exactly.filter(|one| one.head.sha == self.commit.as_str());
-        let mut found = self.for_our_base(exactly);
+        let mut found = self.for_our_base(exactly, made)?;
         if sent && found == Found::Nothing {
-            found = self.by_its_commits(&here)?;
+            found = self.by_its_commits(&here, made)?;
         }
         if !matches!(found, Found::Ours(_)) && all.len() >= PAGE {
             return refused(format!(
@@ -720,7 +744,7 @@ impl Request {
     }
 
     /// Also one that was merged as something else and whose branch was removed.
-    fn by_its_commits(&self, all: &[&Listed]) -> Result<Found> {
+    fn by_its_commits(&self, all: &[&Listed], made: Option<u64>) -> Result<Found> {
         let (mut ours, mut another, mut unknown) = (Vec::new(), Found::Nothing, None);
         for one in all {
             match self.has_ours(one.number) {
@@ -732,7 +756,7 @@ impl Request {
                 Err(error) => unknown = Some(error),
             }
         }
-        match (self.for_our_base(ours.into_iter()), unknown) {
+        match (self.for_our_base(ours.into_iter(), made)?, unknown) {
             (Found::Ours(found), _) => Ok(Found::Ours(found)),
             (_, Some(error)) => Err(error),
             (Found::Nothing, None) => Ok(another),
@@ -768,7 +792,7 @@ impl Request {
                 title: one.title.clone().unwrap_or_default(),
                 text: one.body.clone().unwrap_or_default(),
             };
-            (one.opened(&self.commit), words)
+            (one.opened(&self.commit, true), words)
         }))
     }
 
@@ -794,18 +818,47 @@ impl Request {
         })
     }
 
-    /// The one for the base that the owner agreed to, or else one for another.
-    fn for_our_base<'a>(&self, all: impl Iterator<Item = &'a Listed>) -> Found {
-        let mut elsewhere = Found::Nothing;
-        for one in all {
-            if one.base.name == self.place.branch {
-                return Found::Ours(one.opened(&self.commit));
-            }
-            let number = one.number;
-            let base = plain(one.base.name.as_bytes(), 200);
-            elsewhere = Found::Elsewhere { number, base };
+    /// The one for the base that the owner agreed to, or else one for another. Of several, the one that
+    /// certainly is ours.
+    fn for_our_base<'a>(
+        &self,
+        all: impl Iterator<Item = &'a Listed>,
+        made: Option<u64>,
+    ) -> Result<Found> {
+        let (ours, others): (Vec<_>, Vec<_>) =
+            all.partition(|one| one.base.name == self.place.branch);
+        let Some(first) = ours.first() else {
+            return Ok(others
+                .last()
+                .map_or(Found::Nothing, |one| Found::Elsewhere {
+                    number: one.number,
+                    base: plain(one.base.name.as_bytes(), 200),
+                }));
+        };
+        let mut by_us = ours.iter().find(|one| Some(one.number) == made);
+        let as_written = |one: &&&Listed| one.has_words(&self.title, &self.text);
+        if by_us.is_none()
+            && ours.iter().any(|one| as_written(&one))
+            && let Some(me) = self.signed_in_as()?
+        {
+            let mine = |one: &&&Listed| one.user.as_ref().is_some_and(|who| who.login == me.login);
+            by_us = ours.iter().find(|one| as_written(one) && mine(one));
         }
-        elsewhere
+        let one = by_us.unwrap_or(first);
+        Ok(Found::Ours(one.opened(&self.commit, by_us.is_some())))
+    }
+
+    /// `None` if GitHub tells this sign-in nothing about itself, such as that of an app.
+    fn signed_in_as(&self) -> Result<Option<Who>> {
+        let answer = (self.sign_in).ask(&self.place, &["--method", "GET", "user"], b"")?;
+        if answer.status.success() {
+            return Ok(serde_json::from_slice(&answer.stdout).ok());
+        }
+        let said = String::from_utf8_lossy(&answer.stderr);
+        match said.contains("(HTTP 403") || said.contains("(HTTP 404") {
+            true => Ok(None),
+            false => refused(no_answer(&self.place, &answer)),
+        }
     }
 
     fn ask_to_open(&self) -> std::result::Result<Listed, NotOpened> {
@@ -846,7 +899,7 @@ impl Request {
     /// What was opened, if it has our commit. Between the last look and the opening somebody can
     /// have put something else in its place.
     fn as_opened(&self, one: &Listed, got: Got) -> std::result::Result<Opened, Half> {
-        let opened = one.opened(&self.commit);
+        let opened = one.opened(&self.commit, true);
         if opened.as_sent {
             return Ok(opened);
         }

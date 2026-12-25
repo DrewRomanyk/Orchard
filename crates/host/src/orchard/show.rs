@@ -547,6 +547,7 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
             number,
             as_sent,
             draft,
+            by_us,
             ..
         } => {
             let changed = (!as_sent).then(|| {
@@ -565,7 +566,13 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
             });
             let unasked =
                 unasked.map(|why| format!("Orchard cannot ask how it stands now. {}", ended(why)));
-            let says: Vec<_> = changed.into_iter().chain(other).chain(unasked).collect();
+            let theirs = (!by_us).then(|| {
+                "Somebody else may have opened it, so look at it first. What you allowed counts for \
+                 it only once you say that it belongs here."
+                    .to_owned()
+            });
+            let says = changed.into_iter().chain(other).chain(theirs);
+            let says: Vec<_> = says.chain(unasked).collect();
             let says = (!says.is_empty()).then(|| says.join(" "));
             (SendingState::Opened, Some(*number), says)
         }

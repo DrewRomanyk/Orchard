@@ -2618,8 +2618,8 @@ export type PullRequest = {
   baseReadAt: string,
   changes: Changes,
   /**
-   * What the owner can change before it is sent. In the text Orchard broke words apart that
-   * would do something on GitHub.
+   * What the owner can change before it is sent. In a text of its own Orchard broke words apart
+   * that would do something on GitHub, and in one of the owner it breaks none.
    */
   title: string,
   text: string,
@@ -2643,6 +2643,8 @@ export type PullRequest = {
   draft?: boolean,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
+  /** What words in this text would do on GitHub, such as call somebody. */
+  textDoes?: string,
   /**
    * The one that was sent before: one that did not get to the end and that this one would
    * replace, or one that was opened and that this one comes after. Send it back too.

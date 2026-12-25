@@ -24,6 +24,7 @@ const is = (mode) => existsSync(here(`kind-${mode}`));
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
 const asked = JSON.parse(readFileSync(0, "utf8"));
 appendFileSync(here("kind-asked"), JSON.stringify(asked) + "\n");
+if (asked.question === "create") writeFileSync(here("kind-login"), process.env.GH_CONFIG_DIR ?? "");
 const place = is("no-place") ? undefined : "github.com/tide/timer";
 const all = () => JSON.parse(readFileSync(here("all"), "utf8"));
 const link = ({ number }) => `https://github.com/tide/timer/pull/${number}`;
@@ -37,7 +38,7 @@ switch (asked.question) {
   case "find": {
     const one = all().find((each) => link(each) === asked.text);
     const found = is("finds-another") ? { number: 8, title: "Of somebody else" } : one;
-    say(one && !is("finds-nothing") ? { found: { id: `node-${found.number}`, title: found.title, link: link(found), place } } : { failed: "GitHub does not answer." });
+    say(one && !is("finds-nothing") ? { found: { id: `node-${is("wrong-id") ? 8 : found.number}`, title: found.title, link: link(found), place } } : { failed: "GitHub does not answer." });
     break;
   }
   case "look":
@@ -51,7 +52,7 @@ switch (asked.question) {
     const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
     if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
     const repo = { full_name: "tide/timer" };
-    const one = { number: 7, title, body: text, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
+    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
     if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
     if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");
@@ -222,8 +223,11 @@ fn agree_to(orchard: &Orchard, kind: &str) {
 
 /// The owner lets the project merge by itself.
 fn merges_by_itself(orchard: &Orchard, project: &str) {
+    let kind = kind(orchard, KIND);
+    let mut all = kind["actions"].as_array().unwrap().iter();
+    let merge = all.find(|one| one["name"] == "merge").unwrap();
     let rule = json!({"kindId": KIND, "action": "merge", "who": "by_itself", "input": [],
-        "conditions": [{"field": "state", "is": "open"}], "shown": shown(orchard, KIND), "number": 0});
+        "conditions": [{"field": "state", "is": "open"}], "shown": merge["shown"], "number": 0});
     orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
 }
 
@@ -352,67 +356,47 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     assert_eq!(desk.asked("find").len(), found);
 }
 
-/// What was sent in `from-43.sql`.
-const COMMIT_43: &str = "51dc563138111f5913be51775408e5a983fcd4e2";
-
-/// Everything that came with this data, taken away again.
-const FROM_BEFORE: &str = "ALTER TABLE sendings DROP COLUMN draft;
-    ALTER TABLE sendings DROP COLUMN chose; ALTER TABLE sendings DROP COLUMN shown;
-    ALTER TABLE sendings DROP COLUMN is_draft;
-    ALTER TABLE sendings DROP COLUMN verified;
-    ALTER TABLE sendings DROP COLUMN opens; ALTER TABLE sendings DROP COLUMN confirms;
-    ALTER TABLE sendings DROP COLUMN operation; ALTER TABLE sendings DROP COLUMN artifact;
-    ALTER TABLE upstreams DROP COLUMN opens;";
-
-/// What came with the data before that.
-const FROM_41: &str = "DROP TABLE kind_overrides; ALTER TABLE artifacts DROP COLUMN place;
-    ALTER TABLE artifacts DROP COLUMN place_before; ALTER TABLE artifact_actions DROP COLUMN runs;
-    ALTER TABLE artifact_actions DROP COLUMN settings;";
+/// Data that an older program wrote. What was sent there is open as #7. Gives the task and its project.
+fn from_before(desk: &Desk, dump: &str) -> (&'static str, String) {
+    let private = desk.place.data().join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let folder = desk.place.path("").display().to_string();
+    let dump = dump.replace("{place}", folder.trim_end_matches('/'));
+    desk.place.new_database(&dump);
+    let one = |question: &str| desk.place.rows(question).remove(0);
+    let repo = json!({"full_name": "tide/timer"});
+    let there = json!([{"number": 7, "title": "Ring at eight", "body": "Mine", "draft": false,
+        "state": "open", "merged_at": null, "base": {"ref": "main", "repo": repo},
+        "head": {"sha": one("SELECT commit_id FROM sendings"), "repo": repo}}]);
+    fs::write(desk.github.join("all"), there.to_string()).unwrap();
+    ("t2", one("SELECT id FROM projects"))
+}
 
 #[test]
 fn what_gh_opened_becomes_one_too_but_no_older_rule_acts_on_it() {
-    for before in [41, 42] {
+    for dump in [include_str!("from-41.sql"), include_str!("from-42.sql")] {
         let desk = Desk::new();
-        let orchard = Orchard::start(&desk.place);
-        if before == 42 {
-            differs(
-                &orchard,
-                json!({"create": {"starts": {"draft": true}}}),
-                json!({}),
-            );
-        }
-        let (project, task) = finished_task(&orchard, &desk.place);
-        let path = pull_request(&task);
-        let would = orchard.get(&path);
-        assert!(would["sends"]["becomes"].is_null(), "{would}");
-        orchard.tap(&path, &draft(&would));
-        let sent = ended(&orchard, &task, 1);
-        assert_eq!(
-            (&sent["state"], &sent["draft"], &sent["notLinked"]),
-            (&json!("opened"), &json!(true), &json!(false)),
-            "{sent}"
-        );
-        assert!(desk.read("posted").contains("\"draft\":true"));
-        assert_eq!(orchard.task(&task)["artifacts"], json!([]));
-
-        // It was open before Orchard knew of artifacts, and the owner allows the kind and a rule.
-        orchard.stop();
-        let more = if before == 41 { FROM_41 } else { "" };
-        let older = format!(
-            "{FROM_BEFORE} {more} PRAGMA user_version = {before}; UPDATE clock SET last=last"
-        );
-        desk.place.sql(&older);
+        let (task, project) = from_before(&desk, dump);
+        // The owner allows the kind and a rule, and only then Orchard looks for what nobody follows.
         let orchard = Orchard::start(&desk.place);
         agree(&orchard);
         merges_by_itself(&orchard, &project);
         orchard.stop();
         let orchard = Orchard::start(&desk.place);
-        let sent = desk.is_there_once(&orchard, &task);
-        assert_eq!(desk.asked("create"), [Value::Null; 0]);
-        assert_eq!(desk.by_gh(), 1);
-        let kept = kind(&orchard, KIND);
-        assert_eq!(kept["override"].is_null(), before == 41, "{kept}");
-        let linked = link(&orchard, &sent);
+        until("it is linked", || {
+            !orchard.task(task)["pullRequest"]["artifactId"].is_null()
+        });
+        let now = orchard.task(task);
+        let sent = &now["pullRequest"];
+        assert_eq!(
+            (&sent["state"], &sent["notLinked"], &sent["problem"]),
+            (&json!("opened"), &json!(false), &Value::Null)
+        );
+        // The other one is what the owner followed before.
+        assert_eq!(now["artifacts"].as_array().unwrap().len(), 2, "{now}");
+        assert_eq!((desk.asked("create").len(), desk.by_gh()), (0, 0));
+        let linked = link(&orchard, sent);
         assert_eq!(linked["confirmed"], false, "{linked}");
         let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
         orchard.tap(&look, &json!({}));
@@ -433,33 +417,18 @@ fn request(orchard: &Orchard, sent: &Value) -> Value {
 #[test]
 fn data_from_right_before_keeps_the_link_what_was_asked_for_and_what_is_different() {
     let desk = Desk::new();
-    let private = desk.place.data().join("private");
-    fs::create_dir(&private).unwrap();
-    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
-    let folder = desk.place.path("").display().to_string();
-    let from_43 = include_str!("from-43.sql").replace("{place}", folder.trim_end_matches('/'));
-    desk.place.new_database(&from_43);
-    let repo = json!({"full_name": "tide/timer"});
-    let there = json!([{"number": 7, "title": "Ring at eight", "body": "Mine", "draft": false,
-        "state": "open", "merged_at": null, "head": {"sha": COMMIT_43, "repo": repo},
-        "base": {"ref": "main", "repo": repo}}]);
-    fs::write(desk.github.join("all"), there.to_string()).unwrap();
-
+    let (task, _) = from_before(&desk, include_str!("from-43.sql"));
     let orchard = Orchard::start(&desk.place);
     agree(&orchard);
     // It looks for what nobody follows yet as soon as it starts.
     orchard.stop();
     let orchard = Orchard::start(&desk.place);
-    let task = "t2";
     until("it is known as the same", || {
         !orchard.task(task)["pullRequest"]["artifactId"].is_null()
     });
     let now = orchard.task(task);
     let (sent, artifacts) = (&now["pullRequest"], now["artifacts"].as_array().unwrap());
-    assert_eq!(
-        (&sent["state"], &sent["commit"]),
-        (&json!("opened"), &json!(COMMIT_43))
-    );
+    assert_eq!(sent["state"], "opened", "{sent}");
     assert_eq!(artifacts.len(), 1, "{artifacts:?}");
     assert_eq!(artifacts[0]["artifact"]["id"], sent["artifactId"]);
     let linked = link(&orchard, sent);
@@ -904,6 +873,23 @@ fn the_same_counts_for_one_that_is_found_after_a_lost_answer() {
         true,
         "It was no draft when Orchard first saw it",
     );
+    opens_something_else("kind-theirs", true, "Somebody else may have opened it");
+}
+
+/// Its number came back from the opening, or it has the owner's account and words.
+#[test]
+fn what_certainly_is_the_owners_is_confirmed_at_once() {
+    for (mode, opener) in [("kind-theirs", KIND), ("lost", "gh")] {
+        let desk = Desk::new();
+        desk.set(mode, true);
+        let orchard = Orchard::start(&desk.place);
+        let (project, task, path) = ready(&desk, &orchard);
+        opens(&orchard, &project, &at_github(), opener);
+        orchard.tap(&path, &draft(&orchard.get(&path)));
+        let sent = desk.is_there_once(&orchard, &task);
+        assert_eq!(link(&orchard, &sent)["confirmed"], true, "{mode}: {sent}");
+        assert!(sent["problem"].is_null(), "{mode}: {sent}");
+    }
 }
 
 #[test]
@@ -1124,7 +1110,7 @@ fn what_is_different_at_one_repository_counts_there_and_nowhere_else() {
     let there = json!({
         "settings": {"team": "Night shift"},
         "actions": {
-            "create": {"title": "Open for the shop", "with": {"draft": true}, "starts": {"text": "Why?"}},
+            "create": {"title": "Open for the shop", "with": {"draft": true}, "starts": {"text": "Ask @kim. Fixes #12"}},
             "merge": {"who": {"may": "by_itself", "conditions": [{"field": "state", "is": "open"}]}},
         },
     });
@@ -1145,7 +1131,12 @@ fn what_is_different_at_one_repository_counts_there_and_nowhere_else() {
     assert_ne!(create["shown"], before["create"]["shown"]);
     assert_eq!(
         (&would["draft"], &would["text"]),
-        (&json!(true), &json!("Why?"))
+        (&json!(true), &json!("Ask @kim. Fixes #12"))
+    );
+    let does = "On GitHub, “@kim” would call them, “Fixes #12” would close that issue.";
+    assert_eq!(
+        (&would["textDoes"], &before["textDoes"]),
+        (&json!(does), &Value::Null)
     );
     assert_eq!(would["sends"]["becomes"]["byItself"], json!(["Merge"]));
     let mut other = draft(&would);
@@ -1333,4 +1324,173 @@ fn a_rule_for_what_the_action_was_before_is_not_named() {
     assert_eq!(by_itself(), json!(["Merge"]));
     differs(&orchard, json!({}), json!({ HERE: called }));
     assert_eq!(by_itself(), json!([]));
+}
+
+/// While the commit is on its way, something changes. Then nobody opens anything, and the page says that
+/// the branch is there.
+fn changes_on_the_way(
+    allowed: bool,
+    change: &dyn Fn(&Orchard, &str),
+    says: &str,
+) -> (Desk, Orchard, String) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    let orchard = Orchard::start(&desk.place);
+    if allowed {
+        agree(&orchard);
+    }
+    let (project, task) = finished_task(&orchard, &desk.place);
+    let path = pull_request(&task);
+    let would = orchard.get(&path);
+    assert_eq!(would["sends"]["becomes"].is_null(), !allowed, "{would}");
+    desk.set("lags", true);
+    orchard.tap(&path, &draft(&would));
+    until("the branch arrived", || {
+        desk.github.join("arrived").exists()
+    });
+    change(&orchard, &project);
+    desk.set("lags", false);
+    let half = ended(&orchard, &task, 1);
+    let why = text(&half["problem"]);
+    assert!(why.contains(says), "{says}: {half}");
+    assert!(why.contains("The branch was sent to tide/timer"), "{why}");
+    assert_eq!((desk.by_gh(), desk.asked("create").len()), (0, 0), "{says}");
+    assert_eq!(desk.branches(), 1);
+    (desk, orchard, task)
+}
+
+fn hides(orchard: &Orchard) {
+    let hide = json!({ HERE: {"actions": {"create": {"hide": true}}} });
+    differs(orchard, json!({}), hide);
+}
+
+#[test]
+fn what_changes_while_the_commit_is_on_its_way_counts() {
+    let hid = "You hid “Open” of the kind Pull request for github.com/tide/timer";
+    changes_on_the_way(true, &|orchard, _| hides(orchard), hid);
+    let gh = |orchard: &Orchard, project: &str| {
+        opens(orchard, project, &at_github(), "gh");
+    };
+    changes_on_the_way(true, &gh, "You chose somebody else to open pull requests");
+    // The same for `gh`, which was the only one that could.
+    let kind = |orchard: &Orchard, _: &str| {
+        agree(orchard);
+        hides(orchard);
+    };
+    changes_on_the_way(false, &kind, hid);
+
+    let team = |orchard: &Orchard, _: &str| {
+        differs(
+            orchard,
+            json!({}),
+            json!({ HERE: {"settings": {"team": "Night shift"}} }),
+        );
+    };
+    let says = "How the kind Pull request opens it has changed since you sent this. Send it anew.";
+    let (desk, orchard, task) = changes_on_the_way(true, &team, says);
+    let path = pull_request(&task);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    until("it is opened", || {
+        orchard.task(&task)["pullRequest"]["number"] == 7
+    });
+    assert_eq!(desk.asked("create")[0]["settings"]["team"], "Night shift");
+}
+
+/// Its files change, or nobody can read them any more, while somebody edits them.
+#[test]
+fn what_the_owner_hid_stays_so_while_the_kind_rests() {
+    let desk = Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    let (project, task, path) = ready(&desk, &orchard);
+    hides(&orchard);
+    let folder = desk.place.data().join("kinds/pull");
+    let change = |file: &str, text: &str| {
+        let was = fs::read_to_string(folder.join(file)).unwrap();
+        fs::write(folder.join(file), format!("{was}{text}")).unwrap();
+        was
+    };
+    let refused = |says: &str| {
+        let (code, no) = orchard.try_get(&path).unwrap();
+        assert!(code == 422 && text(&no["message"]).contains(says), "{no}");
+    };
+    refused("You hid “Open” of the kind Pull request");
+    change("main.mjs", "\n// Newer");
+    refused("You hid “Open” of the kind Pull request");
+    let whole = change("kind.json", "}");
+    refused("You hid “Open a new one” of the kind cafe/pull");
+    fs::write(folder.join("kind.json"), whole).unwrap();
+
+    // One that the owner chose stands still too, and nobody takes its place.
+    differs(
+        &orchard,
+        json!({}),
+        json!({ HERE: {"settings": {"team": "Night shift"}} }),
+    );
+    agree(&orchard);
+    let kind = opens(&orchard, &project, &at_github(), KIND);
+    change("main.mjs", "\n// Newer still");
+    refused("The files of the kind Pull request have changed.");
+    opens(&orchard, &project, &kind, "gh");
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    assert_eq!(ended(&orchard, &task, 1)["state"], "opened");
+    assert_eq!((desk.by_gh(), desk.asked("create").len()), (1, 0));
+}
+
+#[test]
+fn an_id_of_another_one_is_not_linked() {
+    let desk = Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    let repo = json!({"full_name": "tide/timer"});
+    let theirs = json!([{"number": 8, "title": "Of somebody else", "body": "", "draft": false,
+        "state": "open", "merged_at": null, "base": {"ref": "main", "repo": repo},
+        "head": {"sha": "8".repeat(40), "repo": repo}}]);
+    fs::write(desk.github.join("all"), theirs.to_string()).unwrap();
+    let own = json!({"kindId": KIND, "theirs": "node-8", "taskId": task, "role": "Mine",
+        "wants": []});
+    let eight = orchard.tap("/api/artifacts", &own);
+    let eight = orchard.tap(
+        &format!("/api/artifacts/{}/look", text(&eight["id"])),
+        &json!({}),
+    );
+    assert_eq!(eight["link"], "https://github.com/tide/timer/pull/8");
+    fs::write(desk.github.join("all"), "[]").unwrap();
+
+    desk.set("kind-wrong-id", true);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    assert_eq!(ended(&orchard, &task, 1)["state"], "opened");
+    until("it was looked for", || !desk.asked("find").is_empty());
+    // This waits for what goes on in it.
+    orchard.stop();
+    let orchard = Orchard::start(&desk.place);
+    until("it was looked for again", || desk.asked("find").len() == 2);
+    let sent = orchard.task(&task)["pullRequest"].clone();
+    assert_eq!(
+        (&sent["artifactId"], &sent["notLinked"]),
+        (&Value::Null, &json!(true))
+    );
+    orchard.stop();
+    desk.set("kind-wrong-id", false);
+    let orchard = Orchard::start(&desk.place);
+    until("it is linked", || {
+        !orchard.task(&task)["pullRequest"]["artifactId"].is_null()
+    });
+    let sent = orchard.task(&task)["pullRequest"].clone();
+    assert_ne!(sent["artifactId"], eight["id"]);
+    assert_eq!(link(&orchard, &sent)["confirmed"], true);
+}
+
+/// Orchard pushes with the sign-in of this folder, so the kind has to find the same one.
+#[test]
+fn the_kind_signs_in_as_whoever_pushes() {
+    let desk = Desk::new();
+    let folder = desk.place.path("another-login").display().to_string();
+    let orchard = Orchard::start_as(&desk.place, Some(("GH_CONFIG_DIR", &folder)));
+    let (_, task, path) = ready(&desk, &orchard);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    desk.is_there_once(&orchard, &task);
+    assert_eq!(
+        (desk.read("login").trim(), &*desk.read("kind-login")),
+        (&*folder, &*folder)
+    );
 }

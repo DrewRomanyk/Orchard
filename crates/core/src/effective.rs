@@ -134,6 +134,13 @@ impl Override {
             .map(|(_, overlay)| overlay)
     }
 
+    /// Whether the owner hid an action of this name there, also if its kind has none any more.
+    pub fn hides(&self, name: &str, place: &str) -> bool {
+        let layers = self.layers(Place::At(place)).into_iter().rev();
+        let mut said = layers.filter_map(|(_, overlay)| overlay.actions.get(name)?.hide);
+        said.next().unwrap_or(false)
+    }
+
     /// The widest one first.
     fn layers(&self, place: Place<'_>) -> Vec<(Layer, &Overlay)> {
         let of_place = match place {

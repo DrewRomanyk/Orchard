@@ -1035,7 +1035,8 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     let orchard = Orchard::start(&place);
     let (project, task) = finished_task(&orchard, &place);
     let path = format!("/api/tasks/{task}/pull-request");
-    orchard.tap(&path, &send_all(&orchard.get(&path)));
+    let words = send_all(&orchard.get(&path));
+    orchard.tap(&path, &words);
     let first = ended(&orchard, &task, 1);
     assert_eq!(
         (&first["number"], &first["onto"]),
@@ -1062,7 +1063,7 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     let all = github.join("all");
     let there_now = std::fs::read_to_string(&all).unwrap();
     let there_now = there_now.replace("\"title\":\"Alarms\"", "\"title\":\"Alarms ring\"");
-    let there_now = there_now.replace("\"body\":null", "\"body\":\"At eight.\"");
+    let there_now = there_now.replace(&words["text"].to_string(), "\"At eight.\"");
     std::fs::write(&all, there_now).unwrap();
     better(&orchard, &task, "Quieter.");
     let would = orchard.get(&path);
@@ -2389,6 +2390,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
             draft: false,
             stood: Stood::Open,
             merged_as: None,
+            by_us: true,
         };
         let there = |request| There {
             branch: Some(true),

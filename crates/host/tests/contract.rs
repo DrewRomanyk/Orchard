@@ -381,6 +381,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("WouldBring", vec![json(&would_bring())]);
     let fine = PullRequest {
         title_problem: None,
+        text_does: None,
         programs_unsure: None,
         merged_unsure: None,
         conflicts: None,

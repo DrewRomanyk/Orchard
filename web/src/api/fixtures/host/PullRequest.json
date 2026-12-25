@@ -164,6 +164,7 @@
       "title": "Alarms"
     },
     "text": "Alarms ring.",
+    "textDoes": "On GitHub, “@kim” would call them.",
     "title": "Alarms, fixes #12",
     "titleProblem": "The title says \"fixes #12\"."
   },

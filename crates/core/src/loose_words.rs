@@ -44,6 +44,18 @@ pub fn in_title(title: &str) -> Option<(&str, Does)> {
     Some((&title[first.word], first.does))
 }
 
+/// Everything in a text of the owner that would do something, once each.
+pub fn in_text(text: &str) -> Vec<(&str, Does)> {
+    let mut all = Vec::new();
+    for one in find(text, has_plain_code(text)) {
+        let said = (&text[one.word], one.does);
+        if one.does != Does::Hides && !all.contains(&said) {
+            all.push(said);
+        }
+    }
+    all
+}
+
 /// Without the signs that nobody can see, the same ones that `inert.ts` of the page marks. A word
 /// can hide behind one and do something once it is taken out. Joiners (U+200C, U+200D) stay,
 /// because emoji and several scripts need them.
@@ -306,6 +318,14 @@ fn next_word(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_text_of_the_owner_would_do_is_told_once() {
+        let text = "Hi @kim, `@code` stays.\nFixes #12. @kim again.\n&commat;";
+        let all = [("@kim", Does::Calls), ("Fixes #12.", Does::Closes)];
+        assert_eq!(in_text(text), all[..]);
+        assert_eq!(in_text(&apart("Hi @kim, fixes #12.")), []);
+    }
 
     #[test]
     fn what_does_something_is_named_and_broken_apart() {

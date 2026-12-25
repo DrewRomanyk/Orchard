@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, sync::Arc,
 use orchard_core::{
     artifact::{Value, Values, Who, shown as in_words},
     effective::{Effective, Place as At},
-    loose_words::{Does, apart, in_title, seen},
+    loose_words::{Does, apart, in_text, in_title, seen},
     phase::Status,
     point::Stage,
 };
@@ -16,8 +16,9 @@ use orchard_runner::{
     SignIn, Upstream, Words, author,
 };
 use orchard_store::{
-    Arrived, CheckState, CheckView, GH, IN_LINE, NewSending, PhaseView, ProjectView, ResultView,
-    SendingState, SendingView, Stood, TaskView, There as Has, UpstreamView, Worked, within,
+    Arrived, CheckState, CheckView, GH, IN_LINE, LinkedSending, NewSending, PhaseView, ProjectView,
+    ResultView, SendingState, SendingView, Stood, TaskView, There as Has, UpstreamView, Worked,
+    within,
 };
 use tokio::{
     runtime::Handle,
@@ -84,48 +85,49 @@ struct New {
     creates: Option<Effective>,
 }
 
-/// If the owner took it away from the only kind that could open one there, nobody else does it either.
-/// What they forbid there could be just that.
+/// The one that the owner chose opens it, or the only kind that can, or `gh`. If the owner hid it at the
+/// kind, nobody else does it by themselves: what they forbid there could be just that.
 fn becomes(all: &AllKinds, to: &UpstreamView) -> Reply<Option<New>> {
     let place = place_of_kinds(&to.host, &to.repository);
-    let knows = all.that_know(&address(&to.host, &to.repository, 1));
-    let may = |known: &Known| {
-        let chosen = to.opens.as_ref().is_none_or(|it| *it == known.kind.name);
-        chosen && known.kind.creates.is_some()
-    };
-    let can: Vec<_> = knows.iter().copied().filter(|known| may(known)).collect();
-    let hides = |known: &&Arc<Known>| known.creates_in(&place).is_none();
-    let (hidden, there): (Vec<_>, Vec<_>) = can.into_iter().partition(hides);
-    let (known, creates) = match (&*there, &*hidden, &*knows) {
-        ([one], ..) => (*one, Some(opening(one, &place)?)),
-        ([], [one, ..], _) => (*one, Some(opening(one, &place)?)),
-        (.., [one]) => (*one, None),
-        _ => return Ok(None),
-    };
-    Ok(Some(New {
+    let address = address(&to.host, &to.repository, 1);
+    let new = |known: &Arc<Known>, creates| New {
         known: known.clone(),
         creates,
-    }))
+    };
+    let knows = all.that_know(&address);
+    match to.opens.as_deref() {
+        Some(GH) => {}
+        Some(kind) => {
+            let known = all.usable(kind).map_err(|no| or_gh(&no.message))?;
+            return Ok(Some(new(known, Some(opening(known, &place)?))));
+        }
+        None => {
+            let mut can = knows
+                .iter()
+                .filter(|known| known.creates_in(&place).is_some());
+            match (can.next(), can.next()) {
+                (Some(one), None) => return Ok(Some(new(one, Some(opening(one, &place)?)))),
+                (None, _) => {
+                    let hidden = all.hides_create(&place, &address);
+                    hidden.map_or(Ok(()), |why| Err(or_gh(&why)))?;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(match &*knows {
+        [one] => Some(new(one, None)),
+        _ => None,
+    })
+}
+
+fn or_gh(why: &str) -> Refusal {
+    blocked(format!("{why} {OR_GH}"))
 }
 
 /// How this kind opens one there now, or why it does not.
 fn opening(known: &Known, place: &str) -> Reply<Effective> {
-    let kind = &known.kind.title;
-    let why = match (&known.kind.creates, known.creates_in(place)) {
-        (_, Some(one)) => match &one.rests {
-            None => return Ok(one),
-            Some(why) => format!(
-                "What is different for you at the kind {kind} does not fit, so it opens nothing at \
-                 {place}. {why}"
-            ),
-        },
-        (Some(own), None) => format!(
-            "You hid “{}” of the kind {kind} for {place}, so nobody can use it there.",
-            own.title
-        ),
-        (None, None) => format!("The kind {kind} opens nothing any more."),
-    };
-    Err(blocked(format!("{why} {OR_GH}")))
+    known.opens_at(place).map_err(|why| or_gh(&why))
 }
 
 /// What the owner sends, as the kind gets it.
@@ -337,15 +339,31 @@ pub(super) fn title_problem(title: &str) -> Option<String> {
         );
     }
     let (word, does) = in_title(title)?;
-    let does = match does {
+    let does = would(does);
+    Some(format!(
+        "The title says \"{word}\", and GitHub {does}. Write it in another way."
+    ))
+}
+
+fn would(does: Does) -> &'static str {
+    match does {
         Does::Closes => "would close that issue",
         Does::Calls => "would call them",
         Does::Names => "would name somebody as an author",
         Does::SkipsChecks | Does::Hides => "would leave out the project's checks",
-    };
-    Some(format!(
-        "The title says \"{word}\", and GitHub {does}. Write it in another way."
-    ))
+    }
+}
+
+/// Orchard takes no words of the owner apart, so the page has to say what they do.
+fn text_does(text: &str) -> Option<String> {
+    const MOST: usize = 5;
+    let all = in_text(text);
+    let more = all.len().saturating_sub(MOST);
+    let more = (more > 0).then(|| format!("and {more} more would do something too"));
+    let each = all.iter().take(MOST);
+    let each = each.map(|(word, does)| format!("“{}” {}", one_line(word), would(*does)));
+    let each: Vec<_> = each.chain(more).collect();
+    (!each.is_empty()).then(|| format!("On GitHub, {}.", each.join(", ")))
 }
 
 pub(super) fn named(project: &ProjectView) -> Reply<&UpstreamView> {
@@ -365,6 +383,17 @@ pub(super) fn opened(one: orchard_runner::Opened) -> SendingState {
             orchard_runner::Stood::Merged => Stood::Merged,
         },
         merged_as: one.merged_as.map(|commit| commit.as_str().into()),
+        by_us: one.by_us,
+    }
+}
+
+/// Where the owner sent it, and who opens it there.
+fn went_to(what: &NewSending) -> UpstreamView {
+    UpstreamView {
+        host: what.host.clone(),
+        repository: what.repository.clone(),
+        branch: what.base.clone(),
+        opens: what.chose.clone(),
     }
 }
 
@@ -802,6 +831,7 @@ impl Orchard {
             changes,
             programs_unsure: unsure.then_some(true),
             merged_unsure: there.merged_unsure.then_some(true),
+            text_does: text_does(&text),
             text,
             stays: onto.as_ref().map(|one| StaysThere {
                 title: one.says.title.clone(),
@@ -1086,13 +1116,8 @@ impl Orchard {
                 "This project's work goes somewhere else now than when you sent this.",
             ));
         }
-        if one.what.onto.is_none() && now.opens != one.what.chose {
-            return Err(outdated(
-                "You chose somebody else to open pull requests since you sent this. Send it anew.",
-            ));
-        }
         self.may_ask_again(view, one).await?;
-        self.opener(&one.what).await?;
+        self.opener(&view.summary.project, &one.what).await?;
         if let Some(why) = self.one_before_is_open(one).await? {
             return Err(blocked(why));
         }
@@ -1335,12 +1360,7 @@ impl Orchard {
     pub(super) fn request(&self, what: &NewSending) -> Reply<Request> {
         let sign_in = self.sign_in_for(&what.host);
         Ok(Request {
-            place: self.place_of(&UpstreamView {
-                host: what.host.clone(),
-                repository: what.repository.clone(),
-                branch: what.base.clone(),
-                opens: None,
-            })?,
+            place: self.place_of(&went_to(what))?,
             sign_in: sign_in.ok_or_else(|| blocked("GitHub's program gh is not installed."))?,
             branch: what.branch.clone(),
             commit: Commit::parse(&what.commit)?,
@@ -1380,12 +1400,26 @@ impl Orchard {
         });
     }
 
-    /// The kind that opens it, if that is still as the owner agreed to it, and what its program needs to know.
-    async fn opener(&self, what: &NewSending) -> Reply<Option<(Arc<Known>, Values)>> {
-        let Some(kind) = &what.opens else {
+    /// The kind that opens a new one and what its program needs to know, or `None` for `gh`. Refused if
+    /// anything of that is not as the owner agreed to it any more.
+    async fn opener(
+        &self,
+        project: &str,
+        what: &NewSending,
+    ) -> Reply<Option<(Arc<Known>, Values)>> {
+        if what.onto.is_some() {
             return Ok(None);
+        }
+        if named(&self.project_view(project).await?)?.opens != what.chose {
+            return Err(outdated(
+                "You chose somebody else to open pull requests since you sent this. Send it anew.",
+            ));
+        }
+        let all = self.all_kinds().await?;
+        let Some(kind) = &what.opens else {
+            return becomes(&all, &went_to(what)).map(|_| None);
         };
-        let known = self.all_kinds().await?.usable(kind)?.clone();
+        let known = all.usable(kind)?.clone();
         let place = place_of_kinds(&what.host, &what.repository);
         let now = opening(&known, &place)?;
         if what.shown.as_ref() != Some(&known.shown(&now)) {
@@ -1399,8 +1433,15 @@ impl Orchard {
     }
 
     /// Orchard has pushed the commit. The kind gets no more than where it is and what the owner wrote.
-    async fn open_through(&self, known: &Arc<Known>, settings: Values, what: NewSending) -> Said {
+    async fn open_through(&self, known: &Arc<Known>, project: String, what: NewSending) -> Said {
+        let (orchard, host) = (self.clone(), Handle::current());
+        let address = |number| address(&what.host, &what.repository, number);
+        let (first, what) = (address(0), what.clone());
         let ran = self.ask_kind(known, move |kind, ask| {
+            // The push and the token before this can have taken minutes.
+            let now = host.block_on(orchard.opener(&project, &what));
+            let settings = now.map_err(|refusal| refusal.message)?;
+            let settings = settings.map(|(_, settings)| settings).unwrap_or_default();
             let input = input_of(&what);
             let new = Create {
                 place: &place_of_kinds(&what.host, &what.repository),
@@ -1411,13 +1452,27 @@ impl Orchard {
                 operation: &what.operation,
                 settings: &settings,
             };
-            kind.create(ask, &new).0
+            Ok::<_, String>(kind.create(ask, &new).0)
         });
         match ran.await {
-            Ok(Acted::Did { .. }) => Said::Did,
-            // Then its program did not start.
-            Ok(Acted::Refused(why) | Acted::DidNot(why)) | Err(why) => Said::Refused(why),
-            Ok(Acted::Unsure(why)) => Said::Unsure(why),
+            Ok(Ok(Acted::Did { made, .. })) => {
+                let link = made.and_then(|one| one.link).unwrap_or_default();
+                let start = first.trim_end_matches('0');
+                let its = link
+                    .get(..start.len())
+                    .is_some_and(|it| it.eq_ignore_ascii_case(start));
+                Said::Did(
+                    link.get(start.len()..)
+                        .filter(|_| its)
+                        .and_then(|it| it.parse().ok()),
+                )
+            }
+            Ok(Ok(Acted::Unsure(why))) => Said::Unsure(why),
+            // Without an answer its program did not start.
+            Ok(Ok(Acted::Refused(why) | Acted::DidNot(why))) | Err(why) => {
+                Said::Refused(format!("{why} {OR_GH}"))
+            }
+            Ok(Err(changed)) => Said::Refused(changed),
         }
     }
 
@@ -1495,9 +1550,19 @@ impl Orchard {
             );
             fault::point("sending found");
             let linked = self.store.link_sending(SPACE, sending, found, now());
-            if linked.await?.is_some() {
-                self.changed();
-                self.look_soon.notify_one();
+            match linked.await? {
+                LinkedSending::Linked => {
+                    self.changed();
+                    self.look_soon.notify_one();
+                }
+                LinkedSending::Over => {}
+                LinkedSending::Another => {
+                    eprintln!(
+                        "The kind {} says that {address} is {}, and that one has another address.",
+                        known.kind.name, one.id
+                    );
+                    continue;
+                }
             }
             return Ok(true);
         }
@@ -1527,7 +1592,7 @@ impl Orchard {
             ));
         }
         let (request, copy) = (self.request(&one.what)?, self.copy_of(project).await?);
-        let opener = self.opener(&one.what).await?;
+        let opener = self.opener(project, &one.what).await?;
         let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
         match runner(move || Ok(there.bring(&asked, got))).await? {
             Ok(Some(found)) => return Ok((opened(found), ALL)),
@@ -1548,12 +1613,19 @@ impl Orchard {
             return Ok((half(why), there));
         }
         let got = before(there);
+        let (orchard, what, host) = (self.clone(), one.what.clone(), Handle::current());
+        let project = project.to_owned();
         let opening = match opener {
-            None => runner(move || Ok(copy.ask_for(&request, got))).await,
-            Some((known, settings)) => {
-                let (orchard, what, host) = (self.clone(), one.what.clone(), Handle::current());
+            None => {
+                let may_open = move || {
+                    let still = host.block_on(orchard.opener(&project, &what));
+                    still.map(drop).map_err(|refusal| refusal.message)
+                };
+                runner(move || Ok(copy.ask_for(&request, got, may_open))).await
+            }
+            Some((known, _)) => {
                 runner(move || {
-                    let open = || host.block_on(orchard.open_through(&known, settings, what));
+                    let open = || host.block_on(orchard.open_through(&known, project, what));
                     Ok(copy.ask_for_through(&request, got, open))
                 })
                 .await
@@ -1561,12 +1633,7 @@ impl Orchard {
         };
         Ok(match opening {
             Ok(Ok(one)) => (opened(one), ALL),
-            Ok(Err(mut left)) => {
-                if one.what.opens.is_some() && left.got.request == Arrives::No {
-                    left.why = format!("{} {OR_GH}", left.why);
-                }
-                (half(left.why), stored(left.got))
-            }
+            Ok(Err(left)) => (half(left.why), stored(left.got)),
             Err(refusal) => {
                 there.request = None;
                 (half(refusal.message), there)

@@ -35,11 +35,12 @@ pub fn until(what: &str, is: impl Fn() -> bool) {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `internal`, `renamed`, `refuses`, `broken` and `slow` change how it answers, and `commits` has those of
-/// its pull request.
+/// `public`, `internal`, `renamed`, `refuses`, `broken`, `lost` and `slow` change how it answers, and `commits`
+/// has those of its pull request.
 pub const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
+echo "$GH_CONFIG_DIR" > login
 case "$*" in
 *--include*)
     printf 'HTTP/2.0 200 OK\n\n'
@@ -57,9 +58,12 @@ case "$*" in
     number=$(cat number 2>/dev/null || echo 7)
     draft=false; ! grep -q '"draft":true' posted || draft=true
     says=$(sed 's/.*\("title":"[^"]*"\).*/\1/' posted)
-    one="{\"number\":$number,$says,\"body\":null,\"state\":\"open\",\"draft\":$draft,\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
-    echo "[$one]" > all
-    echo "$one";;
+    body=$(sed -E 's/.*("body":"([^"\\]|\\.)*").*/\1/' posted)
+    one="{\"number\":$number,$says,$body,\"user\":{\"login\":\"kim\"},\"state\":\"open\",\"draft\":$draft,\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
+    printf '%s\n' "[$one]" > all
+    [ ! -e lost ] || { echo 'error connecting to api.github.com' >&2; exit 1; }
+    printf '%s\n' "$one";;
+*'GET user') echo '{"login":"kim"}';;
 *commits*) cat commits 2>/dev/null || echo '[]';;
 *pulls/*)
     asked="$*"; one="${asked##*pulls/}"

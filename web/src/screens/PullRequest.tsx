@@ -191,6 +191,10 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
   const problem = title.trim() === of.title ? of.titleProblem : undefined;
   const without = withoutOf(task.phaseDetails);
   const says = text.includes("**Not done:**");
+  const own = of.create?.from["starts.text"];
+  const whose = again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.`
+    : own ? `It begins with your own words, ${fromWord(own, place)}. It is sent as it is.`
+    : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is.";
   return (
     <>
       <Facts rows={[
@@ -208,9 +212,10 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       {problem && <p className="note bad"><Inert text={problem} /></p>}
       {onto && of.stays && <Stays number={onto} says={of.stays} address={addressOf(task.pullRequest)} />}
       {!onto && written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
-      {!onto && <Field label="Text" hint={always("text")?.trim() ?? (again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.` : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is.")}>
+      {!onto && <Field label="Text" hint={always("text")?.trim() ?? whose}>
         {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy || always("text") !== undefined} onChange={(e) => write({ text: e.target.value })} />}
       </Field>}
+      {!onto && of.textDoes && text === of.text && <p className="note"><Inert text={of.textDoes} /></p>}
       <Unseen title={title} text={text} clear={() => write({ title: seen(title), text: seen(text) })} />
       {!onto && (
         <div>
@@ -247,6 +252,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
         <p><b>With this tap it leaves your computer.</b> Orchard {onto ? `adds the commit to the branch of #${onto}` : becomes?.opens ? <>sends the branch, and its kind “<Inert text={becomes.title} />” opens the pull request</> : "sends the branch and opens the pull request"}, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing{becomes ? " with this tap" : ""}.</p>
         {becomes && <Counts of={becomes} follows={onto ? "Orchard follows it under this task." : "From then on Orchard follows it under this task."} />}
         {of.create && <Opening of={of.create} place={place} />}
+        {!of.create?.risk && <p className="text-muted-foreground">Mails about it cannot be taken back.</p>}
         <div className="btns">
           <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem ? "Change the title first." : seen(title) !== title && "Take the signs that one cannot see out of the title first."} late="Still asking GitHub…" onAct={(was) =>
             void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(draft && { draft }) }, {

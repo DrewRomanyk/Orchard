@@ -1947,8 +1947,8 @@ sent! {
         /// When Orchard read that commit.
         base_read_at: String,
         changes: Changes,
-        /// What the owner can change before it is sent. In the text Orchard broke words apart that
-        /// would do something on GitHub.
+        /// What the owner can change before it is sent. In a text of its own Orchard broke words apart
+        /// that would do something on GitHub, and in one of the owner it breaks none.
         title: String,
         text: String,
         /// Branches that can still be there from earlier ones, once this one takes their place.
@@ -1966,6 +1966,8 @@ sent! {
         draft: bool,
         /// Why this title cannot be sent as it is.
         title_problem: String,
+        /// What words in this text would do on GitHub, such as call somebody.
+        text_does: String,
         /// The one that was sent before: one that did not get to the end and that this one would
         /// replace, or one that was opened and that this one comes after. Send it back too.
         instead: SendingShown,

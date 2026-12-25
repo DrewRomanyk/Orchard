@@ -92,7 +92,7 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
     let large = refused(&format!("{WHOLE}{}", " ".repeat(64 * 1024)));
     assert!(large[0].why.contains("64 KiB"));
     let acme = read("contracts/artifact/overrides/acme.json");
-    let acme = parse_override(&pull_request(), &acme).unwrap();
+    let acme = parse_override(&pull_request().name, &acme).unwrap();
     assert_eq!(rests(&pull_request(), &acme), []);
 }
 
@@ -100,7 +100,7 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
 fn what_the_kind_lost_rests_and_the_text_stays_readable() {
     let mut kind = pull_request();
     kind.actions.retain(|one| one.name != "comment");
-    let over = parse_override(&kind, WHOLE).unwrap();
+    let over = parse_override(&kind.name, WHOLE).unwrap();
     let all = rests(&kind, &over);
     let at: Vec<_> = all.iter().map(|one| one.at.join(".")).collect();
     assert_eq!(at, ["defaults.actions.merge", "defaults.actions.run_ci"]);
@@ -112,7 +112,7 @@ fn what_the_kind_lost_rests_and_the_text_stays_readable() {
 fn a_condition_that_the_kind_lost_lets_one_action_rest() {
     let mut kind = pull_request();
     kind.fields.retain(|one| one.field.name != "approvals");
-    let over = parse_override(&kind, WHOLE).unwrap();
+    let over = parse_override(&kind.name, WHOLE).unwrap();
     for place in [Place::Everywhere, Place::Unknown] {
         let all = resolve(kind.says(), Some(&over), place).actions;
         let rests = all.iter().filter(|one| one.rests.is_some());
