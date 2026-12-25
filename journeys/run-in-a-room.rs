@@ -1114,3 +1114,53 @@ fn a_room_whose_end_nobody_can_show_keeps_its_place_until_the_computer_restarts(
     shop.until_clean();
     shop.host.stop();
 }
+
+/// It belongs to no project and no task, and takes the same way into a room and out of it.
+#[test]
+fn a_thread_answers_from_a_closed_room_and_is_stopped_in_there() {
+    let shop = Workshop::new(
+        "",
+        r#"
+call take_messages {}
+call reply_to_owner {"answers": 1, "text": "The cache is missing."}
+call finish {"note": "Said why"}
+finish
+
+== run 2
+call take_messages {}
+say Written.
+hang
+"#,
+    );
+    let mut begin = json!({ "text": "Why is it slow?" });
+    shop.host.choose(&mut begin, &shop.account);
+    let thread = shop.host.tap("/api/threads", &begin);
+    let at = |what: &str| format!("/api/threads/{}{what}", text(&thread["id"]));
+    let until_it_is = |status: &str| {
+        let now = || shop.host.get(&at(""));
+        let is = |now: Value| now["status"] == status && now["isEnding"] == false;
+        until(|| is(now()), || format!("not {status}: {:#}", now()));
+        now()
+    };
+    let first = until_it_is("idle");
+    assert_eq!(first["run"]["ending"], "finished", "{first:#}");
+    let talk = shop.host.get(&at("/messages"));
+    assert_eq!(talk[1]["text"], "The cache is missing.", "{talk:#}");
+    shop.until_clean();
+
+    let mut more = json!({
+        "text": "Since when?", "generation": first["run"]["generation"], "working": false,
+        "newest": first["newest"], "reviewed": false,
+    });
+    shop.host.choose(&mut more, &shop.account);
+    shop.host.tap(&at("/messages"), &more);
+    let log = || shop.host.get(&at("/log")).to_string();
+    until(|| log().contains("Written."), log);
+    assert!(shop.works(), "its room is there");
+    shop.host.tap(&at("/stop"), &json!({ "generation": 2 }));
+    let stopped = until_it_is("stopped");
+    assert_eq!(stopped["run"]["ending"], "stopped", "{stopped:#}");
+    shop.until_clean();
+    assert_eq!((shop.count("prepared"), shop.count("starts")), (2, 2));
+    shop.host.stop();
+}
