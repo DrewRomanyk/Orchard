@@ -1081,6 +1081,8 @@ fn every_tap_says_what_it_is_compared_with() {
             // Nobody can change a draft or an unsure action, and the store refuses one that is over.
             "POST /api/actions/:id/decline",
             "POST /api/actions/:id/settle",
+            // One piece of news never changes, and one that is not there any more is refused.
+            "POST /api/links/:id/news",
             // Nobody has to see a right to end it.
             "POST /api/projects/:id/rules/end",
             // It is about one draft, which nobody can change.

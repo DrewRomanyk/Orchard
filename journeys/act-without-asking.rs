@@ -95,12 +95,6 @@ fn by_itself_it_happens_once_for_what_orchard_saw_right_before() {
     });
     let (hold, host) = (hold.unwrap(), &desk.host);
     let artifact = link(host, &desk.outside, "new-menu", &desk.task);
-    let no = desk.rule("by_itself", json!({"input": if_passed(50)["input"]}));
-    let (status, why) = host.refused(&desk.at(""), &no);
-    assert!(
-        status == 400 && why.contains("without a condition"),
-        "{why}"
-    );
     let no = desk.rule(
         "by_itself",
         json!({"conditions": if_passed(50)["conditions"]}),
@@ -259,11 +253,22 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     host.tap(&format!("/api/links/{}", text(&link["id"])), &seen);
     assert_eq!(propose(&other["artifact"], "21")["state"], "did");
 
+    // The kind says what every rule needs. Nobody chose it here, and the owner reads it.
+    let there = host.get(&desk.at(""));
+    let says = text(&there["rules"][0]["says"]);
+    assert!(says.contains("State is on"), "{says}");
+    desk.outside
+        .change("other", |switch| switch["on"] = false.into());
+    assert_eq!(propose(&other["artifact"], "23")["state"], "asks");
+    let there = look(host, &json!({"id": other["artifact"]}));
+    let own = host.tap(&at(&there, "/act"), &to(host, &there, 24));
+    assert_eq!(own["state"], "did", "the owner's own tap needs none of it");
+
     // An exception for one artifact counts more than the choice for the project.
     desk.let_act("owner", json!({"artifactId": id}));
     assert_eq!(propose(id, "22")["state"], "asks");
     assert_eq!(desk.outside.says("new-menu")["percent"], 20);
-    assert_eq!(desk.acts(), 2);
+    assert_eq!(desk.acts(), 3);
     desk.host.stop();
 }
 

@@ -5,7 +5,6 @@ What is left of the design that the owner accepted on 2026-12-21. The rest is bu
 ## Delivery
 
 - Every delivery belongs to one phase. A worker can acknowledge only what was handed to its own attempt. Progress and acknowledgements commit together. Each save names the one it builds on, so a delayed or repeated save cannot undo a later one.
-- Watching starts from a [cursor the Host issued](../../../contracts/subscribe/README.md). The state and its cursor come from one moment, so a change during the read is not lost. An unknown cursor sends the current state.
 - An event is a hint. The Host reads the current head from the source, so a late "head changed" cannot bring back an old one.
 - A digest line covers one artifact, revision and check, such as "ui: fail, then pass". Answers, comments, revocations and exposure changes never collapse.
 - A running worker receives the typed changes it subscribed to. Comments and reviews follow [their own rules](../../decisions/003-dispatch.md#who-can-start-work-automatically).

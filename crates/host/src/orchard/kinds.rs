@@ -381,6 +381,7 @@ pub(super) fn action(action: &packs::KindAction) -> KindAction {
         changes: action.changes.clone(),
         protects: action.protects.clone(),
         suggests: action.suggests.iter().map(condition).collect(),
+        always: action.always.iter().map(condition).collect(),
         seen_by_others: action.seen_by_others,
         can_be_undone: action.can_be_undone,
         risk: action.risk.clone(),

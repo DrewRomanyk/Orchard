@@ -155,7 +155,7 @@ impl Orchard {
                 acted => acted,
             }
         });
-        // Without a token its program did not start.
+        // Then its program did not start.
         let acted = ran.await.unwrap_or_else(Acted::Refused);
         self.keep_end(&id, acted).await
     }

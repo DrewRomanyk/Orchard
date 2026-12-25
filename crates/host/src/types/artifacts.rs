@@ -188,6 +188,8 @@ sent! {
         protects: String,
         /// Conditions for a rule. They count only once the owner saved them.
         suggests: Vec<Condition>,
+        /// Orchard adds these to each rule. Show them as fixed. The owner's own tap does not need them.
+        always: Vec<Condition>,
         /// Other people see what it does.
         seen_by_others: bool,
         can_be_undone: bool,
@@ -462,6 +464,7 @@ sent! {
         action: String,
         title: String,
         who: WhoMay,
+        /// Those of `KindAction.always` are among them. `SetRule` can send them back or leave them out.
         conditions: Vec<Condition>,
         input: Vec<InputLimit>,
         /// The whole rule in words of Orchard's. Each action that it allows keeps them.

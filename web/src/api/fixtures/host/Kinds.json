@@ -4,6 +4,12 @@
       {
         "actions": [
           {
+            "always": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
             "canBeUndone": true,
             "changes": "{percent} % of the people get it.",
             "input": [

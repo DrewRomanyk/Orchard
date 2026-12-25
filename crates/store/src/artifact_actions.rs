@@ -235,11 +235,11 @@ impl Store {
         .bind(new.action)
         .fetch_all(&mut *tx)
         .await?;
-        if open.iter().any(|id| new.again_of != Some(id)) {
-            return Ok(Refusal::StillUnsure.into());
-        }
-        if new.again_of.is_some() && open.is_empty() {
-            return Ok(Refusal::Outdated.into());
+        match new.again_of {
+            None if !open.is_empty() => return Ok(Refusal::StillUnsure.into()),
+            // Another one is unsure now than on screen, or none.
+            Some(shown) if open != [shown] => return Ok(Refusal::Outdated.into()),
+            _ => {}
         }
         let id = match new.proposal {
             Some(draft) => {

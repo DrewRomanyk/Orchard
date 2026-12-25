@@ -74,7 +74,8 @@ fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
 }
 
 impl Orchard {
-    /// Runs one question of a kind, with a token of its own if it wants one.
+    /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
+    /// the same, because the kind knows best what works without it, such as another server.
     pub(super) async fn ask_kind<T: Send + 'static>(
         &self,
         kind: &Arc<OfPacks>,
@@ -82,10 +83,13 @@ impl Orchard {
     ) -> Result<T, String> {
         let token = match &kind.token {
             None => None,
-            Some(command) => {
-                let token = self.tokens.fresh(command).await;
-                Some(token.map_err(|why| format!("It got no token. {why}"))?)
-            }
+            Some(command) => match self.tokens.fresh(command).await {
+                Ok(token) => Some(token),
+                Err(why) => {
+                    eprintln!("The kind {} got no token. {why}", kind.name);
+                    None
+                }
+            },
         };
         let env = environment(&self.options.path, token.as_ref().map(|one| one.text()));
         let (kind, stop) = (kind.clone(), self.artifacts.stop.clone());

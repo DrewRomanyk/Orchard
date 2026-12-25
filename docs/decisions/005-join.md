@@ -89,7 +89,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/actions/:id/settle` | | `happened` |
 | `POST /api/links/:id` | `number` | `role` `wants` `phaseId` |
 | `POST /api/links/:id/unlink` | `number` | |
-| `POST /api/links/:id/news` | `news` | `send` |
+| `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks` `reviewed`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |

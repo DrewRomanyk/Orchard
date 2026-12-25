@@ -316,7 +316,11 @@ fn an_agent_proposes_and_the_owner_decides() {
 fn orchard_looks_by_itself_and_one_that_fails_fails_alone() {
     let outside = Outside::new();
     outside.rewrite("kind.json", |text| {
-        text.replace("\"icon\"", "\"every\": 15, \"icon\"")
+        // Without its token it reads what it can.
+        text.replace(
+            "\"icon\"",
+            "\"every\": 15, \"token\": [\"false\"], \"icon\"",
+        )
     });
     outside.rewrite("main.mjs", |text| {
         text.replace(

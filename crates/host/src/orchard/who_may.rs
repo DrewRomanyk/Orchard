@@ -73,6 +73,12 @@ impl Orchard {
             (Some(mut choice), Some((known, action))) => {
                 if loosens {
                     choice.input = limits(&choice, action, &new.input)?;
+                    // They come from the same files that the owner says yes to with this.
+                    for one in &action.always {
+                        if !choice.conditions.contains(one) {
+                            choice.conditions.push(one.clone());
+                        }
+                    }
                     if let Err(why) = check_choice(&choice, &action.inputs, &known.kind.fields) {
                         return refuse(why);
                     }

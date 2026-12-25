@@ -29,7 +29,7 @@ switch-file/
 | `actions` | What can be changed outside, see [below](#actions) |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
-| `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. **Only the `token` command can reach a system keyring,** because the program inherits nothing of the owner's session. A sign-in that is kept there fails for the program, so let it say that in plain words. |
+| `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If that fails, the kind runs without `ORCHARD_TOKEN`, so say in plain words what it cannot do then, and name the server in the command if it has several sign-ins. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. **Only the `token` command can reach a system keyring,** because the program inherits nothing of the owner's session. A sign-in that is kept there fails for the program, so let it say that in plain words. |
 | `every` | Seconds between two looks while a linked task is open. 60 if it is not there, 15 at least. |
 | `timeLimitSeconds` | For one question. 60 if it is not there. |
 
@@ -158,6 +158,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `didIt` | The program answers `did_it` for it |
 | `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |
 | `suggests` | Conditions for a [rule](#who-may-trigger-it) |
+| `always` | Conditions that stand in every rule, whatever the owner chooses. Name what makes the action wrong without somebody looking, such as a merge that the source calls unstable. The owner's own tap does not need them. |
 
 **The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. If the source compares nothing, such as for a comment, look right before and write that into `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
 
@@ -188,7 +189,7 @@ This is the same for each kind and each action. Orchard knows no path of its own
 
 **An exception** for one artifact or one task counts instead of the choice for the project, and the one for the artifact counts first.
 
-- **Conditions** can stand with each of the last three. They compare closed fields: `{"field":"checks","is":"passed"}`, `atLeast`, `atMost`. A time is no condition in format 1. `suggests` counts only once the owner saved it. By itself needs at least one.
+- **Conditions** can stand with each of the last three. They compare closed fields: `{"field":"checks","is":"passed"}`, `atLeast`, `atMost`. A time is no condition in format 1. `suggests` counts only once the owner saved it. `always` of the action is in each rule, stands in its sentence, and nobody can take it away. By itself needs at least one, and `always` counts.
 - **The input is part of the rule.** Each one is fixed (`is`), or within limits (`atLeast`, `atMost`), or a step from a field: `{"from":"percent","step":10,"atMost":50}`. For the Lead and the worker it can also be open, such as the text of a comment. By itself, an input is fixed or a step.
 - **Right before, Orchard looks once more** and acts for exactly that version, in the same way as after a tap. Unknown, missing or older than this look means that the condition does not hold.
 - **A rule rests on the fields that it names,** in its conditions and its steps. By itself it acts again only after one of them had another value, and what its own action changed does not count. So a new version alone never sets it off, such as somebody's change to another switch in the same file. A `perVersion` field is about its version, so a test that passed for the next version is another value.

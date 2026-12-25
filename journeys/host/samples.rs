@@ -1979,6 +1979,7 @@ pub fn kind_action() -> KindAction {
         changes: s("{percent} % of the people get it."),
         protects: s("The switch still says what it said when you looked."),
         suggests: vec![passed()],
+        always: vec![passed()],
         seen_by_others: true,
         can_be_undone: true,
         risk: Some(s("If another program writes the file, one change is lost.")),
