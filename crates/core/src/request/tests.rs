@@ -136,6 +136,18 @@ fn it_happened_if_all_of_its_proof_is_there() {
     };
     assert_eq!(only_part(passed()).state(), State::Happened);
     assert_eq!(only_part(None).state(), State::Asked);
+
+    // It is over once a part is missing, and not because nobody can tell.
+    let missing = |parts| Case {
+        later: Later {
+            happened: vec![part_is("acme/lock", "missing")],
+            ..by_comment()
+        },
+        parts,
+        ..Case::default()
+    };
+    assert_eq!(missing(Some(vec![])).state(), State::Happened);
+    assert_eq!(missing(None).state(), State::Asked);
 }
 
 #[test]

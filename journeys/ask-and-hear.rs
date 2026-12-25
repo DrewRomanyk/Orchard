@@ -1114,8 +1114,13 @@ async fn orchard_goes_on_looking_until_what_was_asked_for_has_an_end() -> Result
     Ok(())
 }
 
-/// The data as the version before this one left it: an action was done or not.
-async fn as_before(file: &std::path::Path, made: &BTreeMap<String, String>) -> Result<()> {
+/// The data as an older version left it: an action was done or not. With 41 there were no overrides
+/// either.
+async fn as_before(
+    file: &std::path::Path,
+    made: &BTreeMap<String, String>,
+    version: i64,
+) -> Result<()> {
     let table = made["artifact_actions"].replace(" 'asked',", "");
     assert_ne!(table, made["artifact_actions"]);
     let options = SqliteConnectOptions::new().filename(file);
@@ -1134,10 +1139,20 @@ async fn as_before(file: &std::path::Path, made: &BTreeMap<String, String>) -> R
         END;
         CREATE VIEW open_actions AS SELECT x.space, x.id, x.artifact, x.action, x.state, x.task
             FROM artifact_actions x WHERE x.state IN ('asks', 'running', 'unsure');
-        PRAGMA user_version = 41;"
+        PRAGMA user_version = {version};"
     ))
     .execute(&mut one)
     .await?;
+    if version == 41 {
+        sqlx::raw_sql(
+            "DROP TABLE kind_overrides;
+            ALTER TABLE artifacts DROP COLUMN place; ALTER TABLE artifacts DROP COLUMN place_before;
+            ALTER TABLE artifact_actions DROP COLUMN runs;
+            ALTER TABLE artifact_actions DROP COLUMN settings;",
+        )
+        .execute(&mut one)
+        .await?;
+    }
     one.close().await
 }
 
@@ -1156,28 +1171,44 @@ async fn opens_what_it_is_given() -> Result<()> {
 
 #[tokio::test]
 async fn data_from_before_keeps_every_action_or_stays_as_it_was() -> Result<()> {
+    for version in [41, 42] {
+        upgrade_from(version).await?;
+    }
+    Ok(())
+}
+
+async fn upgrade_from(version: i64) -> Result<()> {
     let mut world = World::open().await?;
     // Nothing could ask then.
     world.only_does();
     let states = [ActionState::Did, ActionState::Refused, ActionState::Unsure];
-    for (at, state) in states.into_iter().enumerate() {
+    for state in states {
         world.look().await?;
-        let id = done(world.taps(&format!("one{at}"), None).await?);
+        let id = done(world.taps(MERGE, None).await?);
         world.ends(&id, state).await?;
     }
-    sqlx::query("UPDATE artifacts SET parts=NULL")
+    sqlx::raw_sql("UPDATE artifacts SET parts=NULL; UPDATE artifact_actions SET runs=NULL")
         .execute(&world.desk.raw)
         .await?;
+    if version == 41 {
+        sqlx::query("UPDATE artifacts SET place=NULL")
+            .execute(&world.desk.raw)
+            .await?;
+    }
     let file = &world.desk.file;
     let mut new = whole(file).await?;
-    as_before(file, &new.2).await?;
+    as_before(file, &new.2, version).await?;
     let old = whole(file).await?;
-    assert_eq!(old.1["artifact_actions"], new.1["artifact_actions"]);
-    assert_eq!(old.1["artifact_actions"].len(), 3);
-    // A column that was added later stands in another place of its table's text.
+    assert_eq!((old.0, old.1["artifact_actions"].len()), (version, 3));
+    // A column that was added later stands in another place of its table.
     let same = |all: &mut Whole| {
         for table in ["artifacts", "artifact_news"] {
             all.2.insert(table.into(), String::new());
+            for row in all.1.get_mut(table).unwrap() {
+                let mut values: Vec<serde_json::Value> = serde_json::from_str(row).unwrap();
+                values.sort_by_key(ToString::to_string);
+                *row = serde_json::to_string(&values).unwrap();
+            }
         }
     };
     same(&mut new);
@@ -1207,13 +1238,13 @@ async fn data_from_before_keeps_every_action_or_stays_as_it_was() -> Result<()> 
             .output()?;
         assert_eq!(died.status.signal(), Some(9), "{step}: {died:?}");
         if !is_over {
-            assert_eq!(whole(&copy).await?, old, "{step}");
+            assert_eq!(whole(&copy).await?, old, "{version}, {step}");
         }
         // The next start does it.
         Store::open(&copy).await?.close().await;
         let mut all = whole(&copy).await?;
         same(&mut all);
-        assert_eq!(all, new, "after {step}");
+        assert_eq!(all, new, "{version}, after {step}");
     }
     Ok(())
 }

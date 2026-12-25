@@ -129,7 +129,7 @@ test("a panel hears that it was asked for, and not that it is done", async ({ pa
   const { artifacts } = orchard.mock;
   artifacts.files.set("orchard/pull-request", `<!doctype html><body><button>Tap</button><p id="said"></p><script>
     const say = (method, params = {}, id) => parent.postMessage({ jsonrpc: "2.0", method, params, ...(id && { id }) }, "*");
-    say("ui/initialize", {}, 1); say("ui/notifications/initialized");
+    say("ui/initialize", {}, 1); say("ui/notifications/initialized"); say("ui/notifications/size-changed", { height: 120 });
     document.querySelector("button").onclick = () => say("orchard/suggest", { action: "merge", input: {} }, 7);
     addEventListener("message", ({ data }) => { if (data.id === 7) document.querySelector("#said").textContent = JSON.stringify(data.result); });
   </script>`);
