@@ -61,16 +61,6 @@ pub fn seen(text: &str) -> String {
     text.chars().filter(|c| !hidden(*c)).collect()
 }
 
-/// Without each backslash that a page does not show, because a sign follows it: `GH\-12` is `GH-12`.
-pub fn as_shown(text: &str) -> String {
-    let mut after = text.chars().skip(1);
-    let is_shown = |c: &char| {
-        let next = after.next();
-        *c != '\\' || !next.is_some_and(|c| c.is_ascii_punctuation())
-    };
-    text.chars().filter(is_shown).collect()
-}
-
 /// How long the name of a sign and its end are, right after the `&`, as in `&sol;`.
 pub fn named_sign(rest: &str) -> Option<usize> {
     let long = rest.find(|c| !is_word(c))?;
@@ -86,19 +76,10 @@ pub fn is_mark(c: char) -> bool {
 /// takes out. Ask it for the whole text at once, because a word at the end of one part does
 /// something with the start of the next one.
 pub fn apart(text: &str) -> String {
-    until_none(text, has_plain_code)
-}
-
-/// The same for a text that programs may read as it stands. So a name in backticks calls too.
-pub fn taken_apart(text: &str) -> String {
-    until_none(text, |_| false)
-}
-
-fn until_none(text: &str, has_code: fn(&str) -> bool) -> String {
     let mut text = seen(text);
     // A space that breaks one word can end an address, and with it what the address hid.
     for _ in 0..MOST_ROUNDS {
-        let found = find(&text, has_code(&text));
+        let found = find(&text, has_plain_code(&text));
         if found.is_empty() {
             break;
         }
@@ -167,7 +148,7 @@ fn has_plain_code(text: &str) -> bool {
         && text.split('\n').all(pairs)
 }
 
-fn is_word(c: char) -> bool {
+pub fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric()
 }
 
@@ -276,7 +257,8 @@ fn closes(rest: &str, at: usize) -> Option<Found> {
     let gap = next_word(&rest[long..])?;
     let named = &rest[long + gap..];
     let named = &named[..named.find(char::is_whitespace).unwrap_or(named.len())];
-    let read = as_shown(named).replace(is_mark, "");
+    // As a page shows it: `GH\-12` is `GH-12` there.
+    let read = named.replace(|c| c == '\\' || is_mark(c), "");
     let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
     // `#12` or `owner/name#12`, but not `C#8`.
     let number = read.match_indices('#').any(|(i, _)| {

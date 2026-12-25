@@ -72,7 +72,7 @@ Once the owner accepted the review, Orchard prepares a text for the pull request
 
 The whole text stands in one field, as it goes out. It names the reviewed commit, and each place is a link to its line there. What the pull request removed has no place, so the words name it. The text of a `clear` review says that it is no approval. The page says if the text is longer than GitHub takes.
 
-**What must not get out.** [One function](../../crates/core/src/comment.rs) cleans every word that the reviewer wrote, with the paths and the evidence, and its tests read one list of cases. **It is best effort:** the owner reads and changes the text before it goes anywhere. First each backslash goes that a page would not show, as in `GH\-12`. Then a space breaks each of these apart, also in code within a sentence, so the owner still sees what was written. In doubt there is a space too many.
+**What must not get out.** [One function](../../crates/core/src/comment.rs) cleans every word that the reviewer wrote, with the paths and the evidence, and its tests read one list of cases. **It is best effort:** the owner reads and changes the text before it goes anywhere. **Orchard adds spaces and takes no sign of the reviewer away,** apart from signs that nobody can see, folders, and the ends of blocks of code. A space breaks each of these apart, also in code within a sentence, so the owner still sees what was written. In doubt there is a space too many. A page can leave a backslash away, as in `GH\-12`, so the rules look past it, and it stays.
 
 | | In what Orchard proposes |
 |---|---|

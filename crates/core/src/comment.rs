@@ -3,9 +3,7 @@
 //! person or a bot, leave a line at another issue, or show a picture from elsewhere. It is best
 //! effort, and the owner reads the text before it goes anywhere. See decision 016.
 
-use crate::loose_words::{as_shown, is_mark, named_sign, seen, taken_apart};
-
-const MOST_ROUNDS: usize = 8;
+use crate::loose_words::{is_mark, is_word, named_sign, seen};
 
 /// The same words, and nothing in them does anything on GitHub. Only a block of code that is closed
 /// stays as it is. Two results with an empty line between them are as harmless as each alone.
@@ -30,12 +28,12 @@ pub fn harmless(text: &str) -> String {
             at += 1;
             continue;
         };
-        done.push(quiet(&words.join("\n")));
+        done.push(spaced(&words.join("\n")));
         words.clear();
         done.push(fenced(block, left));
         at += block.len() + 2;
     }
-    done.push(quiet(&words.join("\n")));
+    done.push(spaced(&words.join("\n")));
     done.retain(|part| !part.is_empty());
     done.join("\n\n")
 }
@@ -143,57 +141,46 @@ fn fenced(block: &[&str], left: usize) -> String {
     format!("{fence}\n{text}\n{fence}")
 }
 
-fn quiet(text: &str) -> String {
-    let mut text = text.trim_matches('\n').to_owned();
-    // What breaks one word can free another one.
-    for _ in 0..MOST_ROUNDS {
-        let next = spaced(&taken_apart(&as_shown(&text)));
-        if next == text {
-            break;
-        }
-        text = next;
-    }
-    text
-}
-
 /// Puts a space into whatever begins a link, a picture, HTML, a sign by its name, a command or a
-/// block of code. A space is enough for each, and the owner sees what the agent wrote. Code within a
-/// sentence is no exception: Markdown reads some of these before it looks for code.
+/// block of code, and changes nothing else. A space is enough for each, and the owner sees what the
+/// agent wrote. Code within a sentence is no exception: Markdown reads some of these before it looks
+/// for code. A page can leave a backslash away, so the rules look past each.
 fn spaced(text: &str) -> String {
+    let text = text.trim_matches('\n');
     let mut done = String::with_capacity(text.len());
+    let mut shown = String::with_capacity(text.len());
     for (at, c) in text.char_indices() {
+        done.push(c);
+        if c == '\\' {
+            continue;
+        }
         let rest = &text[at + c.len_utf8()..];
-        let next = rest.chars().next().unwrap_or(' ');
+        let next = rest.chars().find(|c| *c != '\\').unwrap_or(' ');
         let ends = |word: &str| {
-            let end = done.len().checked_sub(word.len());
-            end.is_some_and(|at| done.as_bytes()[at..].eq_ignore_ascii_case(word.as_bytes()))
-        };
-        // Before the sign: `www.` alone is a link, and three signs of code may not be side by side.
-        let space_before = match c {
-            '.' => ends("www"),
-            '`' => ends("``"),
-            '~' => ends("~~"),
-            _ => false,
+            let end = shown.len().checked_sub(word.len());
+            end.is_some_and(|at| shown.as_bytes()[at..].eq_ignore_ascii_case(word.as_bytes()))
         };
         let number = next.is_ascii_digit() || is_mark(next);
         let space = !next.is_whitespace()
             && match c {
-                // `taken_apart` has done it if a name follows.
-                '@' => is_mark(next),
+                // One with a letter before it is the address of a mail.
+                '@' => is_mark(next) || is_word(next) && !text[..at].ends_with(is_word),
                 '#' => number,
-                '-' => number && (ends("gh") || done.ends_with(is_mark)),
-                '/' => ends(":/") || begins_line(&done),
-                '&' => named_sign(rest).is_some(),
+                '-' => number && (ends("gh") || shown.ends_with(is_mark)),
+                // `www.` alone is a link.
+                'w' | 'W' => next == '.' && ends("ww"),
+                '/' => ends(":/") || begins_line(&shown),
+                '&' => next == '#' || named_sign(rest).is_some(),
                 '<' => next.is_ascii_alphabetic() || "/!?".contains(next),
                 ']' => "(:".contains(next),
+                // Three beside each other begin a block.
+                '`' | '~' => text[..at].ends_with(c) && rest.starts_with(c),
                 _ => false,
             };
-        if space_before {
-            done.push(' ');
-        }
-        done.push(c);
+        shown.push(c);
         if space {
             done.push(' ');
+            shown.push(' ');
         }
     }
     done
@@ -210,7 +197,7 @@ mod tests {
     use super::*;
 
     /// All that the text of a review has to hold back, and what has to stay as it is.
-    const CASES: [(&str, &str); 51] = [
+    const CASES: [(&str, &str); 56] = [
         // Calls a person or a bot, also from inside of a sentence's code.
         ("Ask @kim", "Ask @ kim"),
         ("`@bot merge`", "`@ bot merge`"),
@@ -220,14 +207,14 @@ mod tests {
         ("See #12", "See # 12"),
         ("tide/timer#12", "tide/timer# 12"),
         ("GH-12 and patch-12", "GH- 12 and patch-12"),
-        ("Fixes #12", "Fixes issue # 12"),
+        ("Fixes #12", "Fixes # 12"),
         (
             "https://github.com/tide/timer/pull/3",
             "https:// github.com/tide/timer/pull/3",
         ),
         ("www.github.com/a/b/pull/3", "www .github.com/a/b/pull/3"),
         // The same, written so that only the page shows it.
-        ("GH\\-12", "GH- 12"),
+        ("GH\\-12", "GH\\- 12"),
         ("a\\GH-12", "a\\GH- 12"),
         ("a*GH-12*", "a*GH- 12*"),
         ("G**H**-12", "G**H**- 12"),
@@ -238,11 +225,17 @@ mod tests {
         ("**/merge**", "**/ merge**"),
         ("> /merge", "> / merge"),
         ("a * b, 2 * 3 and x_y-1", "a * b, 2 * 3 and x_y-1"),
-        ("www\\.a.b", "www .a.b"),
-        ("https:\\/\\/a.b", "https:// a.b"),
+        ("www\\.a.b", "www \\.a.b"),
+        ("https:\\/\\/a.b", "https:\\/\\/ a.b"),
         ("https:&sol;/a.b, `&lt;`", "https:& sol;/a.b, `& lt;`"),
-        ("\\/merge", "/ merge"),
-        ("\\\\\\#12 and C:\\dir", "# 12 and C:\\dir"),
+        ("\\/merge", "\\/ merge"),
+        ("\\\\\\#12 and C:\\dir", "\\\\\\# 12 and C:\\dir"),
+        // No sign goes, because a page shows each backslash in code.
+        ("Write `foo\\.bar`.", "Write `foo\\.bar`."),
+        ("`/^\\/api\\/v1$/`", "`/ ^\\/api\\/v1$/`"),
+        ("`'\\\\'`", "`'\\\\'`"),
+        ("\\_\\_init\\_\\_", "\\_\\_init\\_\\_"),
+        ("| `a \\| b` | x |", "| `a \\| b` | x |"),
         // Commands of bots begin a line.
         ("/merge", "/ merge"),
         ("Good.\n  /merge now", "Good.\n  / merge now"),
@@ -256,11 +249,11 @@ mod tests {
         ("<img src=x>", "< img src=x>"),
         ("a </details> b", "a < /details> b"),
         ("<https://a.b>", "< https:// a.b>"),
-        ("a <!-- hidden -->", "a < ! -- hidden -->"),
+        ("a <!-- hidden -->", "a < !-- hidden -->"),
         ("a < b, R&D, `Vec<u8>`", "a < b, R&D, `Vec< u8>`"),
         (
             "[the fix`]\n\n[the fix`]: https:\\/\\/a.b/c '`'",
-            "[the fix`]\n\n[the fix`] : https:// a.b/c '`'",
+            "[the fix`]\n\n[the fix`] : https:\\/\\/ a.b/c '`'",
         ),
         (
             "![x`]\n\n[x`]: //a.b/c.png '`'",
@@ -315,11 +308,12 @@ mod tests {
     #[test]
     fn no_made_up_text_leaves_anything_behind() {
         let parts = [
-            "GH", "\\-", "-", "12", "www", "\\.", "https:", "\\/", "&sol;", "@", "@kim", "#12",
-            "a/b#1", "GH-1", "fixes", "/merge", "/", "<", "<b>", "<!--", "![x]", "[x]", "]",
-            "(//a.b)", ": //a.b", "https://", "www.", "a.b/", "`", "``", "```", "~~~", "~", "|",
-            "\\", "*", "**", "_", "~~", "&#35;", " ", "    ", "\n", "\n\n", "\r", "\t", "\u{2028}",
-            "\u{200B}", "é", "- ", "> ", "x",
+            "GH", "\\\\", "\\`", "\\]", "\\(", "\\:", "\\#", "\\@", "\\<", "\\-", "-", "12", "www",
+            "\\.", "https:", "\\/", "&sol;", "@", "@kim", "#12", "a/b#1", "GH-1", "fixes",
+            "/merge", "/", "<", "<b>", "<!--", "![x]", "[x]", "]", "(//a.b)", ": //a.b",
+            "https://", "www.", "a.b/", "`", "``", "```", "~~~", "~", "|", "\\", "*", "**", "_",
+            "~~", "&#35;", " ", "    ", "\n", "\n\n", "\r", "\t", "\u{2028}", "\u{200B}", "é",
+            "- ", "> ", "x",
         ];
         let mut seed = 1_u64;
         let mut any = |below: usize| {
@@ -332,6 +326,11 @@ mod tests {
             let text: String = (0..long).map(|_| parts[any(parts.len())]).collect();
             let clean = harmless(&text);
             assert_eq!(harmless(&clean), clean, "{text:?}");
+            let text = seen(&text);
+            if !(text.contains("```") || text.contains("~~~")) {
+                let signs = |text: &str| text.split_whitespace().collect::<String>();
+                assert_eq!(signs(&clean), signs(&text), "only spaces come in");
+            }
             // Outside of blocks, whose ends are the only three backticks beside each other.
             let mut fence = None;
             for line in clean.split('\n') {
@@ -346,14 +345,12 @@ mod tests {
                 if fence.is_some() {
                     continue;
                 }
-                let signs = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
-                let line = line.to_ascii_lowercase();
-                let hidden = |sign| line.contains(&format!("\\{sign}"));
-                assert!(!signs.chars().any(hidden), "{text:?} → {clean:?}");
+                assert!(!(line.contains("```") || line.contains("~~~")), "{text:?}");
+                let line = line.to_ascii_lowercase().replace('\\', "");
                 let bare = line.replace(['*', '_', '~', '`'], "");
                 for bad in [
-                    "://a", "://w", "://x", "://@", "://h", "://g", "#12", "&sol;", "```", "~~~",
-                    "](", "]:", "<b", "<!", "www.",
+                    "://a", "://w", "://x", "://@", "://h", "://g", "#12", "&sol;", "](", "]:",
+                    "<b", "<!", "www.",
                 ] {
                     assert!(!line.contains(bad), "{bad}: {text:?} → {clean:?}");
                 }
