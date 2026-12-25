@@ -201,20 +201,19 @@ print(json.dumps({{
     assert_eq!(has(&["and a port: 1. Orchard refused"]), 1);
 }
 
-/// Whoever closes only their own side still waits for the answer, however long the server takes.
+/// Whoever closes only their own side still waits for the answer, however long the server takes. The
+/// sizes are just below what fits on the way. Then the program is done, and Orchard holds the rest.
 #[test]
 fn a_server_that_pauses_gets_all_of_a_question_that_has_ended() {
     const PAUSE: Duration = Duration::from_secs(15);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    // So most of it has to wait on the way.
-    rustix::net::sockopt::set_socket_recv_buffer_size(&listener, 64 * 1024).unwrap();
     let name = format!("localhost:{}", listener.local_addr().unwrap().port());
     thread::spawn(move || {
         for mut one in listener.incoming().flatten() {
             thread::spawn(move || {
                 thread::sleep(PAUSE);
                 let got = std::io::copy(&mut one, &mut std::io::sink()).unwrap();
-                let _ = one.write_all(&vec![7; usize::try_from(got).unwrap()]);
+                let _ = one.write_all(format!("{got}").as_bytes());
             });
         }
     });
@@ -222,27 +221,39 @@ fn a_server_that_pauses_gets_all_of_a_question_that_has_ended() {
     stage.servers = [(name.clone(), Reach::ThisComputer)].into();
     let program = format!(
         r#"
-import threading
-sizes = [step * 500_000 for step in range(1, 17)]
-back = {{}}
+import array, fcntl, threading
+def arrived(one):
+    left = array.array("i", [1]); end = time.monotonic() + 1
+    while left[0] and time.monotonic() < end: fcntl.ioctl(one, 0x5411, left); time.sleep(.0002)
+    return left[0] == 0
+def sends(most):
+    one, sent = open_to("CONNECT {name} HTTP/1.1")[0], 0
+    while sent < most:
+        one.sendall(bytes(8192)); sent += 8192
+        if not arrived(one): break
+    return one, sent
+first, most = sends(1 << 30)
+sizes, back = [most - step * 16384 for step in range(1, 41)], []
 def tries(size):
-    one, code = open_to("CONNECT {name} HTTP/1.1")
-    one.settimeout(40); one.sendall(bytes(size)); one.shutdown(socket.SHUT_WR)
-    got = 0
-    try:
-        while more := len(one.recv(1 << 20)): got += more
-    except OSError as why: got = str(why)
-    back[size] = got
+    one, sent = sends(size)
+    one.settimeout(40); one.shutdown(socket.SHUT_WR)
+    try: back.append([size, sent, int(one.recv(99) or 0)])
+    except OSError as why: back.append([size, sent, str(why)])
 all = [threading.Thread(target=tries, args=(size,)) for size in sizes]
 for one in all: one.start()
 for one in all: one.join()
-print(json.dumps([[size, back.get(size)] for size in sizes]), flush=True)
+print(json.dumps(sorted(back)), flush=True)
 "#
     );
     let (_run, events) = play(&stage, &program);
-    let sizes = (1..=16).map(|step| step * 500_000);
-    let all: Vec<_> = sizes.map(|size| json!([size, size])).collect();
-    assert_eq!(told(&events).0, json!(all));
+    let said = told(&events).0;
+    let said = said.as_array().unwrap();
+    assert_eq!(said.len(), 40);
+    // How much fits differs a little. If one got stuck, it sent less and is not the case meant here.
+    assert!(said.iter().any(|one| one[0] == one[1]), "{said:?}");
+    for one in said {
+        assert_eq!(one[1], one[2], "{one}");
+    }
 }
 
 /// The stand-in for a company's proxy alone knows where the one server is. The others are near.
