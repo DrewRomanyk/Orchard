@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "Decide a design",
   "description": "Turn an open question into a recommendation the owner can accept or refuse. Ends with one saved document and changes nothing else. Building is a separate task.",
   "phases": [
@@ -19,7 +19,7 @@
     },
     {
       "name": "Recommend",
-      "purpose": "Recommend one option that survives the challenge, for an owner who has not read the earlier phases. Save it as one new document where this repository keeps its designs or decisions, or in docs if it has no such place. Change nothing else. Answer each counterexample openly. Write the outcome, acceptance cases and scope of the design that would be built next, and the smallest first step that could still prove the choice wrong. List what only the owner can decide, each with a safe default, and finish instead of asking. Mark the document as a proposal. Accepting it does not start or approve the building.",
+      "purpose": "Recommend one option that survives the challenge, for an owner who has not read the earlier phases. Save it as one new document where this repository keeps its designs or decisions, or in docs if it has no such place. Change nothing else. Answer each counterexample openly. Write the outcome, acceptance cases and scope of the design that would be built next, and the first step that could still prove the choice wrong. List what only the owner can decide, each with a safe default, and finish instead of asking. Mark the document as a proposal. Accepting it does not start or approve the building.",
       "readOnly": false,
       "skills": ["design"],
       "proof": "One saved document that reads in two minutes, and no other changed file. It holds the recommendation, the reason, what gets worse, the answer to every counterexample, observable acceptance cases, and the open questions for the owner."

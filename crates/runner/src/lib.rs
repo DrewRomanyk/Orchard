@@ -6,6 +6,7 @@ mod agent_room;
 mod attempt;
 #[cfg(target_os = "linux")]
 mod below;
+mod both_ways;
 #[cfg(not(target_os = "linux"))]
 mod by_group;
 mod claude_names;
