@@ -29,7 +29,9 @@ use tokio::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, fault,
+    Orchard, Reply, SPACE,
+    accounts::Tools,
+    blocking, fault,
     held_room::HeldRoom,
     lock, places,
     reading::{PART, Reading},
@@ -973,11 +975,7 @@ impl Orchard {
         };
         let account = self.standing(worker).await.map(|standing| standing.account);
         let account = account.unwrap_or_default();
-        let whose = Whose {
-            plugin: !self.tools.knows(&account),
-            by_use: self.tools.token(&account).is_some(),
-            sign_in: self.tools.sign_in(&account),
-        };
+        let whose = Whose::of(&self.tools, &account);
         (
             explained(&failure, &until, sure, &whose, said),
             limited_until,
@@ -1336,6 +1334,16 @@ struct Whose {
     sign_in: Option<&'static str>,
 }
 
+impl Whose {
+    fn of(tools: &Tools, account: &str) -> Self {
+        Self {
+            plugin: !tools.knows(account),
+            by_use: tools.token(account).is_some(),
+            sign_in: tools.sign_in(account),
+        }
+    }
+}
+
 /// What went wrong, what the owner can do, and the tool's own words. `until` is when a limit resets,
 /// if the tool gave a time.
 fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &str) -> String {
@@ -1369,9 +1377,11 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
             "The tool stopped because an action was not allowed".into(),
             "The end of its log shows what it was doing.".into(),
         ),
+        // Never advise other words or another account. That is a way around a provider's safety
+        // check, and can cost the owner their accounts.
         Failure::Refusal => (
             "The model refused the work".into(),
-            "Ask for it in other words, or choose another account.".into(),
+            "Orchard does not try again by itself.".into(),
         ),
         Failure::Connection => (
             "The provider could not be reached or was too busy".into(),
@@ -1633,8 +1643,16 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
             true,
             &codex,
             "I cannot do that",
-            "The model refused the work. Ask for it in other words, or choose another account. It \
-             said: I cannot do that.",
+            "The model refused the work. Orchard does not try again by itself. It said: I cannot do \
+             that.",
+        ),
+        (
+            Failure::Refusal,
+            false,
+            &plugin,
+            "The plugin t3 says: No.",
+            "It looks like the model refused the work. Orchard does not try again by itself. The \
+             plugin t3 says: No.",
         ),
         (
             Failure::Unknown,
@@ -1646,4 +1664,33 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
     ] {
         assert_eq!(explained(&failure, "23:08", sure, whose, said), expected);
     }
+}
+
+#[test]
+fn a_signed_out_tool_is_told_with_its_own_command() {
+    let path = tempfile::tempdir().unwrap();
+    // A name is enough: nothing here starts it.
+    for program in ["codex", "agy", "claude"] {
+        fs::write(path.path().join(program), "").unwrap();
+    }
+    let nowhere = std::path::Path::new("/nowhere");
+    let path = path.path().to_str().unwrap();
+    let tools = Tools::new(path, nowhere, None, nowhere, &Default::default());
+    let helps = |account| {
+        let whose = Whose::of(&tools, account);
+        explained(&Failure::SignedOut, "", true, &whose, "")
+    };
+    for (account, command) in [
+        ("codex", "codex login"),
+        ("antigravity", "agy login"),
+        ("claude", "claude auth login"),
+    ] {
+        let expected =
+            format!("The tool is signed out. Run `{command}` in a terminal, then try again.");
+        assert_eq!(helps(account), expected);
+    }
+    assert_eq!(
+        helps("an account of a plugin"),
+        "The tool is signed out. Sign in where the plugin gets its agents, then try again."
+    );
 }

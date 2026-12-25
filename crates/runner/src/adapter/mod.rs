@@ -444,10 +444,15 @@ impl Trouble {
     /// The ending of a run. A finish counts only if the tool then also ended well.
     fn end(&self, result: Option<Ending>, exit: Exit) -> Ending {
         // A signal came from somebody else, whatever the tool had complained about before.
-        let explains = !self.over && !by_a_signal(exit) && failure(&self.line) != Failure::Unknown;
+        let earlier = !self.line.is_empty() && (self.over || by_a_signal(exit));
+        let explains = failure(&self.line) != Failure::Unknown;
         match result {
             Some(Ending::Finished) if exit.code == Some(0) => Ending::Finished,
             Some(ending @ Ending::Failed { .. }) => ending,
+            _ if earlier => {
+                let detail = format!("{}. Earlier it said: {}", how(exit), self.line);
+                Ending::unsure(Failure::Unknown, &detail)
+            }
             None if explains => Ending::said(&self.line),
             _ => Ending::unexplained(exit, &self.line),
         }
@@ -456,17 +461,36 @@ impl Trouble {
 
 /// Sorts a tool's error text. Only used where the tool gives no error code of its own. A wrong
 /// reason sends the owner the wrong way, so a text that fits none or more than one is `Unknown`.
+/// The owner reads the text itself in any case, so a sentence that is missing here costs little.
 fn failure(text: &str) -> Failure {
     let lower = text.to_lowercase();
     let says = |words: &[&str]| words.iter().any(|words| has(&lower, words));
-    // An MCP server has a connection and a sign-in of its own.
-    let of_the_provider = !says(&["mcp"]);
+    // These have a sign-in, limits and a connection of their own. Codex and Antigravity say the
+    // last two only of MCP servers.
+    if says(&[
+        "mcp",
+        "plugin",
+        "plugins",
+        "oauth refresh token",
+        "refresh token for",
+    ]) {
+        return Failure::Unknown;
+    }
 
-    let limit = says(&["usage limit", "out of credits"])
-        || says(&["hit your"]) && says(&["limit"])
-        || says(&["quota"]) && !says(&["disk quota", "disc quota"]);
-    let signed_out = of_the_provider
-        && !says(&["proxy"])
+    let limit = says(&["usage limit"]) && says(&["hit", "reached", "exceeded"])
+        || says(&[
+            "hit your limit",
+            "session limit",
+            "weekly limit",
+            "opus limit",
+            "sonnet limit",
+            "spend limit",
+            "out of credits",
+            "quota reached",
+            "exceeded your current quota",
+        ])
+        || says(&["quota exceeded"]) && !says(&["disk", "disc", "storage"]);
+    let signed_out = !says(&["proxy"])
         && says(&[
             "not logged in",
             "not signed in",
@@ -481,24 +505,34 @@ fn failure(text: &str) -> Failure {
             "authentication required",
             "unauthorized",
             "token expired",
-            "refresh token",
         ]);
-    // A file or a server of somebody else can deny something too: "<path>: Permission denied".
-    let not_allowed = says(&["auto-denied", "permission check failed"])
-        || says(&["permission denied"])
-            && !lower.contains(": permission denied")
-            && !says(&["os error", "eacces", "publickey"]);
+    // Not "permission denied": that is nearly always a file.
+    let not_allowed = says(&["auto-denied", "permission check failed"]);
     let refusal = says(&[
-        "refusal",
         "model refused",
         "refused to answer",
         "content policy",
         "usage policy",
         "content filter",
         "content_filter",
-    ]) || says(&["flagged"]) && !says(&["account"]);
+        "request was flagged",
+        "request has been flagged",
+        "content was flagged",
+        "flagged this message",
+    ]);
+    // A tool can also report a limit with these.
+    let too_many = says(&[
+        "too many requests",
+        "rate limit reached",
+        "rate limit exceeded",
+        "rate_limit_exceeded",
+    ]);
+    // Something on this computer did not answer, such as a part of the tool.
+    let here = ["127.0.0.1", "localhost", "::1"]
+        .iter()
+        .any(|here| lower.contains(here));
 
-    let known = [
+    let mut fits = [
         (
             limit,
             Failure::UsageLimit {
@@ -508,68 +542,58 @@ fn failure(text: &str) -> Failure {
         (signed_out, Failure::SignedOut),
         (not_allowed, Failure::PermissionDenied),
         (refusal, Failure::Refusal),
-    ];
-    let mut known = known
-        .into_iter()
-        .filter_map(|(is, failure)| is.then_some(failure));
-    match (known.next(), known.next()) {
+        (
+            says(NO_ANSWER) || too_many && !limit,
+            match here {
+                true => Failure::Unknown,
+                false => Failure::Connection,
+            },
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(fits, failure)| fits.then_some(failure));
+    match (fits.next(), fits.next()) {
         (Some(only), None) => only,
-        (None, _) if of_the_provider && no_answer(&lower) => Failure::Connection,
         _ => Failure::Unknown,
     }
 }
 
-/// Whether the provider could not be reached or was too busy. `lower` is the tool's text.
-fn no_answer(lower: &str) -> bool {
-    // Something on this computer did not answer, such as a part of the tool.
-    if ["127.0.0.1", "localhost", "::1"]
-        .iter()
-        .any(|here| lower.contains(here))
-    {
-        return false;
-    }
-    [
-        "connection refused",
-        "connection reset",
-        "connection closed",
-        "connection error",
-        "connection failed",
-        "connection lost",
-        "connection was lost",
-        "connection timed out",
-        "connection timeout",
-        "request timed out",
-        "econnrefused",
-        "econnreset",
-        "etimedout",
-        "enotfound",
-        "eai_again",
-        "failed to lookup address",
-        "could not resolve host",
-        "no such host",
-        "nodename nor servname",
-        "error sending request",
-        "stream disconnected",
-        "dial tcp",
-        "network error",
-        "network is unreachable",
-        "internal server error",
-        "bad gateway",
-        "gateway timeout",
-        "service unavailable",
-        "service is currently unavailable",
-        "overloaded",
-        "at capacity",
-        "high load",
-        "high demand",
-        "too many requests",
-        "rate limit reached",
-        "rate limit exceeded",
-        "rate_limit_exceeded",
-    ]
-    .iter()
-    .any(|words| has(lower, words))
-}
+/// The provider could not be reached, or was too busy.
+const NO_ANSWER: &[&str] = &[
+    "connection refused",
+    "connection reset",
+    "connection closed",
+    "connection error",
+    "connection failed",
+    "connection lost",
+    "connection was lost",
+    "connection timed out",
+    "connection timeout",
+    "request timed out",
+    "econnrefused",
+    "econnreset",
+    "etimedout",
+    "enotfound",
+    "eai_again",
+    "failed to lookup address",
+    "could not resolve host",
+    "no such host",
+    "nodename nor servname",
+    "error sending request",
+    "stream disconnected",
+    "dial tcp",
+    "network error",
+    "network is unreachable",
+    "internal server error",
+    "bad gateway",
+    "gateway timeout",
+    "service unavailable",
+    "service is currently unavailable",
+    "overloaded",
+    "at capacity",
+    "high load",
+    "high demand",
+];
 
 /// Whole words only: "sign in" is not in "design index".
 fn has(text: &str, words: &str) -> bool {

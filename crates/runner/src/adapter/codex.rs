@@ -403,12 +403,17 @@ impl Reader for CodexReader {
             }
         };
         match at(&event, "/type") {
-            "item.completed" => {
+            kind @ ("item.started" | "item.updated" | "item.completed") => {
                 let item = &event["item"];
-                if at(item, "/type") == "error" {
-                    self.model = rerouted(at(item, "/message"));
-                } else {
+                let is_error = at(item, "/type") == "error";
+                if !is_error {
                     self.trouble.went_on();
+                }
+                if kind != "item.completed" {
+                    return Vec::new();
+                }
+                if is_error {
+                    self.model = rerouted(at(item, "/message"));
                 }
                 did(item)
             }

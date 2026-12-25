@@ -543,9 +543,8 @@ impl Reader for AntigravityReader {
 impl AntigravityReader {
     fn step(&mut self, step: &Value) -> Vec<LogLine> {
         let active = step["state"] == "ACTIVE";
-        if step["state"] == "DONE" {
-            self.trouble.went_on();
-        }
+        // Also one that only began or that failed: the tool was at work after its complaint.
+        self.trouble.went_on();
         match at(step, "/step_type") {
             "agent_response" => {
                 self.saying.push_str(at(step, "/text_delta"));
