@@ -1,6 +1,16 @@
 # 005 · What happens in which order
 
-Decided while joining the MVP Host, not yet accepted by Drew. The [plan](../proposals/mvp/README.md) says what the parts promise together. This records the order that keeps the promise when the Host dies in between, and what was left open.
+Decided while joining the MVP Host, not yet accepted by Drew. This says what the parts promise together, the order that keeps the promise when the Host dies in between, and what was left open.
+
+**The promise.** The owner approves one exact design and accepts one exact commit. Any process can die at any point without losing a message, repeating an action or widening what was approved. It is broken if a worker approves, accepts or starts anything, if a stopped worker still saves, if a tap applies to something that was not on screen, or if edits are lost or included in silence.
+
+- **The status of a phase is worked out from facts** in `core`. Nothing stores it.
+- **A worker never shares git with the owner.** It gets a clone of Orchard's own copy. The Host reads its files through a repository and index of its own, with hooks and filters off, and never runs git inside the worker's `.git`, because the worker could have replaced it.
+- **The Host makes each commit.** Edits after the last save are kept under `refs/orchard/aside/<phase>/<run>` once the worker is surely stopped. The next one starts from the last save.
+- **Asking or finishing ends the run,** in one transaction with the save. So a run asks at most one question.
+- **A new approval stops work on the old design** and outdates results that nobody decided. A finished phase stays done and says for which revision.
+- **A reopened phase** holds the later ones until it is accepted again.
+- **A phase that only reads saves no files.** Its edits are set aside and shown.
 
 **The database decides, git and processes follow.** Each step leaves something that the next start can recognize and finish.
 

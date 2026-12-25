@@ -13,4 +13,4 @@ _None yet._
 - Describe a tool by what it does for the worker and give the fallback without it. The Host enforces the limits. A skill explains them and never replaces them.
 - [pack.json](pack.json) marks project-lead as the Lead's skill. That hands the Lead text and no authority.
 - The [workflow of this pack](workflows/review-a-pull-request/workflow.json) is not in the list for a new task. Only the Host uses it, for [a review of others](../../docs/decisions/016-review-of-others.md), and it writes the rest of the design below that of the workflow.
-- When a [worker tool](../../docs/proposals/mvp/README.md#worker-tools), a [format](../../contracts/pack/README.md) or the root [AGENTS.md](../../AGENTS.md) changes, check the skill that describes it.
+- When a [worker tool](../../contracts/worker-tools/README.md), a [format](../../contracts/pack/README.md) or the root [AGENTS.md](../../AGENTS.md) changes, check the skill that describes it.

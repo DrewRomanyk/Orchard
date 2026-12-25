@@ -1,6 +1,6 @@
-# Initiative A · Engineering pack review
+# Trying the engineering pack
 
-**Local Codex package verified.** See [acceptance evidence](reviews/initiative-a/acceptance.md). See the [first council and recheck](reviews/initiative-a/README.md). Repeat with the [council workflow](workflows/council.md).
+**Tried in December 2026 with Codex CLI 0.179.0 only,** one fresh session for each [prompt](routing.json): all 14 fitting prompts loaded their skill, and none of the 14 near misses did. That shows selection in one harness, not better work. Repeat it for each other harness, and with the [council workflow](workflows/council.md).
 
 **Question.** Can an agent select the right method, preserve scope and produce evidence that another person can use without reading the thread?
 

@@ -23,7 +23,28 @@ Accepted by Drew on 2026-12-21. This covers two things only: sending PR comments
 | ChatGPT plan or Google plan | Balanced | Yes |
 | API key | Balanced | Yes |
 
-Balanced sends comments only from people the owner chose, and asks again after 10 automatic batches without a new commit. Nobody is chosen at first. The owner can add single accounts or pick Everyone for a connection. The owner also decides on a budget, either a limit or No limit on purpose. Until then nothing starts by itself. A spent budget stops all work on that account. The [comment rules](../proposals/initiative-c/README.md#when-someone-comments-on-a-pr) and [failure rules](../proposals/initiative-c/README.md#when-a-worker-fails) give the details. A shared job never runs on a personal plan under either setting.
+Balanced sends comments only from people the owner chose, and asks again after 10 automatic batches without a new commit. Nobody is chosen at first. The owner can add single accounts or pick Everyone for a connection. The owner also decides on a budget, either a limit or No limit on purpose. Until then nothing starts by itself. A spent budget stops all work on that account. A shared job never runs on a personal plan under either setting.
+
+**A comment is information, never permission.** It cannot approve a design, add a grant or release anything, whoever wrote it. The rest of these rules waits for a connector:
+
+- A batch is everything that waits when the worker next takes messages, so a review with 12 comments counts once. Only a commit that the pull request never had before starts the count of 10 again.
+- With Ask me, one tap sends every comment on screen. What arrives later waits for the next tap.
+- The worker fixes what fits the approved design. What it cannot place goes to the Lead. A change of the design goes to the Lead first, and to the owner where [only they decide](012-who-decides.md#what-always-goes-to-the-owner).
+- Comments from the owner's own login follow the same setting, because agents post under that login too.
+- Orchard cannot tell whether a comment hides a change of the design. The review against the approved acceptance cases has to catch that.
+
+**When a worker fails,** only one part of the system retries, and the response depends on the error. The automatic revive is not built: every restart is the owner's tap.
+
+| What happened | Claude subscription | Other accounts, on Balanced |
+|---|---|---|
+| Dropped connection, overload, server error | The provider's own tool retries, Orchard does not | The same |
+| Those retries ran out, or the session went quiet | One tap to revive the same session | One automatic revive, then ask |
+| Usage limit | Wait, or resume at the reset if the owner chose that. Never another account. | The same |
+| Expired sign-in, denied permission, model refusal | Ask. Never retried. | The same |
+| The session cannot be revived | One tap for a new worker | A new worker within the budget |
+| Unknown result, or the worker used its own logins | A person looks first | The same |
+
+A restart of a dead session counts as a new worker, even with the old conversation, because the first process might still run.
 
 **Why a Claude subscription always asks.** This is Orchard's choice. Anthropic's terms do not state this exact rule. Its consumer terms bar automated access unless it uses an API key or Anthropic explicitly permits it. It permits this in its own tools, and we found nothing that extends that to another tool doing the same job. A tap keeps the owner as the one asking.
 

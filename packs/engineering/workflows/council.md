@@ -1,6 +1,6 @@
 # Council review
 
-Manual workflow for an explicitly requested consequential review. The [skill](../skills/council/SKILL.md) describes independent critique. This recipe coordinates work around it. Orchard loads a [shorter version](council-review/workflow.json) with two reviewers. [Initiative A](../reviews/initiative-a/README.md) is the first exercise.
+Manual workflow for an explicitly requested consequential review. The [skill](../skills/council/SKILL.md) describes independent critique. This recipe coordinates work around it. Orchard loads a [shorter version](council-review/workflow.json) with two reviewers.
 
 1. **Propose and codify.** The Lead names the decision, owner, baseline, scope, non-goals, acceptance cases, one disconfirming example and who can adopt the result.
 2. **Verify.** Freeze the actual inputs and tools including local edits. Run cheap checks first. Keep the answer key away from workers. Record the check receipts and missing evidence. If a required check already fails, return for repair unless the failure itself is the review question.

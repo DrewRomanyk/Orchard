@@ -105,6 +105,19 @@ Also with `lead`:
 7. A run that started by itself made it. The right covers what the owner set going, and not a chain that goes on without them. So a phase has either a start by itself or a yes of the Lead, and the page says so.
 8. The Lead hands it up, cannot run, or did not decide [within 15 minutes](../../crates/core/src/lead.rs). An idle Lead is never a yes.
 
+### Small edits of an approved design
+
+**Agreed with the owner on 2026-12-21, not built.** Until then every edit of an approved design goes to the owner. It needs a comparison that can be relied on first ([issue 10](https://github.com/DrewRomanyk/Orchard/issues/10)), because the present one misses reordered sections.
+
+| The edit touches | Careful | Balanced, the default | Hands-off |
+|---|---|---|---|
+| Typos, wording, layout | Lead, listed | Lead, listed | Lead, silent |
+| Details outside the parts below | Owner | Lead, listed with Undo | Lead, listed |
+| Acceptance, scope, or anything the owner answered | Owner | Owner | Owner |
+| Money, permissions, personal data, release | Owner | Owner | Owner |
+
+The last two rows cannot be changed, and the Host compares those sections itself. Whoever wrote an edit cannot pass it.
+
 ## What "unsure" is
 
 A Lead can always say that it is unsure, but it can also be sure and wrong. So with `lead_when_sure` the Host also looks for signs. **They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You".

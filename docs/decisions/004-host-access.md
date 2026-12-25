@@ -1,6 +1,8 @@
 # 004 · Two doors into the Host, and a window
 
-Decided while building the MVP Host, not yet accepted by Drew. The rules are in the [plan](../proposals/mvp/README.md#rules-this-adds). This records what the plan left open.
+Decided while building the MVP Host, not yet accepted by Drew.
+
+**How each side signs in.** The owner uses a code of 128 random bits that the Host prints only to its terminal. It works once, for 10 minutes. The Host keeps sessions in memory only. A run has a random token for one space, phase and generation, and the Host keeps its hash. The token reaches `orchard mcp` through a private file, never through arguments or the environment, which other processes can read. Every request needs the exact local name and port, and every change also the exact origin.
 
 **Two sides, one list.** Owner routes start with `/api`, run routes with `/worker`. Each route names who may use it, and the router adds the guard from that, so a route without a guard cannot be written. The [journey](../../journeys/sign-in.rs) reads the same list and tries every wrong credential on every route. A token on the owner side and any sign of a browser on the run side are refused outright.
 

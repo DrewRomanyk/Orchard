@@ -86,21 +86,13 @@ See the [glossary](docs/glossary.md) for how work, people and execution fit toge
 
 ## Current scope
 
-- The [Host](crates/host/src/lib.rs) of the [MVP](docs/proposals/mvp/README.md) joins the store, git, agent processes, checks, packs and the web client. All [seven steps](journeys/seven-steps.rs) work with stand-in agents. [Two](docs/reviews/first-real-run.md) [real runs](docs/reviews/second-real-run.md) used Codex and Antigravity.
-- The [store](crates/store/src/lib.rs) keeps one worker per phase, ordered saves, actions that are never sent twice, and comments held until you send them. The first part of it is [slice 1](docs/proposals/initiative-c/slice-1.md).
+- The [Host](crates/host/src/lib.rs) joins the store, git, agent processes, checks, packs and the web client. All [seven steps](journeys/seven-steps.rs) work with stand-in agents. Codex and Antigravity did real tasks, on Orchard itself too. [Where Orchard stands](docs/handoff.md) says what is proven.
+- The [store](crates/store/src/lib.rs) keeps one worker per phase, ordered saves, actions that are never sent twice, and comments held until you send them.
 - The [core](crates/core/src/lib.rs) decides which account may start work and why. It can also order stacked pull requests, which the program does not use yet.
-- [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
+- [Fourteen engineering skills](packs/engineering/skills), [tried with Codex](packs/engineering/trial.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
 - [Packs](contracts/pack/README.md) that hand out skills and workflows, and [extensions](contracts/extension/README.md) that report what they see. The [engineering](packs/engineering/pack.json) and [Orchard](packs/orchard/pack.json) packs and [two extensions](extensions/README.md) are for building Orchard itself. The Host hands their skills to workers and runs a project's checks through `run-checks`.
 - A [bundle](contracts/bundle/README.md) attaches private packs from outside this repository. The rest of [private extensions](docs/decisions/010-private-extensions.md), such as links to your own tools, is a proposal with a [table to compare it with your needs](contracts/bundle/needs.md).
 - [Plugins that start agents](contracts/runner/README.md) can be attached with `orchard serve --runner <folder>`, and you confirm each of their accounts once. Each start through one needs your own tap. The first is [for T3 Code](runners/t3-code/README.md).
 - [Contributor guide](AGENTS.md) and five design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md), [execution](docs/decisions/003-dispatch.md), [access to the Host](docs/decisions/004-host-access.md) and [the order of things](docs/decisions/005-join.md).
 
 Hosted storage is planned. The store assumes a trusted caller, which is the Host. It does not authenticate users.
-
-See the [first council findings](packs/engineering/reviews/initiative-a/README.md), [feedback loop](packs/engineering/workflows/retrospective.md) and [model experiments](docs/model-experiments.md). The workflows are manual proposals.
-
-## Review order
-
-1. **Engineering pack · complete for Codex trials.** See the [review and distribution record](packs/engineering/reviews/initiative-a/README.md).
-2. **Repository quality · local repairs verified.** [Council results](docs/reviews/initiative-b.md) and [remaining installation checks](docs/repository-quality.md#remaining-verification).
-3. **Architecture and experience · design accepted, [MVP](docs/proposals/mvp/README.md) built locally.** See the [Initiative C proposal](docs/proposals/initiative-c/README.md), its [walkthrough](docs/proposals/initiative-c/design.html) and [council record](docs/reviews/initiative-c.md). Background: [phase inbox](docs/phase-inbox.md), [help contract](contracts/request-help/README.md) and [execution profiles](docs/execution-profiles.md). Review these before implementing live integrations.
