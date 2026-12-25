@@ -18,7 +18,7 @@ interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "descript
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
-  actions: (Omit<T.KindAction, "input" | "suggests" | "always"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean })[]; suggests?: T.Condition[] })[];
+  actions: (Omit<T.KindAction, "input" | "suggests" | "always"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean })[]; suggests?: T.Condition[]; always?: T.Condition[] })[];
 }
 const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.json`)) as Manifest;
 
@@ -40,7 +40,7 @@ function kinds(): T.Kind[] {
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
     shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
-    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, startsWith: "column" }] }],
+    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, startsWith: "column" }] }],
   }];
 }
 
@@ -373,8 +373,9 @@ export class Artifacts {
         const next = rules.filter((rule) => !mine(rule));
         const action = this.#found(of.actions.find((each) => each.name === name));
         const scope: Scope = artifactId !== undefined ? "one" : taskId !== undefined ? "task" : "project";
-        if (who === "by_itself" && !conditions.length) throw this.#refuse("invalid", "Choose at least one condition.");
-        if (who) next.push({ kindId, action: name, title: action.title, who, conditions, input, says: ruleSaid(of, action, { who, conditions, input, everyHours, scope }), by: this.owner, at: at(0), number: ++this.#number, ...(taskId !== undefined && { taskId }), ...(artifactId !== undefined && { artifactId }), ...(everyHours !== undefined && { everyHours }) });
+        const every = [...action.always, ...conditions.filter((one) => !action.always.some((other) => JSON.stringify(other) === JSON.stringify(one)))];
+        if (who === "by_itself" && !every.length) throw this.#refuse("invalid", "Choose at least one condition.");
+        if (who) next.push({ kindId, action: name, title: action.title, who, conditions: every, input, says: ruleSaid(of, action, { who, conditions: every, input, everyHours, scope }), by: this.owner, at: at(0), number: ++this.#number, ...(taskId !== undefined && { taskId }), ...(artifactId !== undefined && { artifactId }), ...(everyHours !== undefined && { everyHours }) });
         this.#rules.set(project!, next);
       }
       for (const one of this.all.values()) {

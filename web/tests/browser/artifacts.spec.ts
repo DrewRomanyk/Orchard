@@ -244,3 +244,20 @@ test("a merge begins with the branch it goes into, in words, and sends the value
   await expect(ask).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "rebase" }, { name: "base", value: "main" }] } });
 });
+
+test("what a kind always wants checked stands in a rule, and nobody can take it out", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  const ask = question(page);
+  await ask.getByRole("radio", { name: "By itself" }).check();
+  const fixed = ask.getByRole("checkbox", { name: "“Can it be merged” is “yes” Always checked" });
+  await expect(fixed).toBeChecked();
+  await expect(fixed).toBeDisabled();
+  await expect(ask.getByLabel("The whole rule")).toContainText("as soon as “Can it be merged” is “yes”, “Reviewers who want changes first” is at most 0");
+  // A merge in spite of a check is nothing that a rule begins with.
+  await expect(ask.getByLabel("Merge although these checks did not pass (optional)")).toHaveValue("");
+  await audit(page);
+  await ask.getByRole("button", { name: "Let this happen" }).click();
+  await expect(ask).toBeHidden();
+  await expect(page.getByRole("list", { name: "What it waits for" })).toContainText("“Can it be merged” is “yes”");
+});

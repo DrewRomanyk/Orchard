@@ -31,7 +31,7 @@ macro_rules! kind {
 const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
 const PULL_REQUEST: &[(&str, &str)] =
-    kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "act.mjs" "panel.html");
+    kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "panel.html");
 /// The only pull request there.
 const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
 const GITHUB: &[(&str, &str)] = files!("github": "github.mjs");
@@ -297,6 +297,52 @@ impl Visitor {
             };
             desk.link_artifact(owner, link).await?;
         }
+        self.let_a_flag_go_on(&task.summary.project_id).await
+    }
+
+    /// The flag is off, so the owner sees this rule at work once they switch it on.
+    async fn let_a_flag_go_on(&self, project: &str) -> Reply<()> {
+        let (desk, owner) = (&self.orchard, &*self.owner);
+        let kinds = OwnerDesk::kinds(desk).await?.attached;
+        let flags = kinds.iter().find(|kind| kind.id == "orchard/flag-file");
+        let steps = flags.and_then(|kind| {
+            let mut actions = kind.actions.iter();
+            Some((kind, actions.find(|one| one.name == "advance")?))
+        });
+        let (kind, steps) = steps.expect("the demo has this kind");
+        let limit = |name: &str| InputLimit {
+            name: name.into(),
+            is: None,
+            from: None,
+            step: None,
+            at_least: None,
+            at_most: None,
+        };
+        let rule = SetRule {
+            request_id: Self::tap(),
+            kind_id: kind.id.clone(),
+            action: steps.name.clone(),
+            task_id: None,
+            artifact_id: None,
+            who: Some(WhoMay::ByItself),
+            conditions: steps.suggests.clone(),
+            input: vec![
+                InputLimit {
+                    is: Some(Scalar::Text("hours".into())),
+                    ..limit("variant")
+                },
+                InputLimit {
+                    from: Some("percent".into()),
+                    step: Some(Scalar::Number(10.into())),
+                    at_most: Some(Scalar::Number(100.into())),
+                    ..limit("percent")
+                },
+            ],
+            every_hours: Some(24),
+            shown: kind.shown.clone(),
+            number: 0,
+        };
+        desk.set_rule(owner, project, rule).await?;
         Ok(())
     }
 

@@ -463,7 +463,24 @@ fn the_demo_has_things_outside_that_really_change() {
         orchard.get(at)
     };
 
+    // The owner switches the flag on, and their rule takes the next step by itself.
     let flag = of("orchard/flag-file");
+    act(
+        &flag,
+        "switch",
+        json!([{ "name": "state", "value": "on" }]),
+        None,
+    );
+    loop {
+        let artifact = orchard.get(&flag);
+        if field(&artifact, "percent") == 25.0 {
+            let mut actions = artifact["actions"].as_array().unwrap().iter();
+            assert!(actions.any(|one| one["by"] == "rule" && one["state"] == "did"));
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 90, "{artifact}");
+        sleep(Duration::from_millis(100));
+    }
     let share =
         json!([{ "name": "variant", "value": "hours" }, { "name": "percent", "value": 40 }]);
     let after = act(&flag, "set_share", share, None);

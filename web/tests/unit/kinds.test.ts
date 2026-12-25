@@ -61,6 +61,8 @@ test("a value has the words of its kind, also inside a sentence, and stays the s
   assert.equal(valueSaid(how, "in_turn"), "In turn");
   assert.equal(valueSaid(how, "constructor"), "Constructor");
   assert.equal(valueSaid({ type: "text" }, "main"), "main");
+  assert.equal(valueSaid({ type: "text" }, undefined), "None given");
+  assert.equal(valueSaid(how, undefined), "Not known");
   assert.equal(changesSaid("It goes in {how}.", [{ name: "how", value: "squash" }], [how]), "It goes in as one commit.");
   assert.equal(changesSaid("It goes in: {how}.", [{ name: "how", value: "ci" }], [how]), "It goes in: CI decides.");
   assert.equal(changesSaid("{how}, then it is gone.", [{ name: "how", value: "squash" }], [how]), "As one commit, then it is gone.");

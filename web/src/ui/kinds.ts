@@ -28,7 +28,8 @@ const within = (of: Worded | undefined, value: Value): string => {
 
 /** The same where it stands alone. What somebody wrote or named themselves stays as it is. */
 export const valueSaid = (of: Worded | undefined, value: Value | undefined): string => {
-  if (value === undefined) return "Not known";
+  // A kind leaves out a text that it does not know, and one that is not there.
+  if (value === undefined) return of?.type === "text" || of?.type === "link" ? "None given" : "Not known";
   const said = within(of, value);
   return typeof value === "boolean" || of?.type === "choice" ? said.charAt(0).toUpperCase() + said.slice(1) : said;
 };

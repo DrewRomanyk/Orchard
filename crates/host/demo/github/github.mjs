@@ -81,7 +81,8 @@ function pullRequest(all) {
     opinions: whole(newest.map(review)),
     threads: whole(all.threads.map(({ id, path, line, isResolved, comments }) => ({ id, path, line, isResolved, isOutdated: false, originalLine: line, originalStartLine: null, diffSide: "RIGHT", comments: whole(comments.map((one) => said(one, "discussion_r"))) }))),
     files: whole([["src/duration.js", 9, 2], ["tests/tide.test.js", 9, 1], ["README.md", 1, 0]].map(([path, additions, deletions]) => ({ path, changeType: "MODIFIED", additions, deletions }))),
-    statusCheckRollup: { contexts: whole([check("README names every function", "Checks"), check("Tests", "Checks", ready)]) },
+    potentialMergeCommit: null,
+    statusCheckRollup: { commit: { checkSuites: whole([]) }, contexts: whole([check("README names every function", "Checks"), check("Tests", "Checks", ready)]) },
   };
 }
 
