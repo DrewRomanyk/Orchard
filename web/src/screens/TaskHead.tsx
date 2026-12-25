@@ -42,11 +42,13 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
       </p>
       <Title name={task.title} className="font-sans text-xl font-bold tracking-normal"><Inert text={task.title} /></Title>
       <p className="max-w-[66ch] text-muted-foreground"><Inert text={task.outcome} /></p>
+      {task.draftedBy !== undefined && <p className="max-w-[66ch] text-muted-foreground">First written by <Inert text={task.draftedBy} />, a connected tool. The brief of each worker says so too.</p>}
     </header>
   );
 }
 
 function wordOf(phase: Phase, task: Task): string {
+  if (phase.status === "result" && phase.result?.offer?.with === "lead") return "With the Lead";
   if (phase.status !== "asks") return phaseWord[phase.status];
   const open = task.requests.filter((r) => r.phaseId === phase.id && r.state === "open");
   return open.length && open.every((r) => r.with === "lead") ? "Asking the Lead" : "Asks you";

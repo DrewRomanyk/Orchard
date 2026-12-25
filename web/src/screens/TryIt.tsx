@@ -18,12 +18,13 @@ const goesOn = (one: Preview) => one.state !== "ended";
  */
 export function TryIt({ result, phase, view, waits }: { result: PhaseResult; phase: Phase; view: TaskView; waits: boolean }) {
   const { value } = useRead(paths.read.previews);
-  const { project } = view;
+  const { project, task } = view;
   const one = value?.[0];
   const busy = one !== undefined && goesOn(one);
   const own = one?.phaseId === phase.id && (busy || !result.decision) ? one : undefined;
   const earlier = own !== undefined && own.resultId !== result.id;
-  if (!own && !(waits && project)) return null;
+  // Whoever wrote what is reviewed would run their program with it, so the Host never starts one.
+  if (task.review || !own && !(waits && project)) return null;
   if (!own && !project?.howToTry) {
     return (
       <p className="text-sm text-muted-foreground">

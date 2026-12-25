@@ -1,0 +1,257 @@
+import type { Page } from "@playwright/test";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
+
+const LINK = "https://github.com/tide/timer/pull/12";
+const address = (link = LINK) => `projects/prj-orchard/review?link=${encodeURIComponent(link)}`;
+const place = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" }; };
+const card = (page: Page) => page.getByRole("region", { name: "Pull request" });
+const start = (page: Page) => page.getByRole("button", { name: /^Start the review of #12/ });
+
+/** An account that works outside of the sandbox. */
+function outside({ mock }: Orchard) {
+  mock.world.accounts.push({
+    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", available: true, budget: "no_limit", starts: "ask", pays: "The plugin says: your plan.", reach: "Everything that you can reach.", plugin: "t3-code", signedIn: "confirmed-0",
+  });
+}
+
+test("the owner looks at a pull request from somebody else's copy, and one tap reviews exactly that", async ({ page, orchard }) => {
+  place(orchard);
+  outside(orchard);
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("link", { name: "Review a pull request" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review a pull request");
+  await expect(start(page)).toHaveCount(0);
+  await page.getByLabel("Link to the pull request").fill(LINK);
+  await page.getByRole("button", { name: "Look at it" }).click();
+  await expect(page.getByRole("heading", { name: "Pull request #12" })).toBeFocused();
+  await expect(page).toHaveURL(/review\?link=https/);
+  const part = card(page);
+  await expect(part).toContainText("Somebody else’s copy, sam/timer");
+  await expect(part).toContainText("AGENTS.md changed tells agents what to do");
+  await expect(part).toContainText("ring.sh new, can be run");
+  await part.getByText("What the reviewer is told").click();
+  await expect(part).toContainText("The owner knows what is wrong with pull request #12, and what the review could not check.");
+  await audit(page);
+
+  // None of their code runs unless the owner says so, and an agent that nothing holds back never reads it.
+  const checks = part.getByLabel("Run the project’s checks on it");
+  await expect(checks).not.toBeChecked();
+  await expect(part.getByRole("radio", { name: /^Codex through t3-code/ })).toBeDisabled();
+  await part.getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await checks.check();
+  await start(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
+  const task = page.getByRole("region", { name: "What is reviewed" });
+  await expect(task).toContainText("Somebody else’s copy, sam/timer");
+  await expect(task).toContainText("on the author’s code");
+  // Nothing of a review goes to a branch, so none is named.
+  await expect(page.getByRole("heading", { name: "Branch", exact: true })).toHaveCount(0);
+  await audit(page);
+
+  const [sent, ...more] = orchard.sent();
+  expect(more).toEqual([]);
+  const { review } = orchard.mock.world.tasks.at(-1)!;
+  expect(sent).toMatchObject({ path: "/api/projects/prj-orchard/reviews", body: { look: expect.any(String), id: { scope: "tide/timer", name: "12" }, version: review!.version, accountId: "acc-codex", checks: review!.checks } });
+  expect(review!.checks.length).toBeGreaterThan(0);
+});
+
+test("a newer commit takes the start and the word about its code away until the owner read it", async ({ page, orchard }) => {
+  place(orchard);
+  await orchard.open(address());
+  const part = card(page);
+  await part.getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await part.getByLabel("Run the project’s checks on it").check();
+  // The same again is another look, and nothing that the owner has to read.
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(part.getByLabel("Run the project’s checks on it")).toBeChecked();
+  orchard.mock.incoming = { version: "f".repeat(40), title: "Ring twice" };
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(part).toContainText("to fffffff and its title");
+  await expect(part.getByLabel("Run the project’s checks on it")).not.toBeChecked();
+  await expect(start(page)).toHaveAttribute("aria-disabled", "true");
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  await start(page).click();
+  await expect(page.getByRole("region", { name: "What is reviewed" })).toContainText("None runs the author’s code");
+  expect(orchard.sent().map(({ body }) => [body.version, body.checks])).toEqual([["f".repeat(40), []]]);
+});
+
+test("a tap whose answer was lost is sent again as it was, and makes one review", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
+  mock.loseAnswers = true;
+  await start(page).click();
+  await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
+  mock.loseAnswers = false;
+  const { version } = mock.world.tasks.at(-1)!.review!;
+  // Whatever GitHub says now, the owner may still not know whether there is a review.
+  const again = page.getByRole("button", { name: "Look again" });
+  mock.incoming = { version: "f".repeat(40) };
+  await again.click();
+  await expect(card(page)).toContainText("fffffff, compared with");
+  await expect(card(page)).toContainText(`It is about commit ${version.slice(0, 7)} only.`);
+  mock.incoming = "GitHub did not answer.";
+  await again.click();
+  await expect(card(page).getByRole("alert").filter({ hasText: "GitHub did not answer." })).toBeVisible();
+  await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
+  await expect(start(page)).toHaveText("Start the review of #12 with Codex");
+  await start(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
+  expect(mock.world.tasks.filter((task) => task.review)).toHaveLength(1);
+});
+
+test("the button names what it starts, and is off while the field holds another link or GitHub is asked again", async ({ page, orchard }) => {
+  place(orchard);
+  orchard.mock.incoming = { files: [{ path: "ring.sh\nREADME.md", was: "added", holds: "program", steers: false }], steering: 0 };
+  await orchard.open(address());
+  const part = card(page);
+  await expect(part.getByText("ring.sh␊README.md")).toBeVisible();
+  await part.getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await expect(start(page)).toHaveText("Start the review of #12 with Codex");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  const field = page.getByLabel("Link to the pull request");
+  await field.fill(LINK.replace("12", "13"));
+  await expect(start(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(part).toContainText("The field above holds another link.");
+  await field.fill("");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  await field.fill(LINK);
+
+  const looks = await hold(page);
+  const again = page.getByRole("button", { name: "Look again" });
+  await again.click();
+  await expect(asking(page)).toBeVisible();
+  await expect(again).toHaveAttribute("aria-disabled", "true");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "true");
+  looks.answer();
+  await expect(again).toHaveAttribute("aria-disabled", "false");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+});
+
+/** Holds back every look from now on, and counts them. */
+async function hold(page: Page) {
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  const looks = { count: 0, answer: () => answer() };
+  await page.route("**/pull-request?link=*", async (route) => { looks.count++; await held; await route.continue().catch(() => {}); });
+  return looks;
+}
+const asking = (page: Page) => card(page).getByRole("status").filter({ hasText: "Asking GitHub again." });
+
+test("a look that was cut off says that no answer came, and from when the old one is", async ({ page, orchard }) => {
+  place(orchard);
+  await orchard.open(address());
+  const part = card(page);
+  await part.getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  const looks = await hold(page);
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(asking(page)).toBeVisible();
+  orchard.mock.dropStreams();
+  await expect(part.getByRole("status").filter({ hasText: "No new answer came from GitHub. This is from" })).toBeVisible();
+  await expect(asking(page)).toHaveCount(0);
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  expect(looks.count).toBe(1);
+  looks.answer();
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(part.getByText("No new answer came")).toHaveCount(0);
+});
+
+test("coming back to a pull request says that GitHub is asked again, once", async ({ page, orchard }) => {
+  place(orchard);
+  await orchard.open(address());
+  await expect(card(page)).toContainText("Somebody else’s copy, sam/timer");
+  const looks = await hold(page);
+  for (let times = 0; times < 2; times++) {
+    await page.getByRole("link", { name: "Orchard", exact: true }).last().click();
+    await expect(page).toHaveURL(/projects\/prj-orchard$/);
+    await page.goBack();
+    await expect(asking(page)).toBeVisible();
+  }
+  await expect(card(page)).toContainText("Somebody else’s copy, sam/timer");
+  await expect(card(page)).toContainText("Off until GitHub has answered.");
+  looks.answer();
+  await expect(asking(page)).toHaveCount(0);
+  expect(looks.count).toBe(1);
+});
+
+test("what waits for a review waits until it is accepted, because nobody merges it", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await start(page).click();
+  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await page.getByText("Let it wait for another task").click();
+  await page.getByRole("button", { name: "Choose a task to wait for" }).click();
+  await page.getByRole("combobox", { name: "Task to wait for" }).fill("Review #12");
+  await page.keyboard.press("Enter");
+  const until = page.getByLabel("Until");
+  await expect(until.getByRole("option")).toHaveText(["Its design is approved", "It is accepted"]);
+  await expect(until).toHaveValue("accepted");
+  await page.getByRole("button", { name: "Save what it waits for" }).click();
+  await expect(page.getByRole("region", { name: "What it waits for" })).toContainText("is accepted.");
+  expect(mock.task("t-logs").plan.waits.map((wait) => wait.until)).toEqual(["accepted"]);
+});
+
+test("the owner's own branch runs the checks at once, and what cannot be read says why", async ({ page, orchard }) => {
+  place(orchard);
+  outside(orchard);
+  const { mock } = orchard;
+  mock.incoming = "There is no pull request #12 at tide/timer.";
+  await orchard.open(address());
+  await expect(card(page)).toContainText("There is no pull request #12 at tide/timer.");
+  await expect(start(page)).toHaveCount(0);
+  mock.incoming = { whose: "place", copy: undefined as never, steering: 0, files: [] };
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(card(page)).toContainText("A branch in the repository itself");
+  await expect(card(page).getByLabel("Run the project’s checks on it")).toBeChecked();
+  await expect(card(page).getByRole("radio", { name: /^Codex through t3-code/ })).toBeEnabled();
+  await audit(page);
+  // Without a place there, no pull request is one of this project.
+  delete mock.project("prj-orchard").upstream;
+  mock.changed([], ["prj-orchard"]);
+  await expect(page.getByText("First name the repository on GitHub in")).toBeVisible();
+});
+
+test("a review of somebody else's copy offers nothing that the Host refuses for it", async ({ page, orchard }) => {
+  place(orchard);
+  outside(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await start(page).click();
+  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  const task = mock.world.tasks.at(-1)!;
+  const phase = task.phaseDetails[0]!;
+
+  // Its question can be the author's words, so no Lead gets it, although this project has one.
+  expect(mock.project("prj-orchard").lead).toBeDefined();
+  const like = structuredClone(mock.world.tasks.flatMap(({ requests }) => requests).find(({ state, leadNote, original }) => state === "open" && !leadNote && !original)!);
+  task.requests = [{ ...like, id: "q-theirs", phaseId: phase.id, publication: 1, revision: 1, with: "owner" }];
+  phase.status = "asks";
+  mock.changed([task.id], [task.projectId]);
+  await expect(page.getByRole("button", { name: /^Record for r1/ })).toBeVisible();
+  await expect(page.getByText("Or ask the project’s Lead")).toHaveCount(0);
+
+  task.requests = [];
+  Object.assign(phase.run!, { endedAt: "2026-12-24T10:00:00Z", ending: "stopped" });
+  phase.status = "stopped";
+  mock.changed([task.id], [task.projectId]);
+  await expect(page.getByRole("radio", { name: /^Codex through t3-code An agent through a plugin works outside/ })).toBeDisabled();
+
+  mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };
+  mock.finish(phase, task);
+  mock.changed([task.id], [task.projectId]);
+  await expect(page.getByText("Every acceptance case passes.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Try it yourself" })).toHaveCount(0);
+
+  // One zero byte is enough for git. The owner has to know that something is there that they do not see.
+  mock.world.changes.set(phase.save!.commit, [{ path: "ring.txt", added: 0, removed: 0, becomes: "program" }, { path: "sounds.txt", added: 90_000, removed: 0 }]);
+  await page.goto(`${orchard.url}#/tasks/${task.id}?show=changes`);
+  const files = page.getByRole("tabpanel", { name: "Changes" });
+  await expect(files).toContainText("ring.txtbinary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
+  await expect(files).toContainText("sounds.txt90000 added, 0 removedToo large to show here.");
+});

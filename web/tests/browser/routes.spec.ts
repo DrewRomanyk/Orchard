@@ -8,10 +8,17 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/threads/new", "New thread", "New thread"],
     ["#/threads/h2", "Why do people leave the first run?", "Why do people leave the first run?"],
   ],
+  "from when a pull request of others could be reviewed": [
+    ["#/projects/prj-orchard/review", "Review a pull request", "Orchard"],
+    ["#/projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12", "Review a pull request", "Orchard"],
+  ],
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
     ["#/work", "All work", "All work"],
     ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
+  ],
+  "from when a tool could read": [
+    ["#/connected-tools", "Connected tools", "Settings"],
   ],
   "from when initiatives got a page": [
     ["#/initiatives/i-handoff", "Nothing is lost when a worker stops", "Nothing is lost when a worker stops"],
@@ -20,6 +27,10 @@ const ADDRESSES: Record<string, Address[]> = {
   ],
   "from when the Lead could propose tasks": [
     ["#/projects/prj-orchard/proposal", "No new tasks from the Lead", "Orchard"],
+  ],
+  "from when the Lead could accept results": [
+    ["#/projects/prj-orchard/accepts", "Who accepts results", "Orchard"],
+    ["#/projects/prj-orchard/accepts?workflow=flow-build", "Who accepts results", "Orchard"],
   ],
   "from when a project got settings": [
     ["#/projects/prj-orchard/lead", "The Lead of Orchard", "Orchard"],

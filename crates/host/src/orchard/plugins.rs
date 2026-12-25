@@ -274,8 +274,11 @@ pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
 /// part of it looks like Orchard's own words.
 pub(super) fn said(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
-    plain(visible(&words.join(" ")).as_bytes(), 1000)
+    plain(visible(&words.join(" ")).as_bytes(), SAID)
 }
+
+/// How many characters of it.
+pub(super) const SAID: usize = 1000;
 
 /// The model that answered, or else the one that the product was asked for.
 fn named(facts: &Facts) -> Option<Named> {

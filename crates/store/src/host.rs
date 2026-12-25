@@ -1,7 +1,10 @@
 //! What only the Host needs: receipts of tool calls, where a worker stands, which checks to run
 //! next and which accepted commits the owner's repository does not have yet.
 
-use orchard_core::{AccountKind, RunFor, delivery::QUESTION};
+use orchard_core::{
+    AccountKind, RunFor,
+    delivery::{QUESTION, RESULT},
+};
 use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
@@ -12,6 +15,7 @@ use crate::{
     read::{JoinedView, SaveView},
     sessions::{Admitted, Role, admitted},
     values::{PhaseFacts, is_for, json, new_id},
+    who_accepts::end_with_account,
     workers::{Asks, Worker},
 };
 
@@ -67,14 +71,19 @@ pub struct Standing {
     pub files: String,
     /// This worker saved something itself.
     pub has_saved: bool,
+    /// Orchard started it by itself, see [`crate::RunView::automatic`].
+    pub automatic: bool,
     pub asks: Asks,
+    /// Set if the task reviews a pull request: where that left its branch. The folder has the files
+    /// that steer a tool from there, so it is not exactly `files`.
+    pub before: Option<String>,
 }
 
 /// Something a worker was handed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handling {
     pub delivery: i64,
-    /// Set if it is a question for a Lead.
+    /// Set if it is a question or a result for a Lead, with its ID.
     pub question: Option<String>,
     pub done: bool,
 }
@@ -186,7 +195,8 @@ async fn made(tx: &mut SqliteConnection, worker: &Worker, call: &str) -> Result<
 impl Store {
     /// Make a tool known. `balanced` holds only for a new one, because later the owner decides.
     /// `by_use` is a mark of all settings of an account that is paid by use, and `None` for every
-    /// other. With another mark the account asks the owner first again.
+    /// other. With another mark the account asks the owner first again, and a Lead on it accepts nothing
+    /// until they allow it again.
     pub async fn know_account(
         &self,
         space: &str,
@@ -196,23 +206,34 @@ impl Store {
         balanced: bool,
         by_use: Option<&str>,
     ) -> Result<()> {
-        self.change(
-            sqlx::query(
-                "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
+        let mut tx = self.write().await?;
+        let is_another: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=? AND by_use IS NOT ?)",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(by_use)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_another {
+            end_with_account(&mut tx, space, id).await?;
+        }
+        sqlx::query(
+            "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
             ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
                 balanced=balanced AND by_use IS excluded.by_use, by_use=excluded.by_use,
                 choice=choice+(by_use IS NOT excluded.by_use)
             WHERE name<>excluded.name OR kind<>excluded.kind OR by_use IS NOT excluded.by_use",
-            )
-            .bind(space)
-            .bind(id)
-            .bind(name)
-            .bind(kind_name(kind))
-            .bind(balanced)
-            .bind(by_use),
         )
+        .bind(space)
+        .bind(id)
+        .bind(name)
+        .bind(kind_name(kind))
+        .bind(balanced)
+        .bind(by_use)
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await
     }
 
     /// The accounts that are paid by use are `known` now. The owner took away every other, so what
@@ -221,6 +242,19 @@ impl Store {
     pub async fn forget_by_use(&self, space: &str, prefix: &str, known: &[&str]) -> Result<()> {
         let known = json(&known);
         let mut tx = self.write().await?;
+        let gone: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE space=?1
+            AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
+            AND id NOT IN (SELECT value FROM json_each(?3))",
+        )
+        .bind(space)
+        .bind(prefix)
+        .bind(&known)
+        .fetch_all(&mut *tx)
+        .await?;
+        for account in &gone {
+            end_with_account(&mut tx, space, account).await?;
+        }
         for forget in [
             "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account IN
                 (SELECT id FROM accounts WHERE space=?1
@@ -348,14 +382,18 @@ impl Store {
             i64,
             String,
             Option<String>,
+            bool,
+            Option<String>,
             Option<String>,
             Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
-            r.base, s.files, r.asked_model, r.asked_effort
+            r.base, s.files, w.automatic, r.asked_model, r.asked_effort,
+            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task)
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
                 (SELECT max(number) FROM saves o WHERE o.space=r.space AND o.phase=r.phase
                     AND o.generation=r.generation)
@@ -376,8 +414,10 @@ impl Store {
                 after,
                 base,
                 files,
+                automatic,
                 model,
                 effort,
+                before,
             )| Standing {
                 is_for: is_for(project, task),
                 account,
@@ -385,8 +425,10 @@ impl Store {
                 publication,
                 after,
                 has_saved: files.is_some(),
+                automatic,
                 files: files.unwrap_or(base),
                 asks: Asks { model, effort },
+                before,
             },
         ))
     }
@@ -412,11 +454,13 @@ impl Store {
     /// Everything this worker was handed, oldest first.
     pub async fn handling(&self, worker: &Worker) -> Result<Vec<Handling>> {
         let rows: Vec<(i64, Option<String>, bool)> = sqlx::query_as(
-            "SELECT d.id, iif(e.kind=?, e.artifact, NULL), d.state='done'
+            "SELECT d.id, iif(e.kind IN (?,?) AND e.connection IS NULL, e.artifact, NULL),
+                d.state='done'
             FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.phase=?
             AND d.generation=? AND d.state IN ('leased','done') ORDER BY d.id",
         )
         .bind(QUESTION)
+        .bind(RESULT)
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)

@@ -108,6 +108,20 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 
 So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. The Host starts no real tool while its data is in a temporary folder. That protects only from its own workers: one of another Orchard on this computer could still reach such data, as that of a demo. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
 
+### Long answers from Orchard
+
+A tool can shorten the answer of an MCP tool before the model reads it, and Orchard does not hear of it.
+
+| | By itself | Now |
+|---|---|---|
+| Codex 0.179.0 and 0.180.0 | Tested: it cuts the middle out of more than some 40,000 bytes and leaves the start and the end. | Tested: 390 KB arrive whole. It takes two settings, one without the other changes nothing. |
+| Claude Code | Read: more than 50,000 characters or 25,000 tokens go into a file, and the model gets its path. | Read: up to 500,000 characters arrive whole, because Orchard's list of tools asks for it with [`_meta`](https://code.claude.com/docs/en/mcp). No run has shown it. |
+| Antigravity, and tools behind a plugin | Not known | Nothing is set. [Issue 346](https://github.com/DrewRomanyk/Orchard/issues/346) is about that. |
+
+- For the first setting, Codex offers Orchard's tools beside its own `exec` instead of inside it. Nothing else in what the model is told or offered changed, and no approval was asked.
+- If a later Codex drops or renames one of the settings, `--strict-config` refuses it, no run starts, and the log names it. If it only calls Orchard's tools by another name, it says nothing, and [`tests/long_answers.rs`](tests/long_answers.rs) fails.
+- An answer that arrives whole can still fill the memory of a model. With 1.5 MB, Codex made room at once, and the answer was gone from the next request.
+
 ### Programs for the commands
 
 `Toolbox::new` finds what this computer has, and `Toolbox::for_project` puts the versions that the project pins for mise in front. Give its path, variables, folders and files to every `Assignment` and `CheckRoom`. One of the `files` that is gone by then is left out, because a tool may delete a file of its cache at any time. A folder that is gone is refused with its name, so that nobody takes a missing tool for a failure of the code. The first real run showed why. We found each cause on 2026-12-22 with `codex sandbox --log-denials` and the profile of the adapter:
@@ -173,12 +187,18 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## A closed room for an agent
 
-`AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host does not use it yet.
+`AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host tries on it whether this computer can build one and what the owner may confirm, and starts none yet.
 
 - **`AgentRoom::try_out`** builds one and a second one in it, as Codex does for its commands. If either fails, it refuses with one reason, and there is no weaker room. A person can see that before: `sh scripts/try-linux-sandbox.sh` ends with a line about it. Ubuntu 24.04 with its restriction for AppArmor was not tried. The profile for bubblewrap there may forbid the second one.
+- **`AgentRoom::allows`, `AgentRoom::allows_server` and `Reach::of`** say what a room may hold and where a server is now, for the owner to confirm. A start looks again. A name with addresses of several kinds counts as the farthest one.
 - **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes the guard's number and the run's folder into `room.json` in that folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used. That a start worked does not mean that the program in the room is ready.
 - **A run gets one room at most.** The note never replaces one, so a second start is refused, and so is any start after an end.
-- **It has no network.** A plan that names a server is refused until a room can reach exactly that one.
+- **It has a network with nothing but itself, and one way out.** `orchard room` opens the ports of the room, hands them once to the Host through a socket, and only then starts the program. By then the socket is gone. If anything about that goes wrong, or something else was there first, nothing starts. The ports belong to the network of the room, so a second room with its own network does not have them.
+- **The way out is a small proxy in the Host's process.** Programs find it through the usual variables, and one that ignores them reaches nothing. It knows only `CONNECT name:port`, exactly as the owner confirmed it, and never looks up any other name. A confirmed server on this computer also has its own number in the room.
+- **An address has one of three kinds:** on the internet, in the owner's own network, or on this computer. The owner confirms the kind with the name. The Host asks for the addresses once for each connection, and uses only those of this kind. So a name may change its address, but not lead somewhere else. Addresses of tunnels count as the own network, and so does every address in the network of one of this computer's interfaces, because a device at home often has one of the internet too. For IPv6 the first 64 bits decide at most, because a computer can have its address there alone in the list. All addresses of the interfaces themselves count as this computer. Orchard reads that list for each connection, and without it connects nothing. No room reaches the addresses of a single cable, such as 169.254.169.254, where clouds answer with sign-ins.
+- **The Host's port leads only to the tools of this run,** see `room_tools` in the Host. In the room it has the same number, but the Host's own port is never behind it. No page, no other route and no token of another run works there. A plan that names this number on this computer is refused at the start, in any spelling. On another computer the same number is a server like any other.
+- **The log has each connection** with its server, how long it was open and how much went each way, up to 200, and after that the sums. It names at most 20 refused servers, and only what has the form of a name or an address with a port. The rest could hold a password, so the log only counts it. A question that is too long or too slow is named once. It never has any content. A sum is lost if the Host is killed.
+- **A room can hold up only itself.** It has at most 100 connections, 10 seconds and 8 KB for a question, and threads of its own. Finding a name and connecting take at most 20 seconds, and each address gets the same share of that. All rooms together use at most half of the files that the Host may open. The ports of a room and its connections to the tools count from the start, and a room for which nothing is left does not start. The end of a room gives up what does not stand yet. Only the system's own search for a name cannot be interrupted. There are at most 8 of them for a room, and each counts as an open file until the system has answered. So they cannot pile up without an end, but until then other rooms have less. When the guard has ended, the Host closes all of it.
 - **The end has a grace.** When the Host stops a run or is gone itself, the guard tells everything in the room to end, and the room stays until its program has ended or the time is over. `end_room` does not ask. If another Host still holds the room, it waits for the grace and then ends it by force.
 - **The room ends with its guard, whatever ends the guard.** Bubblewrap asks the kernel for that too late to rely on it: ended while it starts, it can leave a room that goes on. So the guard holds a pipe open, as for a check, and the first program inside ends the room once it closes.
 - **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without a note there never was a room, and now none can start. With a note of another run, or evidence that cannot be read, it fails, and then nobody may take the place. Whatever is from before the computer started has ended.
@@ -188,6 +208,11 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 What stays open:
 
+- **Orchard knows only the networks that this computer is in.** An address of the internet in a network behind another router counts as on the internet, although it may be the owner's. So does every neighbour of a computer whose own IPv4 address is a `/32` with a route, as on some rented servers, because Orchard does not read routes.
+- A server in the own network is confirmed by its name and kind. The same name can lead to another device there later.
+- **A confirmed server can receive anything that the agent can read.** Large providers also have many names behind one address. A program can connect to a confirmed name there and then ask for another one. Orchard does not look into the connection, so it does not see that.
+- Codex closes the network for its own commands. If somebody opens it, they reach the confirmed servers too. Orchard does not do that. The plugin could, with the settings that it prepares in the room's home, and so could whoever allows a command to run without that sandbox.
+- A computer that reaches the internet only through a proxy, as some at work do, cannot use such a room for servers there. The connection fails, and the log names the proxy as the likely reason.
 - `/proc` can be written to as far as the system lets an ordinary user, and `/proc/keys` shows the names of the owner's keys, not what is in them. An agent mounts it again for its own commands, so covering it here would not help.
 - A closed folder that is mounted a second time is recognized, and so is the home folder. A folder from inside a closed one, mounted elsewhere, is not. The owner confirms each path.
 - In namespaces of its own, an agent reaches more of the kernel than a check does.
@@ -195,7 +220,7 @@ What stays open:
 - `/tmp` is memory and has no limit of its own. Bubblewrap can set one only from 0.7.0 on, and the rest works with older ones.
 - If the guard is killed in the first milliseconds, bubblewrap's other half can stay behind. It waits forever and starts nothing, but `end_room` cannot tell. It says that something may be left, and the place stays taken until somebody ends that process.
 
-`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end, and the guard at 30 while the room starts.
+`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end, and the guard at 30 while the room starts. `tests/agent_room/way_out.rs` looks for ways past the proxy, and [closed-room](../../journeys/closed-room.rs) for ways to the rest of the Host.
 
 ## Checks
 
@@ -321,4 +346,4 @@ They bring in `bitflags`, `cfg-if`, `errno`, `itoa`, `libc`, `memchr`, `proc-mac
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.
+`cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model. [`tests/long_answers.rs`](tests/long_answers.rs) starts the real Codex wherever it is installed, with a server of its own in place of the model. Without Codex it tries nothing and says so.

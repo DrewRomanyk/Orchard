@@ -30,6 +30,7 @@ import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
 import { TaskSide } from "./TaskSide.tsx";
 import { Result } from "./Result.tsx";
+import { Reviews } from "./Review.tsx";
 import { WaitsFor } from "./Waits.tsx";
 
 export interface TaskView {
@@ -163,6 +164,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
           <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !beside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
             {dropped && <Dropped task={task} />}
+            {task.review && <Reviews of={task.review} />}
             <PausedTask task={task} project={project} />
             {needsApproval && (
               <section className={cardVariants({ tone: isHeld(task, project) ? "calm" : "needs" })} aria-labelledby="design-waits">

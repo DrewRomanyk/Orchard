@@ -59,7 +59,11 @@ export function ProjectPage({ id }: { id: string }) {
             <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
             <div className="top">
               <Title name={project.name}><Inert text={project.name} /></Title>
-              <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
+              <div className="btns">
+                {/* Only at its place on GitHub can somebody have opened one. */}
+                {project.upstream && <a className="btn plain" href={href(["projects", id, "review"])}>Review a pull request</a>}
+                <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
+              </div>
             </div>
             <PauseArea key={id} project={project} tasks={tasks.value} />
             {project.unseenChecks && <Unseen project={id} names={project.unseenChecks} />}
@@ -259,7 +263,7 @@ function ProjectForm() {
       </fieldset>
       </fieldset>
       {asked && missing && <p className="note bad" role="alert">{missing}</p>}
-      {unsure && <Unsure path={PROJECTS} what="project" where="Projects" />}
+      {unsure && <Unsure at={PROJECTS} what="project" where="Projects" />}
       {missing
         ? <Act look="go" change={change} shown={shown} onAct={() => setAsked(true)}>Add project</Act>
         : <Connect key={repo} found={found} typed={draft.base !== undefined} change={change} onAct={save} />}

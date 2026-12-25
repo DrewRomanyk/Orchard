@@ -40,6 +40,8 @@ export interface Status {
   online: boolean;
   /** When the Host last answered. */
   heardAt?: Date;
+  /** When the page last found that it cannot reach the Host. */
+  failedAt?: Date;
   /** This page is older than its session, and waits with loading again because the owner is writing something. */
   old?: boolean;
 }
@@ -48,6 +50,8 @@ interface Entry {
   users: number;
   /** The load on its way. Says whether the Host answered. */
   loading?: Promise<boolean>;
+  /** The last load ended without an answer, so what is here is from before it. */
+  unanswered?: boolean;
   /** Something changed while loading, so the answer may already be old. */
   again: boolean;
   /** Goes up when answers on their way must not be shown any more. */
@@ -86,7 +90,13 @@ export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[
 }
 const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
-const asksOutside = (path: string) => /\/pull-request(\/finish)?$/.test(path);
+const asksOutside = (path: string) => /\/pull-request(\/finish|\?link=.*)?$/.test(path);
+
+/**
+ * A look at somebody else's pull request can take a minute, and the Host keeps only the last one of a project. So once
+ * there is an answer, only the owner has it look again. Nothing in Orchard changes what it says.
+ */
+const isLook = (path: string) => /\/pull-request\?link=/.test(path);
 
 /** The Host may have to ask a tool or a plugin first, and that one can hang. */
 const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
@@ -323,19 +333,21 @@ export class Host {
 
   /**
    * Sends one change. A second tap while the first is on its way is ignored. `shows` is the read
-   * that has the same shape as the answer, so the screen can use the answer at once.
+   * that has the same shape as the answer, so the screen can use the answer at once. `at` is what a
+   * repeat is known by. Where several forms send to one address, each has its own.
    */
   async change<T, B extends Command>(
     path: string,
     body: Omit<B, "requestId">,
     shows?: Read<T>,
+    at: string = path,
   ): Promise<Outcome<T>> {
-    if (!this.#status.online || this.#busy.has(path)) return { kind: "ignored" };
+    if (!this.#status.online || this.#busy.has(at)) return { kind: "ignored" };
     const life = this.#life;
     const text = JSON.stringify(body);
-    const unsure = this.#unsure.get(path);
+    const unsure = this.#unsure.get(at);
     const requestId = unsure?.body === text ? unsure.requestId : this.#newId();
-    this.#busy.add(path);
+    this.#busy.add(at);
     this.#tell();
     const patience = new AbortController();
     const outside = asksOutside(path);
@@ -345,34 +357,45 @@ export class Host {
       if (!answer.ok) {
         const refusal = await refusalOf(answer);
         if (life !== this.#life) return { kind: "ignored" };
-        this.#unsure.delete(path);
+        this.#unsure.delete(at);
         if (refusal.error === "signed_out") this.#end("itself");
         else void this.#reload(true);
         return { kind: "refused", refusal };
       }
       const value = (await answer.json()) as T;
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.delete(path);
+      this.#unsure.delete(at);
       void this.#reload(true);
       if (shows !== undefined) this.#entry(shows).loaded = { value };
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.set(path, { body: text, requestId });
+      this.#unsure.set(at, { body: text, requestId });
       // It can be GitHub that took so long, and that says nothing about the Host.
       if (outside && patience.signal.aborted) void this.#reload(true);
       else this.#lost();
       return { kind: "unknown" };
     } finally {
       clearTimeout(timer);
-      if (life === this.#life) this.#busy.delete(path);
+      if (life === this.#life) this.#busy.delete(at);
       this.#tell();
     }
   }
 
-  /** True while nobody knows whether the last change at this address happened. */
-  isUnsure(path: string): boolean {
-    return this.#unsure.has(path);
+  /** True while nobody knows whether the last change at this address, or of this form, happened. */
+  isUnsure(at: string): boolean {
+    return this.#unsure.has(at);
+  }
+
+  /** What became of the newest look at this path. Undefined once it has an answer. */
+  look(path: Read<unknown> | undefined): "asking" | "unanswered" | undefined {
+    const entry = path === undefined ? undefined : this.#entries.get(path);
+    return entry?.loading ? "asking" : entry?.unanswered ? "unanswered" : undefined;
+  }
+
+  /** Waits until nothing is on its way to these paths any more, however that ends. */
+  async arrived(paths: readonly Read<unknown>[]): Promise<void> {
+    await Promise.all(paths.map((path) => this.#entries.get(path)?.loading));
   }
 
   /** Loads something on screen once more. For what ends by the clock, because no event says so. */
@@ -392,13 +415,13 @@ export class Host {
     return now + this.#ahead;
   }
 
-  /** The owner moved on, so the next tap at this address is a new one. */
-  forget(path: string): void {
-    if (this.#unsure.delete(path)) this.#tell();
+  /** The owner moved on, so the next tap here is a new one. */
+  forget(at: string): void {
+    if (this.#unsure.delete(at)) this.#tell();
   }
 
-  isBusy(path: string): boolean {
-    return this.#busy.has(path);
+  isBusy(at: string): boolean {
+    return this.#busy.has(at);
   }
 
   async #ask(method: string, path: string, body?: unknown, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Response> {
@@ -429,16 +452,22 @@ export class Host {
     return entry;
   }
 
-  /** Loads a path, or joins the load on its way and has it look once more. */
+  /** Loads a path, or joins the load on its way and has it look once more. One look at GitHub is enough. */
   #load(path: string, entry: Entry): Promise<boolean> {
+    const look = isLook(path);
     if (entry.loading) {
-      entry.again = true;
+      if (!look) entry.again = true;
       return entry.loading;
     }
-    const loading = this.#fill(path, entry).finally(() => {
+    const loading = this.#fill(path, entry).then((answered) => {
       if (entry.loading === loading) delete entry.loading;
+      entry.unanswered = !answered;
+      if (look) this.#tell();
+      return answered;
     });
-    return (entry.loading = loading);
+    entry.loading = loading;
+    if (look) this.#tell();
+    return loading;
   }
 
   async #fill(path: string, entry: Entry): Promise<boolean> {
@@ -540,6 +569,7 @@ export class Host {
   async #reload(discard: boolean): Promise<boolean> {
     const loads: Promise<boolean>[] = [];
     for (const [path, entry] of this.#entries) {
+      if (isLook(path) && entry.users > 0 && (entry.loading || entry.loaded !== NOTHING)) continue;
       if (discard && !isLog(path)) entry.round++;
       if (entry.users > 0 && asksOutside(path)) {
         // The Host is there, however long GitHub takes. So nothing waits for this.
@@ -618,7 +648,7 @@ export class Host {
         line.abort();
       }
       if (life !== this.#life) return;
-      this.#set({ ...this.#status, online: false });
+      this.#set({ ...this.#status, online: false, failedAt: this.#now() });
       await this.#wait(opened ? 250 : pause(failures++));
     }
   }

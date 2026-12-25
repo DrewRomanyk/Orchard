@@ -1,6 +1,6 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
-  Project, Proposal, Run, Task,
+  Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Project, Proposal, Reader, Run, Task,
 } from "../src/api/types.ts";
 import type { KeptThread } from "./threads.ts";
 
@@ -13,6 +13,10 @@ export interface World {
   packs: Pack[];
   bundles: Bundles;
   plugins: Plugins;
+  /** The connected tools. */
+  readers: Reader[];
+  /** What those wrote down for the owner. */
+  drafts: Draft[];
   /** By pack and name. */
   skillTexts: Map<string, string>;
   tasks: Task[];
@@ -42,7 +46,7 @@ export const preparedAt = (project: string) => `/Users/drew/Library/Application 
 
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", pace: 0, waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", pace: 0, waits: [], waitedForBy: [], onlyReads: false, plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
@@ -89,6 +93,20 @@ What a person can do or see when this is done.
 How it works, in as few words as possible.
 `;
 
+/** As the Host shows what a connected tool wrote down. */
+export const drafted = (number: number, tool: Reader, more: Partial<Draft> = {}): Draft => ({
+  number, readerId: tool.id, tool: tool.name, projectId: "prj-orchard", title: "Say in the log why a check was skipped",
+  outcome: "Whoever reads the log of a check sees why it did not run.", design: "## Outcome\n\nThe log says why a check was skipped.\n\n## Money\n\nNothing more than now.",
+  at: new Date().toISOString(), goesAt: new Date(Date.now() + 30 * 86_400_000).toISOString(), mentions: { under: ["Money"], somewhere: [], unclear: false }, ...more,
+});
+
+/** A folder with a space, as on a Mac. */
+export const connected = (id: string, name: string): Reader => ({
+  id, name, allowedAt: new Date().toISOString(), cutOff: false,
+  mayDraft: false, choice: 0, drafts: 0,
+  command: ["/usr/local/bin/orchard", "mcp", "--reader", `/Users/drew/Library/Application Support/Orchard/private/readers/${id}`],
+});
+
 export const SIGN_IN = "ORCHARD_PLUGIN_DATA=/Users/drew/.orchard/private/plugins/t3-code node /Users/drew/orchard/runners/t3-code/runner.mjs sign-in";
 
 /** T3 Code as the owner attached it, before they looked at it. */
@@ -107,6 +125,29 @@ export const offered = (): PluginAccount => ({
   reach: "The agent can read and change everything that you can, not only its project.",
   about: "Codex, signed in with ChatGPT. Data goes to OpenAI.",
   notes: ["After a stop it cannot prove that every program of the agent has ended."],
+});
+
+/** The same through a plugin whose agent works in a closed room. */
+export const roomy = (): PluginAccount => ({
+  ...offered(), shown: "r1",
+  reach: "Orchard keeps the agent in a closed room. It can change its task's own folders. It can read the places and reach the servers that you confirm with its account, and Orchard's tools for its task. The plugin fills the agent's home folder. Orchard does not check what it puts there.",
+  notes: ["Orchard cannot start an agent in a closed room yet. You can confirm it already."],
+  room: {
+    command: "/opt/agent/bin/host --server https://agents.example.com",
+    readable: [
+      { path: "/home/drew/.codex/auth.json", signIn: "Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it." },
+      { path: "/opt/agent" },
+    ],
+    servers: [
+      { name: "agents.example.com:443", place: "This server is in your own network." },
+      { name: "chatgpt.com:443", place: "This server is on the internet." },
+    ],
+    warnings: [
+      "The agent can read everything in the places above. Orchard names the sign-ins that it knows. If there is another one, the agent can read that too, also the part that renews it. A program that listens in one of these folders can be reached too. Orchard compares the paths, not what is in them.",
+      "Whoever runs one of these servers can steer the program in this room. They can start programs there and read what is in it: the project, your sign-in to Codex, everything else named above, and the run's access to its task. What the agent does can stay stored with them.",
+      "Say yes only if you trust them with that, and if you may use this account there.",
+    ],
+  },
 });
 
 export function story(now = Date.now()): World {
@@ -157,7 +198,7 @@ export function story(now = Date.now()): World {
         designTemplate: TEMPLATE,
         phases: [
           { name: "Build", purpose: "Make the approved design work, with proof for every acceptance case.", proof: "Every acceptance case has evidence on the exact commit, and the checks pass.", readOnly: false, skills: ["implement", "verify"] },
-          { name: "Review", purpose: "Look for what the build missed and report it.", proof: "Every finding names a file and a way to see the problem.", readOnly: true, skills: ["review"] },
+          { name: "Review", purpose: "Look for what the build missed and report it.", proof: "Every finding names a file and a way to see the problem.", readOnly: true, skills: ["review"], review: true },
         ],
       },
       {
@@ -179,7 +220,7 @@ export function story(now = Date.now()): World {
       designTemplate: "# Incident\n\n## Outcome\n\nThis cannot happen again.\n\n## Scope\n\n- In:\n\n## Acceptance\n\n1. A test fails without the repair.\n",
       phases: [
         { name: "Reconstruct", purpose: "Write down what happened and what allowed it. Repair nothing.", proof: "A timeline in which each entry names its source.", readOnly: true, skills: ["write-timeline"] },
-        { name: "Repair the cause", purpose: "Repair the cause that Reconstruct found, with a test that fails without the repair.", proof: "The test fails on the commit before the repair and passes after it.", readOnly: false, skills: [] },
+        { name: "Repair the cause", purpose: "Repair the cause that Reconstruct found, with a test that fails without the repair.", proof: "The test fails on the commit before the repair and passes after it.", readOnly: false, skills: [], accept: { by: "lead_when_sure", needs: ["checks_passed"] } },
       ],
     }],
   }, {
@@ -554,7 +595,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         checks: [{ name: "Repository checks", state: "pass", commit: "d3385f6ab901", attempt: 1 }, { name: "Recovery journey", state: "pass", commit: "d3385f6ab901", attempt: 1 }],
         result: {
           id: "res-pays", commit: "d3385f6ab901", publication: 1, revision: 1, at: ago(210), summary: "Start and Continue name the plan that pays.", gaps: [],
-          decision: { kind: "accepted", by: "Drew", at: ago(180) },
+          decision: { kind: "accepted", by: "Drew", at: ago(180), checks: [{ name: "Repository checks", state: "pass", attempt: 1 }, { name: "Recovery journey", state: "waiting", attempt: 0 }] },
         },
       }),
       phase("t-pays", "Review", "working", {
@@ -678,7 +719,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
 }
 
 /** The Lead's list of new tasks. One line starts by itself, one belongs to an initiative and one waits for another line and for a task. */

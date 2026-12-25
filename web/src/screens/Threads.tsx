@@ -100,7 +100,7 @@ function Begin({ last }: { last: Thread | undefined }) {
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      {unsure && <Unsure path={paths.threads} what="thread" where="the threads" />}
+      {unsure && <Unsure at={paths.threads} what="thread" where="the threads" />}
       <Act look="go" change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const by = payer.of(was.payer);
         if (!by) return;

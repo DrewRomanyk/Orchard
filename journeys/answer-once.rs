@@ -344,7 +344,7 @@ impl Team {
             snapshot: "{}",
             phases: &[phase("build"), phase("review"), phase("polish")],
         };
-        let task = done(self.one.create_task(tap(), task).await?);
+        let task = done(self.one.create_task(tap(), task, None).await?);
         done(self.approve(tap(), &task, 1, 0, &[]).await?);
         Ok(task)
     }
@@ -1349,14 +1349,14 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             skills: &["review".into()],
         }],
     };
-    let draft = done(team.one.create_task(named("draft"), new).await?);
-    let repeated = team.two.create_task(named("draft"), new).await?;
+    let draft = done(team.one.create_task(named("draft"), new, None).await?);
+    let repeated = team.two.create_task(named("draft"), new, None).await?;
     assert_eq!(repeated, Tapped::Repeat(draft.clone()));
     let nowhere = NewTask {
         project: "j99",
         ..new
     };
-    let missing = team.one.create_task(tap(), nowhere).await?;
+    let missing = team.one.create_task(tap(), nowhere, None).await?;
     assert_eq!(missing, refused(Refusal::Missing));
     let phase = &team.phases_of(&draft).await?[0];
     let early = team
@@ -1954,6 +1954,26 @@ async fn an_edit_names_what_it_touches_and_what_approving_it_closes() -> Result<
     Ok(())
 }
 
+/// A database that answers at once lets nothing pause, so nothing could be cut. Here each write
+/// counts for a while first.
+async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
+    let tables = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'";
+    for table in sqlx::query_scalar::<_, String>(tables)
+        .fetch_all(raw)
+        .await?
+    {
+        for write in ["INSERT", "UPDATE"] {
+            let slow = format!(
+                "CREATE TRIGGER slow_{write}_{table} AFTER {write} ON {table} BEGIN
+                SELECT count(*) FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n
+                LIMIT 1000) SELECT i FROM n); END"
+            );
+            sqlx::raw_sql(&slow).execute(raw).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Cut each operation after every pause it makes, then repeat it as the client or worker would.
 /// `work` returns true if this call did it, and false if an earlier one had.
 async fn cuts(
@@ -1962,6 +1982,7 @@ async fn cuts(
     count: &'static str,
 ) -> Result<()> {
     let team = Team::open().await?;
+    writes_take_a_moment(&team.raw).await?;
     for pauses in 0..400 {
         let (phase, worker, about) = prepare(&team).await?;
         let rows = async || {

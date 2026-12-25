@@ -235,6 +235,8 @@ fn now() -> Duration {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::{thread, time::Instant};
+
     use super::*;
     use crate::data::DataFolder;
 
@@ -244,6 +246,18 @@ mod tests {
         let data = DataFolder::open(place).unwrap();
         data.host_key().unwrap();
         (data, place.join("private"))
+    }
+
+    /// Another test may start a program just now. Until that program runs, it is a copy of this
+    /// process and holds the lock too. A Host that ended has no process any more, but this one has.
+    fn end(data: DataFolder) {
+        let lock = open_file(&data.path().join("host.lock")).unwrap();
+        drop(data);
+        let patience = Instant::now() + Duration::from_secs(10);
+        while is_held(&lock).unwrap() {
+            assert!(Instant::now() < patience, "the lock is still held");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// `ask` itself refuses here, because tests use temporary folders.
@@ -344,7 +358,7 @@ mod tests {
         Links::announce(&private, 4801).unwrap();
         let running = Running::find(&place).unwrap();
         // Killed, so its file is still there.
-        drop(data);
+        end(data);
         assert!(refused(&running).contains("No Orchard runs with"));
     }
 
@@ -399,7 +413,7 @@ mod tests {
         replace(&serving(&private), &format!("{} 4801 x\n", i32::MAX)).unwrap();
         assert!(why().contains("too old"), "{}", why());
         Links::announce(&private, 4801).unwrap();
-        drop(data);
+        end(data);
         assert!(why().contains("No Orchard runs with"), "{}", why());
         assert!(!waiting(&private).exists());
     }

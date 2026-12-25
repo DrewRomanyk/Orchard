@@ -134,7 +134,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
         finalFocus={(from) => (row.current === undefined ? from : document.getElementById(row.current))}
         onPick={({ to }) => {
           row.current = `${id}-${waits.length}`;
-          set([...waits, { on: to!, ...stepFrom(steps[at]![0]), until: "merged", why: "" }]);
+          set([...waits, { on: to!, ...stepFrom(steps[at]![0]), until: all.find((one) => one.id === to)?.onlyReads ? "accepted" : "merged", why: "" }]);
         }} />
       {flag !== undefined && <p className="text-muted-foreground">It ships behind the flag <code><Inert text={flag} /></code>. That stays as it is.</p>}
       {!nothing && (
@@ -175,7 +175,7 @@ function One({ id, wait, other, first, project, steps, set, move, remove }: {
         <Field label="Until">
           {(ids) => (
             <select {...ids} value={wait.until} onChange={(e) => set({ until: e.target.value as Point })}>
-              {(Object.keys(UNTIL) as Point[]).map((point) => <option key={point} value={point}>{UNTIL[point]}</option>)}
+              {(Object.keys(UNTIL) as Point[]).filter((point) => !other?.onlyReads || point === wait.until || BEFORE_MERGE.includes(point)).map((point) => <option key={point} value={point}>{UNTIL[point]}</option>)}
             </select>
           )}
         </Field>
