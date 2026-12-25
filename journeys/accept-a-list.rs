@@ -20,8 +20,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Accept, Aim, Asks, Completing, Ending, Line, LineWait, List, Misfit, NotAccepted, On, Order,
-    Proposed, Refusal, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, Worker,
-    Workflow, WorkflowPhase,
+    Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit,
+    UpTo, Word, Worker, Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -63,6 +63,7 @@ fn line(key: &str, title: &str) -> Line {
         workflow: CHANGE.into(),
         initiative: None,
         flag: None,
+        thread: None,
         waits: vec![],
         design: format!("How {title} works"),
         accept: false,
@@ -162,7 +163,7 @@ impl Desk {
     async fn lead_of(&self, project: &str) -> Result<Worker> {
         let lead = (self.store).set_lead(tap(), project, Some("codex"), false, None, None);
         done(lead.await?);
-        let (shown, says) = (TalkShown::default(), Some("Plan the export."));
+        let (shown, says) = (TalkShown::default(), Some("Plan the export.".into()));
         let wrote = (self.store).write_to_lead(tap(), project, says, shown, "base", order());
         Ok(done(wrote.await?).unwrap().worker)
     }
@@ -792,5 +793,160 @@ async fn data_of_number_11_gets_the_lists() -> Result<()> {
     assert!(version > 11, "an Orchard of number 11 would open this");
     let number = desk.sends(&lead, "c1", &example()).await?;
     done(desk.accepts(tap(), number).await?.unwrap());
+    Ok(())
+}
+
+/// The link says where a task comes from, so a Lead cannot name just any thread. The owner reads it
+/// before the tap, and both sides have it afterwards.
+#[tokio::test]
+async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let thread = async |says| -> Result<String> {
+        let begun = store.start_thread(tap(), says, None, "empty", order());
+        Ok(done(begun.await?).0)
+    };
+    let (slow, other) = (
+        thread("Why is it slow?\nTell me.").await?,
+        thread("Other").await?,
+    );
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let newest = store.thread("home", &slow).await?.unwrap().newest;
+    let word = Word {
+        says: "Do that.",
+        thread: Some(UpTo {
+            thread: &slow,
+            newest,
+        }),
+    };
+    let shown = TalkShown::default();
+    let wrote = store.write_to_lead(tap(), &desk.project, Some(word), shown, "base", order());
+    let lead = done(wrote.await?).unwrap().worker;
+    let from = |thread: &str| {
+        let mut list = example();
+        list.tasks[1].thread = Some(thread.into());
+        list
+    };
+    let refused = async |lead: &Worker, thread: &str| -> Result<()> {
+        let (list, workflows) = (from(thread), workflows());
+        let sent = store.propose(lead, "c0", &list, &workflows);
+        let why = Misfit {
+            line: "button".into(),
+            why: Unfit::NotGiven(thread.into()),
+        };
+        assert_eq!(sent.await?, Proposed::Misfit(why));
+        Ok(())
+    };
+    // It has not read it yet.
+    refused(&lead, &slow).await?;
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    refused(&lead, &other).await?;
+    refused(&lead, "h99").await?;
+    // Another Lead's first run got nothing by that.
+    let elsewhere = new_project(store).await?;
+    refused(&desk.lead_of(&elsewhere).await?, &slow).await?;
+    let number = desk.sends(&lead, "c1", &from(&slow)).await?;
+    let shown = store.proposal("home", number).await?.unwrap();
+    let begins = BTreeMap::from([(slow.clone(), "Why is it slow?".to_owned())]);
+    assert_eq!(shown.threads, begins);
+    assert_eq!(store.thread("home", &slow).await?.unwrap().became, []);
+
+    let tasks = done(desk.accepts(tap(), number).await?.unwrap());
+    let button = store.task("home", &tasks["button"]).await?.unwrap();
+    assert_eq!(button.came_from.unwrap().thread, slow);
+    let format = store.task("home", &tasks["format"]).await?.unwrap();
+    assert_eq!(format.came_from, None);
+    let became = store.thread("home", &slow).await?.unwrap().became;
+    assert_eq!((became.len(), &became[0].task), (1, &tasks["button"]));
+
+    // Neither has the next run, until it reads for itself.
+    let last = talk.lines[0].seq;
+    store.reply_to_owner(&lead, "c2", last, "Done").await?;
+    let after = store.standing(&lead).await?.unwrap().after;
+    let saving = Saving {
+        after,
+        files: "base",
+        handled: &[],
+        note: "",
+    };
+    store.finish_lead(&lead, saving).await?;
+    assert!(store.confirm_stopped(&lead).await?);
+    store.set_aside(&lead, None).await?;
+    let said = store.talk_before("home", &desk.project, None, 1).await?;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: false,
+        reviewed: true,
+        newest: said[0].seq,
+    };
+    let says = Some("And now?".into());
+    let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
+    let next = done(wrote.await?).unwrap().worker;
+    refused(&next, &slow).await?;
+    store.talk_for_lead(&next, 20).await?.unwrap();
+    desk.sends(&next, "c3", &from(&slow)).await?;
+    Ok(())
+}
+
+/// Nothing is missing in silence. The Lead answers the oldest message, and then the next thread has room.
+#[tokio::test]
+async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let thread = async |long| -> Result<String> {
+        let begun = store.start_thread(tap(), "Why?", None, "empty", order());
+        let (id, handed) = done(begun.await?);
+        let asked = store.talk_for_lead(&handed.worker, 20).await?.unwrap();
+        let (says, last) = ("b".repeat(long), asked.lines[0].seq);
+        let said = store.reply_to_owner(&handed.worker, "a", last, &says);
+        said.await?;
+        Ok(id)
+    };
+    let (long, short) = (thread(59_000).await?, thread(3_000).await?);
+    let hand = async |thread: &str, shown| -> Result<Option<Worker>> {
+        let newest = store.thread("home", thread).await?.unwrap().newest;
+        let word = Word {
+            says: "Do it",
+            thread: Some(UpTo { thread, newest }),
+        };
+        let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
+        Ok(done(wrote.await?).map(|handed| handed.worker))
+    };
+    let nothing = TalkShown::default();
+    let lead = hand(&long, nothing).await?.unwrap();
+    let first = store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest: first,
+        ..nothing
+    };
+    assert!(hand(&short, shown).await?.is_none(), "it is at work");
+
+    let read = async || -> Result<Vec<(String, usize, i64)>> {
+        let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+        let entries = talk.threads.into_iter();
+        Ok(entries
+            .map(|one| (one.thread, one.lines.len(), one.left_out))
+            .collect())
+    };
+    let mut list = example();
+    list.tasks[1].thread = Some(short.clone());
+    let one_first = [(long.clone(), 2, 0), (short.clone(), 0, 2)];
+    assert_eq!(read().await?, one_first);
+    let workflows = workflows();
+    let sent = store.propose(&lead, "c0", &list, &workflows).await?;
+    let why = Misfit {
+        line: "button".into(),
+        why: Unfit::NotGiven(short.clone()),
+    };
+    assert_eq!(sent, Proposed::Misfit(why));
+    store.reply_to_owner(&lead, "c1", first, "Done").await?;
+    assert_eq!(read().await?, [(short, 2, 0), (long, 0, 2)]);
+    desk.sends(&lead, "c2", &list).await?;
     Ok(())
 }

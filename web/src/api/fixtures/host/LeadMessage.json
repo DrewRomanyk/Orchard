@@ -12,7 +12,12 @@
     "from": "owner",
     "n": 2,
     "state": "waits",
-    "text": "What is left?"
+    "text": "What is left?",
+    "thread": {
+      "begins": "Why is the export slow?",
+      "newest": 4,
+      "threadId": "h1"
+    }
   },
   {
     "at": "2026-12-21T22:20:00Z",
@@ -20,7 +25,12 @@
     "from": "owner",
     "n": 2,
     "state": "with_lead",
-    "text": "What is left?"
+    "text": "What is left?",
+    "thread": {
+      "begins": "Why is the export slow?",
+      "newest": 4,
+      "threadId": "h1"
+    }
   },
   {
     "at": "2026-12-21T22:20:00Z",
@@ -28,6 +38,11 @@
     "from": "owner",
     "n": 2,
     "state": "answered",
-    "text": "What is left?"
+    "text": "What is left?",
+    "thread": {
+      "begins": "Why is the export slow?",
+      "newest": 4,
+      "threadId": "h1"
+    }
   }
 ]

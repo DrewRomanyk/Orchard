@@ -255,6 +255,11 @@ export type AwaitedFlag = {
   flag?: string,
 };
 
+export type Became = {
+  taskId: string,
+  title: string,
+};
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */
@@ -300,6 +305,12 @@ export type ByItself = {
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
   asks?: Asks,
+};
+
+export type CameFrom = {
+  threadId: string,
+  /** `Thread.begins`. */
+  begins: string,
 };
 
 /** All of it replaces what was there. */
@@ -684,6 +695,16 @@ export type GoOn = {
   starts: Array<SeenStart>,
 };
 
+/**
+ * The owner handed the thread to the Lead of this project, up to its message `newest` and with
+ * nothing that came after it. Whether the Lead read it is not known.
+ */
+export type HandedTo = {
+  projectId: string,
+  newest: number,
+  at: string,
+};
+
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
 export type HelpOption = {
@@ -953,6 +974,8 @@ export type LeadMessage = {
    * `waits` needs a tap.
    */
   state?: TalkState,
+  /** Only for the owner's: the thread that they handed over with it. */
+  thread?: WithThread,
 };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
@@ -1137,6 +1160,11 @@ export type NewTask = {
   design: string,
   /** The draft that the owner began with. It ends with this. */
   draft?: number,
+  /**
+   * The thread that they had beside it. It stays, and the task says that it came from there.
+   * Not together with a draft.
+   */
+  thread?: string,
 };
 
 export type NewWait = {
@@ -1648,6 +1676,8 @@ export type ProposalLine = {
   starts?: ProposalStarts,
   /** The task that it became. */
   taskId?: string,
+  /** The thread that the Lead made it of. The Host lets it name only one that it was given. */
+  cameFrom?: CameFrom,
 };
 
 /** Phases by name. The owner chooses the account, or that the line asks them first. */
@@ -2610,6 +2640,8 @@ export type Task = {
   rest?: Rest,
   /** The connected tool that wrote its first text, by the owner's name for it. */
   draftedBy?: string,
+  /** The thread that the owner made it of. */
+  cameFrom?: CameFrom,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
   id: string,
@@ -2724,6 +2756,13 @@ export type Thread = {
   /** The newest one. */
   run: Run,
   /**
+   * The tasks that came from it, oldest first. The owner wrote them beside it, or accepted them
+   * in the list of a Lead that had it to read.
+   */
+  became: Array<Became>,
+  /** The projects whose Leads the owner handed it to, each with the time that reached furthest. */
+  handedTo: Array<HandedTo>,
+  /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
    * for it. This is when the owner wrote the oldest of them.
@@ -2777,6 +2816,12 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+/** A thread as far as the page showed it. */
+export type UpTo = {
+  threadId: string,
+  newest: number,
 };
 
 /**
@@ -2901,6 +2946,17 @@ export type Whose = "place" | "own_copy" | "others_copy";
 
 export type With = "lead" | "owner";
 
+/**
+ * The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
+ * instruction.
+ */
+export type WithThread = {
+  threadId: string,
+  /** `Thread.begins`. */
+  begins: string,
+  newest: number,
+};
+
 export type WithoutMerge = {
   says: string,
   /**
@@ -3012,6 +3068,8 @@ export type WriteToLead = {
   requestId: string,
   /** Left out, the tap only starts the Lead for the messages that have no answer. */
   text?: string,
+  /** Hands over a thread with the text, which it then needs. The text is the wish. */
+  thread?: UpTo,
   /** The Lead's account, which this may start. */
   accountId: string,
   /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
@@ -3084,7 +3142,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
-  LeadMessage: { from: "With", state: "TalkState" },
+  LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -3121,7 +3179,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
   Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", decision: "ProposalDecision" },
-  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", instead: "SendingShown" },
@@ -3170,12 +3228,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
-  Thread: { status: "LeadStatus", run: "Run", reads: "FolderRead" },
+  Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
   ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },
@@ -3191,4 +3249,5 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Workflow: { phases: "WorkflowPhase" },
   WorkflowPhase: { accept: "SuggestedAccept" },
   WriteInThread: { asks: "Asks" },
+  WriteToLead: { thread: "UpTo" },
 };

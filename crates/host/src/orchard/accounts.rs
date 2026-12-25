@@ -255,7 +255,7 @@ fn held(account: &ByUse) -> String {
         None => format!("{kept} It {CAN_STILL}"),
         Some(Proxy { server, .. }) => format!(
             "{kept} It gets there only through your proxy {server}, which decides where the address \
-             leads. Orchard cannot check that. {CAN_READ} The tool {CAN_STILL}"
+             leads. Orchard cannot check or prevent that. {CAN_READ} The tool {CAN_STILL}"
         ),
     }
 }
@@ -1501,6 +1501,12 @@ mod tests {
             (BEHIND, "127.0.0.1:4777", "is Orchard itself"),
             (BEHIND, "127.0.0.1:4777", "with another one"),
             (near, "127.0.0.1:3128", "not on the internet"),
+            // By a name that only the proxy knows, it could lead there.
+            (
+                "gateway.invalid:4777",
+                "127.0.0.1:3128",
+                "the number of Orchard itself, and your proxy is on this computer",
+            ),
         ] {
             let why = why_not_behind(proxy, server, Where::ThisComputer, true);
             assert!(why.contains(says), "{server} by {proxy}: {why}");
@@ -1636,6 +1642,7 @@ mod tests {
             packs: vec![],
             bundles: vec![],
             runners: vec![],
+            room_proxy: None,
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             path: String::new(),

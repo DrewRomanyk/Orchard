@@ -22,7 +22,7 @@ use crate::{
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Reach, Route, Secret, Tools, WayOut, allows, local},
+    way_out::{DOOR, Route, Secret, Tools, WayOut, allows, is_another, local, proxies},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -81,8 +81,11 @@ pub struct Needs<'a> {
     /// What this run may read besides: its tools, and the folder with its token. The folders around a
     /// single file are not the owner's own in there. See [`RunFolder::write_token_for_room`].
     pub readable: &'a [PathBuf],
-    /// For each server of the plan, where the owner confirmed that it is.
-    pub reach: &'a BTreeMap<String, Reach>,
+    /// For each server of the plan, the way that the owner confirmed.
+    pub routes: &'a BTreeMap<String, Route>,
+    /// The owner's proxy, a name with a port, also if all servers are reached without it. No program
+    /// in the room gets there.
+    pub proxy: Option<&'a str>,
     pub tools: Tools,
 }
 
@@ -114,9 +117,9 @@ impl AgentRoom {
         Ok(home)
     }
 
-    /// Whether a room can reach a server that is there. `own` is the port of the Host.
-    pub fn allows_server(server: &str, reach: Reach, own: u16) -> Result<()> {
-        allows(server, &Route::Direct(reach), own)
+    /// Whether a room can reach a server that way. `own` is the port of the Host.
+    pub fn allows_server(server: &str, route: &Route, own: u16) -> Result<()> {
+        allows(server, route, own)
     }
 
     /// Looks at everything again and starts the room. `helper` is how to run
@@ -185,7 +188,14 @@ impl AgentRoom {
             return refused("This run had a room already, or was ended before it got one");
         }
         // Only now, so that no second start gets as far as this.
-        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files, secret)?;
+        let way_out = WayOut::open(
+            &door,
+            servers,
+            needs.proxy,
+            Some(needs.tools.clone()),
+            files,
+            secret,
+        )?;
         let said = Said {
             last: String::new(),
             way_out,
@@ -201,15 +211,18 @@ fn not_in_a_room(error: NoAnswer) -> Error {
     }
 }
 
-/// Every server of the plan with where it may lead.
+/// Every server of the plan with the way there.
 fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {
     let one = |server: &str| {
-        let Some(&reach) = needs.reach.get(server) else {
+        let Some(route) = needs.routes.get(server) else {
             return refused(format!("The owner did not confirm where {server} is"));
         };
-        let route = Route::Direct(reach);
-        allows(server, &route, needs.tools.port)?;
-        Ok((server.to_owned(), route))
+        allows(server, route, needs.tools.port)?;
+        // Also one that a program would get to directly.
+        for proxy in proxies(needs.routes, needs.proxy) {
+            is_another(server, proxy)?;
+        }
+        Ok((server.to_owned(), route.clone()))
     };
     let servers = needs.plan.servers.iter();
     servers.map(|server| one(server)).collect()
