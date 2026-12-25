@@ -159,7 +159,7 @@ impl Tap<'_> {
 
     /// Save the tap with the change it made. The caller commits both.
     ///
-    /// The owner did something in `project`, so its Lead may get questions again.
+    /// The owner did something in `project`, so what its Lead got is counted anew.
     pub(crate) async fn record(
         &self,
         tx: &mut SqliteConnection,

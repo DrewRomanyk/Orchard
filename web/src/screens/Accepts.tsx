@@ -339,7 +339,7 @@ function Always() {
         <li>The change touches a file that a check names in its command, or one that agents follow, such as AGENTS.md.</li>
         <li>The Lead cannot read all of the change, because it is too long or not a text. Or Orchard cannot tell what changed.</li>
         <li>You let its phase start by itself. So a phase has either a start by itself or a yes of the Lead, not both.</li>
-        <li>The project is paused, or the Lead has used up its limit until you act in the project.</li>
+        <li>The project is paused.</li>
         <li>The Lead is unsure, cannot run, or did not decide within 15 minutes.</li>
       </ul>
       <p className="text-muted-foreground">These are signs and no proof. A worker can leave out a gap or write a weak test. Where that must not happen, choose “You”.</p>

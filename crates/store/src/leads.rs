@@ -143,9 +143,8 @@ impl Store {
                 _ => why,
             }));
         };
-        // These questions were counted when they arrived.
         let start = For::Phase(&asks);
-        if let Err(why) = lead.may_take(&mut tx, policy, 0, start).await? {
+        if let Err(why) = lead.may_take(&mut tx, policy, start).await? {
             hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
             return Ok(LeadStarted::Skipped(why));
@@ -689,12 +688,11 @@ impl Lead {
         }))
     }
 
-    /// Whether a question may go to this Lead, now that it already got `questions`.
+    /// Whether a question may go to this Lead.
     pub async fn may_take(
         &self,
         tx: &mut SqliteConnection,
         policy: RoutePolicy,
-        questions: i64,
         start: For<'_>,
     ) -> Result<std::result::Result<(), Skip>> {
         let trigger = Trigger::LeadQuestion;
@@ -702,18 +700,11 @@ impl Lead {
         let answer = answer.unwrap_or(Disposition::Block);
         let pace = pace(tx, &self.space, start).await?;
         let at_limit = limits(tx, &self.space).await?.contains_key(&self.account);
-        Ok(may_take(
-            self.allowed,
-            answer,
-            questions,
-            self.last,
-            at_limit,
-            pace,
-        ))
+        Ok(may_take(self.allowed, answer, self.last, at_limit, pace))
     }
 
-    /// Whether a new question or result of this worker may go to this Lead, and count as one more. A
-    /// chain that no owner started ends with the owner.
+    /// Whether a new question or result of this worker may go to this Lead. A chain that no
+    /// owner started ends with the owner.
     pub async fn may_take_from(
         &self,
         tx: &mut SqliteConnection,
@@ -732,7 +723,7 @@ impl Lead {
             return Ok(Err(Skip::NotTheirRun));
         }
         let start = For::Phase(&maker.phase);
-        self.may_take(tx, policy, self.questions, start).await
+        self.may_take(tx, policy, start).await
     }
 
     /// The questions its next run would get, by the delivery that brings each.
@@ -1022,9 +1013,8 @@ pub(crate) async fn withdraw_refused(
         return Ok(());
     };
     hand_up_held(tx, space, &project).await?;
-    // They were counted when they arrived. It runs, so nothing starts for them, and what it took
-    // before a pause it may finish.
-    let by_itself = lead.may_take(tx, policy, 0, For::Nothing).await?.err();
+    // It runs, so nothing starts for them, and what it took before a pause it may finish.
+    let by_itself = lead.may_take(tx, policy, For::Nothing).await?.err();
     let answer = dispatch(
         tx,
         space,
