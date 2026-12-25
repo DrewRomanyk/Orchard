@@ -933,6 +933,45 @@ mod tests {
     }
 
     #[test]
+    fn a_password_in_an_address_or_a_proxy_is_not_listed() {
+        let desk = Desk::new();
+        let command = ["sh", "-c", "echo made-$((1 + 1))-up"];
+        let args = [
+            &ADD[..4],
+            &["--name", "Work", "--address", "maker", "--"],
+            &command,
+        ]
+        .concat();
+        assert_eq!(desk.run(&args, "y\n").0, Ok(()));
+        let file = desk.data().join("private/accounts.json");
+        let good = fs::read(&file).unwrap();
+        for (server, address, says) in [
+            (
+                "me:s3cret@b.example:1",
+                "https://a.example",
+                "Its proxy is not a name with a port.",
+            ),
+            (
+                "b.example:1",
+                "https://me:s3cret@a.example",
+                "The address has a name or a password in it. Leave that out.",
+            ),
+        ] {
+            let mut all: serde_json::Value = serde_json::from_slice(&good).unwrap();
+            all[0].as_object_mut().unwrap().remove("place");
+            all[0]["address"] = address.into();
+            all[0]["proxy"] = serde_json::json!({ "server": server, "place": "outside" });
+            fs::write(&file, all.to_string()).unwrap();
+            let (_, list) = desk.run(&["list"], "");
+            let expected = format!(
+                "Work\n  Nothing starts on it. {says}\n  Add it again with this name, or take it \
+                 away with `orchard account remove Work`.\n\n"
+            );
+            assert_eq!(list, expected);
+        }
+    }
+
+    #[test]
     fn the_owner_says_where_an_address_is_and_reads_what_holds() {
         let desk = Desk::new();
         let args =

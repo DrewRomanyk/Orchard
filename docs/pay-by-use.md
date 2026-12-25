@@ -31,7 +31,7 @@ If Claude Code or Codex already goes through the gateway on this computer, leave
 
 `orchard account list` shows them, and `orchard account remove Work` takes one away. A change counts after a restart.
 
-**If an account cannot be used,** because a part of it does not fit this Orchard, the list and the page say so with its name and the reason. Nothing starts on it, and the others work as before. Add it again with the same name, or take it away. If the whole file cannot be read, nothing starts on any of them until you repair it. What you chose and approved for them waits meanwhile, and it counts again only if the settings are the same as before.
+**If an account cannot be used,** because a part of it does not fit this Orchard, the list and the page say so with its name and the reason, and show nothing else of it, because a password could stand there. Nothing starts on it, and the others work as before. Add it again with the same name, or take it away. If the whole file cannot be read, nothing starts on any of them until you repair it. What you chose and approved for them waits meanwhile, and it counts again only if the settings are the same as before.
 
 ## Behind a proxy
 
@@ -52,7 +52,7 @@ orchard account add claude --name Work \
 - **Another proxy, or none, is a change of the same account.** It keeps its budget choice, asks you again before a start, and what you approved beforehand ends.
 - **With a laptop that moves,** add two accounts with two names, one with the proxy and one without.
 - **On Linux only.** On a Mac, Orchard cannot make sure that the tool uses the proxy, so nothing starts on such an account there.
-- **What does not work yet:** a sign-in at the proxy, and one with `https://` or SOCKS. A small helper on this computer that signs in for you is a proxy like any other, and the same rules hold for its number as for a gateway on this computer.
+- **What does not work yet:** a sign-in at the proxy, and one with `https://` or SOCKS. A small helper on this computer that signs in for you is a proxy like any other. It may listen at any number but the one of Orchard itself.
 - **What is refused:** an address of this computer or of a private network, because a proxy would look for it elsewhere.
 - **Orchard takes no proxy from your environment.** `HTTPS_PROXY` changes nothing here.
 - **If your company's settings on this computer name a proxy for Claude Code,** nothing starts, also if it is the same one. With Codex nobody tried that.
