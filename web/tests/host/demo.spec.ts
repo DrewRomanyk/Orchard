@@ -88,7 +88,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
 });
 
-/** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. */
+/** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. */
 async function lookNow(page: Page, waiting: string) {
   const [asked] = await Promise.all([page.waitForRequest((one) => one.url().endsWith("/api/tasks")), page.reload()]);
   const headers = { ...await asked.allHeaders(), origin: new URL(asked.url()).origin };
@@ -99,6 +99,7 @@ async function lookNow(page: Page, waiting: string) {
     const data = { requestId: crypto.randomUUID(), accountId: "stand-in", signedIn: "stand-in", publication: design.publication.number, plan: plan.version, generation: 1, baseCommit: "0".repeat(40), earlier: [], waiting: [] };
     const tried = await page.request.post(new URL(`/api/phases/${first.id}/start`, asked.url()).href, { headers, data });
     expect(await tried.json()).toMatchObject({ message: expect.stringContaining("has had a worker") });
+    expect((await read(`/${id}`)).phases[0].status).toBe("ready");
   }).toPass({ timeout: 30_000, intervals: [1000] });
 }
 
