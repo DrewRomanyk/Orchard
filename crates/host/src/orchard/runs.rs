@@ -17,8 +17,8 @@ use std::{
 use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
-    LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset, Run, RunFolder,
-    Seen, TokenCommand, Waiting, park, stop_guarded,
+    LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset,
+    Run, RunFolder, Seen, TokenCommand, Waiting, park, stop_guarded,
 };
 use orchard_store::{
     Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
@@ -29,7 +29,9 @@ use tokio::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, fault, lock, places, reading::Reading, runner, sentence,
+    Orchard, Reply, SPACE, blocking, fault, lock, places,
+    reading::{PART, Reading},
+    runner, sentence,
 };
 use crate::{
     RunFile, Tool,
@@ -125,6 +127,25 @@ struct Watched {
     told: Option<Instant>,
     /// Only for a Lead: the results that it can read, by their IDs.
     reading: HashMap<String, Reading>,
+    /// How many bytes its agent gets whole in one answer.
+    longest: usize,
+    /// The last long answer of each tool that comes in parts.
+    answers: HashMap<Tool, Reading<String>>,
+}
+
+/// What became of the wish for one part of an answer.
+pub enum Answer {
+    Part {
+        text: String,
+        of: usize,
+    },
+    NoSuch {
+        of: usize,
+    },
+    /// The answer is another one since the run began to read it.
+    Changed,
+    /// Nothing is kept, such as after a restart.
+    NotHere,
 }
 
 /// What its agent asks Orchard to do.
@@ -163,6 +184,8 @@ impl Live {
             last_sign: None,
             told: None,
             reading: HashMap::new(),
+            longest: PART,
+            answers: HashMap::new(),
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -256,6 +279,56 @@ impl Live {
         let live = lock(&self.0);
         let reading = live.get(&key(worker))?.reading.get(result)?;
         Some(reading.missing())
+    }
+
+    fn gets_whole(&self, worker: &Worker, longest: usize) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.longest = longest;
+        }
+    }
+
+    /// Part `part` of what `tool` answers, and how many there are. `text` is the whole answer if it
+    /// was made anew. The parts come from it then, unless the run already reads the same words.
+    pub fn answer(&self, worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> Answer {
+        let mut live = lock(&self.0);
+        let Some(run) = live.get_mut(&key(worker)) else {
+            return match text {
+                Some(text) if part == 1 => Answer::Part {
+                    text: text.into(),
+                    of: 1,
+                },
+                _ => Answer::NotHere,
+            };
+        };
+        let is_same = |old: &Reading<String>| text.is_none_or(|text| old.is_of(text));
+        let is_known = run.answers.get(&tool).is_some_and(is_same);
+        match text {
+            Some(text) if !is_known => {
+                let is_other = run.answers.contains_key(&tool);
+                run.answers
+                    .insert(tool, Reading::of_text(text, run.longest));
+                if is_other && part > 1 {
+                    return Answer::Changed;
+                }
+            }
+            _ => {}
+        }
+        let Some(reading) = run.answers.get_mut(&tool) else {
+            return Answer::NotHere;
+        };
+        let of = reading.parts();
+        match reading.give(part) {
+            Some(text) => Answer::Part { text, of },
+            None => Answer::NoSuch { of },
+        }
+    }
+
+    /// The parts of the last answer of this tool that the run did not get.
+    pub fn left(&self, worker: &Worker, tool: Tool) -> Vec<usize> {
+        let live = lock(&self.0);
+        let run = live.get(&key(worker));
+        let reading = run.and_then(|run| run.answers.get(&tool));
+        reading.map(Reading::missing).unwrap_or_default()
     }
 
     pub fn has_called(&self, worker: &Worker) -> bool {
@@ -464,6 +537,9 @@ impl Orchard {
             args: vec!["guard".into()],
         };
         let (reader, kind) = (adapter.reader(), adapter.kind());
+        if kind != Kind::Antigravity {
+            self.live.gets_whole(worker, LONGEST_ANSWER);
+        }
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {

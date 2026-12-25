@@ -5,7 +5,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{by_use::Token, types::*};
+use crate::{by_use::Token, tools::Tool, types::*};
 
 pub type Reply<T> = Result<T, Refusal>;
 
@@ -90,6 +90,8 @@ desk! {
         plugins() -> Plugins;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
+        /// What connected tools wrote down for the owner, the oldest first.
+        drafts() -> Vec<Draft>;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
@@ -156,9 +158,12 @@ desk! {
         agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
         /// From then on Orchard can use this account of the plugin, on the owner's tap only.
         confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
-        /// Makes a credential that can only read, in a file that only the owner can open.
+        /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
+        let_draft(owner: &str, reader: &str, set: LetDraft) -> Vec<Reader>;
+        opened_draft(owner: &str, draft: &str, opened: OpenedDraft) -> Vec<Draft>;
+        throw_away_draft(owner: &str, draft: &str, throw: ThrowAwayDraft) -> Vec<Draft>;
         /// Asks its tool now whether it is ready.
         ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
@@ -221,6 +226,9 @@ desk! {
         reach(worker: &Worker) -> ();
         /// Runs the command of an account that is paid by use. The answer is written nowhere.
         fresh_token(worker: &Worker) -> Token;
+        /// One part of what a tool answers that only reads. `text` is the whole answer, or nothing
+        /// if the run goes on with the one that it began.
+        part_of(worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> AnswerPart;
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;
         save_progress(worker: &Worker, call: &str, save: SaveProgress) -> Saved;
@@ -257,6 +265,26 @@ desk! {
     }
 }
 
+desk! {
+    /// The one thing that a connected tool can leave, if the owner allows it. It stands apart from
+    /// [`ReaderDesk`], which changes nothing.
+    trait DraftDesk {
+        /// A repeat of the same `call` leaves nothing new. `token_hash` is looked at again in the step
+        /// that keeps the draft.
+        leave_draft(token_hash: &str, call: &str, draft: DraftTask) -> DraftLeft;
+    }
+}
+
+/// A new task as a connected tool writes it down.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftTask {
+    pub project: String,
+    pub title: String,
+    pub outcome: String,
+    pub design: Option<String>,
+}
+
 /// The stored answer of a change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Receipt {
@@ -274,6 +302,8 @@ pub enum WrittenBy {
     Lead,
     Worker,
     Workflow,
+    /// A connected tool, this one or another.
+    Tool,
     /// Whoever opened a pull request. Orchard does not know whether that is the owner.
     Others,
 }
@@ -373,7 +403,13 @@ told! {
 
     struct Checked { name: String, state: CheckState, }
 
-    struct BriefTask { title: String, outcome: String, }
+    struct BriefTask {
+        title: String,
+        outcome: String,
+        /// Says that a connected tool wrote the first text of this task.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
+    }
 
     /// The approved revision only. A newer edit that nobody approved is never shown.
     struct ApprovedDesign {
@@ -450,6 +486,9 @@ told! {
         request: HelpRequest,
         /// The approval the question is about.
         design: ApprovedDesign,
+        /// As in the brief of a worker there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
     }
 
     /// A result that a Lead may accept. It reads it in parts, and answers after the last one.
@@ -466,6 +505,13 @@ told! {
         /// How many there are.
         of: usize,
         pieces: Vec<ResultPiece>,
+    }
+
+    /// Only what is in `text` goes to the agent.
+    struct AnswerPart {
+        text: String,
+        part: usize,
+        of: usize,
     }
 
     struct ResultPiece {
@@ -507,6 +553,16 @@ told! {
         projects: Vec<StandingProject>,
         #[serde(skip_serializing_if = "is_zero")]
         projects_left_out: i64,
+        /// How many drafts of connected tools wait for the owner. Their words are only on the page, or
+        /// one tool could speak to another.
+        #[serde(skip_serializing_if = "is_zero")]
+        drafts: i64,
+    }
+
+    struct DraftLeft {
+        draft: i64,
+        /// Where the owner reads it and decides.
+        page: String,
     }
 
     struct Need {
@@ -763,6 +819,8 @@ taken! {
         note: Option<String>,
         reworded: Option<Reworded>,
     }
+
+    struct ReadPart { part: Option<usize>, }
 
     struct ReadResult { result_id: Id, part: usize, }
 

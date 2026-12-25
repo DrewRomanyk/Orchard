@@ -1,6 +1,7 @@
 [
   {
     "allowedAt": "2026-07-28T10:00:00.000Z",
+    "choice": 1,
     "command": [
       "/usr/local/bin/orchard",
       "mcp",
@@ -8,12 +9,15 @@
       "/Users/drew/.orchard/private/readers/e1"
     ],
     "cutOff": false,
+    "drafts": 1,
     "id": "e1",
     "lastUsedAt": "2026-07-28T10:00:00.000Z",
+    "mayDraft": true,
     "name": "Claude Code"
   },
   {
     "allowedAt": "2026-07-28T10:00:00.000Z",
+    "choice": 1,
     "command": [
       "/usr/local/bin/orchard",
       "mcp",
@@ -21,7 +25,9 @@
       "/Users/drew/.orchard/private/readers/e1"
     ],
     "cutOff": true,
+    "drafts": 1,
     "id": "e1",
+    "mayDraft": true,
     "name": "Claude Code"
   }
 ]

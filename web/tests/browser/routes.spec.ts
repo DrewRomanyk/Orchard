@@ -23,6 +23,10 @@ const ADDRESSES: Record<string, Address[]> = {
   "from when the Lead could propose tasks": [
     ["#/projects/prj-orchard/proposal", "No new tasks from the Lead", "Orchard"],
   ],
+  "from when the Lead could accept results": [
+    ["#/projects/prj-orchard/accepts", "Who accepts results", "Orchard"],
+    ["#/projects/prj-orchard/accepts?workflow=flow-build", "Who accepts results", "Orchard"],
+  ],
   "from when a project got settings": [
     ["#/projects/prj-orchard/lead", "The Lead of Orchard", "Orchard"],
     ["#/projects/prj-orchard/settings", "Settings of Orchard", "Orchard"],

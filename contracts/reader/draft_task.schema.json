@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard draft_task input for a connected tool",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project", "title", "outcome"],
+  "properties": {
+    "project": {
+      "description": "The id of the project it is for, from what_needs_me. The owner can take another one.",
+      "type": "string", "maxLength": 100, "pattern": "\\S"
+    },
+    "title": {
+      "description": "One short line.",
+      "type": "string", "maxLength": 200, "pattern": "\\S"
+    },
+    "outcome": {
+      "description": "What a person can do or see when this is done.",
+      "type": "string", "maxLength": 4000, "pattern": "\\S"
+    },
+    "design": {
+      "description": "Markdown, if you and the owner worked one out here. Without it the owner starts from the template of the workflow that they pick.",
+      "type": "string", "maxLength": 20000, "pattern": "\\S"
+    }
+  }
+}
