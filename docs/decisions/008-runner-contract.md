@@ -149,7 +149,7 @@ The first idea was one running `orchard mcp` for each session. A trial on 2026-1
 | A pause longer than Omnigent's limit, an hour by default | **Another one,** because Omnigent ends Codex and starts it again | The same |
 | A second session on the same host | Another one | Another |
 
-Two things had another sensible answer. The list of tools is free, because a product may ask for it without an agent, and a call is refused anyway. And calls without a name are all from one session, because the rule is against mix-ups and not against an attacker: whoever starts programs in the room can read the token. The weak side is that Codex does not document this field. A [test with the real Codex](../../crates/runner/tests/long_answers.rs) fails if it goes. What Claude sends is not known yet.
+Two things had another sensible answer. The list of tools is free, because a product may ask for it without an agent, and a call is refused anyway. And calls without a name are all from one session, because the rule is against mix-ups and not against an attacker: whoever starts programs in the room can read the token. The weak side is that Codex does not document this field. A [test with the real Codex](../../crates/runner/tests/long_answers.rs) fails if it goes, where Codex is installed. It looks at the agent and a helper. That the name stays the same after a pause was only seen in the trial by hand. What Claude sends is not known yet.
 
 **A yes from before does not count for a room.** One more optional call otherwise changes nothing for the owner, but `room` coming or going does. An older Orchard passes over the call that it does not know, so the plugin itself refuses a `go` without its room.
 

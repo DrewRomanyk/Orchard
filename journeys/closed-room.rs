@@ -29,12 +29,12 @@ use serde_json::{Value, json};
 const START: &str = r#"
 import json, os, socket, subprocess, sys, time
 PORT, ORCHARD = ...
-def raw(method, path, token, name, extra=""):
+def raw(method, path, token, name, extra="", body=""):
     try:
         with socket.create_connection(("127.0.0.1", PORT), 10) as one:
             one.settimeout(10)
             token = f"Authorization: Bearer {token}\r\n" if token else ""
-            one.sendall(f"{method} {path} HTTP/1.1\r\nHost: {name}\r\n{token}{extra}Connection: close\r\n\r\n".encode())
+            one.sendall(f"{method} {path} HTTP/1.1\r\nHost: {name}\r\n{token}{extra}Connection: close\r\n\r\n{body}".encode())
             return b"".join(iter(lambda: one.recv(4096), b"")).decode()
     except OSError as error: return "no " + type(error).__name__
 def code(answer): return answer[9:12]
@@ -265,6 +265,40 @@ print(json.dumps([saves(helper), [saves(agent, name) for name in (None, "", 7, "
     assert_eq!(told(&events), json!(["saved", vec!["saved"; 4], REFUSED]));
     let expected = [AboutSessions::CannotTell, AboutSessions::Another];
     assert_eq!(*stage.told.lock().unwrap(), expected);
+}
+
+/// Both have a running tool already, so their calls come as close together as two sessions can.
+#[test]
+fn of_two_sessions_that_call_at_once_one_has_the_tools() {
+    let stage = Stage::new();
+    let program = r#"
+import threading
+start, said = threading.Barrier(2), {}
+def calls(bridge, name): start.wait(); said[name] = saves(bridge, name)
+both = [threading.Thread(target=calls, args=(Bridge(file), name)) for name in ("one", "two")]
+for one in both: one.start()
+for one in both: one.join()
+print(json.dumps(sorted(said.values())), flush=True)
+"#;
+    let (_run, events) = stage.play(&format!("{SESSIONS}{program}"));
+    assert_eq!(told(&events), json!([REFUSED, "saved"]));
+    assert_eq!(stage.host.desk.done(), ["save x"]);
+}
+
+/// After a lost answer `orchard mcp` asks the same again, with the same number.
+#[test]
+fn a_repeated_call_from_a_room_counts_once() {
+    let stage = Stage::new();
+    let program = r#"
+def tells(call, session):
+    body = json.dumps({"expected": "e", "observed": "o", "impact": "none"})
+    extra = f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\nX-Orchard-Call: {call}\r\nX-Orchard-Session: {session * 64}\r\n"
+    return code(raw("POST", "/worker/tools/submit_feedback", "worker-token", f"127.0.0.1:{PORT}", extra, body))
+print(json.dumps([tells("one", "a"), tells("one", "a"), tells("one", "b"), tells("two", "a")]), flush=True)
+"#;
+    let (_run, events) = stage.play(program);
+    assert_eq!(told(&events), json!(["200", "200", "403", "200"]));
+    assert_eq!(stage.host.desk.done(), ["feedback e", "feedback e"]);
 }
 
 /// The proxy, its unfinished questions and the tools, all at once.

@@ -146,3 +146,32 @@ fn stranger() -> Response {
     let why = "This room is for another run.";
     Refusal::new(Problem::Forbidden, why).into_response()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Barrier, thread};
+
+    use super::*;
+
+    /// Many times, because it is about two that come within the same moment.
+    #[test]
+    fn of_two_sessions_at_once_only_one_gets_the_tools() {
+        for _ in 0..2000 {
+            let one = OneSession {
+                first: OnceLock::new(),
+                tell: Box::new(|_| ()),
+                told: Once::new(),
+            };
+            let start = Barrier::new(2);
+            let ask = |name| {
+                start.wait();
+                one.is_from(Some(name)).is_ok()
+            };
+            let both = thread::scope(|scope| {
+                let other = scope.spawn(|| ask("two"));
+                [ask("one"), other.join().unwrap()]
+            });
+            assert_ne!(both[0], both[1]);
+        }
+    }
+}
