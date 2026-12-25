@@ -2,20 +2,21 @@
 import { methods, unmark } from "./act.mjs";
 import { graphql } from "./github.mjs";
 
-const WHO = "login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
+const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
 const PAGE = "pageInfo { hasNextPage endCursor }";
+const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository commit { oid } author { ${WHO} }`;
 
 /** Lists that have to be complete, because a field says something about all of them. */
 const LISTS = {
   checks: (after) => `statusCheckRollup { contexts(first: 100${after}) { ${PAGE} nodes {
     ... on CheckRun { name status conclusion isRequired(pullRequestId: $id) detailsUrl url startedAt completedAt
-      checkSuite { workflowRun { runNumber event workflow { databaseId name } } } }
+      checkSuite { app { databaseId name } workflowRun { runNumber event workflow { databaseId name } } } }
     ... on StatusContext { context state isRequired(pullRequestId: $id) targetUrl description createdAt } } } }`,
   threads: (after) => `threads: reviewThreads(first: 100${after}) { ${PAGE} nodes {
     id isResolved isOutdated path line originalLine originalStartLine diffSide
     comments(last: 50) { pageInfo { hasPreviousPage } nodes {
       fullDatabaseId state isMinimized body url createdAt publishedAt originalCommit { oid } replyTo { fullDatabaseId } author { ${WHO} } } } } }`,
-  opinions: (after) => `opinions: latestOpinionatedReviews(first: 100${after}) { ${PAGE} nodes { state authorCanPushToRepository commit { oid } } }`,
+  opinions: (after) => `opinions: latestOpinionatedReviews(first: 100${after}) { ${PAGE} nodes { ${REVIEW} } }`,
   files: (after) => `files(first: 100${after}) { ${PAGE} nodes { path changeType additions deletions } }`,
 };
 const MOST_FILES = 300;
@@ -29,30 +30,31 @@ const ALL = `query($id: ID!) {
     headRepositoryOwner { login }
     repository { nameWithOwner defaultBranchRef { name } mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }
     baseRef {
+      branchProtectionRule { requiredStatusChecks { context app { databaseId } } }
       refUpdateRule { requiredStatusCheckContexts }
-      rules(first: 100) { nodes { parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } }
+      rules(first: 100) { pageInfo { hasNextPage } nodes { type parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context integrationId } } } } }
     }
     autoMergeRequest { enabledAt }
     mergeQueueEntry { position state }
     labels(first: 100) { nodes { name } }
     reviewRequests(first: 100) { totalCount nodes { asCodeOwner requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
     comments(last: 100) { pageInfo { hasPreviousPage } nodes { fullDatabaseId isMinimized body url createdAt author { ${WHO} } } }
-    reviews(last: 100) { pageInfo { hasPreviousPage } nodes {
-      fullDatabaseId state body url createdAt submittedAt authorCanPushToRepository commit { oid } author { ${WHO} } } }
+    reviews(last: 100) { pageInfo { hasPreviousPage } nodes { ${REVIEW} body createdAt } }
     ${Object.values(LISTS).map((list) => list("")).join("\n")}
   } }
 }`;
 
 const listIn = (pr, name) => (name === "checks" ? pr.statusCheckRollup?.contexts : pr[name]);
 
-async function whole(host, id, pr, name, most = Infinity) {
+async function whole(host, id, pr, hidden, name, most = Infinity) {
   let page = listIn(pr, name);
   const nodes = [...(page?.nodes ?? [])];
   while (page?.pageInfo.hasNextPage && nodes.length < most) {
-    const { node } = await graphql(host, `query($id: ID!, $after: String!) { node(id: $id) { ... on PullRequest { headRefOid ${LISTS[name](", after: $after")} } } }`, {
+    const { node, hidden: also } = await graphql(host, `query($id: ID!, $after: String!) { node(id: $id) { ... on PullRequest { headRefOid ${LISTS[name](", after: $after")} } } }`, {
       id,
       after: page.pageInfo.endCursor,
     });
+    also.forEach((name) => hidden.add(name));
     page = listIn(node, name);
     if (node.headRefOid !== pr.headRefOid || !page) throw new Error("It got other commits while this program read it.");
     nodes.push(...page.nodes);
@@ -62,33 +64,91 @@ async function whole(host, id, pr, name, most = Infinity) {
 
 const OUTCOMES = { SUCCESS: "passed", NEUTRAL: "skipped", SKIPPED: "skipped", PENDING: "running", EXPECTED: "running" };
 
+/** Rules that want results of checks without saying here which ones. */
+const UNNAMED = ["WORKFLOWS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "CODE_SCANNING", "CODE_QUALITY", "CODE_COVERAGE", "SECRET_SCANNING", "LICENSE_COMPLIANCE_SCANNING", "UNKNOWN"];
+
+/** The checks that have to pass, and from which app if a rule names one. `whole` only if there can be no other. */
+function requirementsOf(baseRef, hidden) {
+  const { branchProtectionRule, refUpdateRule, rules } = baseRef ?? {};
+  const older = branchProtectionRule?.requiredStatusChecks;
+  // Who is no administrator gets only names from an older rule, and not whose checks they have to be.
+  const names = refUpdateRule?.requiredStatusCheckContexts ?? [];
+  const all = [
+    ...(older ?? names.map((context) => ({ context }))).map(({ context, app }) => ({ name: context, app: app?.databaseId ?? null })),
+    ...(rules?.nodes ?? []).flatMap(({ parameters }) => parameters?.requiredStatusChecks ?? []).map(({ context, integrationId }) => ({ name: context, app: integrationId ?? null })),
+  ];
+  return {
+    required: [...new Map(all.map((one) => [JSON.stringify(one), one])).values()],
+    whole: Boolean(rules) && !rules.pageInfo.hasNextPage && !rules.nodes.some(({ type }) => UNNAMED.includes(type))
+      && Boolean(older || !names.length) && !(hidden.has("branchProtectionRule") && !refUpdateRule)
+      && !["refUpdateRule", "rules", "requiredStatusChecks"].some((name) => hidden.has(name)),
+  };
+}
+
+const ORDER = ["failed", "missing", "running", "skipped", "passed"];
+const web = (link) => (/^https?:\/\//i.test(link ?? "") ? link : null);
+
 /** Check runs and commit statuses, without runs that a newer one of the same workflow replaced, and with required ones that are missing. */
 function checksOf(contexts, required) {
   const run = (check) => check.checkSuite?.workflowRun;
+  const called = (check) => check.context ?? check.name;
+  const meets = (check, { name, app }) => called(check) === name && (app === null || check.checkSuite?.app?.databaseId === app);
   const replaced = (check) => contexts.some((other) => run(check) && run(other) && other.name === check.name
     && run(other).event === run(check).event && run(other).workflow.databaseId === run(check).workflow.databaseId && run(other).runNumber > run(check).runNumber);
   const checks = contexts.filter((check) => !replaced(check)).map((check) => {
     const done = check.context ? check.state : check.status === "COMPLETED" ? check.conclusion : "PENDING";
+    const wanted = required.filter(({ name }) => name === called(check));
     return {
-      name: check.context ?? check.name,
+      name: called(check),
+      app: check.checkSuite?.app?.name ?? null,
       workflow: run(check)?.workflow.name ?? null,
       state: OUTCOMES[done] ?? "failed",
-      required: check.isRequired,
+      // GitHub does not say if its own answer looks at the app.
+      required: wanted.length && !check.context ? wanted.some((one) => meets(check, one)) : check.isRequired,
       says: check.description ?? done.toLowerCase(),
-      link: (check.context ? check.targetUrl : check.detailsUrl ?? check.url) ?? null,
+      link: web(check.context ? check.targetUrl : check.detailsUrl ?? check.url),
       started: check.startedAt ?? check.createdAt ?? null,
       finished: check.completedAt ?? null,
     };
   });
-  const missing = [...required].filter((name) => !checks.some((check) => check.name === name));
-  return [...checks, ...missing.map((name) => ({ name, workflow: null, state: "missing", required: true, says: "It did not report yet.", link: null, started: null, finished: null }))];
+  const open = required.filter((one) => !contexts.some((check) => meets(check, one)));
+  // GitHub does not say which app wrote a commit status, so one of this name may be the right one.
+  const unclear = open.filter(({ name }) => contexts.some(({ context }) => context === name));
+  const missing = open.filter((one) => !unclear.includes(one)).map(({ name }) => ({
+    name, app: null, workflow: null, state: "missing", required: true,
+    says: checks.some((check) => check.name === name) ? "Only another app reported under this name." : "It did not report yet.",
+    link: null, started: null, finished: null,
+  }));
+  return {
+    checks: [...checks, ...missing].sort((one, other) => ORDER.indexOf(one.state) - ORDER.indexOf(other.state) || other.required - one.required),
+    clear: !unclear.length,
+  };
 }
 
-function outcome(checks) {
+/** `known` is whether these are all that have to pass. */
+function outcome(checks, known) {
   if (checks.some(({ state }) => state === "failed")) return "failed";
   if (checks.some(({ state }) => state === "running" || state === "missing")) return "waiting";
-  return checks.length ? "passed" : "none";
+  if (!known) return null;
+  if (!checks.length) return "none";
+  const required = checks.filter((check) => check.required);
+  return (required.length ? required : checks).every(({ state }) => state === "passed") ? "passed" : "passed_some_skipped";
 }
+
+/** The word of each account that counts, or else its last one. Those who want changes come first, then the newest. */
+function reviewsOf(pr, opinions) {
+  const words = new Map();
+  for (const review of [...pr.reviews.nodes, ...opinions]) {
+    if (review.state !== "PENDING") words.set(review.author ? `${review.author.__typename}/${review.author.login}` : review.fullDatabaseId, review);
+  }
+  return [...words.values()].map((review) => ({
+    id: `review-${review.fullDatabaseId}`, by: review.author?.login ?? "ghost", app: review.author?.__typename === "Bot", state: review.state.toLowerCase(),
+    may_approve: mayApprove(review), current: review.commit?.oid === pr.headRefOid, at: review.submittedAt, link: review.url,
+  })).sort((one, other) => (other.state === "changes_requested") - (one.state === "changes_requested") || (one.at < other.at ? 1 : -1));
+}
+
+/** Anybody with an account can approve, and an app too. Only the word of people who may write counts. */
+const mayApprove = ({ author, authorCanPushToRepository }) => authorCanPushToRepository && author?.__typename === "User";
 
 const REVIEWS = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", COMMENTED: "Reviewed", DISMISSED: "This review was dismissed" };
 
@@ -170,12 +230,12 @@ async function around(host, id, pr) {
   return { chain, behind, stacked: !chain[0].here };
 }
 
-/** The longest list gets shorter until all of it fits. */
+/** The longest list gets shorter until all of it fits, and `cut` names each one that is not whole. */
 function fit(data, room) {
   while (size(data) > room) {
-    const [longest] = Object.keys(data).filter((name) => Array.isArray(data[name])).sort((one, other) => size(data[other]) - size(data[one]));
+    const [longest] = Object.keys(data).filter((name) => name !== "cut" && Array.isArray(data[name])).sort((one, other) => size(data[other]) - size(data[one]));
     data[longest] = data[longest].slice(0, Math.floor(data[longest].length * 0.8));
-    data.cut = true;
+    if (!data.cut.includes(longest)) data.cut.push(longest);
   }
   return data;
 }
@@ -190,33 +250,23 @@ export async function look(host, id, room) {
   const known = (name, value) => (hidden.has(name) ? null : value);
 
   // Nobody else sees the drafts of this account.
-  const threads = (await whole(host, id, pr, "threads")).filter(({ comments }) => comments.nodes.some(({ state }) => state !== "PENDING"));
-  // Anybody with an account can approve. Only the word of people who may write counts.
-  const opinions = (await whole(host, id, pr, "opinions")).filter(({ authorCanPushToRepository }) => authorCanPushToRepository);
-  const files = await whole(host, id, pr, "files", MOST_FILES);
-  const contexts = await whole(host, id, pr, "checks");
-  const rules = pr.baseRef?.rules?.nodes ?? [];
-  const checks = checksOf(contexts, new Set([
-    ...(pr.baseRef?.refUpdateRule?.requiredStatusCheckContexts ?? []),
-    ...rules.flatMap(({ parameters }) => parameters?.requiredStatusChecks ?? []).map(({ context }) => context),
-  ]));
-  const merge = MERGE[pr.mergeStateStatus] ?? null;
-  const all = outcome(checks);
-  // Without the rules nobody knows if a required check is missing, unless GitHub itself would merge.
-  const missed = (hidden.has("rules") || hidden.has("refUpdateRule")) && merge !== "ready" && (all === "passed" || all === "none");
+  const threads = (await whole(host, id, pr, hidden, "threads")).filter(({ comments }) => comments.nodes.some(({ state }) => state !== "PENDING"));
+  const opinions = await whole(host, id, pr, hidden, "opinions");
+  const files = await whole(host, id, pr, hidden, "files", MOST_FILES);
+  const contexts = await whole(host, id, pr, hidden, "checks");
+  const requirements = requirementsOf(pr.baseRef, hidden);
+  const { checks, clear } = checksOf(contexts, requirements.required);
   const { chain, behind, stacked } = await around(host, id, pr);
 
-  const approvals = opinions.filter(({ state }) => state === "APPROVED");
+  const approvals = opinions.filter((review) => review.state === "APPROVED" && mayApprove(review));
   const current = approvals.filter(({ commit }) => commit?.oid === pr.headRefOid).length;
+  const open = threads.filter(({ isResolved }) => !isResolved).length;
   const name = (one) => one?.login ?? one?.combinedSlug ?? "somebody who is not shown";
 
   const data = fit({
     checks,
     files: files.map((file) => ({ path: file.path, change: file.changeType.toLowerCase(), added: file.additions, removed: file.deletions })),
-    reviews: pr.reviews.nodes.filter(({ state }) => state !== "PENDING").map((review) => ({
-      id: `review-${review.fullDatabaseId}`, by: review.author?.login ?? "ghost", state: review.state.toLowerCase(), may_approve: review.authorCanPushToRepository,
-      current: review.commit?.oid === pr.headRefOid, at: review.submittedAt, link: review.url,
-    })),
+    reviews: reviewsOf(pr, opinions),
     awaited: (pr.reviewRequests?.nodes ?? []).map(({ asCodeOwner, requestedReviewer }) => ({ name: name(requestedReviewer), code_owner: asCodeOwner })),
     conversations: threads.map((thread) => ({
       file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
@@ -224,6 +274,11 @@ export async function look(host, id, room) {
     })).sort((one, other) => one.resolved - other.resolved),
     chain,
     queue: pr.mergeQueueEntry && { position: pr.mergeQueueEntry.position, state: pr.mergeQueueEntry.state.toLowerCase() },
+    sums: {
+      checks: Object.fromEntries(ORDER.map((state) => [state, checks.filter((check) => check.state === state).length])),
+      conversations: { open, resolved: threads.length - open },
+    },
+    cut: [files.length < pr.changedFiles && "files", pr.reviews.pageInfo.hasPreviousPage && "reviews", pr.reviewRequests?.totalCount > pr.reviewRequests?.nodes.length && "awaited"].filter(Boolean),
   }, Math.min(250_000, room / 2));
 
   return {
@@ -234,14 +289,14 @@ export async function look(host, id, room) {
     fields: {
       state: pr.state.toLowerCase(),
       draft: pr.isDraft,
-      checks: known("statusCheckRollup", missed ? null : all),
-      merge: pr.state === "OPEN" ? merge : null,
+      checks: known("statusCheckRollup", outcome(checks, clear && requirements.whole)),
+      merge: pr.state === "OPEN" ? MERGE[pr.mergeStateStatus] ?? null : null,
       review: known("reviewDecision", DECISIONS[pr.reviewDecision] ?? "not_needed"),
       approvals: known("opinions", current),
       older_approvals: known("opinions", approvals.length - current),
-      changes_requested: known("opinions", opinions.filter(({ state }) => state === "CHANGES_REQUESTED").length),
+      changes_requested: known("opinions", opinions.filter((review) => review.state === "CHANGES_REQUESTED" && review.authorCanPushToRepository).length),
       reviews_awaited: known("reviewRequests", pr.reviewRequests?.totalCount ?? null),
-      open_conversations: known("threads", threads.filter(({ isResolved }) => !isResolved).length),
+      open_conversations: known("threads", open),
       conflicts: { CONFLICTING: true, MERGEABLE: false }[pr.mergeable] ?? null,
       behind,
       stacked,

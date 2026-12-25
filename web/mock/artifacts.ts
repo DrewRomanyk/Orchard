@@ -94,7 +94,8 @@ function pullRequest(): Kept {
         { name: "Types", workflow: "CI", state: "passed", required: false, says: "success", link: `${HERE}/checks?run=3`, started: at(56), finished: at(55.6) }, { name: "Browser tests", workflow: "CI", state: "running", required: true, says: "pending", link: `${HERE}/checks?run=4`, started: at(4), finished: null },
       ],
       files: [["web/src/screens/Limit.tsx", 92, 21], ["web/tests/browser/limit.spec.ts", 61, 0], ["crates/host/src/data.rs", 34, 9], ["crates/host/src/types/account.rs", 18, 4], ["web/src/ui/words.ts", 7, 4], ["web/AGENTS.md", 2, 0]].map(([path, added, removed]) => ({ path, change: "modified", added, removed })),
-      reviews: [{ id: "review-77", by: "mira", state: "approved", may_approve: true, current: true, at: at(38), link: `${HERE}#review-77` }],
+      sums: { checks: { failed: 0, missing: 0, running: 1, skipped: 0, passed: 3 }, conversations: { open: 2, resolved: 1 } }, cut: [],
+      reviews: [{ id: "review-77", by: "mira", app: false, state: "approved", may_approve: true, current: true, at: at(38), link: `${HERE}#review-77` }],
       awaited: [{ name: "jonas", code_owner: true }],
       conversations: [
         { file: "web/src/screens/Limit.tsx", line: 48, resolved: false, outdated: false, comments: ["line-501"] }, { file: "crates/host/src/data.rs", line: 112, resolved: false, outdated: false, comments: ["line-502"] },

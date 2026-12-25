@@ -31,7 +31,7 @@
                 "mergeStateStatus": "BLOCKED",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -41,8 +41,15 @@
                   "rebaseMergeAllowed": true
                 },
                 "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{ "context": "build", "app": null }] },
                   "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
-                  "rules": { "nodes": [{ "parameters": null }, { "parameters": { "requiredStatusChecks": [{ "context": "safety" }] } }] }
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      { "type": "REQUIRED_STATUS_CHECKS", "parameters": { "requiredStatusChecks": [{ "context": "safety", "integrationId": null }] } }
+                    ]
+                  }
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
@@ -63,7 +70,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       },
                       {
                         "context": "deploy/preview",
@@ -82,7 +92,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -145,7 +158,30 @@
             "data": {
               "checks": [
                 {
+                  "name": "safety",
+                  "app": null,
+                  "workflow": null,
+                  "state": "missing",
+                  "required": true,
+                  "says": "It did not report yet.",
+                  "link": null,
+                  "started": null,
+                  "finished": null
+                },
+                {
+                  "name": "lint",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "skipped",
+                  "required": false,
+                  "says": "skipped",
+                  "link": "https://ci.example/lint",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": true,
@@ -156,32 +192,13 @@
                 },
                 {
                   "name": "deploy/preview",
+                  "app": null,
                   "workflow": null,
                   "state": "passed",
                   "required": false,
                   "says": "Ready",
                   "link": "https://ci.example/deploy/preview",
                   "started": "2026-12-01T09:00:00Z",
-                  "finished": null
-                },
-                {
-                  "name": "lint",
-                  "workflow": "CI",
-                  "state": "skipped",
-                  "required": false,
-                  "says": "skipped",
-                  "link": "https://ci.example/lint",
-                  "started": "2026-12-01T09:00:00Z",
-                  "finished": "2026-12-01T09:05:00Z"
-                },
-                {
-                  "name": "safety",
-                  "workflow": null,
-                  "state": "missing",
-                  "required": true,
-                  "says": "It did not report yet.",
-                  "link": null,
-                  "started": null,
                   "finished": null
                 }
               ],
@@ -200,7 +217,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 1, "running": 0, "skipped": 1, "passed": 2 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -237,7 +256,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -247,8 +266,15 @@
                   "rebaseMergeAllowed": true
                 },
                 "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{ "context": "build", "app": null }] },
                   "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
-                  "rules": { "nodes": [{ "parameters": null }, { "parameters": { "requiredStatusChecks": [{ "context": "safety" }] } }] }
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      { "type": "REQUIRED_STATUS_CHECKS", "parameters": { "requiredStatusChecks": [{ "context": "safety", "integrationId": null }] } }
+                    ]
+                  }
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
@@ -269,7 +295,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       },
                       {
                         "context": "safety",
@@ -340,17 +369,8 @@
             "data": {
               "checks": [
                 {
-                  "name": "build",
-                  "workflow": "CI",
-                  "state": "passed",
-                  "required": true,
-                  "says": "success",
-                  "link": "https://ci.example/build",
-                  "started": "2026-12-01T09:00:00Z",
-                  "finished": "2026-12-01T09:05:00Z"
-                },
-                {
                   "name": "safety",
+                  "app": null,
                   "workflow": null,
                   "state": "running",
                   "required": true,
@@ -358,6 +378,17 @@
                   "link": "https://ci.example/safety",
                   "started": "2026-12-01T09:00:00Z",
                   "finished": null
+                },
+                {
+                  "name": "build",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": true,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
                 }
               ],
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
@@ -375,7 +406,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 1, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -412,7 +445,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -422,8 +455,15 @@
                   "rebaseMergeAllowed": true
                 },
                 "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{ "context": "build", "app": null }] },
                   "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
-                  "rules": { "nodes": [{ "parameters": null }, { "parameters": { "requiredStatusChecks": [{ "context": "safety" }] } }] }
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      { "type": "REQUIRED_STATUS_CHECKS", "parameters": { "requiredStatusChecks": [{ "context": "safety", "integrationId": null }] } }
+                    ]
+                  }
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
@@ -444,7 +484,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       },
                       {
                         "name": "build",
@@ -455,7 +498,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       },
                       {
                         "context": "safety",
@@ -527,6 +573,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": true,
@@ -537,6 +584,7 @@
                 },
                 {
                   "name": "safety",
+                  "app": null,
                   "workflow": null,
                   "state": "passed",
                   "required": true,
@@ -561,7 +609,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 2 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -598,7 +648,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -608,8 +658,15 @@
                   "rebaseMergeAllowed": true
                 },
                 "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{ "context": "build", "app": null }] },
                   "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
-                  "rules": { "nodes": [{ "parameters": null }, { "parameters": { "requiredStatusChecks": [{ "context": "safety" }] } }] }
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      { "type": "REQUIRED_STATUS_CHECKS", "parameters": { "requiredStatusChecks": [{ "context": "safety", "integrationId": null }] } }
+                    ]
+                  }
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
@@ -630,7 +687,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       },
                       {
                         "context": "safety",
@@ -649,7 +709,7 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": null }
+                        "checkSuite": { "app": { "databaseId": 15368, "name": "GitHub Actions" }, "workflowRun": null }
                       }
                     ]
                   }
@@ -712,17 +772,8 @@
             "data": {
               "checks": [
                 {
-                  "name": "build",
-                  "workflow": "CI",
-                  "state": "passed",
-                  "required": true,
-                  "says": "success",
-                  "link": "https://ci.example/build",
-                  "started": "2026-12-01T09:00:00Z",
-                  "finished": "2026-12-01T09:05:00Z"
-                },
-                {
                   "name": "safety",
+                  "app": null,
                   "workflow": null,
                   "state": "failed",
                   "required": true,
@@ -733,11 +784,23 @@
                 },
                 {
                   "name": "scan",
+                  "app": "GitHub Actions",
                   "workflow": null,
                   "state": "skipped",
                   "required": false,
                   "says": "neutral",
                   "link": "https://ci.example/scan",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "build",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "passed",
+                  "required": true,
+                  "says": "success",
+                  "link": "https://ci.example/build",
                   "started": "2026-12-01T09:00:00Z",
                   "finished": "2026-12-01T09:05:00Z"
                 }
@@ -757,7 +820,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 1, "missing": 0, "running": 0, "skipped": 1, "passed": 1 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -794,7 +859,7 @@
                 "mergeStateStatus": "BLOCKED",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -803,7 +868,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -883,7 +948,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -920,7 +987,7 @@
                 "mergeStateStatus": "BLOCKED",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -929,7 +996,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -1010,7 +1077,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -1047,7 +1116,7 @@
                 "mergeStateStatus": "BLOCKED",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -1056,7 +1125,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": null },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": null },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -1076,7 +1145,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -1141,6 +1213,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -1165,7 +1238,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }

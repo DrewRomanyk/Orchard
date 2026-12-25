@@ -128,15 +128,18 @@ const button = (key, text, tap, set = {}) => h("button", { type: "button", id: k
 const note = (text) => { document.getElementById("note").textContent = text; };
 const out = (key, text, url, set = {}) => (url ? button(key, text, () => orchard.open(url), { class: "link", ...set }) : text);
 
+const more = (data, name, what) => data.cut.includes(name) && h("p", { class: "quiet" }, what);
+
 /** What stands between this pull request and its base branch. */
-function whatIsLeft({ checks, merge, approvals, changes_requested, open_conversations, conflicts, behind, draft, stacked }, { checks: all, awaited }) {
-  const many = (state) => all.filter((each) => each.state === state).length;
+function whatIsLeft({ checks, merge, approvals, changes_requested, open_conversations, conflicts, behind, draft, stacked }, { sums, awaited }) {
+  const many = (state) => sums.checks[state];
   return [
     draft && "It is a draft.",
     conflicts && "It has conflicts with its base.",
     checks === "failed" && `${count(many("failed"), "check")} failed.`,
     checks === "waiting" && `${count(many("running") + many("missing"), "check has", "checks have")} not reported yet.`,
-    changes_requested > 0 && `${count(changes_requested, "person wants", "people want")} changes.`,
+    checks === undefined && "Orchard cannot tell whether every check that has to pass did.",
+    changes_requested > 0 && `${count(changes_requested, "reviewer wants", "reviewers want")} changes.`,
     approvals === 0 && merge !== "ready" && `Nobody approved the newest commit${awaited.length ? `. ${awaited.map(({ name }) => name).join(", ")} ${awaited.length === 1 ? "is" : "are"} asked` : ""}.`,
     open_conversations > 0 && `${count(open_conversations, "conversation is", "conversations are")} open.`,
     merge === "needs_update" && `It is ${count(behind, "commit")} behind its base.`,
@@ -165,27 +168,28 @@ const took = ({ started, finished, state }) => {
   const seconds = Math.max(0, Math.round(((finished ? Date.parse(finished) : Date.now()) - Date.parse(started)) / 1000));
   return `${state === "running" ? "for " : ""}${seconds < 90 ? `${seconds} s` : `${Math.round(seconds / 60)} min`}`;
 };
-const ORDER = ["failed", "missing", "running", "passed", "skipped"];
 const WORDS = { failed: "failed", missing: "has not reported", running: "is running", passed: "passed", skipped: "was skipped" };
 
 function checks({ data }) {
-  const all = [...data.checks].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+  const { checks: all, sums: { checks: sums } } = data;
   if (!all.length) return undefined;
-  const good = all.filter(({ state }) => state === "passed" || state === "skipped");
+  const total = Object.values(sums).reduce((sum, each) => sum + each);
+  const good = all.filter(({ state }) => state === "passed");
   const line = (each, i) => h("li", { class: "check" }, mark(each.state),
-    h("span", { class: "name" }, out(`check-${each.workflow}-${each.name}-${i}`, each.name, each.link), h("span", { class: each.state === "passed" ? "sr quiet" : each.state === "failed" ? "bad" : "quiet" }, `${WORDS[each.state]}${each.required && each.state !== "passed" ? ", and has to pass" : ""}`)),
+    h("span", { class: "name" }, out(`check-${each.workflow}-${each.name}-${i}`, each.name, each.link), h("span", { class: each.state === "passed" ? "sr quiet" : each.state === "failed" ? "bad" : "quiet" }, `${WORDS[each.state]}${each.required && each.state !== "passed" ? ", and is required" : ""}${each.app ? ` (${each.app})` : ""}`)),
     h("span", { class: "quiet count" }, took(each)));
   const rest = all.filter((each) => !good.includes(each));
-  return h("section", {}, h("h2", {}, rest.length ? `Checks: ${good.length} of ${all.length} passed` : `All ${all.length} checks passed`),
+  return h("section", {}, h("h2", {}, sums.passed < total ? `Checks: ${sums.passed} of ${total} passed` : `All ${total} checks passed`),
     rest.length > 0 && h("ul", { class: "lines" }, rest.map(line)),
-    good.length > 0 && (rest.length ? h("details", { id: "good" }, h("summary", {}, `${good.length} passed`), h("ul", { class: "lines" }, good.map(line))) : h("ul", { class: "lines" }, good.map(line))));
+    good.length > 0 && (rest.length ? h("details", { id: "good" }, h("summary", {}, `${sums.passed} passed`), h("ul", { class: "lines" }, good.map(line))) : h("ul", { class: "lines" }, good.map(line))),
+    more(data, "checks", `Only ${all.length} of ${total} are here. Those that did not pass come first.`));
 }
 
 function conversations({ data, entries, drafts }) {
   const known = new Map(entries.map((each) => [each.id, each]));
   const open = data.conversations.filter(({ resolved }) => !resolved);
-  const done = data.conversations.length - open.length;
-  if (!data.conversations.length) return h("section", {}, h("h2", {}, "Conversations"), h("p", { class: "quiet" }, "Nobody wrote about a line."));
+  const { open: many, resolved: done } = data.sums.conversations;
+  if (!many && !done) return h("section", {}, h("h2", {}, "Conversations"), h("p", { class: "quiet" }, "Nobody wrote about a line."));
   const one = ({ file, line, outdated, comments }) => {
     const said = comments.map((id) => known.get(id)).filter(Boolean);
     const draft = drafts.find(({ action, input }) => action === "answer" && comments.includes(input.comment));
@@ -198,18 +202,18 @@ function conversations({ data, entries, drafts }) {
         draft ? button(`draft-${last}`, "Look at the prepared answer…", () => orchard.suggest("answer", draft.input, draft.id)) : button(`answer-${last}`, "Answer…", () => orchard.suggest("answer", { comment: last })),
         said.at(-1)?.link && out(`open-${last}`, "Open there", said.at(-1).link)));
   };
-  return h("section", {}, h("h2", {}, open.length ? `${count(open.length, "open conversation")}` : "All conversations are resolved"),
-    open.length > 0 && h("ul", { class: "lines" }, open.map(one)), done > 0 && open.length > 0 && h("p", { class: "quiet" }, `${done} more ${done === 1 ? "is" : "are"} resolved.`));
+  return h("section", {}, h("h2", {}, many ? count(many, "open conversation") : "All conversations are resolved"),
+    open.length > 0 && h("ul", { class: "lines" }, open.map(one)), done > 0 && many > 0 && h("p", { class: "quiet" }, `${done} more ${done === 1 ? "is" : "are"} resolved.`),
+    open.length < many && more(data, "conversations", `Only ${open.length} of the ${many} open ones are here.`));
 }
 
 const REVIEW = { approved: "approved", changes_requested: "wants changes", commented: "commented", dismissed: "had a review that was dismissed" };
 function people({ data }) {
-  // The last word of each person counts.
-  const last = new Map(data.reviews.map((each) => [each.by, each]));
-  if (!last.size && !data.awaited.length) return undefined;
+  if (!data.reviews.length && !data.awaited.length) return undefined;
   return h("section", {}, h("h2", {}, "Reviews"), h("ul", {},
-    [...last.values()].map(({ by, state, current, link }) => h("li", { class: "row" }, out(`review-${by}`, by, link), h("span", { class: state === "changes_requested" ? "bad" : "quiet" }, `${REVIEW[state] ?? state}${current ? "" : ", an older commit"}`))),
-    data.awaited.map(({ name }) => h("li", { class: "row" }, name, h("span", { class: "quiet" }, "is asked and did not answer yet")))));
+    data.reviews.map(({ id, by, app, state, current, link }) => h("li", { class: "row" }, out(id, app ? `${by} (an app)` : by, link), h("span", { class: state === "changes_requested" ? "bad" : "quiet" }, `${REVIEW[state] ?? state}${current ? "" : ", an older commit"}`))),
+    data.awaited.map(({ name }) => h("li", { class: "row" }, name, h("span", { class: "quiet" }, "is asked and did not answer yet")))),
+    (data.cut.includes("reviews") || data.cut.includes("awaited")) && h("p", { class: "quiet" }, "Not all are here."));
 }
 
 function files({ fields, data }) {
@@ -223,7 +227,7 @@ function files({ fields, data }) {
       bar.lastChild.style.width = `${(removed / most) * 100}%`;
       const at = path.lastIndexOf("/") + 1;
       return h("li", {}, h("span", { class: "mono path", title: path }, h("span", { class: "quiet" }, path.slice(0, at)), h("span", {}, path.slice(at))), h("span", { class: "quiet count" }, `+${added} −${removed}`), bar);
-    })), data.files.length < fields.files && h("p", { class: "quiet" }, `The first ${data.files.length} are here.`)));
+    })), data.files.length < fields.files && h("p", { class: "quiet" }, `Only ${data.files.length} of ${fields.files} are here.`)));
 }
 
 const chain = ({ data }) => data.chain.length > 1 && h("section", {}, h("h2", {}, "They build on each other"), h("ol", { class: "chain" }, data.chain.map((each) =>
@@ -248,4 +252,6 @@ function show(artifact) {
   if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
   orchard.size(main.scrollHeight);
 }
+// A part that the owner opens makes it higher too.
+new ResizeObserver(([{ target }]) => orchard.size(target.scrollHeight)).observe(document.querySelector("main"));
 </script>
