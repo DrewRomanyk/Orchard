@@ -401,7 +401,11 @@ fn has_no_token(log: &str) {
 
 #[test]
 fn a_phase_is_built_through_a_plugin_and_accepted() {
-    let shop = Workshop::new("yes", WORKS);
+    let mut shop = Workshop::new("yes", WORKS);
+    shop.host.stop();
+    shop.host = Orchard::start_as(&shop.place, REAL_LIMITS);
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
     assert!(shop.shown()["why"].is_null(), "{:#}", shop.shown());
     assert!(shop.shown()["risk"].is_null(), "it proves its end");
     let task = shop.begin();
@@ -417,10 +421,15 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(status, 422);
     assert!(why.contains("each start on it needs your tap"), "{why}");
     // Its lines come about once a second, so they can be later than its result.
-    shop.until_said(&task, "I read the brief.");
+    shop.until_said(&task, "I am done.");
+    let last_line = Instant::now();
     shop.host.accept(&task, "Implement", false);
     assert_eq!(shop.starts(), 1);
     shop.until_clean();
+    assert!(
+        last_line.elapsed().as_secs() >= 4,
+        "no time for a last call"
+    );
     // Nothing follows now, and each line is there once.
     let log = shop.log(&task);
     assert_eq!(log.matches("I read the brief.").count(), 1, "{log}");
@@ -1703,7 +1712,7 @@ fn an_agent_that_stays_out_of_sight_needs_the_owner_once() {
     let mut shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
     shop.host.stop();
     // Here the third look is late enough.
-    shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_UNSEEN_ASKS", "1")));
+    shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_LIMITS", "unseen asks=1")));
     let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
     plugin_when(&shop.host, "described", is_ready);
     let task = shop.begin();

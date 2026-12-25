@@ -523,7 +523,9 @@ impl Attached {
         let told = lock(&self.told);
         match called {
             Some(called) => !told.answers(called),
-            None => told.asked.is_none_or(|(_, ended)| ended.elapsed() >= FRESH),
+            None => told.asked.is_none_or(|(_, ended)| {
+                ended.elapsed() >= fault::limit("ask a plugin again", FRESH)
+            }),
         }
     }
 

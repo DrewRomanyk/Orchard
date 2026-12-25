@@ -325,7 +325,7 @@ fn what_may_be_left_of_a_run_is_named_and_left_alone() {
         sleep 0.5\nkill -9 $(ps -o ppid= -p $PPID)\nsleep 600\n";
     fs::write(&hide, script).unwrap();
     place.script("implement", &format!("run /bin/sh {}\n", hide.display()));
-    let orchard = Orchard::start(&place);
+    let orchard = Orchard::start_as(&place, REAL_LIMITS);
     let project = orchard.add_project(&place);
     let task = orchard.add_task(&project, "Quiet hours");
     orchard.start_phase(&task, BUILD);

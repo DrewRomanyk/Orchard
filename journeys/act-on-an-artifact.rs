@@ -656,7 +656,7 @@ fn orchard_looks_by_itself_and_one_that_fails_fails_alone() {
         )
     });
     outside.switch("breaks", 1, "Kim");
-    let host = Orchard::start(&outside.place);
+    let host = Orchard::start_as(&outside.place, REAL_LIMITS);
     let task = a_task(&host, &outside);
     agree(&host);
     let good = link(&host, &outside, "new-menu", &task);
