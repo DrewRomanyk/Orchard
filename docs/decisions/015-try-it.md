@@ -127,6 +127,8 @@ It always takes the first free number from 21800, so that somebody who opens Orc
 
 **Known limits:** in WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And whoever opens Orchard through `ssh` has to know that the port on their own computer is the one of this tunnel.
 
+**Tried with Orchard's own page:** on 2026-12-24, on Ubuntu under WSL with Chromium 161 on the same computer. The link opened "Needs you" from a result in 0.6 seconds, with 170 requests and the live connection of Vite. Fifteen reloads lost nothing. A browser on another computer was not tried.
+
 First planned was a socket with a name in the folder of the try. The program could have found that one, and would have had to be kept from answering there. A pair of sockets that the first process inherits has no name.
 
 ## Steps
