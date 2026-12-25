@@ -190,7 +190,8 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
     <div ref={around} className={cn("relative", large && "h-[82dvh]!")}>
       <iframe
         ref={frame} src={address} title={name} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" onLoad={onLoad}
-        className={cn("block size-full border-0 bg-transparent transition-opacity duration-150", !ready && "opacity-0")}
+        data-shown={ready || undefined}
+        className={cn("block size-full border-0 bg-transparent", !ready && "pointer-events-none opacity-0")}
       />
       {wish && (
         <div role="status" className="absolute inset-x-0 top-0 z-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-popover px-3 py-2 shadow-sm">

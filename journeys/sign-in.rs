@@ -160,7 +160,9 @@ async fn a_panel_comes_closed_and_only_into_a_frame_of_the_page() {
         let policy = answer.header("content-security-policy").unwrap();
         let walls = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-";
         assert!(policy.starts_with(walls), "{policy}");
-        assert!(policy.ends_with("frame-ancestors 'self'"), "{policy}");
+        // The second one keeps out a script from elsewhere that names the hash of an own one.
+        let end = "frame-ancestors 'self', script-src 'unsafe-inline'";
+        assert!(policy.ends_with(end), "{policy}");
         // Orchard's own lines and the one script of the file.
         assert_eq!(policy.matches("'sha256-").count(), 2, "{policy}");
         assert!(

@@ -14,6 +14,9 @@ const OUT: Record<string, string> = {
   "import of a style": `<style>@import "{S}/import";</style>`,
   font: `<style>@font-face{font-family:x;src:url({S}/font)}body{font-family:x}</style>text`,
   script: `<script src="{S}/script"></script>`,
+  // A policy with hashes lets such a script load from anywhere. `{H}` is the hash of the panel's own one.
+  "script with the hash of an own one": `<script>one</script><script src="{S}/hashed" integrity="{H}" crossorigin></script>`,
+  "script with that hash, added later": `<script>one</script><script>const s=document.createElement("script");s.crossOrigin="";s.integrity="{H}";s.src="{S}/hashed-later";document.head.append(s)</script>`,
   module: `<script type="module">import("{S}/module")</script>`,
   video: `<video src="{S}/video" autoplay muted></video>`,
   object: `<object data="{S}/object"></object>`,
@@ -47,7 +50,7 @@ const GETS_OUT: Record<string, string[]> = { webkit: ["preconnect", "WebRTC of a
 
 async function run(page: Page, code: string, open: boolean) {
   const stranger = await Stranger.open();
-  const site = await serve(code.replaceAll("{S}", stranger.address).replaceAll("{P}", stranger.packets), open);
+  const site = await serve(code.replaceAll("{S}", stranger.address).replaceAll("{P}", stranger.packets).replaceAll("{H}", "sha256-dpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z/0Me0="), open);
   try {
     await page.goto(site.address, { waitUntil: "commit" });
     await page.waitForTimeout(1200);

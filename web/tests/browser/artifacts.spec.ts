@@ -3,7 +3,8 @@ import { audit, expect, test } from "./orchard.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
 const FLAG = "tasks/t-pays?artifact=art-flag";
-const panelOf = (page: Page, kind: string) => page.frameLocator(`iframe[title="Panel by ${kind}"]`);
+// Before Orchard shows it, a tap would not reach it.
+const panelOf = (page: Page, kind: string) => page.frameLocator(`iframe[title="Panel by ${kind}"][data-shown]`);
 const question = (page: Page) => page.getByRole("dialog");
 
 /** A panel of a stranger, instead of the one that comes with the kind. */
@@ -90,14 +91,12 @@ test("a rule says in one sentence what happens by itself, and the page shows who
   const rule = choose.getByLabel("The whole rule");
   await expect(rule).toContainText("“Share that gets this variant (%)”");
   await audit(page);
-  await page.screenshot({ path: test.info().outputPath("rule.png") });
   await choose.getByRole("button", { name: "Let this happen" }).click();
   await expect(choose).toBeHidden();
   // Every condition holds, so it happens at once.
   await expect(panelOf(page, "orchard/flag-file").getByText("On. 25 % get “new”")).toBeVisible();
   const happened = page.locator("section", { has: page.locator("#happened") });
   await expect(happened).toContainText("by your rule");
-  await page.screenshot({ path: test.info().outputPath("after.png") });
   await action.getByRole("button", { name: /^Stop/ }).click();
   await expect(action).toContainText("Only you");
 });

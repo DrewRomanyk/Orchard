@@ -6,4 +6,5 @@ img-src data:;
 font-src data:;
 base-uri 'none';
 form-action 'none';
-frame-ancestors 'self'
+frame-ancestors 'self',
+script-src 'unsafe-inline'

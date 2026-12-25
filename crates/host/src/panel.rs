@@ -45,7 +45,8 @@ impl Panels {
 }
 
 /// A panel's file as a frame gets it: with Orchard's own lines before it. Only the scripts that stand
-/// in the file may run, so what somebody wrote into its data never does.
+/// in the file may run, so what somebody wrote into its data never does. A browser would also load a
+/// script from elsewhere that names one of these hashes, so a second policy allows none with an address.
 pub fn closed(file: &str) -> Response {
     // A browser reads lines this way before it compares a script.
     let file = file.replace("\r\n", "\n").replace('\r', "\n");
