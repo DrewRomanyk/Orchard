@@ -1040,7 +1040,7 @@ fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     };
     assert!(lives(&marked) && lives(&near));
     let host = Orchard::start(&place);
-    let named = format!("work in its folder: sleep ({near}). They can be yours");
+    let named = format!("left from this run: sleep ({near}). They began after it started");
     loop {
         let log = host.log_text(phase(&host.task(&task), "Implement"));
         if log.contains(&named) {

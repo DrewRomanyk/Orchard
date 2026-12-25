@@ -423,25 +423,42 @@ impl Table {
     }
 
     /// The owner's processes that began with this guard or later. Not this process and what it
-    /// started, such as git or another run.
+    /// started, such as git or another run. An error if nobody can tell when the guard began.
     #[cfg(not(target_os = "linux"))]
-    pub fn may_be_of(&self, guard: &Recorded) -> Vec<Seen> {
-        let Some(since) = moment(&guard.started) else {
-            return vec![];
-        };
+    pub fn may_be_of(&self, guard: &Recorded) -> io::Result<Vec<Seen>> {
+        let since = moment(&guard.started)
+            .ok_or_else(|| io::Error::other("the guard's start cannot be read"))?;
         let own = std::process::id();
         let below = self.below(own);
         let may = self.0.iter().filter(|(id, p)| {
             p.tasks > 0
                 && **id != own
-                && moment(&p.started).is_some_and(|began| began >= since)
+                && moment(&p.started).is_none_or(|began| began >= since)
                 && !below.iter().any(|one| one.id == **id)
         });
         let seen = may.map(|(id, p)| Seen {
             id: *id,
             started: p.started.clone(),
         });
-        seen.collect()
+        Ok(seen.collect())
+    }
+
+    /// Those of them that still run, and not another one with the same number.
+    #[cfg(not(target_os = "linux"))]
+    pub fn still(&self, mut seen: Vec<Seen>) -> Vec<Seen> {
+        seen.retain(|one| self.started(one.id) == Some(&one.started));
+        seen
+    }
+
+    /// Who is in the session of a guard that is gone. They can also be of a later program that had
+    /// its number and is gone too. If something has that number now, they are of that one.
+    #[cfg(not(target_os = "linux"))]
+    pub fn session_after(&self, guard: &Recorded) -> Vec<u32> {
+        if self.0.contains_key(&guard.group) {
+            return vec![];
+        }
+        let members = self.session(guard.group).into_iter();
+        members.map(|one| one.id).collect()
     }
 
     /// The members of a session, which is called after its first process. They keep that number from

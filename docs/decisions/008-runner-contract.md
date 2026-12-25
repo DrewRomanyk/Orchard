@@ -91,11 +91,13 @@ A cgroup for each run closes the first two gaps as well, where the system lets O
 
 **Mac.** Three traces lead to a program that detached itself. **The first two are sure, so Orchard ends it. The third one is not, because the program can be the owner's, so the run's log only names it.**
 
-- It is still in the guard's session.
-- Its environment has the run's own folder for temporary files. macOS hides the environment of its own programs, such as `sleep`.
-- It began during the run and works in the run's folders.
+- It is in the session of a guard that still lives, or that this Host started. Once Host and guard are both gone, nothing holds the guard's number, and a later program can have had it. Then the log only names who is in that session.
+- `TMPDIR` in its environment is the run's own folder. macOS hides the environment of its own programs, such as `sleep`.
+- It began after the run started and works in the run's folders.
 
-A program without any of these is not found, so `detached` stays. **On a Mac the end of a run means: Orchard found nothing more of it.** The Accounts page says so. Only a virtual machine for each run would end that.
+Known limit: a program that the agent started and that the owner then uses, such as a `tmux` server or an app through `open`, has the run's `TMPDIR` too and ends with the run.
+
+A program without any of these traces is not found, so `detached` stays. **On a Mac the end of a run means: Orchard found nothing more of it.** The Accounts page says so. Only a virtual machine for each run would end that.
 
 Nowhere does this undo what a tool started on another computer.
 

@@ -1,8 +1,9 @@
 //! What a run on a Mac left behind that hides from its guard: it has a session of its own and lost
-//! its parent before anybody looked. Two traces are left. One is in the environment, and only this
-//! run has that. macOS hides it for its own programs, such as `sleep`. The other one is the folder
-//! that a program works in, and that can also be the owner's. So nothing ends such a program, and
-//! the log names it. A program without both traces is not found.
+//! its parent before anybody looked. One trace is sure: `TMPDIR` in its environment, which only this
+//! run has. macOS hides it for its own programs, such as `sleep`. Two only say that it may be the
+//! run's: the folder that it works in, and the guard's session once the guard itself is gone. Such a
+//! program can also be the owner's. So nothing ends it, and the log names it. A program without any
+//! of these is not found.
 //!
 //! On Linux nothing hides from a guard, see [`crate::below`].
 
