@@ -1,0 +1,160 @@
+import type { ReactNode } from "react";
+import * as paths from "../api/paths.ts";
+import type { ActOnArtifact, Artifact, ArtifactAction, DeclineAction, InputValue, Kind, KindAction, SettleAction } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Inert } from "../text/Text.tsx";
+import { changesSaid, clean, valueSaid, wrong } from "../ui/kinds.ts";
+import { Act, Facts, Quote, When } from "../ui/parts.tsx";
+import { useShown } from "../ui/shown.ts";
+import { useChange, useDraft } from "../ui/use.ts";
+import { KindInputs } from "./KindInputs.tsx";
+import type { Answered } from "./Panel.tsx";
+
+/** A version is a commit or a long number. Its beginning is enough to tell it from another one. */
+export const versionSaid = (version: string | undefined): string | undefined => (version === undefined ? undefined : version.length > 12 ? version.slice(0, 7) : version);
+
+/** What Orchard asks before anything changes outside: one action, one input, one thing and its version. */
+export interface Question {
+  action: KindAction;
+  /** What the fields begin with. */
+  input: InputValue[];
+  /** Who wants it, if it was not the owner. */
+  from: "you" | "panel" | ArtifactAction;
+  /** An unsure one that is tried again. */
+  againOf?: string;
+  answered?: (how: Answered) => void;
+}
+
+export const keyOf = (artifact: Artifact, { action, from, againOf }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? ""}`;
+
+/** An input that nobody gave yet. A choice begins with its first one, and a yes or no with no. */
+export const first = (action: KindAction): InputValue[] =>
+  action.input.flatMap(({ name, type, values, optional }): InputValue[] => (type === "choice" && !optional ? [{ name, value: values[0]! }] : type === "yes_no" && !optional ? [{ name, value: false }] : []));
+
+export function AskToAct({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void }) {
+  return (
+    <Dialog open={question !== undefined} onOpenChange={(open) => {
+      if (open) return;
+      question?.answered?.({ state: "declined", says: "" });
+      close();
+    }}>
+      <DialogContent className="max-w-lg">
+        {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question; close: () => void }) {
+  const { action, from, againOf, answered } = question;
+  const draft = typeof from === "string" ? undefined : from;
+  const key = keyOf(artifact, question);
+  const [kept, keep] = useDraft<InputValue[]>(key);
+  // What a panel suggests now is what stands here, whatever was written for an earlier one.
+  const input = kept ?? question.input;
+  const sent = clean(action.input, input);
+  const change = useChange();
+  const shown = useShown(
+    { version: artifact.version ?? "", state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null },
+    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
+  );
+  const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
+  const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle><Inert text={action.title} /></DialogTitle>
+        <DialogDescription render={<p />}>
+          {from === "panel" ? "The panel suggested this. Only you can send it." : draft ? <>{whoProposed(draft)} prepared this for you.</> : <Inert text={action.says} />}
+        </DialogDescription>
+      </DialogHeader>
+      {draft?.why && <p className="border-l-3 border-input pl-3"><Quote text={draft.why} /></p>}
+      {againOf !== undefined && <p className="note bad">Nobody knows whether the last try happened. If it did, this does it a second time.</p>}
+      <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
+      <Facts rows={[
+        ["At", <><Inert text={artifact.title} />{artifact.version && <> <code>{versionSaid(artifact.version)}</code></>}</>],
+        ["Afterwards", <Inert key="a" text={changesSaid(action.changes, sent, action.input)} />],
+        ...(artifact.actsAs ? [["Appears as", <Inert key="b" text={artifact.actsAs} />] as [string, ReactNode]] : []),
+        ["Know that", <ul key="c" className="grid list-none gap-1">
+          <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>
+          {action.risk && <li><Inert text={action.risk} /></li>}
+          <li className="text-muted-foreground"><Inert text={action.protects} /></li>
+        </ul>],
+      ]} />
+      <div className="flex flex-wrap items-start gap-2.5">
+        <Act change={change} shown={shown} off={off} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
+          void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
+            action: action.name, input: sent, version: was.version, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
+          }, {
+            say: ({ state, says = "" }) => (state === "did" ? says || `Done: ${action.title}` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened. Look at it below."), sent: key,
+            done: ({ state, says = "" }) => {
+              answered?.({ state: state === "did" || state === "refused" ? state : "unsure", says });
+              close();
+            }, focus: "happened",
+          })}><Inert text={action.title} /></Act>
+        {draft && <Dismiss draft={draft} done={close} />}
+      </div>
+    </>
+  );
+}
+
+const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The kind itself" : by === "agent" ? "The worker" : "Somebody");
+
+function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) {
+  const change = useChange();
+  const shown = useShown({ id: draft.id }, { id: "the draft" });
+  return (
+    <Act change={change} shown={shown} onAct={({ id }) => void change.send<ArtifactAction, DeclineAction>(`${paths.action(id)}/decline`, {}, { say: "The draft is dismissed. Nothing was sent.", ...(done && { done }), focus: "artifact" })}>Dismiss</Act>
+  );
+}
+
+/** An input in one line, for a list. */
+export const inputSaid = (input: InputValue[], of: KindAction | undefined, artifact: Pick<Artifact, "entries">): string =>
+  input.map(({ name, value }) => {
+    const field = of?.input.find((one) => one.name === name);
+    const entry = typeof value === "string" ? artifact.entries.find((one) => one.id === value) : undefined;
+    return `${field?.title ?? name}: ${entry ? `${entry.by ?? "somebody"}, “${entry.text}”` : valueSaid(field?.type, value)}`;
+  }).join(" · ");
+
+/** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */
+export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction; artifact: Artifact; action: KindAction | undefined; ask: (question: Question) => void }) {
+  const [text, ...rest] = [...draft.input].sort((a, b) => Number(typeof b.value === "string") * String(b.value).length - Number(typeof a.value === "string") * String(a.value).length);
+  const long = text && typeof text.value === "string" && !artifact.entries.some((one) => one.id === text.value) && action?.input.find((one) => one.name === text.name)?.type === "text" ? text : undefined;
+  const said = inputSaid(long ? rest : draft.input, action, artifact);
+  return (
+    <section className={cardVariants({ tone: "needs" })} aria-labelledby={`draft-${draft.id}`}>
+      <div className="grid gap-0.5">
+        <h3 id={`draft-${draft.id}`} className="text-lg font-semibold">{whoProposed(draft)} wants to: <Inert text={draft.title} /></h3>
+        <p className="text-sm text-muted-foreground">{draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} /></p>
+      </div>
+      {long && <blockquote className="rounded-md bg-muted px-3 py-2.5 whitespace-pre-wrap wrap-anywhere"><Inert text={String(long.value)} /></blockquote>}
+      {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
+      <div className="flex flex-wrap items-start gap-2.5">
+        {action && <Button onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
+        <Dismiss draft={draft} />
+      </div>
+    </section>
+  );
+}
+
+/** Only the owner can find out what became of it. */
+export function Unsure({ action, of, ask }: { action: ArtifactAction; of: KindAction | undefined; ask: (question: Question) => void }) {
+  const change = useChange();
+  const shown = useShown({ id: action.id }, { id: "the action" });
+  const settle = (yes: boolean) => ({ id }: { id: string }) => {
+    void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: it happened" : "Noted: it did not happen", focus: "happened" });
+  };
+  return (
+    <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
+      <h3 id={`unsure-${action.id}`} className="text-lg font-semibold">Did it happen: <Inert text={action.title} />?</h3>
+      <p>Its program ended without an answer. Orchard does not try it again by itself. Look there, and say what you see.{action.says && <> It said: <Quote text={action.says} /></>}</p>
+      <div className="flex flex-wrap items-start gap-2.5">
+        <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>
+        <Act change={change} shown={shown} onAct={settle(false)}>It did not</Act>
+        {of && <button type="button" className="link min-h-8.5 text-sm" onClick={() => ask({ action: of, input: action.input, from: "you", againOf: action.id })}>Try it again…</button>}
+      </div>
+    </section>
+  );
+}

@@ -1,4 +1,5 @@
 {
+  "artifacts": [],
   "id": "t-logs",
   "projectId": "prj-orchard",
   "title": "Keep long logs readable",

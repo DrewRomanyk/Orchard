@@ -1,4 +1,5 @@
 {
+  "artifacts": [],
   "id": "t-late",
   "projectId": "prj-orchard",
   "title": "Refuse late saves from a stopped worker",

@@ -102,7 +102,10 @@ const asksOutside = (path: string) => /\/pull-request(\/finish|\?link=.*)?$/.tes
  * A look at somebody else's pull request can take a minute, and the Host keeps only the last one of a project. So once
  * there is an answer, only the owner has it look again. Nothing in Orchard changes what it says.
  */
-const isLook = (path: string) => /\/pull-request\?link=/.test(path);
+const isLook = (path: string) => /\/pull-request\?link=|\/artifacts\/find\?/.test(path);
+
+/** It waits for the program of a kind, which has a minute, and then maybe for the next look. */
+const runsKind = (path: string) => /^\/api\/artifacts(\/[^/]+\/(act|look))?$/.test(path);
 
 /** The Host may have to ask a tool or a plugin first, and that one can hang. */
 const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
@@ -363,7 +366,7 @@ export class Host {
     this.#busy.add(at);
     this.#tell();
     const patience = new AbortController();
-    const slow = copies || asksOutside(path);
+    const slow = copies || asksOutside(path) || runsKind(path);
     const timer = setTimeout(() => patience.abort(), copies ? this.#copying : slow ? this.#patience : this.#silence);
     try {
       const answer = await this.#ask("POST", path, { ...body, requestId }, AbortSignal.any([life.signal, patience.signal]));
