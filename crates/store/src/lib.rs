@@ -133,7 +133,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = REPAIRS;
+const VERSION: i64 = 34;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -143,12 +143,6 @@ const OFFERED: i64 = 27;
 
 /// The version that brought reviews of pull requests.
 const REVIEWS: i64 = 28;
-
-/// The version that brought the drafts of connected tools. 24 brought those tools.
-const DRAFTS: i64 = 29;
-
-/// The version that keeps what the Lead would ask a worker to change.
-const REPAIRS: i64 = 34;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
