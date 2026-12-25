@@ -4,6 +4,10 @@
     "by": "codex",
     "from": "agent",
     "n": 2,
+    "read": {
+      "branch": "main",
+      "commit": "a41f09c2be70a41f09c2be70a41f09c2be70a41f"
+    },
     "text": "Why is the export slow?"
   },
   {

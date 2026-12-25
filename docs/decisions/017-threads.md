@@ -1,6 +1,6 @@
 # 017 · A thread that belongs to no project
 
-Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are the first three [steps](#steps):** the owner can start a thread on the page, write in it and read it. It has no folder yet, and nothing turns it into a task.
+Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are the first four [steps](#steps):** the owner can start a thread on the page, give it a folder to read, write in it and read it. Nothing turns it into a task yet.
 
 Not every thought starts as a task. In a thread, the owner writes, an agent answers, and it goes on. If it becomes work, the owner hands it to a Lead.
 
@@ -12,6 +12,12 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 
 - **At first only the talk,** in an empty folder.
 - **Then also one folder,** which the owner names at the start. The agent gets a copy of its last commit to read, and cannot change the folder. The page says that changes without a commit are missing. The talk names the commit that the agent read, also when a later message reads a newer one.
+  - One folder for each thread, chosen at the start and not changed later. It has to be the top folder of a repository, as for a project.
+  - Before the first start the page names the folder and the commit, and that everything in it goes to the company behind the account. If there is a newer commit by the tap, nothing starts.
+  - Each run gets the last commit of the branch that the folder stands on when it starts. If the owner checks out another branch while Orchard reads, it reads once more. If the folder is gone, belongs to another repository or stands on no branch, nothing starts and the page says why.
+  - A repository without the commit that the thread read last is another one, although it is at the same place. Then nothing starts, and the page says that a new thread is the way.
+  - Orchard keeps its own copy of the repository, one for all threads that read it. That copy has the whole history. It never leaves this computer, and it stays there after the threads have ended. The agent gets the files without the history.
+  - Nothing in the folder becomes an instruction: the brief says so, and Orchard starts the agent in another, empty folder.
 - **No tool of Orchard that shows or changes a project.** An agent that reads a stranger's text could otherwise carry it into every project.
 - **It gives no feedback on Orchard for now.** That is shown with a project, so nobody would see it.
 - **The page says what the tool itself can do as the owner,** as it does at every start.

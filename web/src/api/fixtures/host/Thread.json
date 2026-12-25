@@ -6,6 +6,13 @@
     "isEnding": false,
     "needsReview": false,
     "newest": 4,
+    "reads": {
+      "at": {
+        "branch": "main",
+        "commit": "a41f09c2be70a41f09c2be70a41f09c2be70a41f"
+      },
+      "folder": "/Users/drew/bells"
+    },
     "run": {
       "accountId": "codex",
       "asks": {
@@ -28,6 +35,13 @@
     "isEnding": false,
     "needsReview": false,
     "newest": 4,
+    "reads": {
+      "at": {
+        "branch": "main",
+        "commit": "a41f09c2be70a41f09c2be70a41f09c2be70a41f"
+      },
+      "folder": "/Users/drew/bells"
+    },
     "run": {
       "accountId": "codex",
       "asks": {
