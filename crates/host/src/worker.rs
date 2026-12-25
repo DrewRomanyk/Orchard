@@ -7,7 +7,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    desk::{Receipt, Reply, Role, Worker, WorkerDesk},
+    desk::{AnswerPart, ReadPart, Receipt, Reply, Role, Worker, WorkerDesk},
     guard::Sent,
     schema,
     server::{Access, App, Route},
@@ -73,8 +73,47 @@ async fn call<D: WorkerDesk>(
     let arguments = schema::whole_numbers(arguments);
     schema::check(&tool.contract(), &arguments)
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}. Nothing was done.")))?;
-    let told = perform(&*app.desk, &worker, call.as_str(), tool, arguments).await?;
+    let desk = &*app.desk;
+    if let Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan = tool {
+        return in_parts(desk, &worker, tool, read(arguments)?)
+            .await
+            .map(Json);
+    }
+    let told = perform(desk, &worker, call.as_str(), tool, arguments).await?;
     Ok(Json(said(told, tool, worker.role)))
+}
+
+/// What a tool answers that only reads. An agent tool can cut a long answer in the middle and
+/// Orchard does not hear of it, so each part but the last ends with how to get the next one.
+async fn in_parts<D: WorkerDesk>(
+    desk: &D,
+    worker: &Worker,
+    tool: Tool,
+    wanted: ReadPart,
+) -> Reply<Said> {
+    let part = wanted.part.unwrap_or(1);
+    let whole = match tool {
+        // Written again for each part, so that nobody goes on with an old one.
+        Tool::GetBrief => Some(tell(desk.brief(worker).await)?),
+        // News can come at any time, and it comes with the next call.
+        _ if part > 1 => None,
+        Tool::ReadPlan => Some(tell(desk.read_plan(worker).await)?),
+        _ => Some(tell(desk.take_messages(worker).await)?),
+    };
+    let given = desk.part_of(worker, tool, whole.as_deref(), part).await?;
+    let AnswerPart { text, part, of } = given;
+    if part == of {
+        return Ok(said(text, tool, worker.role));
+    }
+    Ok(Said {
+        text: format!(
+            "{text}\n\nThis was only part {part} of {of}. Call {} with `part`: {} for the next one \
+             before you do anything else.",
+            tool.name(),
+            part + 1
+        ),
+        ended: false,
+    })
 }
 
 /// The prompt can be lost in the same summary as the brief, so the tools that a run calls again and
@@ -111,12 +150,12 @@ async fn perform<D: WorkerDesk>(
     given: Value,
 ) -> Reply<String> {
     match tool {
-        Tool::GetBrief => tell(desk.brief(worker).await),
-        Tool::TakeMessages => tell(desk.take_messages(worker).await),
+        Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan => {
+            unreachable!("it is read in parts")
+        }
         Tool::SaveProgress => tell(desk.save_progress(worker, call, read(given)?).await),
         Tool::RequestHelp => tell(desk.request_help(worker, call, read(given)?).await),
         Tool::AttachEvidence => tell(desk.attach_evidence(worker, call, read(given)?).await),
-        Tool::ReadPlan => tell(desk.read_plan(worker).await),
         Tool::ProposeTasks => tell(desk.propose_tasks(worker, call, read(given)?).await),
         Tool::AnswerQuestion => tell(desk.answer_question(worker, call, read(given)?).await),
         Tool::PassUp => tell(desk.pass_up(worker, call, read(given)?).await),
