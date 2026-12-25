@@ -20,6 +20,12 @@ pub const HAPPENED: &str = "request.happened";
 pub const FAILED: &str = "request.failed";
 pub const NO_ANSWER: &str = "request.no_answer";
 pub const OWN_EVENTS: [&str; 5] = [GONE, GAP, HAPPENED, FAILED, NO_ANSWER];
+/// Those that only a kind with an action that asks for something can have, in words.
+pub const OF_REQUESTS: [(&str, &str); 3] = [
+    (HAPPENED, "What was asked for here has happened"),
+    (FAILED, "What was asked for here has failed"),
+    (NO_ANSWER, "Nobody answered in time what was asked for here"),
+];
 
 /// Each reading has it, so a rule can name it like a field.
 pub const VERSION: &str = "version";
@@ -1038,19 +1044,34 @@ fn limit_says(limit: &Limit, input: &Input, fields: &[Titled]) -> String {
 
 /// Such as “Test” is “passed”.
 pub fn condition_says(condition: &Condition, fields: &[Titled]) -> String {
+    let Needs { title, needs, .. } = needs(condition, fields, &Values::new());
+    format!("“{title}” is {needs}")
+}
+
+/// One condition in words, and what is there now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Needs {
+    pub title: String,
+    pub needs: String,
+    /// `None` if nobody knows it now.
+    pub is: Option<String>,
+}
+
+pub fn needs(condition: &Condition, fields: &[Titled], now: &Values) -> Needs {
     let field = titled(fields, &condition.of);
-    let title = field.map_or(condition.of.name(), |one| &one.title);
-    match &condition.test {
-        Test::Is(Value::Number(n)) => format!("“{title}” is {n}"),
-        Test::Is(value) => {
-            let value = field.map_or_else(
-                || shown(value, &ValueTitles::new()),
-                |one| in_words(value, one.field.of, &one.value_titles),
-            );
-            format!("“{title}” is “{value}”")
-        }
-        Test::AtLeast(n) => format!("“{title}” is at least {n}"),
-        Test::AtMost(n) => format!("“{title}” is at most {n}"),
+    let says = |value: &Value| match field {
+        Some(one) => in_words(value, one.field.of, &one.value_titles),
+        None => shown(value, &ValueTitles::new()),
+    };
+    Needs {
+        title: field.map_or_else(|| condition.of.name().into(), |one| one.title.clone()),
+        needs: match &condition.test {
+            Test::Is(Value::Number(n)) => n.to_string(),
+            Test::Is(value) => format!("“{}”", says(value)),
+            Test::AtLeast(n) => format!("at least {n}"),
+            Test::AtMost(n) => format!("at most {n}"),
+        },
+        is: now.get(&*condition.of.key()).map(says),
     }
 }
 

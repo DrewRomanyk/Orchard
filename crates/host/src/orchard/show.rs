@@ -1716,6 +1716,20 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 store::ActionState::Unsure => {
                     format!("Nobody knows whether this happened: {title}")
                 }
+                store::ActionState::Asked => {
+                    let failed = one.request.as_ref().is_some_and(|request| {
+                        request.state == Some(orchard_core::request::State::Failed)
+                    });
+                    let what = if same {
+                        "This"
+                    } else {
+                        &format!("“{title}”")
+                    };
+                    match failed {
+                        true => format!("{what} failed, and there is no try left."),
+                        false => format!("{what} was asked for, and nobody answered in time."),
+                    }
+                }
                 _ if same => "This waits for your yes.".into(),
                 _ => format!("{title}?"),
             },

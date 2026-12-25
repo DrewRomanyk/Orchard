@@ -713,6 +713,7 @@ impl WorkerDesk for Desk {
             changes: one.changes,
             state: one.state,
             at: one.at,
+            request: None,
             program_said: None,
         };
         self.change(by, call, Tool::ProposeAction, |_| Ok(made))

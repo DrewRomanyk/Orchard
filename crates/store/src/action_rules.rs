@@ -632,6 +632,29 @@ impl Store {
         tx.commit().await?;
         Ok(Allowed::Now { id, version, input })
     }
+
+    /// Its next try is due, and a condition does not hold now. That passes, or it is the end.
+    pub async fn next_try_waits(
+        &self,
+        space: &str,
+        here: &RuleHere,
+        artifact: &str,
+        condition: usize,
+        now: i64,
+    ) -> Result<()> {
+        let Some(condition) = here.rule.choice.conditions.get(condition) else {
+            return Ok(());
+        };
+        let mut tx = self.write().await?;
+        let there = known(&mut tx, space, artifact).await?;
+        // Whatever is different since then, the next look sees it.
+        if there.is_some_and(|there| there.readable && there.reading.fields == here.fields) {
+            let place = (space, artifact, &*here.rule.action);
+            let unmet = unmet(condition, &here.fields);
+            requests_outside::cannot_ask(&mut tx, place, unmet, now).await?;
+        }
+        tx.commit().await
+    }
 }
 
 /// Every rule that lets this action happen here by itself, for any of the tasks.
@@ -768,17 +791,7 @@ async fn allowed(
     let fields = &there.reading.fields;
     let input = match rule.choice.allows(asker, &wants, fields, standing, part) {
         Ok(input) => input,
-        Err(no) => {
-            if let No::Condition(at) = no
-                && asker == Asker::Orchard
-                && standing.is_next_try()
-            {
-                let condition = &rule.choice.conditions[at];
-                let here = (space, place.artifact, place.action);
-                requests_outside::cannot_ask(tx, here, unmet(condition, fields), now).await?;
-            }
-            return Ok(Err(NotNow::Rule(no)));
-        }
+        Err(no) => return Ok(Err(NotNow::Rule(no))),
     };
     if let Some(outcome) = outcome
         && let Some(held) = requests_outside::held(tx, space, place.artifact, outcome).await?

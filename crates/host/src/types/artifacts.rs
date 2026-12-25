@@ -49,6 +49,17 @@ pub struct InputLimit {
     pub at_most: Option<Scalar>,
 }
 
+/// How often a rule asks once more after a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Again {
+    /// 1 to 10, for one version together.
+    pub tries: u32,
+    /// 1 to 1440, before the second one. Each later pause is three times as long.
+    pub minutes: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -94,6 +105,19 @@ words! {
     /// - `unsure`: nobody knows whether it happened. The owner has to settle it.
     /// - `did_not`: it was unsure, and there is proof that it did not happen.
     enum ActionState { Asks, Declined, Outdated, Running, Asked, Did, Refused, Unsure, DidNot, }
+    /// What came of an action that only asked for something.
+    /// - `sending`: its program did not say yet that it asked.
+    /// - `asked`: nobody answered yet. `running`: somebody is at work on it.
+    /// - `no_answer`: it took too long. That is no failure, and a later answer still counts.
+    enum AskedState { Sending, Asked, Running, Happened, Failed, NoAnswer, }
+    /// Why it failed: `real` would fail again, `flaky` looks like a fault of the machines, `unknown`
+    /// says nobody. The others are for `no_answer`: no run began, it never ended, or it passed and the
+    /// change is not there.
+    enum AskedWhy { Real, Flaky, Unknown, Silent, Unended, Passed, }
+    /// Why Orchard does not ask again by itself: another version is there, another try would fail as
+    /// well, a condition of the rule does not hold, no rule let it happen, it was the last try, the
+    /// files of the kind or the rule are other ones, or the owner said how it went.
+    enum AskedStop { NewVersion, Real, Condition, NoRule, LastTry, Kind, Rule, Settled, }
     /// Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result.
     enum ActionBy { Owner, Agent, Lead, Kind, Rule, }
     /// Who may trigger an action without asking the owner. An agent that may not leaves a draft.
@@ -212,9 +236,28 @@ sent! {
         /// Other people see what it does.
         seen_by_others: bool,
         can_be_undone: bool,
+        /// Whole conditions under one name, for a rule by itself. `SetRule.when` names one.
+        choices: Vec<KindChoice>,
         ;
         /// What it cannot protect. Show it with each question and each rule.
         risk: String,
+        /// It can only ask for the change, and what comes of that is known later.
+        later: KindLater,
+    }
+
+    struct KindLater {
+        /// After that long without an outcome there was no answer.
+        minutes: i64,
+        ;
+        /// The part of the artifact that tells how it went, such as a job.
+        part: String,
+    }
+
+    struct KindChoice {
+        name: String,
+        title: String,
+        says: String,
+        conditions: Vec<Condition>,
     }
 
     struct KindInput {
@@ -353,7 +396,7 @@ sent! {
     struct ArtifactNews {
         /// Goes up. `HandleNews` sends it back.
         id: i64,
-        /// Its name in `Kind.events`. `gone` and `gap` are Orchard's own.
+        /// Its name in `Kind.events`. `gone`, `gap` and those with a dot are Orchard's own.
         event: String,
         /// The kind's words, such as "A check failed".
         says: String,
@@ -369,6 +412,26 @@ sent! {
         entry: ArtifactEntry,
         /// The action through Orchard that it came of. Then nobody else did it, and it asks nothing.
         action_id: Id,
+        /// How something ended that an action had asked for.
+        request: AskedNews,
+    }
+
+    struct AskedNews {
+        action_id: Id,
+        title: String,
+        state: AskedState,
+        /// Other parts of it that failed.
+        also: Vec<String>,
+        ;
+        /// `real`, `flaky`, `unknown`, `last_try` or `waits`, which is for something else before the
+        /// next try.
+        why: String,
+        part: String,
+        outcome: String,
+        /// Words of others.
+        link: String,
+        /// The version that it was asked for, if another one was there at its end.
+        asked_for: String,
     }
 
     /// An artifact at one task.
@@ -453,6 +516,41 @@ sent! {
         made: Id,
         /// It is another try of this one, of which nobody knows whether it happened.
         again_of: Id,
+        /// If it can only ask. `asked` never says that anything happened.
+        request: AskedOutside,
+    }
+
+    struct AskedOutside {
+        state: AskedState,
+        /// Other parts of it that failed.
+        also: Vec<String>,
+        /// Everything that was asked for this version since the count began, the first one first and
+        /// this one last. Empty if there is a newer one.
+        tries: Vec<AskedOnce>,
+        ;
+        why: AskedWhy,
+        part: String,
+        outcome: String,
+        /// Of its run. Words of others.
+        link: String,
+        since: String,
+        /// If nothing came of it by then, there was no answer.
+        until: String,
+        /// Orchard asks again by itself then, if everything else is right.
+        next_at: String,
+        stopped: AskedStop,
+        /// The version that was there when it happened, if that is another one.
+        happened_to: String,
+    }
+
+    struct AskedOnce {
+        action_id: Id,
+        at: String,
+        state: AskedState,
+        ;
+        why: AskedWhy,
+        outcome: String,
+        link: String,
     }
 
     /// Where the frame of a panel gets its file. It has an origin of its own and no network.
@@ -470,9 +568,20 @@ sent! {
         who: WhoMay,
         says: String,
         conditions: Vec<ConditionHere>,
+        /// Those that do not hold now, or of which nobody knows.
+        waits_for: Vec<NeededHere>,
         ;
         /// Why it does nothing here now, although its conditions may hold.
         rests: String,
+    }
+
+    /// Such as `Test`, `“passed”` and `failed`.
+    struct NeededHere {
+        title: String,
+        needs: String,
+        ;
+        /// Absent if nobody knows it now.
+        is: String,
     }
 
     struct ConditionHere {
@@ -511,6 +620,9 @@ sent! {
         artifact_id: Id,
         /// It acts again on what its own action made, but not before so many hours are over.
         every_hours: i64,
+        /// The one of `KindAction.choices` that the owner took.
+        when: String,
+        again: Again,
         /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
         /// yes that it needs.
         rests: String,
@@ -598,7 +710,7 @@ received! {
         shown: String,
         /// The proposal that it answers, with the state `asks`. The input can be another one.
         proposal: Option<Id>,
-        /// An unsure one that is tried again. The question has to name the risk of doing it twice.
+        /// An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice.
         again_of: Option<Id>,
     }
 
@@ -607,7 +719,7 @@ received! {
     /// The page showed the news up to this one.
     struct SeeNews { request_id: RequestId, newest: i64, }
 
-    /// The owner found out whether an unsure one happened.
+    /// The owner found out whether an unsure one happened, or what became of a request.
     struct SettleAction {
         request_id: RequestId,
         happened: bool,
@@ -625,6 +737,11 @@ received! {
         conditions: Vec<Condition>,
         input: Vec<InputLimit>,
         every_hours: Option<i64>,
+        /// One of `KindAction.choices`. Its conditions count besides those in `conditions`.
+        when: Option<String>,
+        /// Only by itself, and only for an action with `later`. Absent stands for 3 tries and 5
+        /// minutes.
+        again: Option<Again>,
         /// `Kind.shown` on screen.
         shown: String,
         /// `ActionRule.number` on screen, and 0 if there was none.

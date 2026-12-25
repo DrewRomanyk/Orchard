@@ -121,6 +121,11 @@ impl Effective {
 }
 
 impl Later {
+    /// It only reports about what was asked for, and says nothing about the content.
+    pub fn is_own(&self, part: &str) -> bool {
+        self.part.iter().chain(&self.also).any(|own| own == part)
+    }
+
     /// Every part that says something about it, the one that tells how it went first.
     pub fn parts(&self) -> impl Iterator<Item = &String> {
         let conditions = self.happened.iter().chain(&self.failed);

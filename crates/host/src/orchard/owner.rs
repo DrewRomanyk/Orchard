@@ -103,6 +103,35 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
         ),
+        No::AlreadyAsked(at) => {
+            let words = format!(
+                "This was asked for already, at {}. Wait for what comes of it.",
+                show::moment(at)
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
+        No::AtWork(link) => {
+            let link = link.map_or_else(String::new, |link| format!(" It is at {link}."));
+            let words = format!(
+                "What this would ask for is at work already, and nobody asked for that here. Wait \
+                 until it has ended.{link}"
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
+        No::PartsUnknown => (
+            Problem::Blocked,
+            "Nobody can tell now what is at work there, so the outcome could be the one of an \
+             earlier run. Look again, and try it then.",
+        ),
+        No::BeingSent => (
+            Problem::Blocked,
+            "A later commit is on its way to this pull request. Wait until it is there.",
+        ),
+        No::AskedFor => (
+            Problem::Blocked,
+            "Something was asked for at this pull request that changes it as a whole, such as its \
+             merge. Wait for what comes of it, or say there how it went.",
+        ),
         No::DoneMeanwhile => return outdated("This was done meanwhile."),
         No::PhaseDone => (
             Problem::Blocked,

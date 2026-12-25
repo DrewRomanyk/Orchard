@@ -39,6 +39,8 @@ pub enum Refusal {
     /// Somebody else started a run of what it would ask for, with its link. Its outcome would count for
     /// this request.
     AtWork(Option<String>),
+    /// It was asked for at this moment, and its outcome is still open.
+    AlreadyAsked(i64),
     /// Nobody knows which runs are there already.
     PartsUnknown,
     /// A later commit is on its way to this pull request.

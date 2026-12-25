@@ -5,10 +5,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Of, Reach, Standing, Test, Value,
-        Values, Who, check_choice, check_input, condition_says, says,
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, No, Of, Reach, Standing, Test,
+        Value, Values, Who, check_choice, check_input, condition_says, needs, says,
     },
-    effective::Effective,
+    effective::{Again as OfCoreAgain, Effective},
 };
 use orchard_store::{
     self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
@@ -78,19 +78,45 @@ impl Orchard {
                 },
                 input: BTreeMap::new(),
                 every_hours: new.every_hours.filter(|_| loosens),
-                ready: None,
-                again: None,
+                ready: new.when.filter(|_| loosens),
+                again: new.again.filter(|_| loosens).map(|again| OfCoreAgain {
+                    tries: again.tries,
+                    minutes: again.minutes,
+                }),
             }),
         };
         let words = match (choice, action) {
             (Some(mut choice), Some((known, action))) => {
                 if loosens {
                     choice.input = limits(&choice, &action, &new.input)?;
+                    let ready = match &choice.ready {
+                        None => &vec![],
+                        Some(name) => {
+                            let mut all = action.choices.iter();
+                            let one = all.find(|one| one.name == *name);
+                            &one.ok_or_else(|| nothing_here("choice"))?.conditions
+                        }
+                    };
                     // They come from the same files that the owner says yes to with this.
-                    for one in &action.always {
+                    for one in ready.iter().chain(&action.always) {
                         if !choice.conditions.contains(one) {
                             choice.conditions.push(one.clone());
                         }
+                    }
+                    let names_part = |one: &OfCore| matches!(one.of, Of::Part(_));
+                    if known.kind.parts.is_none() && choice.conditions.iter().any(names_part) {
+                        return refuse("This kind can tell nothing about parts.".into());
+                    }
+                    match (&action.later, choice.again) {
+                        (None, Some(_)) => {
+                            return refuse(
+                                "Only what asks for something can be tried again.".into(),
+                            );
+                        }
+                        (Some(_), None) if choice.who == Who::ByItself => {
+                            choice.again = Some(OfCoreAgain::default());
+                        }
+                        _ => {}
                     }
                     if let Err(why) = check_choice(&choice, &action.inputs, &known.kind.fields) {
                         return refuse(why);
@@ -166,12 +192,28 @@ impl Orchard {
             if rule.choice.who == Who::Owner || all.iter().any(is_there) {
                 continue;
             }
+            let later = known.action_everywhere(&rule.action);
+            let part = later.and_then(|action| action.later?.part);
+            // What the first ask made of its own part does not matter for the next one.
+            let counts = |one: &&OfCore| {
+                let is_own = matches!(&one.of, Of::Part(name) if Some(name) == part.as_ref());
+                !is_own || !standing.last.is_some_and(|last| last.same_version)
+            };
+            let waits_for = (rule.choice.conditions.iter())
+                .filter(|one| one.holds(&fields) != Some(true))
+                .filter(counts)
+                .map(|one| {
+                    let Needs { title, needs, is } = needs(one, &known.kind.fields, &fields);
+                    NeededHere { title, needs, is }
+                });
+            let waits_for = waits_for.collect();
             let conditions = rule.choice.conditions.iter().map(|one| ConditionHere {
                 says: condition_says(one, &known.kind.fields),
                 holds: one.holds(&fields),
             });
             all.push(RuleHere {
                 conditions: conditions.collect(),
+                waits_for,
                 rests: rests(&rule.choice, standing),
                 who: who(rule.choice.who),
                 project_id: rule.project,
@@ -248,9 +290,21 @@ impl Orchard {
         let here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
         for one in here {
             let choice = &one.rule.choice;
-            let may = choice.allows(Asker::Orchard, &Values::new(), &one.fields, one.standing);
-            if may.is_err() {
-                continue;
+            let later = of_kind.later.get(&one.rule.action);
+            let part = later.and_then(|one| one.later.part.as_deref());
+            let none = Values::new();
+            match choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part) {
+                Ok(_) => {}
+                Err(No::Condition(which)) if one.standing.is_next_try() => {
+                    let waits = self
+                        .store
+                        .next_try_waits(SPACE, &one, id, which, now())
+                        .await;
+                    waits?;
+                    self.changed();
+                    continue;
+                }
+                Err(_) => continue,
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;
@@ -351,6 +405,7 @@ impl Orchard {
             version,
             runs: action.runs.clone(),
             did_it: action.did_it,
+            only_asks: action.only_asks(),
             input,
             operation,
         };
@@ -385,6 +440,16 @@ fn rests(choice: &Choice, standing: Standing) -> Option<String> {
         return Some(format!(
             "It happened {IN_A_ROW} times in a row. It goes on once you did something here."
         ));
+    } else if standing.at_work {
+        "What it would ask for is at work already."
+    } else if by_itself && standing.is_next_try() {
+        match standing.last.and_then(|last| last.next_in) {
+            None => "It failed, and Orchard does not try again by itself for this version.",
+            Some(0) => return None,
+            Some(_) => "It failed. The next try comes after a pause.",
+        }
+    } else if standing.last.is_some_and(|last| last.same_version) {
+        "It was asked for already."
     } else if by_itself && standing.acted_on_version {
         "It was done or tried for this version already."
     } else if standing
@@ -446,6 +511,11 @@ fn shown(all: &AllKinds, rule: RuleView, paused: bool) -> ActionRule {
             .collect(),
         input: choice.input.iter().filter_map(limit).collect(),
         every_hours: choice.every_hours,
+        when: choice.ready.clone(),
+        again: choice.again.map(|again| Again {
+            tries: again.tries,
+            minutes: again.minutes,
+        }),
         rests: rests.filter(|_| !is_owner).map(Into::into),
         kind_id: rule.kind,
         action: rule.action,

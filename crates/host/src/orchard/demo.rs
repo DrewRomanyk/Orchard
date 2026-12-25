@@ -359,6 +359,8 @@ impl Visitor {
             action: steps.name.clone(),
             task_id: None,
             artifact_id: None,
+            when: None,
+            again: None,
             who: Some(WhoMay::ByItself),
             conditions: steps.suggests.clone(),
             input: vec![

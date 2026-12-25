@@ -9,11 +9,11 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Condition as OfCore, How as HowOfCore, Test, Type, Value},
+    artifact::{Condition as OfCore, How as HowOfCore, OF_REQUESTS, Test, Type, Value},
     effective::{Effective, effective},
 };
 use orchard_packs::{self as packs, Invalid, json_of};
-use orchard_store::{ArtifactView, KindYes, OfEvent, OfKind};
+use orchard_store::{ArtifactView, ComesLater, KindYes, OfEvent, OfKind};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -124,7 +124,31 @@ impl Known {
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
+            later: (self.actions_everywhere().into_iter())
+                .filter_map(|one| {
+                    let holds = one.stands_in_for.is_some() || !one.only_asks();
+                    let later = one.later?;
+                    Some((one.name, ComesLater { later, holds }))
+                })
+                .collect(),
         }
+    }
+
+    /// What a task can want to hear of, besides that it is gone or that something is missing.
+    pub fn events(&self) -> Vec<KindEvent> {
+        let own = self.kind.events.iter().map(|one| KindEvent {
+            name: one.event.name.clone(),
+            says: one.says.clone(),
+            suggests: how(one.suggests),
+        });
+        let asks = !self.of_kind().later.is_empty();
+        let of_requests = OF_REQUESTS.iter().filter(|_| asks);
+        let of_requests = of_requests.map(|(name, says)| KindEvent {
+            name: (*name).into(),
+            says: (*says).into(),
+            suggests: HowOfCore::of_own(name).map_or(How::Batch, how),
+        });
+        own.chain(of_requests).collect()
     }
 
     /// The files that are other ones than those of the last yes.
@@ -402,11 +426,6 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
         values: one.values.clone(),
         value_titles: one.value_titles.clone(),
     });
-    let events = kind.events.iter().map(|one| KindEvent {
-        name: one.event.name.clone(),
-        says: one.says.clone(),
-        suggests: how(one.suggests),
-    });
     Kind {
         id: kind.name.clone(),
         version: kind.version.clone(),
@@ -430,7 +449,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
                 title: title.clone(),
             })
             .collect(),
-        events: events.collect(),
+        events: known.events(),
         actions: actions(known, known.actions_everywhere()),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
         has_panel: known.panel.is_some(),
@@ -492,7 +511,19 @@ fn action(kind: &packs::Kind, action: Effective) -> KindAction {
         possible_if: action.possible_if.iter().map(condition).collect(),
         seen_by_others: action.seen_by_others,
         can_be_undone: action.can_be_undone,
+        choices: (action.choices.iter())
+            .map(|one| KindChoice {
+                name: one.name.clone(),
+                title: one.title.clone(),
+                says: one.says.clone(),
+                conditions: one.conditions.iter().map(condition).collect(),
+            })
+            .collect(),
         risk: action.risk,
+        later: action.later.map(|later| KindLater {
+            minutes: later.minutes.into(),
+            part: later.part,
+        }),
     }
 }
 

@@ -12,7 +12,7 @@ use crate::{
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
-    requests_outside::{self, Bound, COLUMNS, RequestView, answered, begin, held, settle},
+    requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
     values::{PhaseFacts, from_json, json, new_id},
     workers::Worker,
 };
@@ -206,9 +206,11 @@ pub struct ActionView {
     pub ended_at: Option<i64>,
     pub says: Option<String>,
     pub made: Option<String>,
+    /// The version of the artifact after it, if anybody said that.
+    pub after: Option<String>,
     pub again_of: Option<String>,
     /// If it only asks for something.
-    pub request: Option<RequestView>,
+    pub request: Option<AskedView>,
 }
 
 impl Store {
@@ -243,15 +245,21 @@ impl Store {
         if gone || version != new.version || new.reading > reading {
             return Ok(Refusal::Outdated.into());
         }
-        let open: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM open_actions WHERE space=? AND artifact=? AND action=?
-            AND state IN ('running','unsure','asked')",
+        let open: Vec<(String, Option<i64>)> = sqlx::query_as(
+            "SELECT o.id, iif(r.state IN ('asked','running'), r.asked_at, NULL) FROM open_actions o
+            LEFT JOIN action_requests r ON r.space=o.space AND r.action=o.id
+            WHERE o.space=? AND o.artifact=? AND o.action=?
+            AND o.state IN ('running','unsure','asked')",
         )
         .bind(tap.space)
         .bind(new.artifact)
         .bind(new.action)
         .fetch_all(&mut *tx)
         .await?;
+        if let Some(at) = open.iter().find_map(|(_, at)| *at) {
+            return Ok(Refusal::AlreadyAsked(at).into());
+        }
+        let open: Vec<_> = open.iter().map(|(id, _)| &**id).collect();
         match new.again_of {
             None if !open.is_empty() => return Ok(Refusal::StillUnsure.into()),
             // Another one is unsure now than on screen, or none.
@@ -710,6 +718,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         ended_at: row.try_get("ended_at")?,
         says: row.try_get("says")?,
         made: row.try_get("made")?,
+        after: row.try_get("after")?,
         again_of: row.try_get("again_of")?,
         request: requests_outside::view(row)?,
     })

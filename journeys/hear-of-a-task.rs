@@ -262,7 +262,7 @@ async fn an_end_is_a_reason_until_it_is_taken_back() -> Result<()> {
         version: &draft.version,
         reading: 1,
         digest: "files",
-        fields: &[],
+        kind: &outside::letters("files"),
         words: &draft.words,
         operation: "one",
         proposal: Some(&draft.id),

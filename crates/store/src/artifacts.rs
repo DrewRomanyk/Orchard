@@ -15,7 +15,7 @@ use crate::{
     action_rules::settle_grounds,
     artifact_actions::{ActionBy, ActionWords},
     artifact_links::{self, Link, LinkView},
-    requests_outside::{self, ComesLater, RequestNews, parts_json},
+    requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
 };
 
@@ -143,7 +143,7 @@ pub struct ArtifactNewsView {
     /// It came of this action through Orchard, so nobody else did it.
     pub action: Option<OwnAction>,
     /// It says how a request ended, with the link to its run.
-    pub request: Option<(RequestNews, Option<String>)>,
+    pub request: Option<(AskedNews, Option<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +172,8 @@ pub struct ToLook {
     pub id: String,
     pub kind: String,
     pub theirs: String,
+    /// Empty before the first reading.
+    pub version: String,
     pub asked_at: Option<i64>,
     pub not_before: Option<i64>,
 }
@@ -222,7 +224,7 @@ impl Store {
     /// until what was asked for there has an end.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(
-            "SELECT id, kind, theirs, asked_at, not_before FROM artifacts a
+            "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
             WHERE space=?1 AND EXISTS (SELECT 1 FROM artifact_links l
                 JOIN plans p ON p.space=l.space AND p.task=l.task
                 JOIN tasks t ON t.space=l.space AND t.id=l.task
@@ -247,6 +249,7 @@ impl Store {
                 id: row.try_get("id")?,
                 kind: row.try_get("kind")?,
                 theirs: row.try_get("theirs")?,
+                version: row.try_get("version")?,
                 asked_at: row.try_get("asked_at")?,
                 not_before: row.try_get("not_before")?,
             })

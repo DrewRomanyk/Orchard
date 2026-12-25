@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::{
-    artifact::{FAILED, Followed, HAPPENED, How, Look, NO_ANSWER},
+    artifact::{FAILED, Followed, HAPPENED, How, Look, NO_ANSWER, OF_REQUESTS},
     delivery::NEWS,
     effective::{Later, PartState},
     request::{Last, Request, Seen, State, Unmet, Why, after, next_try},
@@ -77,7 +77,7 @@ impl Stopped {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RequestView {
+pub struct AskedView {
     /// `None` until its program said that it asked.
     pub state: Option<State>,
     /// The part that tells how it went.
@@ -100,7 +100,7 @@ pub struct RequestView {
 
 /// What a news about a request says. Only its link is from others.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RequestNews {
+pub struct AskedNews {
     pub action: String,
     /// Its name, and the title at that time.
     pub name: String,
@@ -117,7 +117,7 @@ pub struct RequestNews {
 
 /// What nobody may ask for now.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Held {
+pub enum Held {
     /// A run that nobody asked for through Orchard, with its link.
     AtWork(Option<String>),
     /// Nobody knows which runs there are, so an old one would count for this request.
@@ -792,11 +792,10 @@ async fn tell(
     why: Option<&str>,
     now: i64,
 ) -> Result<()> {
-    let says = match event {
-        HAPPENED => "What was asked for here has happened",
-        FAILED => "What was asked for here has failed",
-        _ => "Nobody answered in time what was asked for here",
-    };
+    let mut all = OF_REQUESTS.into_iter();
+    let (_, says) = all
+        .find(|(name, _)| *name == event)
+        .expect("it is one of them");
     let (version, words): (String, String) = sqlx::query_as(
         "SELECT a.version, x.words FROM artifacts a JOIN artifact_actions x
             ON x.space=a.space AND x.artifact=a.id WHERE a.space=? AND a.id=? AND x.id=?",
@@ -808,7 +807,7 @@ async fn tell(
     .await?;
     let words: ActionWords = from_json(&words)?;
     let (_, outcome, link) = &one.part_run;
-    let request = json(&RequestNews {
+    let request = json(&AskedNews {
         action: one.action.clone(),
         name: one.name.clone(),
         title: words.title,
@@ -862,13 +861,13 @@ async fn tell(
 }
 
 /// Of the row of an action, if it has one. Its columns begin with `r_`.
-pub(crate) fn view(row: &SqliteRow) -> Result<Option<RequestView>> {
+pub(crate) fn view(row: &SqliteRow) -> Result<Option<AskedView>> {
     let Some(is) = row.try_get::<Option<&str>, _>("r_state")? else {
         return Ok(None);
     };
     let stopped: Option<&str> = row.try_get("r_stopped")?;
     let mut all = Stopped::ALL.into_iter();
-    Ok(Some(RequestView {
+    Ok(Some(AskedView {
         state: state(is),
         part: later(row.try_get("r_later")?)?.part,
         also: from_json(row.try_get("r_also")?)?,
@@ -892,12 +891,10 @@ pub(crate) const COLUMNS: &str = "r.state AS r_state, r.later AS r_later, r.also
     r.new_count AS r_new_count, r.replaced AS r_replaced";
 
 /// The parts that a look has to ask about because of what was asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ToFollow {
-    pub parts: Vec<String>,
+    pub outcome: ComesLater,
     pub version: String,
-    /// They only report about it, see [`ComesLater::holds`].
-    pub own: bool,
 }
 
 impl Store {
@@ -910,13 +907,10 @@ impl Store {
         .bind(artifact)
         .fetch_all(&self.0)
         .await?;
-        let one = |(text, version, own): (String, String, bool)| {
-            let parts = later(&text)?.parts().cloned().collect();
-            Ok(ToFollow {
-                parts,
-                version,
-                own,
-            })
+        let one = |(text, version, holds): (String, String, bool)| {
+            let later = later(&text)?;
+            let outcome = ComesLater { later, holds };
+            Ok(ToFollow { outcome, version })
         };
         rows.into_iter().map(one).collect()
     }

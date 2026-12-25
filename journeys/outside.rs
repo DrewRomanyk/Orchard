@@ -9,6 +9,7 @@ use orchard_store::{
     About, Kept, LinkIds, NewLink, OfEvent, OfKind, Seen, Store, Tap, Tapped, TaskNews,
 };
 use sqlx::Result;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TAPS: AtomicU64 = AtomicU64::new(0);
@@ -78,6 +79,7 @@ impl Letter {
             },
             signed: self.remarks.iter().map(signed).collect(),
             data: "null".into(),
+            parts: None,
         }
     }
 }
@@ -120,6 +122,7 @@ pub fn letters(digest: &str) -> OfKind {
         sets: [("address", vec!["to"]), ("sign", vec!["signed"])]
             .map(|(action, sets)| (action.into(), sets.into_iter().map(Into::into).collect()))
             .into(),
+        later: BTreeMap::new(),
     }
 }
 

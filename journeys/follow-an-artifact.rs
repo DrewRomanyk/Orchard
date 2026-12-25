@@ -1102,7 +1102,7 @@ const FORTY: &str = "
             FROM phase_owners WHERE space = new.space AND phase = new.phase;
     END;";
 
-const NEW_IN_41: &str = r#"["action_rules", "artifact_actions", "artifact_entries",
+const NEW_IN_41: &str = r#"["action_requests", "action_rules", "artifact_actions", "artifact_entries",
     "artifact_links", "artifact_moments", "artifact_news", "artifacts", "kind_yes", "link_news",
     "news_people", "news_waits", "rule_grounds"]"#;
 
@@ -1116,7 +1116,7 @@ async fn forty() -> Result<(Desk, sqlx::SqlitePool)> {
         "SELECT 'DROP ' || type || ' ' || name FROM sqlite_master
         WHERE type = 'trigger' AND (tbl_name IN (SELECT value FROM json_each(?1))
                 OR name GLOB 'moment_*' OR name GLOB 'drafts_*')
-            OR type = 'view' AND name IN ('chosen_news', 'link_phases', 'moments_now', 'open_actions',
+            OR type = 'view' AND name IN ('actions_for_owner', 'chosen_news', 'link_phases', 'moments_now', 'open_actions',
                 'phase_facts')
             OR type = 'table' AND name IN (SELECT value FROM json_each(?1))
         ORDER BY type = 'table', rowid DESC",
