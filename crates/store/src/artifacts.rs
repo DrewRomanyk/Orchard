@@ -357,8 +357,17 @@ impl Store {
             Seen::Reading(look) => (&*before.version, &*look.reading.version),
             _ => (&*before.version, &*before.version),
         };
-        for (n, one) in all.iter().enumerate() {
-            tell(&mut tx, place, n, one, kind, (versions, &own), &links, now).await?;
+        for numbered in all.iter().enumerate() {
+            tell(
+                &mut tx,
+                place,
+                numbered,
+                kind,
+                (versions, &own),
+                &links,
+                now,
+            )
+            .await?;
         }
         tx.commit().await?;
         let news = all.len();
@@ -571,8 +580,7 @@ async fn keep_entries(
 async fn tell(
     tx: &mut SqliteConnection,
     (space, id, kind_name, reading): (&str, &str, &str, i64),
-    n: usize,
-    one: &News,
+    (n, one): (usize, &News),
     kind: &OfKind,
     since: Since<'_>,
     links: &[Link],
