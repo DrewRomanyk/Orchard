@@ -1231,7 +1231,7 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
         let began = Instant::now();
         let run = loop {
             let lead = orchard.get("/api/projects")[0]["lead"].clone();
-            if lead["status"] != "working" && lead["isEnding"] != true {
+            if lead["status"] != "working" && lead["run"]["closing"] != true {
                 break lead["run"].clone();
             }
             assert!(began.elapsed().as_secs() < 60, "{order:?}: {lead:#}");
