@@ -31,7 +31,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 ## Processes
 
-`Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops everything. When the agent ends, the guard first stops what it left running, so nothing outlasts its guard. After a restart, `stop_guarded` stops a run only if its guard still has the recorded start time, and the processes named in `known`, which an earlier try returned.
+`Waiting::start` starts a guard, which leads a new session and process group. So an agent has no terminal: in the one that Orchard was started in, it could type a command that then runs as the owner. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops everything. When the agent ends, the guard first stops what it left running, so nothing outlasts its guard. After a restart, `stop_guarded` stops a run only if its guard still has the recorded start time, and the processes named in `known`, which an earlier try returned.
 
 `Stopped::confirmed` means that nothing of the run is left. How sure that is depends on the system.
 

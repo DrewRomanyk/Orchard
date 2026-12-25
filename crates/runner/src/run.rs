@@ -2,7 +2,7 @@ use std::{
     io::{Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
-        unix::process::{CommandExt, ExitStatusExt},
+        unix::process::ExitStatusExt,
     },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -17,7 +17,7 @@ use std::{
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
-    process::Signal,
+    process::{Pid, Signal, getpgid},
 };
 use serde::{Deserialize, Serialize};
 
@@ -87,6 +87,24 @@ pub struct Ended {
     pub stopped: Stopped,
 }
 
+/// How long a guard may take until it leads its own group, also on a busy computer.
+const LEADS: Duration = Duration::from_secs(10);
+
+/// Waits until this child leads a group of its own. False if it ended before or takes too long.
+fn leads(child: u32) -> bool {
+    let end = Instant::now() + LEADS;
+    let id = Pid::from_raw(child.cast_signed());
+    loop {
+        if id.is_some() && getpgid(id).ok() == id {
+            return true;
+        }
+        if has_ended(child).unwrap_or(true) || Instant::now() >= end {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// A guard that has started nothing yet. Dropping this ends it.
 pub struct Waiting {
     /// `None` once the watcher has them.
@@ -116,13 +134,17 @@ impl Waiting {
             .arg(record)
             .env_clear()
             .current_dir("/")
-            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = spawning(&mut command)?;
         let group = child.id();
-        let started = Table::read().map(|t| t.started(group).map(str::to_owned));
+        // Until then its group is that of the Host, and nobody may end that one.
+        let started = if leads(group) {
+            Table::read().map(|t| t.started(group).map(str::to_owned))
+        } else {
+            Ok(None)
+        };
         match (child.stdin.take(), started) {
             (Some(stdin), Ok(Some(started))) => {
                 let recorded = Recorded { group, started };
