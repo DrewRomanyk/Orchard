@@ -17,7 +17,7 @@ One contract, three plugins: Omnigent, T3 Code, and the present runner for a com
 
 Omnigent 0.27.0 on a Mac on 2026-12-22, with Codex, throwaway files and stand-ins, in two trials.
 
-- **Works:** starting a session from a program, a message during the work, reconnecting, and going on after a restart. The route for messages is not documented, but Omnigent's own client uses it. Missed events are not sent again, so Orchard compares with the stored history.
+- **Works:** starting a session from a program, a message during the work, reconnecting, and going on after a restart of the client or server. After one of the machine's service during work, the result was lost and the status stayed "running". The route for messages is not documented, but Omnigent's own client uses it. Missed events are not sent again, so Orchard compares with the stored history.
 - **It cannot close a session for good.** After a stop and after archiving, a message on its way still started work. After deleting, a command whose Codex had been killed ran on.
 - **Tools for one agent only: no.** A second session used the same uploaded agent and its tool. A token inside that agent can be downloaded again, so a launcher on the machine has to add it.
 - **The status alone does not say how it ended.** Waiting for a permission looks like resting.
@@ -50,7 +50,7 @@ T3 Code 0.1.17 on a Mac on 2026-12-22 and 23, with a stand-in agent, and with An
 
 - **Over MCP, after one sign-in** that lasts 30 days and can be taken back. No level is limited to one project: each sees all threads.
 - **Each run needs a project of its own,** because Orchard's folder is a repository. T3 writes hidden commits under `refs/t3` there.
-- **Tools for one thread only: with a launcher** that compares `T3CODE_THREAD_ID`. That protects against mix-ups and not against an agent that wants in: with full access it can read files and T3's list of threads.
+- **Tools for one thread only: with a launcher** that compares `T3CODE_THREAD_ID`. That protects against mix-ups and not against an agent that wants in: with full access it can read files and T3's list of threads. T3 also gives every agent its own tools, which can start more threads.
 - **Start once: yes,** with the same `clientRequestId`. The key belongs to the sign-in, so the plugin first makes an empty thread, notes it, and then sends into it.
 - **A permission can only be decided in the app.** A question can be answered over MCP.
 - **A command that detached itself lives on** after a stop, so `stop` says `detached` on a Mac.
