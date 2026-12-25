@@ -170,6 +170,12 @@ impl Post {
         }
     }
 
+    /// A call that was cut short may still be committing. What is read after this is final.
+    async fn settle(&self) -> Result<()> {
+        let writer = self.desk.raw.begin_with("BEGIN IMMEDIATE").await?;
+        Ok(writer.rollback().await?)
+    }
+
     /// Without a draft it happens by itself.
     async fn by_rule(&self, draft: Option<Draft<'_>>, now: i64) -> Result<Allowed> {
         let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?");
@@ -690,7 +696,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
     let mut draft = 1;
     for _ in 0..150 {
         let crash = pick.below(3) == 0;
-        let pauses = if crash { pick.below(12) } else { usize::MAX };
+        let pauses = if crash { pick.below(30) } else { usize::MAX };
         let reading = post.reading().await?;
         let chosen = pick.below(20);
         match (&world.open, chosen) {
@@ -780,6 +786,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                     store.begin_action(named(&request), new, 1)
                 };
                 let first = cut_short(pauses, taps()).await.transpose()?;
+                post.settle().await?;
                 reached.crashed += usize::from(first.is_none());
                 let said = match first {
                     Some(said) => said,
@@ -803,6 +810,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                 let wants = post.wants(&worker).await?;
                 let ask = Some(of(&wants, &worker));
                 let first = cut_short(pauses, post.by_rule(ask, 1)).await.transpose()?;
+                post.settle().await?;
                 reached.crashed += usize::from(first.is_none());
                 let ran = store.action("home", &wants).await?.unwrap().state;
                 let began = ran == ActionState::Running;

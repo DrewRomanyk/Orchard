@@ -61,10 +61,11 @@ pub fn whose<'a>(
             return is_step;
         }
         let given = |value: &Value| one.input.values().any(|input| input == value);
+        // A version need not cover every field, so words count only if they are the ones it was given.
+        let holds_no_words = news.closed || news.is.is_none();
+        let nobody_else = is_step || one.new_version().is_none() && was == is;
         one.sets.contains(field)
-            && (is_step
-                || news.is.as_ref().is_some_and(given)
-                || one.new_version().is_none() && was == is && news.closed)
+            && (news.is.as_ref().is_some_and(given) || nobody_else && holds_no_words)
     };
     own.iter().rev().find(did).map(|one| &*one.id)
 }
@@ -106,11 +107,19 @@ mod tests {
     fn one_after_the_other_explains_the_version_and_what_they_set() {
         let own = [own("x1", "1", Some("2")), own("x2", "2", Some("3"))];
         assert_eq!(of(VERSION, "3", true, ("1", "3"), &own), Some("x2"));
-        assert_eq!(of("default", "cake", false, ("1", "3"), &own), Some("x2"));
+        assert_eq!(of("default", "off", true, ("1", "3"), &own), Some("x2"));
         assert_eq!(
-            of("default", "cake", false, ("1", "2"), &own[..1]),
+            of("default", "off", true, ("1", "2"), &own[..1]),
             Some("x1")
         );
+        // The version says nothing about other words in it.
+        assert_eq!(of("default", "cake", false, ("1", "2"), &own[..1]), None);
+        let emptied = News {
+            is: None,
+            ..News::own("changed")
+        };
+        let default = When::Changes("default".into());
+        assert_eq!(whose(&emptied, &default, ("1", "2"), &own[..1]), Some("x1"));
     }
 
     #[test]
