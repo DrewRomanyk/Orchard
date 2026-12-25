@@ -3190,7 +3190,16 @@ async fn an_account_whose_yes_was_taken_back_is_as_new_and_nothing_starts_on_it(
 
     let once = tap();
     let both = of(&[&first, &late]);
-    let stopped = done(team.one.take_back(once, account, &at, &both).await?);
+    let back = done(team.one.take_back(once, account, &at, &both).await?);
+    // The Host needs no other look at what there is now.
+    assert_eq!(back.plugin, None);
+    assert_eq!(back.accounts, team.two.plugin_accounts("home").await?);
+    let stopped = back.cut_off;
+    assert_eq!(team.two.still_cut_off("home").await?.len(), 2);
+    done(team.two.stop(tap(), &elsewhere.phase, 1).await?);
+    team.two.end_run(&first, Ending::Finished, "", None).await?;
+    let left = team.two.still_cut_off("home").await?;
+    assert!(left.contains(&late) && left.contains(&elsewhere) && left.len() == 2);
     assert_eq!(of(&stopped.iter().collect::<Vec<_>>()).len(), 2);
     assert!(!works(&first).await? && !works(&late).await?);
     assert!(works(&elsewhere).await?, "that is another account");
@@ -3225,11 +3234,16 @@ async fn an_account_whose_yes_was_taken_back_is_as_new_and_nothing_starts_on_it(
         team.two.take_back(tap(), account, &at, &both).await?,
         outdated
     );
-    // A newer yes to the very same content is another yes, and the old page does not reach it.
+    // A newer yes to the very same content is another yes, and the old page does not reach it. A
+    // budget from the time without any yes was not made for this one.
+    set_budget(&team.one, "plugin-t3", Budget::NoLimit).await?;
     let id = done(team.one.confirm_account(tap(), OF_A_PLUGIN).await?);
     assert_eq!(id, "plugin-t3");
     let newer = team.of_plugin().await?;
     assert!(newer.holds && newer.confirmed_at != at);
+    let all = team.two.accounts("home").await?;
+    let budget = all.iter().find(|one| one.id == "plugin-t3").unwrap().budget;
+    assert_eq!(budget, Budget::NotSet);
     assert_eq!(
         team.two.take_back(tap(), account, &at, &both).await?,
         outdated
@@ -3260,7 +3274,7 @@ async fn taking_back_a_plugin_takes_back_its_accounts_and_keeps_each_yes_on_reco
         .one
         .take_back(tap(), Yes::Account(&second), &also, &[])
         .await?;
-    assert_eq!(none, Tapped::Done(vec![]));
+    assert_eq!(done(none).cut_off, []);
     let worker = done(team.start_there(&team.phases[0]).await?).worker;
 
     let plugin = Yes::Plugin("t3");
@@ -3272,12 +3286,14 @@ async fn taking_back_a_plugin_takes_back_its_accounts_and_keeps_each_yes_on_reco
         team.one.take_back(tap(), plugin, &agreed, &[]).await?,
     );
     assert_eq!(unseen, outdated);
-    let stopped = known.take_back(tap(), plugin, &agreed, &stops).await?;
-    assert_eq!(stopped, Tapped::Done(vec![worker]));
+    let back = done(known.take_back(tap(), plugin, &agreed, &stops).await?);
+    assert_eq!(back.cut_off, [worker]);
     let now = known.know_plugin("home", "t3", "/a").await?;
+    assert_eq!(back.plugin.as_ref(), Some(&now));
     assert_eq!((now.agreed, now.agreed_at, now.taken_back), (None, None, 1));
     assert_eq!(now.agreed_before.as_deref(), Some("all of it"));
     let accounts = team.two.plugin_accounts("home").await?;
+    assert_eq!(back.accounts, accounts);
     assert!(accounts.iter().all(|one| !one.holds && one.taken_back == 1));
     let record: Vec<_> = (team.record().await?.into_iter())
         .map(|(_, account, allowed, at, _)| (account, allowed, at))
@@ -3324,7 +3340,7 @@ async fn a_yes_from_before_it_could_be_taken_back_holds() -> Result<()> {
     let worker = store.running_on("home", Yes::Plugin("t3")).await?.remove(0);
     let stops = [(worker.phase, worker.generation)];
     let back = store.take_back(tap(), Yes::Account("plugin-t3"), &at, &stops);
-    assert_eq!(done(back.await?).len(), 1);
+    assert_eq!(done(back.await?).cut_off.len(), 1);
     assert!(!store.plugin_accounts("home").await?[0].holds);
     Ok(())
 }

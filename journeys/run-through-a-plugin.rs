@@ -1157,6 +1157,89 @@ fn a_host_that_dies_right_after_the_taking_back_ends_the_run_when_it_is_back() {
     shop.host.stop();
 }
 
+/// Something goes wrong between the store's change and the end of the runs. The yes is gone, no other
+/// tap can end the agent any more, and the same one again does.
+#[test]
+fn a_taking_back_that_breaks_off_ends_the_run_when_the_owner_taps_again() {
+    let mut shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    for plugin in [false, true] {
+        shop.host.stop();
+        let (host, fail) = Orchard::start_and_fail_at(&shop.place, "yes taken back");
+        shop.host = host;
+        let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+        plugin_when(&shop.host, "confirmed", confirmed);
+        let task = shop.begin_in(&project);
+        shop.until_said(&task, "Written.");
+        let agent = shop.agent();
+        let (stop, same_stop) = shop.stop_tap(&task);
+        let (path, mut body) = shop.take_back_tap(plugin);
+        body["requestId"] = json!(format!("take-back-{plugin}"));
+        fs::write(&fail, "").unwrap();
+        assert_eq!(shop.host.refused(&path, &body).0, 500);
+        assert!(!fail.exists(), "it came to that point");
+        assert_eq!(shop.host.refused(&stop, &same_stop).0, 409);
+        assert!(lives(&agent));
+
+        shop.host.tap(&path, &body);
+        let ended = shop.host.until_status(&task, "Implement", "stopped");
+        assert_eq!(phase(&ended, "Implement")["run"]["detail"], NO_YES);
+        shop.until_clean();
+        assert!(!lives(&agent));
+        assert!(shop.shown()["confirmedAt"].is_null());
+        assert_eq!(shop.plugin()["yesAt"].is_null(), plugin);
+        if !plugin {
+            let is_new = |one: &Value| {
+                let one = &one["accounts"][0];
+                one["shown"].is_string() && one["account"].is_null()
+            };
+            let one = plugin_when(&shop.host, "as new", is_new)["accounts"][0].clone();
+            let confirm = json!({ "theirs": one["theirs"], "shown": one["shown"] });
+            shop.host.tap("/api/plugins/workshop/accounts", &confirm);
+        }
+    }
+    shop.host.stop();
+}
+
+/// The database can be busy right after the taking back. Nothing that has to happen then needs it.
+#[test]
+fn a_taking_back_needs_the_database_only_once() {
+    let mut shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    shop.host.stop();
+    let (host, hold) = Orchard::start_and_hold_at(&shop.place, "yes taken back");
+    shop.host = host;
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    plugin_when(&shop.host, "confirmed", confirmed);
+    let task = shop.begin_in(&project);
+    shop.until_said(&task, "Written.");
+    let agent = shop.agent();
+    let (path, body) = shop.take_back_tap(true);
+    hold.on();
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let taken = scope.spawn(|| shop.host.tap(&path, &body));
+        hold.until_there();
+        let busy = scope.spawn(|| shop.place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        hold.go_on();
+        let new = taken.join().unwrap();
+        assert!(!busy.is_finished(), "it waited for the database");
+        assert!(new["yesAt"].is_null(), "{new:#}");
+    });
+    let ended = shop.host.until_status(&task, "Implement", "stopped");
+    assert_eq!(phase(&ended, "Implement")["run"]["detail"], NO_YES);
+    shop.until_clean();
+    assert!(!lives(&agent));
+    // The account names what comes first.
+    let why = shop.shown()["why"].clone();
+    assert!(text(&why).starts_with("You took back your yes to the plugin workshop. Agree to it"));
+    shop.agree(&shop.plugin());
+    let why = shop.shown()["why"].clone();
+    assert!(text(&why).starts_with("You took back your yes to this account."));
+    shop.host.stop();
+}
+
 /// What the owner agreed to and confirmed is looked at again at each start, not only on the page.
 #[test]
 fn nothing_starts_that_is_not_what_the_owner_agreed_to() {

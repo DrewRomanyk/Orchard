@@ -51,7 +51,9 @@ pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
-pub use plugins::{KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Yes};
+pub use plugins::{
+    KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, TakenBack, Yes,
+};
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,

@@ -876,3 +876,117 @@ fn workers_that_a_pause_stopped_are_ended_by_the_next_host() {
     let there = json!([{ "projectId": project, "questions": 0, "others": 1 }]);
     assert_eq!(host.get("/api/inbox")["paused"], there);
 }
+
+/// The Host lives on, but something goes wrong right after the store's change. The runs are cut off
+/// already, so no new tap can end them. The same one again does, and says the same reason.
+#[test]
+fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "call save_progress {\"note\": \"Half\"}\nhang\n",
+    );
+    place.script("lead", "say Here.\nhang\n");
+    let points = "stop recorded|approve recorded|drop recorded|complete recorded|Lead changed|\
+        pause recorded";
+    let (host, fail) = Orchard::start_and_fail_at(&place, points);
+    let project = host.add_project_with(&place, &json!([]));
+    let agents = || {
+        let running = place.processes(&[host.id()]);
+        running
+            .iter()
+            .filter(|line| line.contains(" stand-in"))
+            .count()
+    };
+    let begin = |title: &str| {
+        let task = host.add_task(&project, title);
+        host.start_phase(&task, "Implement");
+        let shown = host.until(&task, "Implement", |phase| phase["save"].is_object());
+        (task, shown)
+    };
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + LONG;
+        while !is() {
+            assert!(Instant::now() < deadline, "{what}");
+            sleep(SOON);
+        }
+    };
+    let breaks_off = |path: &str, body: &Value, other: Option<&(String, Value)>| {
+        let mut body = body.clone();
+        body["requestId"] = new_id().into();
+        fs::write(&fail, "").unwrap();
+        let (status, why) = host.refused(path, &body);
+        assert_eq!(
+            (status, &*why),
+            (500, "A test wants this to fail."),
+            "{path}"
+        );
+        assert!(!fail.exists());
+        if let Some((stop, again)) = other {
+            assert_eq!(host.refused(stop, again).0, 409, "{path}");
+        }
+        assert_eq!(agents(), 1, "{path}: it works on");
+        host.tap(path, &body);
+        until(path, &|| agents() == 0);
+    };
+    let stop = |shown: &Value| {
+        let phase = phase(shown, "Implement");
+        let path = format!("/api/phases/{}/stop", text(&phase["id"]));
+        (path, json!({ "generation": phase["run"]["generation"] }))
+    };
+    let ended = |task: &str, why: &str| {
+        let ended = host.until(task, "Implement", |phase| {
+            phase["run"]["endedAt"].is_string()
+        });
+        assert_eq!(phase(&ended, "Implement")["run"]["detail"], *why);
+    };
+
+    let (task, shown) = begin("Stopped");
+    breaks_off(&stop(&shown).0, &stop(&shown).1, None);
+    ended(&task, "You stopped it.");
+
+    let (task, shown) = begin("Approved");
+    let text_now = text(&shown["design"]["latest"]["text"]);
+    let new = json!({ "text": format!("{text_now}\nMore.\n"),
+        "after": shown["design"]["latest"]["number"] });
+    let other = stop(&shown);
+    let shown = host.tap(&format!("/api/tasks/{task}/design"), &new);
+    let path = format!("/api/tasks/{task}/approve");
+    breaks_off(&path, &approval(&shown), Some(&other));
+    ended(&task, "Stopped because a new design was approved.");
+
+    let (task, shown) = begin("Dropped");
+    let path = format!("/api/tasks/{task}/drop");
+    breaks_off(&path, &dropping(&shown), Some(&stop(&shown)));
+    ended(&task, "Stopped because you dropped its task.");
+
+    let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
+    let made = host.tap(&format!("/api/projects/{project}/initiatives"), &new);
+    let it = format!("/api/initiatives/{}", text(&made["id"]));
+    let (task, shown) = begin("Completed");
+    let to = json!({ "initiativeId": made["id"] });
+    host.tap(&format!("/api/tasks/{task}/initiative"), &to);
+    let body = completing(&host.get(&it));
+    breaks_off(&format!("{it}/complete"), &body, Some(&stop(&shown)));
+    ended(&task, "Stopped because you dropped its task.");
+
+    let lead = json!({ "accountId": "stand-in", "startsItself": false });
+    let set = format!("/api/projects/{project}/lead");
+    host.tap(&set, &lead);
+    let hello = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
+        "reviewed": false });
+    host.tap(&format!("{set}/messages"), &hello);
+    until("the Lead works", &|| agents() == 1);
+    let was = host.get("/api/projects")[0]["lead"].clone();
+    let off = json!({ "was": { "accountId": was["accountId"], "startsItself": false },
+        "working": 1 });
+    breaks_off(&set, &off, None);
+
+    let (task, shown) = begin("Paused");
+    let path = format!("/api/projects/{project}/pause");
+    let running = host.get(&path)["running"].clone();
+    let stops = json!([{ "phaseId": running[0]["phaseId"], "generation": 1 }]);
+    let body = json!({ "newest": 0, "stops": stops });
+    breaks_off(&path, &body, Some(&stop(&shown)));
+    ended(&task, "Stopped because you paused its project.");
+}

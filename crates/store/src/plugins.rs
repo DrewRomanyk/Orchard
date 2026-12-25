@@ -1,7 +1,7 @@
 use std::{borrow::Cow, collections::BTreeSet};
 
 use serde::Serialize;
-use sqlx::{Result, SqliteConnection};
+use sqlx::{Result, SqliteConnection, SqliteExecutor};
 
 use orchard_core::AccountKind;
 
@@ -63,6 +63,18 @@ pub enum Yes<'a> {
     Account(&'a str),
 }
 
+/// What is left after the owner took back a yes. It is all from the step that did so, because the
+/// Host must not depend on another look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenBack {
+    /// The Host must stop these.
+    pub cut_off: Vec<Worker>,
+    /// If the yes was to a plugin.
+    pub plugin: Option<KnownPlugin>,
+    /// As [`Store::plugin_accounts`].
+    pub accounts: Vec<PluginAccount>,
+}
+
 /// Where a plugin was when it was attached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginFolder {
@@ -115,30 +127,15 @@ impl Store {
     /// The plugin called `name` in `folder`. Another name there is another plugin. Its ID is made up
     /// from `name` the first time and stays.
     pub async fn know_plugin(&self, space: &str, name: &str, folder: &str) -> Result<KnownPlugin> {
-        type Known = (String, Option<String>, Option<String>, i64, Option<String>);
         let mut tx = self.write().await?;
-        let known: Option<Known> = sqlx::query_as(
-            "SELECT p.id,p.agreed,p.agreed_at,
-                (SELECT count(*) FROM taken_back b
-                WHERE b.space=p.space AND b.plugin=p.id AND b.account IS NULL),
-                (SELECT allowed FROM taken_back b
-                WHERE b.space=p.space AND b.plugin=p.id AND b.account IS NULL
-                ORDER BY number DESC LIMIT 1)
-            FROM plugins p WHERE p.space=? AND p.folder=? AND p.name=?",
-        )
-        .bind(space)
-        .bind(folder)
-        .bind(name)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some((id, agreed, agreed_at, taken_back, agreed_before)) = known {
-            return Ok(KnownPlugin {
-                id,
-                agreed,
-                agreed_at,
-                taken_back,
-                agreed_before,
-            });
+        let id = sqlx::query_scalar("SELECT id FROM plugins WHERE space=? AND folder=? AND name=?")
+            .bind(space)
+            .bind(folder)
+            .bind(name)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some(id) = id {
+            return known_plugin(&mut tx, space, id).await;
         }
         let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM plugins WHERE space=?")
             .bind(space)
@@ -240,8 +237,9 @@ impl Store {
 
     /// The owner confirmed exactly this. Returns Orchard's ID of the account. It never starts by
     /// itself and has no budget at first. If the plugin says something else about it since, or they
-    /// took their yes back, they can confirm it again, and the ID stays. What they accepted about the risk then counts only for
-    /// the runs that are there. If somebody else pays now, the budget is gone.
+    /// took their yes back, they can confirm it again, and the ID stays. What they accepted about the
+    /// risk then counts only for the runs that are there. The budget is gone if somebody else pays
+    /// now, and after a yes that was taken back.
     pub async fn confirm_account(
         &self,
         tap: Tap<'_>,
@@ -282,10 +280,10 @@ impl Store {
                 .fetch_all(&mut *tx)
                 .await?;
         let is_other = known.is_some();
-        // A budget is about one bill.
-        let same_bill = known
+        // A budget is about one bill, and about one yes, although it can be set without any.
+        let keeps_budget = known
             .as_ref()
-            .is_none_or(|(_, _, before, _)| before == pays);
+            .is_none_or(|(_, _, before, holds)| *holds && before == pays);
         let id = known.map(|(id, ..)| id).unwrap_or_else(|| {
             // So it never takes the ID of a tool that Orchard starts itself.
             free(&format!("plugin-{plugin}"), |id| {
@@ -306,7 +304,7 @@ impl Store {
         .bind(&id)
         .bind(name)
         .bind(kind)
-        .bind(same_bill)
+        .bind(keeps_budget)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
@@ -336,59 +334,7 @@ impl Store {
 
     /// Every account of a plugin that the owner confirmed.
     pub async fn plugin_accounts(&self, space: &str) -> Result<Vec<PluginAccount>> {
-        type Row = (
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            bool,
-            i64,
-            i64,
-            Option<String>,
-        );
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT account,plugin,theirs,pays,reach,shown,confirmed_at,holds,
-                (SELECT count(*) FROM taken_back b WHERE b.space=a.space AND b.account=a.account),
-                risk,risk_accepted_at
-            FROM plugin_accounts a JOIN risks USING(space,account)
-            WHERE space=? ORDER BY account",
-        )
-        .bind(space)
-        .fetch_all(&self.0)
-        .await?;
-        let accounts = rows.into_iter().map(
-            |(
-                account,
-                plugin,
-                theirs,
-                pays,
-                reach,
-                shown,
-                confirmed_at,
-                holds,
-                taken_back,
-                risk,
-                accepted_at,
-            )| {
-                PluginAccount {
-                    account,
-                    plugin,
-                    theirs,
-                    pays,
-                    reach,
-                    shown,
-                    confirmed_at,
-                    holds,
-                    taken_back,
-                    risk,
-                    risk_accepted_at: accepted_at,
-                }
-            },
-        );
-        Ok(accounts.collect())
+        confirmed_accounts(&self.0, space).await
     }
 
     /// Every worker that is at work on it, the Leads last, also one whose agent the Host still
@@ -399,14 +345,14 @@ impl Store {
 
     /// The owner takes back their yes from `said_at`. From here on every start on it is refused in
     /// its own transaction. `stops` are the workers on screen, each phase with its generation. If
-    /// another one began since, nothing changes. The Host must stop the workers this gives.
+    /// another one began since, nothing changes.
     pub async fn take_back(
         &self,
         tap: Tap<'_>,
         yes: Yes<'_>,
         said_at: &str,
         stops: &[(String, i64)],
-    ) -> Result<Tapped<Vec<Worker>>> {
+    ) -> Result<Tapped<TakenBack>> {
         let space = tap.space;
         let shown: BTreeSet<_> = stops.iter().map(|(id, g)| (&**id, *g)).collect();
         let what = json(&("take back", yes, said_at, &shown));
@@ -434,9 +380,9 @@ impl Store {
             }
             Some(_) => {}
         }
-        let stopped = cut_off(&mut tx, space, Of::Yes(yes)).await?;
+        let cut_off = cut_off(&mut tx, space, Of::Yes(yes)).await?;
         let seen = |one: &Worker| shown.contains(&(&*one.phase, one.generation));
-        if !stopped.iter().all(seen) {
+        if !cut_off.iter().all(seen) {
             return Ok(Refusal::Outdated.into());
         }
         let (plugin, account) = match yes {
@@ -488,8 +434,17 @@ impl Store {
                 .await?;
         }
         tap.record(&mut tx, &what, id, None).await?;
+        let plugin = match plugin {
+            Some(id) => Some(known_plugin(&mut tx, space, id.into()).await?),
+            None => None,
+        };
+        let accounts = confirmed_accounts(&mut *tx, space).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(stopped))
+        Ok(Tapped::Done(TakenBack {
+            cut_off,
+            plugin,
+            accounts,
+        }))
     }
 
     /// The owner accepts for this account that a run's place is given away once all that its plugin
@@ -681,6 +636,91 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
+}
+
+/// What the store knows of the plugin with this ID, which is there.
+async fn known_plugin(tx: &mut SqliteConnection, space: &str, id: String) -> Result<KnownPlugin> {
+    type Known = (Option<String>, Option<String>, i64, Option<String>);
+    let (agreed, agreed_at, taken_back, agreed_before): Known = sqlx::query_as(
+        "SELECT p.agreed,p.agreed_at,
+            (SELECT count(*) FROM taken_back b
+            WHERE b.space=p.space AND b.plugin=p.id AND b.account IS NULL),
+            (SELECT allowed FROM taken_back b
+            WHERE b.space=p.space AND b.plugin=p.id AND b.account IS NULL
+            ORDER BY number DESC LIMIT 1)
+        FROM plugins p WHERE p.space=? AND p.id=?",
+    )
+    .bind(space)
+    .bind(&id)
+    .fetch_one(tx)
+    .await?;
+    Ok(KnownPlugin {
+        id,
+        agreed,
+        agreed_at,
+        taken_back,
+        agreed_before,
+    })
+}
+
+/// See [`Store::plugin_accounts`].
+async fn confirmed_accounts(
+    store: impl SqliteExecutor<'_>,
+    space: &str,
+) -> Result<Vec<PluginAccount>> {
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        bool,
+        i64,
+        i64,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT account,plugin,theirs,pays,reach,shown,confirmed_at,holds,
+            (SELECT count(*) FROM taken_back b WHERE b.space=a.space AND b.account=a.account),
+            risk,risk_accepted_at
+        FROM plugin_accounts a JOIN risks USING(space,account)
+        WHERE space=? ORDER BY account",
+    )
+    .bind(space)
+    .fetch_all(store)
+    .await?;
+    let accounts = rows.into_iter().map(
+        |(
+            account,
+            plugin,
+            theirs,
+            pays,
+            reach,
+            shown,
+            confirmed_at,
+            holds,
+            taken_back,
+            risk,
+            accepted_at,
+        )| {
+            PluginAccount {
+                account,
+                plugin,
+                theirs,
+                pays,
+                reach,
+                shown,
+                confirmed_at,
+                holds,
+                taken_back,
+                risk,
+                risk_accepted_at: accepted_at,
+            }
+        },
+    );
+    Ok(accounts.collect())
 }
 
 /// The number of the newest change, and since when the owner accepts the risk, if they do.

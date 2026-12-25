@@ -17,8 +17,8 @@ use orchard_runner::contract::{
     Reach as Reached, Ready, Request, Runner,
 };
 use orchard_store::{
-    AccountView, KnownPlugin, Offered, PluginAccount, PluginFolder, Reach, Refusal, Tap, Tapped,
-    Worker, Yes,
+    AccountView, KnownPlugin, Offered, PluginAccount, PluginFolder, Reach, Refusal, TakenBack, Tap,
+    Tapped, Yes,
 };
 
 use serde::{Deserialize, Serialize};
@@ -424,8 +424,7 @@ impl Attached {
 
     /// Why nothing of it runs, if there is no yes to what it is now.
     fn not_agreed(&self) -> &'static str {
-        let agreed = lock(&self.agreed);
-        match agreed.to.is_none() && agreed.taken_back > 0 {
+        match self.is_taken_back() {
             true => TAKEN_BACK,
             false => NOT_AGREED,
         }
@@ -435,9 +434,19 @@ impl Attached {
     async fn read_agreed(&self, store: &Store) -> Reply<()> {
         let place = self.folder.to_string_lossy();
         let known = store.know_plugin(SPACE, &self.name, &place).await?;
+        self.now_agreed(known);
+        Ok(())
+    }
+
+    fn now_agreed(&self, known: KnownPlugin) {
         *lock(&self.agreed) = Agreed::of(known);
         *lock(&self.told) = Told::default();
-        Ok(())
+    }
+
+    /// The owner took their yes to the plugin back and gave none since, also not to another one.
+    fn is_taken_back(&self) -> bool {
+        let agreed = lock(&self.agreed);
+        agreed.to.is_none() && agreed.taken_back > 0
     }
 
     /// What is different from what the owner agreed to before.
@@ -837,9 +846,12 @@ impl Orchard {
     /// The owner agreed that Orchard runs this plugin, with what was on screen.
     pub(super) async fn agree(&self, tap: Tap<'_>, plugin: &str, needs: &str) -> Reply<()> {
         let one = self.plugin_called(plugin)?;
-        // It worked before, and only the answer was lost.
+        // It worked before, and the answer was lost, or what comes after it.
         if let Some(before) = self.store.agreed_before(tap, plugin, needs).await? {
-            return super::owner::did(before).map(drop);
+            super::owner::did(before)?;
+            one.read_agreed(&self.store).await?;
+            self.plugins.look_again();
+            return Ok(());
         }
         let looked = one.clone();
         let _ = blocking(move || looked.look(Purpose::Any)).await?;
@@ -858,35 +870,45 @@ impl Orchard {
         Ok(())
     }
 
-    /// The owner takes back their yes, which works whatever the plugin says or is by now. The store
-    /// has cut off the workers that this gives, and nothing starts any more.
+    /// The owner takes back their yes, which works whatever the plugin says or is by now. Nothing
+    /// starts on it any more. What the store gives still has to be ended, and then forgotten here.
     pub(super) async fn take_back_yes(
         &self,
         tap: Tap<'_>,
         yes: Yes<'_>,
         take: &types::TakeBackYes,
-    ) -> Reply<Vec<Worker>> {
+    ) -> Reply<super::owner::Did<TakenBack>> {
         let stops = take.stops.iter();
         let stops: Vec<_> = stops.map(|w| (w.phase_id.clone(), w.generation)).collect();
-        let done = match self.store.take_back(tap, yes, &take.at, &stops).await? {
-            Tapped::Refused(Refusal::Outdated) => {
-                return Err(super::owner::outdated(
-                    "You took this back already or said yes again since, or other agents are at \
-                     work there now.",
-                ));
-            }
-            done => super::owner::did(done)?,
+        match self.store.take_back(tap, yes, &take.at, &stops).await? {
+            Tapped::Refused(Refusal::Outdated) => Err(super::owner::outdated(
+                "You took this back already or said yes again since, or other agents are at work \
+                 there now.",
+            )),
+            done => super::owner::did(done),
+        }
+    }
+
+    /// Forgets a yes that was taken back. This cannot fail, so that no step after the store's can
+    /// leave the old yes here.
+    pub(super) fn forget_yes(&self, plugin: Option<KnownPlugin>, accounts: Vec<PluginAccount>) {
+        *lock(&self.confirmed) = accounts;
+        let Some(plugin) = plugin else {
+            return;
         };
+        if let Ok(one) = self.plugin_called(&plugin.id) {
+            one.now_agreed(plugin);
+        }
+    }
+
+    /// Reads both again, for a tap whose first try may not have come so far.
+    pub(super) async fn read_yes(&self, yes: Yes<'_>) -> Reply<()> {
         if let Yes::Plugin(plugin) = yes {
             (self.plugin_called(plugin)?)
                 .read_agreed(&self.store)
                 .await?;
         }
-        self.read_confirmed().await?;
-        Ok(match done {
-            super::owner::Did::Now(cut_off) => cut_off,
-            super::owner::Did::Before(_) => vec![],
-        })
+        self.read_confirmed().await
     }
 
     /// What the owner confirms, if it still is what they saw.
@@ -967,10 +989,17 @@ impl Orchard {
 
     /// Everything here is about one answer of the plugin, because the next one can be different.
     fn fitting(&self, known: &PluginAccount) -> Result<(String, contract::Account), String> {
-        if !known.holds {
-            return Err(NO_YES.into());
-        }
         let id = &known.plugin;
+        if !known.holds {
+            let needs_both = self.plugin_called(id).is_ok_and(|one| one.is_taken_back());
+            return Err(match needs_both {
+                true => format!(
+                    "You took back your yes to the plugin {id}. Agree to it again on the Accounts \
+                     page first, and then confirm this account again. Nothing starts on it before."
+                ),
+                false => NO_YES.into(),
+            });
+        }
         let one = self.plugin_called(id).map_err(|_| {
             format!(
                 "The plugin {id} is not attached. Start Orchard with `--runner` and its folder. Your \

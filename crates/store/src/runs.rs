@@ -369,6 +369,29 @@ pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<
     Ok(found.collect())
 }
 
+impl Store {
+    /// The workers that were cut off and whose run has no end yet. The Host asks for them if it may
+    /// have missed them, because nothing can cut them off a second time. A Lead whose time is up is
+    /// for [`Store::hand_up_overdue`].
+    pub async fn still_cut_off(&self, space: &str) -> Result<Vec<Worker>> {
+        let found: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT phase,generation FROM workers JOIN runs USING(space,phase,generation)
+            LEFT JOIN run_deadlines d USING(space,phase,generation)
+            WHERE space=? AND state='fenced' AND ending IS NULL
+            AND (owner_stopped=1 OR d.at IS NULL OR d.at>unixepoch()) ORDER BY phase",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let found = found.into_iter().map(|(phase, generation)| Worker {
+            space: space.into(),
+            phase,
+            generation,
+        });
+        Ok(found.collect())
+    }
+}
+
 /// The owner stops all of these. The Host must stop the ones this gives, as after [`Store::stop`].
 pub(crate) async fn cut_off(
     tx: &mut SqliteConnection,
