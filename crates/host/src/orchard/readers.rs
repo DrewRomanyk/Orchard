@@ -234,6 +234,14 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             None,
         ),
         InboxKind::Continue => ("Let the next worker go on.", None),
+        InboxKind::Action => (
+            "Decide about a change outside of Orchard. The page says which one.",
+            None,
+        ),
+        InboxKind::News => (
+            "Read what somebody wrote outside of Orchard, and decide whether a worker gets it.",
+            None,
+        ),
         InboxKind::ApproveDesign => ("Read and approve the design.", None),
         InboxKind::Start => (
             "Start this phase. The page says if something is in its way.",
@@ -580,6 +588,8 @@ mod tests {
             at: String::new(),
             phase_id: None,
             request_id: None,
+            artifact_id: None,
+            action_id: None,
         }
     }
 

@@ -66,11 +66,9 @@ impl Orchard {
         if !tasks.is_empty()
             && let Some(outside) = self.outside.get()
         {
-            let projects = vec![];
             outside.feed.changed(Changed {
                 tasks,
-                projects,
-                threads: vec![],
+                ..Changed::default()
             });
         }
     }

@@ -1,0 +1,236 @@
+{
+  "why": "What changed since the last look is news, once",
+  "steps": [
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 10,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "129e41bbf7d0",
+            "fields": {
+              "state": "on",
+              "percent": 10,
+              "owner": "Kim",
+              "test": null
+            },
+            "entries": [],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "129e41bbf7d0",
+            "fields": {
+              "state": "on",
+              "percent": 10,
+              "owner": "Kim",
+              "test": null
+            },
+            "entries": [],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 60,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "d25278efe309",
+            "fields": {
+              "state": "on",
+              "percent": 60,
+              "owner": "Kim",
+              "test": null
+            },
+            "entries": [],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": [
+        "changed",
+        "half_way"
+      ]
+    },
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": false,
+          "percent": 10,
+          "owner": "Kim",
+          "remarks": [
+            {
+              "id": "r1",
+              "by": {
+                "id": "kim",
+                "name": "Kim"
+              },
+              "text": "Why so slow?"
+            }
+          ]
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "2d3fde454546",
+            "fields": {
+              "state": "off",
+              "percent": 10,
+              "owner": "Kim",
+              "test": null
+            },
+            "entries": [
+              {
+                "id": "r1",
+                "type": "remark",
+                "by": {
+                  "id": "kim",
+                  "name": "Kim"
+                },
+                "text": "Why so slow?"
+              }
+            ],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": [
+        "changed",
+        "turned_off",
+        "remark_written"
+      ]
+    },
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": false,
+          "percent": 10,
+          "owner": "Kim",
+          "remarks": [
+            {
+              "id": "r1",
+              "by": {
+                "id": "kim",
+                "name": "Kim"
+              },
+              "text": "Why is it so slow?"
+            }
+          ]
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "2d3fde454546",
+            "fields": {
+              "state": "off",
+              "percent": 10,
+              "owner": "Kim",
+              "test": null
+            },
+            "entries": [
+              {
+                "id": "r1",
+                "type": "remark",
+                "by": {
+                  "id": "kim",
+                  "name": "Kim"
+                },
+                "text": "Why is it so slow?"
+              }
+            ],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": [
+        "remark_written"
+      ]
+    }
+  ]
+}

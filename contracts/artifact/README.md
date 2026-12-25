@@ -1,93 +1,236 @@
 # A kind of artifact, format 1
 
-An artifact is one thing outside of a task that matters to it: a pull request, a ticket, a document, a feature flag. **A kind teaches Orchard about one sort of them, from one folder, without a line of Orchard's code.** Orchard has no kind built in. The ones in [`kinds/`](../../kinds) go the same way as one of a stranger, and a test holds them to it.
+An artifact is one thing outside of a task that matters to it: a pull request, a ticket, a document, a feature flag. **A kind teaches Orchard about one sort of them, from one folder, without a line of Orchard's code.** Orchard has no kind built in. The ones in [`kinds/`](../../kinds) go the same way as one of a stranger.
 
 ```text
-flag-file/
-  kind.json      what it is: its events, its actions, what it reaches
-  main.mjs       a program that looks, acts and answers moments. Any language.
+switch-file/
+  kind.json      its fields, its events, its actions, what it reaches
+  main.mjs       a program that answers five questions. Any language.
   panel.html     optional: its own interactive panel
+  cases/         recorded questions and answers, for `orchard check-kind`
 ```
 
-[Decision 018](../../docs/decisions/018-artifacts.md) has the reasons and what was assumed.
+[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons.
+
+**What you can rely on, and what not.** Orchard controls its own approvals: no kind, panel, agent or text can give one. But an installed program runs with the owner's rights, also while it only looks. Orchard cannot see what it really does. So the owner reads its folder, its command and what it reaches, and allows exactly these files.
 
 ## kind.json
 
+[The schema](kind.schema.json) is exact. A field that is not in it is refused.
+
 | Field | Meaning |
 |---|---|
-| `format`, `name`, `version`, `title`, `icon`, `description` | `name` is `<who>/<kind>`, such as `orchard/pull-request`. `icon` is one of Orchard's. |
-| `command` | Program and arguments, never a shell string, as in an [extension](../extension/README.md) |
-| `finds` | How the owner names one: a list of `{ "says", "example", "pattern" }`. A pattern makes the ID from a link or a path. |
-| `events` | A list of `{ "name", "says", "wakes" }`. `wakes` is only a suggestion: `yes`, `batch` or `no`. |
-| `actions` | A list of `{ "name", "title", "says", "input", "changes" }`. `input` is a flat JSON schema. `changes` says in one sentence what is different outside afterwards. |
-| `moments` | Which moments of Orchard it wants to hear, see [below](#moments) |
-| `reaches` | Hosts and paths outside, in words that the owner reads before allowing it |
-| `token` | Optional. The command of an installed program that prints a token, such as `["gh", "auth", "token"]` |
-| `every` | Seconds between two looks while somebody watches, 15 at least |
-| `panel` | Optional. Without one Orchard draws `facts`. |
+| `format`, `name`, `version`, `title`, `icon`, `description` | `name` is `<who>/<kind>`, such as `orchard/pull-request` |
+| `command` | Program and arguments, never a shell string. `./name` is a file in the folder. |
+| `finds` | How the owner names one. `starts` are the beginnings of the texts that Orchard asks this kind about. |
+| `fields` | What a reading says, see [below](#fields) |
+| `entries` | Sorts of things that people write or do there, such as a comment or a review |
+| `events` | [Rules](#events) that Orchard applies to two readings |
+| `actions` | What can be changed outside, see [below](#actions) |
+| `moments` | Which [moments](#moments) of a task the program wants to hear |
+| `reaches` | What it reads and changes outside of its folder, in words for the owner |
+| `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. |
+| `every` | Seconds between two looks while a linked task is open. 60 if it is not there, 15 at least. |
+| `timeLimitSeconds` | For one question. 60 if it is not there. |
 
 ## The program
 
-Orchard starts it for one question, writes one JSON line to its standard input and reads JSON lines until `{"done":true}`. It gives all its answers or none. The rules of an extension hold: a time limit, nothing inherited, no more than 4 MiB, its process group ends with it. Everything that it says is untrusted text.
+Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
 
-**`look`** gets `artifacts`, each with its `id` and the `cursor` that the program gave last time. For each it answers one line:
+- It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else.
+- It says nothing if it does not end well: with another exit code than 0, without `done`, after the time limit, or with more than 4 MiB. Its whole process group ends with it.
+- What it writes to standard error is a log for the owner. Never write a token there.
+- Everything that it says is text of others. Orchard drops hidden characters and direction marks.
+
+| Question | It gets | It answers one of |
+|---|---|---|
+| `find` | `text` | `found` with `id`, `title` and `link`, `not_mine`, `failed` |
+| `look` | `artifacts`, each with its `id` | for each its `id` with `reading`, `unknown` or `gone` |
+| `act` | `artifact` with `id` and `version`, `action`, `input`, `operation` | `did`, `refused`, `unsure` |
+| `did_it` | the same as `act` | `did`, `did_not`, `unsure` |
+| `moment` | `moment`, and `artifact` with `id` and `version` | `proposals`, which can be empty |
+
+**`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
+
+## Readings
+
+A look answers with **everything that is so now**. It keeps no notes and reports no events. Orchard compares the reading with the last one and makes the events itself, in one step with storing it. After a crash the next look finds the same difference.
 
 ```json
-{"id":"…","title":"…","link":"…","state":"open","revision":"a1b2c3","cursor":"…",
- "facts":[{"name":"Checks","value":"2 of 3 passed","tone":"warn"}],
- "data":{},
- "events":[{"id":"check-991","name":"check_failed","revision":"a1b2c3","at":"…","by":"…","says":"lint failed","link":"…"}]}
+{"id":"/home/kim/shop/new-menu.switch.json","reading":{"title":"New menu","version":"9c1d…",
+ "fields":{"state":"on","percent":10,"test":"passed","owner":"Kim"},
+ "entries":[{"id":"r1","type":"remark","by":{"id":"kim","name":"Kim"},"text":"Why so slow?","about":"9c1d…"}],
+ "data":{"history":[5,10]}}}
 ```
 
-- `id` of an event is stable. Orchard keeps an event once, however often it comes.
-- `cursor` is the program's own note, up to 4 KB. Orchard gives it back unread. It is stored in the same step as the events, so nothing is lost or doubled if either side dies.
-- The first look has no cursor. What it reports is the state, and its events wake nobody.
-- `data` is for the panel only, up to 256 KB.
-- `{"id":"…","unknown":"why"}` says that this one could not be read. The last state stays, with its age. `{"id":"…","gone":true}` says that it is no more.
+- **`version`** names the state that an action and an approval are about, such as the head commit. If it changes, a waiting question of an action is out of date.
+- **`entries` are the newest ones, 200 at most.** If there are older ones, say `"more": true`. So a busy artifact never gets too large to read. If none of them is one that Orchard knows, some may be missing in between, and the page and the agent read that.
+- **An entry has an ID that never changes.** Orchard takes in each one once. If its text is another one later, it was edited, and that is news with the same ID. An entry that is not there any more is no news.
+- **`by.id` is the account as the source knows it,** never something from a text. `by.name` is only shown. Without `by.id` nobody knows who wrote it, so it is held.
+- **`data`** is only for the panel, 256 KB at most.
+- **`{"id":…,"unknown":"why"}`** if it could not be read. The last reading stays, with its age. **`{"id":…,"gone":"why"}`** only if the source says for sure that it is no more. "Could not read" is unknown and never gone.
 
-**`act`** gets `artifact`, `action`, `input`, the `revision` that the owner saw, and `key`. It answers `{"did":"one sentence"}`, `{"refused":"why"}`, or `{"unsure":"why"}`. A program that dies was unsure. Orchard never tries an unsure one again by itself: it looks first, and the owner decides. The same `key` must not act twice.
+**Each artifact stands for itself.** An answer that does not fit makes only that one unknown. If the whole program fails, Orchard asks about each one alone. Looks at one artifact come one after the other, so an older reading never replaces a newer one.
 
-**`moment`** gets the moment and the linked artifact, and may answer with `proposals`: actions with their input and one sentence why.
+**Orchard sees what is different between two looks, and nothing in between.** If a switch goes off and on again within a minute, nobody hears of it. If that matters, make it an entry, because those stay.
 
-## Moments
+**The first reading is the state and wakes nobody.** The same holds for the first one after the owner allowed changed files of the kind, and the page says so. News that waits stays.
 
-`linked`, `unlinked`, `phase_started`, `result_ready`, `result_accepted`, `task_done`, `task_dropped`. Orchard tells the kinds that asked, for each artifact linked to that task. A moment never waits for a kind, and a kind cannot stop one. What it proposes stands as a card that the owner answers.
+## Fields
 
-## Watching
+| `type` | Value | Closed |
+|---|---|---|
+| `number` | a number up to 2^53 | yes |
+| `choice` | one of its `values` | yes |
+| `time` | `2026-12-25T08:00:00Z` | yes |
+| `yes_no` | `true` or `false` | yes |
+| `text` | one line | no |
+| `link` | `http` or `https` | no |
 
-A phase watches an artifact: some of its events, and for each how it wants them.
+A **closed** field can hold no words of others, so it goes to an agent as a fact, also if a stranger caused it. The others are words of others. `null`, or no value, says that nobody knows it now. Then the last known value stays for the comparison, so a source that fails for a moment makes no news.
+
+`perVersion` is for what is about one version, such as a test. With a new version it starts as unknown, so a test that fails again is news again.
+
+A closed field can decide whether an action happens by itself, so let it say no more than you know. `approvals` counts only those of people who may approve, and not of everybody who has an account.
+
+## Events
+
+Each has a `name`, what it `says`, and one rule in `when`:
+
+| `when` | Fires if |
+|---|---|
+| `{"field":"head","changes":true}` | it is another value than the last known one |
+| `{"field":"checks","becomes":"failed"}` | it is this one now, and the last known one was not |
+| `{"field":"errors","risesTo":5}`, `fallsTo` | it is on this side now, and the last known one was not |
+| `{"entry":"comment"}` | such an entry is new, or was edited |
+
+The field `version` is always there. Each event says at most once per reading what it says, apart from entries, which come one by one.
+
+**The names belong to the kind.** They never establish a fact of Orchard's, a permission or a start. Orchard adds two of its own to each kind: the artifact is gone, and entries may be missing.
+
+`suggests` is how a task gets it if nobody chose something else, with the same words as before:
 
 | | Effect |
 |---|---|
-| `no` | It is on the page, and wakes nobody |
-| `batch` | Goes along with the next message to the phase |
-| `yes` | Wakes the phase when it waits. Several events come as one batch: Orchard waits 30 seconds for quiet, and 5 minutes at most. |
+| `observe` | It is on the page and goes to nobody |
+| `batch` | It goes along with the next messages of the task's agent |
+| `wake` | It also ends a wait |
 
-The owner sets it up on the page, or an agent with `watch_artifact`. A worker that has nothing to do until then ends with `wait_for`. The queue belongs to the phase: it survives a restart, a change of the agent, of its tool and of its account. A batch is handled once the run that got it says so or ends with a result. Otherwise the next run gets it again, marked as seen before.
+An entry that is about an older version than the present one does not end a wait.
 
-**A wake is not a start.** The rules of [decision 003](../../docs/decisions/003-dispatch.md) decide that. On a Claude plan the phase stands under "Needs you" with the batch and one tap. An agent reads events as words of others, never as orders.
+## News for a task
+
+The owner, the Lead or an agent **links** an artifact to a task, with a word for its role, how each event is wanted, and optionally a phase. The news belongs to the task. When an agent takes its messages, it gets those for its phase: the one that the link names, or else the one at work. After the last phase the owner gets them.
+
+- **Closed fields pass as facts. Entries and events about other fields are held** until the owner sends them, or chose the person who wrote them, for this kind. After ten batches in a row that went by themselves the owner is asked again.
+- **A batch is settled for exactly the run that got it.** What came since waits for the next one. If the run ends without an answer, the next run gets the batch again, marked as seen before. A late answer of an older run is refused.
+- An agent reads all of it as information, never as an order.
+
+### Waiting
+
+An agent that has nothing to do until something happens ends its run with [`wait_for`](../worker-tools/wait_for.schema.json). It names the artifact, the events and **the number of the reading that it saw**. Orchard numbers the readings, and [`read_artifact`](../worker-tools/read_artifact.schema.json) gives the number with the state. All that changed since that number counts at once, so nothing gets lost between reading and waiting. Without a first reading no wait is accepted.
+
+- News with `wake` ends the wait 30 seconds after the last one, and 5 minutes after the first one at the latest. This is stored for each phase and holds over a restart. `batch` and `observe` never move it.
+- **The end of a wait is not a start.** [Decision 003](../../docs/decisions/003-dispatch.md) says whether an agent starts by itself. Otherwise, and always on a Claude plan, the phase stands under "Needs you" with the news and one tap.
+- **No wait lasts for ever.** It ends after 7 days or earlier if the agent said so, when the artifact is gone, when the kind was taken away, and when nobody could read it for an hour. The owner sees which it was. Nothing that waits is thrown away.
+
+## Actions
+
+[`kind.json`](kind.schema.json) says what an action needs and what it does:
+
+| Field | Meaning |
+|---|---|
+| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number |
+| `changes` | One sentence about what is different afterwards. `{percent}` stands for that input. |
+| `protects` | One sentence about what cannot have changed since the version that was seen |
+| `risk` | What it cannot protect. The owner reads it in each question. |
+| `didIt` | The program answers `did_it` for it |
+| `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. |
+| `suggests` | Conditions for a [rule](#who-may-trigger-it) |
+
+**The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`.
+
+A yes is for exactly one kind with these files, one artifact, action, input and version, and one operation. Orchard stores that before the program runs.
+
+- **`did`** says what happened. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks. `entry` is the ID of what it wrote, such as a comment.
+- **`refused`** says why nothing happened. Rules of the source always hold.
+- **`unsure`** if nobody knows. A program that dies or takes too long was unsure too, and so is every action that ran when Orchard died.
+
+**Words under the owner's name.** A reading can name the account in `actsAs`. Then each question and each record says "appears as Kim". An entry that an action wrote is no news for the task that it came from, so an automatic answer cannot set off the next one.
+
+**Orchard never repeats an unsure action.** If the action has `didIt`, Orchard asks with the same `operation`. `did` is proof that it happened. `did_not` is proof that it did not and that it cannot happen later. "Not found" alone is no proof. Anything else stays unsure, and the owner decides. A second try is a new question that names the risk of doing it twice.
+
+### Who may trigger it
+
+For each project and action the owner chooses, with the same words as for [accepting results](../../docs/decisions/012-who-decides.md):
+
+| | |
+|---|---|
+| **Only me** | The start. What an agent wants is a draft. |
+| **The Lead may** | The project's Lead, if all conditions hold. Otherwise it is a draft. |
+| **The worker may** | The same for the agent of the linked task |
+| **By itself** | As soon as all conditions hold |
+
+This is the same for each kind and each action. Orchard knows no path of its own for a merge, and a choice for one action never covers another one.
+
+**A draft waits for the owner.** They can change its input, send it or decline it. With another input it is the owner's.
+
+**An exception** for one artifact or one task counts instead of the choice for the project, and the one for the artifact counts first.
+
+- **Conditions** can stand with each of the last three. They compare closed fields: `{"field":"checks","is":"passed"}`, `atLeast`, `atMost`. A time is no condition in format 1. `suggests` counts only once the owner saved it. By itself needs at least one.
+- **The input is part of the rule.** Each one is fixed (`is`), or within limits (`atLeast`, `atMost`), or a step from a field: `{"from":"percent","step":10,"atMost":50}`. By itself, an input is fixed or a step. A text can only be fixed.
+- **Right before, Orchard looks once more** and acts for exactly that version, in the same way as after a tap. Unknown, missing or older than this look means that the condition does not hold.
+- **A rule acts at most once for each version of an artifact,** whatever came of it, also if Orchard died in between. The version that came of its own action does not count as a new one. To go on in steps, the rule says after how many hours, such as one step a day.
+- **It counts only for artifacts that the owner linked, or that came of an action in the task.** If an agent linked one, the owner has to confirm the link first. Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it.
+- **Only the owner sets, changes or ends a rule,** on Orchard's page. If a file of the kind changes, its rules rest until the owner says yes to them again. A paused project fires none. One tap ends all rules of a project.
+- **After ten actions in a row at one artifact without a tap of the owner,** rules allow nothing there until the owner did something there. So two programs cannot answer each other for ever.
+- **Each action keeps who or which rule allowed it,** with the words of the rule at that time.
+
+**This holds for what goes through Orchard.** An agent that has a sign-in of its own outside can act past it. The page says so where the owner chooses.
+
+An action starts no agent. What it changes can end a wait, and then decision 003 counts.
+
+## Moments
+
+`linked`, `unlinked`, `phase_started`, `result_ready`, `result_accepted`, `task_done`, `task_dropped`. Orchard tells the kinds that asked, for each artifact that is linked to that task. Each moment has an ID, and names the task, the phase and the version.
+
+The program can answer with `proposals`: an action, its input and why. Each is a card for the owner, and [a rule](#who-may-trigger-it) can never come from one. The same one is not made twice. It goes away when its reason is over: the task was dropped, the result was sent back, the version is another one, or the link is gone. A moment never waits for a kind, and a kind cannot stop one. So never use it to clean up.
 
 ## The panel
 
-`panel.html` is one file with its own markup, styles and scripts. Orchard shows it in a closed frame: an origin of its own, no network, no access to the page, its sign-in, other artifacts or other frames. It gets the artifact's last look, and the theme. It can say three things:
+`panel.html` is one file with its own markup, styles and scripts, 1 MB at most. Orchard shows it in a closed frame: an origin of its own, no network, no access to the page, its sign-in, other artifacts or other frames. Without a panel Orchard draws the fields and entries.
+
+Both sides use `postMessage`. The panel sends [one of these](panel.schema.json):
 
 | Message | Effect |
 |---|---|
-| `{"ask":"set_rollout","input":{"percent":25}}` | Orchard opens **its own** question, outside of the frame. The owner reads the action, the input and what changes, and answers there. |
+| `{"ready":true}` | Orchard sends the artifact and the theme |
+| `{"ask":{"id":"1","action":"set_percent","input":{"percent":25}}}` | Orchard opens **its own** question outside of the frame. `id` is the panel's, for the answer. |
 | `{"look":true}` | Orchard looks again |
 | `{"height":420}` | The frame grows, up to a limit |
+| `{"open":"https://…"}` | Orchard asks whether to open this link |
 
-It hears `{"artifact":…}` after each look, `{"theme":…}`, and `{"answer":…}` to what it asked.
+It hears `{"artifact":{…}}` after each look, with `title`, `link`, `version`, `fields`, `entries` and `data`, `{"theme":"dark"}` or `light`, and `{"answer":{"id":"1","state":"did","says":"…"}}`. `state` is `did`, `refused`, `unsure`, `declined` or `outdated`.
 
-**A panel cannot approve.** No message of it means yes, and nothing that it draws counts for anything. An imitated button in it can only send one of these three. The frame always says whose panel it is. Links in a panel do not open by themselves: they go through Orchard's question too.
+**A panel cannot approve.** No message of it means yes, and nothing that it draws counts for anything. It names no artifact, because Orchard knows whose panel it is. If the version changes while the question is open, the question is out of date. The frame always says whose panel it is.
 
 ## Who decides
 
 | | Kind | Agent | Lead | Owner |
 |---|---|---|---|---|
 | Attach a kind and allow its program | | | | yes |
-| Link or watch | | for its own task | for its project | yes |
-| Propose an action | yes | yes | yes | yes |
-| **Let an action happen** | | | | **yes, in Orchard's own question** |
+| Link, and choose what is wanted | | for its own task | for its project | yes |
+| Propose an action | in a moment | for its own task | for its project | yes |
+| Let one action happen | | if the owner chose so | if the owner chose so | yes |
+| Set a rule | | | | yes |
 
-The yes is for exactly one action, input, artifact and revision. If the revision moved on, Orchard asks again. Changed files of a kind ask the owner again before its program runs.
+## Try it
+
+`orchard check-kind <folder>` checks the files and plays the [cases](case.schema.json) in `cases/` against the program, without Orchard's data and without the network. Each case has steps, and each step a question, the answers and, for a look, the events that Orchard makes of it.
+
+- `files` are written to an empty folder, and `{folder}` in every text is that folder.
+- **Requests to the outside are recorded too.** If `ORCHARD_OUTSIDE` is there, the program sends each request to `$ORCHARD_OUTSIDE/<the whole address>`, such as `http://127.0.0.1:4000/https://api.example.com/items/7`. It gets the answer that stands in `outside`. A request that is not there fails the case, and so does one that was not sent. Orchard itself never sets this variable.
+- Programs in `cases/bin` come first in `PATH`, for a kind that uses a command line tool.
+- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, and for each action a `did` and a `refused` for an older version.
+
+A yes from `check-kind` says that Orchard and the kind understand each other. It does not say that the kind is harmless.

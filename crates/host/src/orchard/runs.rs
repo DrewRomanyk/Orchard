@@ -881,8 +881,7 @@ impl Orchard {
         if let (Some(task), Some(outside)) = (standing.is_for.task(), self.outside.get()) {
             outside.feed.changed(Changed {
                 tasks: vec![task.to_owned()],
-                projects: vec![],
-                threads: vec![],
+                ..Changed::default()
             });
         }
     }

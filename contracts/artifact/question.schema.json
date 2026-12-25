@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The line that Orchard writes to the program of a kind, format 1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "question",
+        "text"
+      ],
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "question": {
+          "const": "find"
+        },
+        "text": {
+          "description": "What the owner or an agent wrote.",
+          "$ref": "#/$defs/text",
+          "maxLength": 1000
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "question",
+        "artifacts"
+      ],
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "question": {
+          "const": "look"
+        },
+        "artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "The program's own ID, which never changes.",
+                "$ref": "#/$defs/text",
+                "maxLength": 500
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "question",
+        "artifact",
+        "action",
+        "input",
+        "operation"
+      ],
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "question": {
+          "const": "act"
+        },
+        "artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "version"
+          ],
+          "properties": {
+            "id": {
+              "description": "The program's own ID, which never changes.",
+              "$ref": "#/$defs/text",
+              "maxLength": 500
+            },
+            "version": {
+              "description": "The one that the owner or the rule saw.",
+              "$ref": "#/$defs/text",
+              "maxLength": 200
+            }
+          }
+        },
+        "action": {
+          "$ref": "#/$defs/name"
+        },
+        "input": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "operation": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "question",
+        "artifact",
+        "action",
+        "input",
+        "operation"
+      ],
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "question": {
+          "const": "did_it"
+        },
+        "artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "version"
+          ],
+          "properties": {
+            "id": {
+              "description": "The program's own ID, which never changes.",
+              "$ref": "#/$defs/text",
+              "maxLength": 500
+            },
+            "version": {
+              "description": "The one that the owner or the rule saw.",
+              "$ref": "#/$defs/text",
+              "maxLength": 200
+            }
+          }
+        },
+        "action": {
+          "$ref": "#/$defs/name"
+        },
+        "input": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "operation": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "question",
+        "moment",
+        "artifact"
+      ],
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "question": {
+          "const": "moment"
+        },
+        "moment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "at",
+            "task"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+            },
+            "name": {
+              "enum": [
+                "linked",
+                "unlinked",
+                "phase_started",
+                "result_ready",
+                "result_accepted",
+                "task_done",
+                "task_dropped"
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/text",
+              "maxLength": 40
+            },
+            "task": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "title"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/text",
+                  "maxLength": 200
+                },
+                "title": {
+                  "$ref": "#/$defs/text",
+                  "maxLength": 200
+                }
+              }
+            },
+            "phase": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/text",
+                  "maxLength": 200
+                },
+                "name": {
+                  "$ref": "#/$defs/text",
+                  "maxLength": 200
+                }
+              }
+            },
+            "commit": {
+              "description": "Of the result, if the moment is about one.",
+              "$ref": "#/$defs/text",
+              "maxLength": 64
+            }
+          }
+        },
+        "artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "version"
+          ],
+          "properties": {
+            "id": {
+              "description": "The program's own ID, which never changes.",
+              "$ref": "#/$defs/text",
+              "maxLength": 500
+            },
+            "version": {
+              "description": "The one that the owner or the rule saw.",
+              "$ref": "#/$defs/text",
+              "maxLength": 200
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb\udb40\udc00-\udb43\udfff]+$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])"
+    },
+    "value": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    }
+  }
+}

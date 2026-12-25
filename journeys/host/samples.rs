@@ -142,6 +142,7 @@ pub fn answered(kind: AnswerKind) -> HelpRequest {
 
 pub fn phase() -> Phase {
     Phase {
+        waits_for: None,
         id: s("p-1"),
         task_id: s("t-1"),
         name: s("Build"),
@@ -578,6 +579,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         design,
         phase_details,
         requests,
+        artifacts: vec![],
         plan: plan(),
         pace: 2,
         starts_itself: None,
@@ -931,6 +933,8 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         at: s(AT),
         phase_id: full.then(|| s("p-1")),
         request_id: full.then(|| s("q-1")),
+        artifact_id: full.then(|| s("artifact-1")),
+        action_id: full.then(|| s("action-1")),
     }
 }
 

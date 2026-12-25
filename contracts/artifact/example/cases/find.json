@@ -1,0 +1,49 @@
+{
+  "why": "A path finds its switch, and nothing else",
+  "steps": [
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 10,
+          "owner": "Kim"
+        }
+      },
+      "ask": {
+        "question": "find",
+        "text": "{folder}/menu.switch.json"
+      },
+      "answers": [
+        {
+          "found": {
+            "id": "{folder}/menu.switch.json",
+            "title": "New menu"
+          }
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "find",
+        "text": "{folder}/other.txt"
+      },
+      "answers": [
+        {
+          "not_mine": "The name of a switch ends with .switch.json."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "find",
+        "text": "{folder}/none.switch.json"
+      },
+      "answers": [
+        {
+          "failed": "There is no such file, or it is no JSON."
+        }
+      ]
+    }
+  ]
+}

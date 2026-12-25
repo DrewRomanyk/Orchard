@@ -38,6 +38,19 @@ impl TS for RequestId {
     }
 }
 
+impl TS for Scalar {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+
+    fn name(_: &Config) -> String {
+        "string | number | boolean".into()
+    }
+
+    fn inline(cfg: &Config) -> String {
+        Self::name(cfg)
+    }
+}
+
 /// `ts-rs` puts all fields on one line. Here each one gets its own, so a change is easy to read.
 fn laid_out(docs: &str, declaration: &str) -> String {
     let mut lines = comment(docs);
@@ -127,10 +140,20 @@ fn only_a_1_writes_the_types() {
 #[test]
 fn the_page_has_the_types_of_the_host() {
     let cfg = Config::new().with_large_int("number");
-    let mut all = [words(&cfg), sent(&cfg), received(&cfg)].concat();
+    let mut all = [
+        words(&cfg),
+        sent(&cfg),
+        received(&cfg),
+        artifacts::all(&cfg),
+    ]
+    .concat();
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<AcceptBy>(&cfg));
     all.push(declared::<Asks>(&cfg));
+    all.push(declared::<Condition>(&cfg));
+    all.push(declared::<InputLimit>(&cfg));
+    all.push(declared::<InputValue>(&cfg));
+    all.push(declared::<Wanted>(&cfg));
     all.push(declared::<HowToTry>(&cfg));
     all.push(declared::<StartsShown>(&cfg));
     all.push(declared::<PaidByUse>(&cfg));
@@ -172,13 +195,17 @@ const EXACT: u64 = (1 << 53) - 1;
 
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
-const COUNTED: &str = "added after approval attempt choice commits draft drafts files generation had \
-    more n newest number numbers onto openTasks others pace pause plan plugins proposal \
-    publication questions removed revision save setting steering tries version wording wordings \
-    working";
+const COUNTED: &str = "added after approval asks attempt choice commits draft drafts everyHours \
+    files generation had id more n newest news number numbers onto openTasks others pace pause plan \
+    plugins proposal publication questions reading removed revision save setting steering tries \
+    unseen version wording wordings working";
 
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";
+
+/// The program of a kind can say any number here. A reading with a larger one is refused, as
+/// `contracts/artifact/answer.schema.json` has it.
+const OUTSIDE: &str = "atLeast atMost is step value was";
 
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
@@ -193,17 +220,25 @@ fn no_number_loses_digits_in_the_page() {
         words.any(|word| word == "number")
     };
     let lines = types.lines().map(str::trim);
-    let fields = lines.filter(|line| !line.starts_with(['/', '*']));
+    let fields = lines.filter(|line| !line.starts_with(['/', '*']) && !line.contains(": ["));
     let numbers: BTreeSet<_> = fields
         .filter_map(|line| line.split_once(": "))
         .filter(|(_, of)| is_number(of))
         .map(|(name, _)| name.trim_end_matches('?'))
         .collect();
-    let known = COUNTED.split_whitespace().chain([WRITTEN]).collect();
+    let outside = OUTSIDE.split_whitespace();
+    let known = (COUNTED.split_whitespace())
+        .chain([WRITTEN])
+        .chain(outside)
+        .collect();
     assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");
 
     let contract = include_str!("../../../../contracts/worker-tools/finish_phase.schema.json");
     let contract: serde_json::Value = serde_json::from_str(contract).unwrap();
     let found = "/properties/findings/items/properties/place/properties/line/maximum";
     assert_eq!(contract.pointer(found), Some(&EXACT.into()));
+    let answer = include_str!("../../../../contracts/artifact/answer.schema.json");
+    let answer: serde_json::Value = serde_json::from_str(answer).unwrap();
+    let value = "/oneOf/3/properties/reading/properties/fields/additionalProperties/maximum";
+    assert_eq!(answer.pointer(value), Some(&EXACT.into()));
 }

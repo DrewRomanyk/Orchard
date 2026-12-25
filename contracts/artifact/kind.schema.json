@@ -1,0 +1,572 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard kind.json, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "name",
+    "version",
+    "title",
+    "description",
+    "command",
+    "finds",
+    "fields",
+    "reaches"
+  ],
+  "properties": {
+    "format": {
+      "const": 1
+    },
+    "name": {
+      "description": "Who made it, and what it is.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}/[a-z][a-z0-9-]{0,63}(?![\\s\\S])"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}(?![\\s\\S])"
+    },
+    "title": {
+      "$ref": "#/$defs/text",
+      "maxLength": 60
+    },
+    "icon": {
+      "description": "One that Orchard does not know is drawn as a plain one.",
+      "$ref": "#/$defs/name"
+    },
+    "description": {
+      "$ref": "#/$defs/text",
+      "maxLength": 1024
+    },
+    "command": {
+      "description": "Program and arguments, never a shell string. ./name is a file in this folder.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/text",
+        "maxLength": 200,
+        "if": {
+          "pattern": "[/\\\\]"
+        },
+        "then": {
+          "pattern": "^\\.(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\\\]+)+(?![\\s\\S])"
+        }
+      }
+    },
+    "timeLimitSeconds": {
+      "description": "For one question. 60 if it is not there.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300
+    },
+    "every": {
+      "description": "Seconds between two looks. 60 if it is not there.",
+      "type": "integer",
+      "minimum": 15,
+      "maximum": 86400
+    },
+    "finds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "says",
+          "example",
+          "starts"
+        ],
+        "properties": {
+          "says": {
+            "$ref": "#/$defs/text",
+            "maxLength": 200
+          },
+          "example": {
+            "$ref": "#/$defs/text",
+            "maxLength": 500
+          },
+          "starts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/$defs/text",
+              "maxLength": 200
+            }
+          }
+        }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "title",
+          "type"
+        ],
+        "properties": {
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/name"
+              },
+              {
+                "not": {
+                  "const": "version"
+                }
+              }
+            ]
+          },
+          "title": {
+            "$ref": "#/$defs/text",
+            "maxLength": 60
+          },
+          "type": {
+            "enum": [
+              "number",
+              "choice",
+              "time",
+              "yes_no",
+              "text",
+              "link"
+            ]
+          },
+          "values": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/name"
+            }
+          },
+          "perVersion": {
+            "description": "What it says is about one version. After a new version it starts as unknown.",
+            "type": "boolean"
+          },
+          "tones": {
+            "description": "How to colour a choice.",
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/$defs/name"
+            },
+            "additionalProperties": {
+              "enum": [
+                "good",
+                "warn",
+                "bad"
+              ]
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "type": {
+              "const": "choice"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "values"
+          ]
+        },
+        "else": {
+          "properties": {
+            "values": false
+          }
+        }
+      }
+    },
+    "entries": {
+      "description": "What people write or do there.",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "title"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "title": {
+            "$ref": "#/$defs/text",
+            "maxLength": 60
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "says",
+          "when",
+          "suggests"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "says": {
+            "$ref": "#/$defs/text",
+            "maxLength": 120
+          },
+          "when": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field",
+                  "changes"
+                ],
+                "properties": {
+                  "field": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "changes": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field",
+                  "becomes"
+                ],
+                "properties": {
+                  "field": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "becomes": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field",
+                  "risesTo"
+                ],
+                "properties": {
+                  "field": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "risesTo": {
+                    "type": "number"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field",
+                  "fallsTo"
+                ],
+                "properties": {
+                  "field": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "fallsTo": {
+                    "type": "number"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "entry"
+                ],
+                "properties": {
+                  "entry": {
+                    "$ref": "#/$defs/name"
+                  }
+                }
+              }
+            ]
+          },
+          "suggests": {
+            "enum": [
+              "observe",
+              "batch",
+              "wake"
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "title",
+          "says",
+          "input",
+          "changes",
+          "protects",
+          "seenByOthers",
+          "canBeUndone"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "title": {
+            "$ref": "#/$defs/text",
+            "maxLength": 60
+          },
+          "says": {
+            "$ref": "#/$defs/text",
+            "maxLength": 300
+          },
+          "input": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "title",
+                "type"
+              ],
+              "properties": {
+                "name": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/name"
+                    },
+                    {
+                      "not": {
+                        "const": "version"
+                      }
+                    }
+                  ]
+                },
+                "title": {
+                  "$ref": "#/$defs/text",
+                  "maxLength": 60
+                },
+                "type": {
+                  "enum": [
+                    "number",
+                    "choice",
+                    "time",
+                    "yes_no",
+                    "text",
+                    "link"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 32,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/name"
+                  }
+                },
+                "atLeast": {
+                  "type": "number"
+                },
+                "atMost": {
+                  "type": "number"
+                },
+                "optional": {
+                  "type": "boolean"
+                }
+              },
+              "if": {
+                "properties": {
+                  "type": {
+                    "const": "choice"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "values"
+                ]
+              },
+              "else": {
+                "properties": {
+                  "values": false
+                }
+              }
+            }
+          },
+          "changes": {
+            "description": "What is different outside afterwards. {name} stands for that input.",
+            "$ref": "#/$defs/text",
+            "maxLength": 300
+          },
+          "protects": {
+            "description": "What cannot have changed since the version that the owner saw.",
+            "$ref": "#/$defs/text",
+            "maxLength": 300
+          },
+          "risk": {
+            "description": "What the program cannot protect. The owner reads it in each question.",
+            "$ref": "#/$defs/text",
+            "maxLength": 300
+          },
+          "didIt": {
+            "description": "The program answers `did_it` for this action.",
+            "type": "boolean"
+          },
+          "suggests": {
+            "description": "Conditions for a rule. They count only once the owner saved them.",
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "seenByOthers": {
+            "description": "Other people can see what it does, such as a comment.",
+            "type": "boolean"
+          },
+          "canBeUndone": {
+            "description": "The owner can bring back what was before.",
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "moments": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "linked",
+          "unlinked",
+          "phase_started",
+          "result_ready",
+          "result_accepted",
+          "task_done",
+          "task_dropped"
+        ]
+      }
+    },
+    "reaches": {
+      "description": "What it reads and changes outside of its folder, for the owner to read before they allow it.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/text",
+        "maxLength": 200
+      }
+    },
+    "token": {
+      "description": "A program that is installed and prints a token, with its arguments.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/text",
+        "maxLength": 200
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb\udb40\udc00-\udb43\udfff]+$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])"
+    },
+    "value": {
+      "description": "A choice is one of its `values`.",
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "is"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/name"
+            },
+            "is": {
+              "$ref": "#/$defs/value"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "atLeast"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/name"
+            },
+            "atLeast": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "atMost"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/name"
+            },
+            "atMost": {
+              "type": "number"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

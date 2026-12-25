@@ -206,6 +206,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             items,
             asks: vec!["i-1".into()],
             plugins: 1,
+            kinds: vec!["example/switch-file".into()],
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
             threads: vec!["h1".into()],
@@ -378,8 +379,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Changed",
         vec![json(&Changed {
             tasks: vec![s("t-1")],
-            projects: vec![],
-            threads: vec![],
+            ..Changed::default()
         })],
     );
     samples

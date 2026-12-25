@@ -437,6 +437,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .filter(|_| view.review.is_none())
                 .and_then(|snapshot| untouched(&snapshot.workflow, &view.text)),
         },
+        artifacts: vec![],
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
             .collect(),
@@ -660,6 +661,7 @@ fn phase(
         })
         .collect();
     Phase {
+        waits_for: None,
         id: line.id.clone(),
         task_id: view.summary.id.clone(),
         name: line.name.clone(),
@@ -1624,6 +1626,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         items,
         asks,
         plugins: count(more.plugins),
+        kinds: vec![],
         leads: more.leads,
         proposals: more.proposals,
         threads: more.threads,
@@ -1653,6 +1656,8 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         at: task.updated_at.clone(),
         phase_id: None,
         request_id: None,
+        artifact_id: None,
+        action_id: None,
     }
 }
 

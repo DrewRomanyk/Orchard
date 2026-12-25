@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard read_artifact input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifact"
+  ],
+  "properties": {
+    "artifact": {
+      "$ref": "#/$defs/ref",
+      "description": "Its ID, from your brief, a message or link_artifact."
+    },
+    "look": {
+      "description": "True to look at the source now, which takes a moment. Otherwise you get the last reading with its age.",
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 1200
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    }
+  }
+}

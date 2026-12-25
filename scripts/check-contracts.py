@@ -378,6 +378,34 @@ class ContractTests(unittest.TestCase):
             "workflow.json": (workflow, load("pack", recipe)),
         })
 
+    def test_kinds_of_artifacts(self):
+        kind = validator("artifact", "kind.schema.json")
+        question = validator("artifact", "question.schema.json")
+        answer = validator("artifact", "answer.schema.json")
+        case = validator("artifact", "case.schema.json")
+        for path in [CONTRACTS / "artifact/example/kind.json", *ROOT.glob("kinds/*/kind.json")]:
+            with self.subTest(kind=path.parent.name):
+                kind.validate(json.loads(path.read_text(encoding="utf-8")))
+                for recorded in sorted(path.parent.glob("cases/*.json")):
+                    said = json.loads(recorded.read_text(encoding="utf-8"))
+                    case.validate(said)
+                    for step in said["steps"]:
+                        question.validate({"format": 1, **step["ask"]})
+                        for line in step["answers"]:
+                            answer.validate(line)
+        news = load("artifact", "example/cases/news.json")["steps"][0]["answers"][0]
+        did = load("artifact", "example/cases/act.json")["steps"][0]["answers"][0]
+        # A reading alone has the schema of a line that holds it.
+        reading = Draft202012Validator({
+            **answer.schema, "oneOf": [answer.schema["oneOf"][3]["properties"]["reading"]],
+        })
+        self.assert_refused("artifact", {
+            "kind.json": (kind, load("artifact", "example/kind.json")),
+            "reading": (reading, news["reading"]),
+            "did": (answer, did),
+            "panel": (validator("artifact", "panel.schema.json"), {"look": True}),
+        })
+
     def test_extensions(self):
         extension = validator("extension", "extension.schema.json")
         report = validator("extension", "report.schema.json")
