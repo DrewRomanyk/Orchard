@@ -75,6 +75,8 @@ pub struct ThreadView {
     pub at: String,
     /// When the owner wrote the oldest message that has no answer.
     pub waits: Option<String>,
+    /// When the owner put it away, if nothing was written in it since.
+    pub away: Option<String>,
     /// An agent wrote something that the owner did not have on screen yet.
     pub unread: bool,
     /// `Idle` if its newest run ended normally.
@@ -305,6 +307,50 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    /// The owner puts a thread away, or takes it back. Nothing else changes in it. `newest` is the last
+    /// message on screen, and what is written later brings it back by itself. While an agent is at
+    /// work, an answer is still to come, so it stays.
+    pub async fn put_away(
+        &self,
+        tap: Tap<'_>,
+        thread: &str,
+        newest: i64,
+        away: bool,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("put-away", thread, newest, away));
+        let space = tap.space;
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let row = sqlx::query(THREADS).bind(space).bind(thread);
+        let Some(row) = row.fetch_optional(&mut *tx).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let view = ThreadView::from(&row)?;
+        if view.newest != newest || away && view.status == LeadStatus::Working {
+            return Ok(Refusal::Outdated.into());
+        }
+        if away != view.away.is_some() {
+            sqlx::query("DELETE FROM threads_away WHERE space=? AND id=?")
+                .bind(space)
+                .bind(thread)
+                .execute(&mut *tx)
+                .await?;
+            if away {
+                sqlx::query("INSERT INTO threads_away(space,id,newest) VALUES (?,?,?)")
+                    .bind(space)
+                    .bind(thread)
+                    .bind(newest)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        tap.record(&mut tx, &what, thread, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
     }
 
     /// Every thread, the one with the newest message first.
@@ -561,6 +607,8 @@ const THREADS: &str = concat!(
             ORDER BY m.seq LIMIT 1) AS begins,
         (SELECT m.at FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.speaker='owner' AND m.answer IS NULL ORDER BY m.seq LIMIT 1) AS waits,
+        (SELECT v.at FROM threads_away v WHERE v.space=t.space AND v.id=t.id AND v.newest=n.seq)
+            AS away,
         EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.seq>t.seen AND m.speaker='agent') AS unread,
         (SELECT json_group_array(json_object('task',k.id,'title',k.title) ORDER BY x.rowid)
@@ -623,6 +671,7 @@ impl ThreadView {
             newest: row.try_get("newest")?,
             at: row.try_get("at")?,
             waits: row.try_get("waits")?,
+            away: row.try_get("away")?,
             is_ending: row.try_get("is_ending")?,
             unread: row.try_get("unread")?,
             needs_review: status == LeadStatus::Stopped && row.try_get("unseen")?,

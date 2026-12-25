@@ -18,16 +18,19 @@ export interface KeptThread {
   handedTo?: Thread["handedTo"];
   isEnding?: boolean;
   needsReview?: boolean;
+  /** The last message when the owner put it away. */
+  away?: { newest: number; at: string } | undefined;
 }
 
 const open = ({ state }: ThreadMessage) => state !== undefined && state !== "answered";
 
-const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, needsReview = false }: KeptThread): Thread => {
-  const waits = status !== "working" && !isEnding ? talk.find(open) : undefined;
+const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, needsReview = false, away }: KeptThread): Thread => {
   const last = talk.at(-1)!;
+  const isAway = away?.newest === last.n;
+  const waits = status !== "working" && !isEnding && !isAway ? talk.find(open) : undefined;
   return {
     id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, isEnding, needsReview,
-    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, handedTo, ...(waits && { waits: waits.at }), ...(reads && { reads }),
+    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, handedTo, ...(waits && { waits: waits.at }), ...(isAway && { away: away!.at }), ...(reads && { reads }),
   };
 };
 
@@ -83,6 +86,13 @@ export class Threads {
 
   see(one: KeptThread, newest: number): void {
     one.seen = Math.max(one.seen, ...one.talk.map(({ n }) => n).filter((n) => n <= newest));
+  }
+
+  /** Out of the lists, or back. */
+  put(one: KeptThread, { newest, away }: { newest: number; away: boolean }): No | undefined {
+    if (one.talk.at(-1)!.n !== newest || away && one.status === "working") return ["outdated", "The thread has changed."];
+    if (away !== (one.away?.newest === newest)) one.away = away ? { newest, at: new Date().toISOString() } : undefined;
+    return undefined;
   }
 
   /** The owner had it beside them when they wrote this task. */

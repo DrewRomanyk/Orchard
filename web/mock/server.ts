@@ -340,8 +340,12 @@ export class Mock {
     if (account.budget === "spent") throw new Refused("blocked", "This account cannot be used now.");
   }
 
-  #changeThread(one: KeptThread, part: string | undefined, body: T.WriteInThread & T.Stop & T.SeeThread): string {
+  #changeThread(one: KeptThread, part: string | undefined, body: T.WriteInThread & T.Stop & T.SeeThread & T.PutAway): string {
     if (part === "seen") this.threads.see(one, body.newest);
+    else if (part === "away") {
+      const no = this.threads.put(one, body);
+      if (no) throw new Refused(...no);
+    }
     else if (part === "stop") {
       if (one.run.generation !== body.generation || one.status !== "working") throw outdated("This worker already ended.");
       this.threads.ends(one, "stopped", "You stopped it.");

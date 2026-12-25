@@ -727,3 +727,53 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
     assert_eq!((handed.len(), handed[0].newest), (1, late));
     Ok(())
 }
+
+/// It takes nothing away but the place in the lists, and nothing new stays hidden.
+#[tokio::test]
+async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (id, agent) = desk.begin("One", order()).await?;
+    let (other, _) = desk.begin("Two", order()).await?;
+    let put = async |tap, newest, away| store.put_away(tap, &id, newest, away).await;
+    let is_away = async || -> Result<bool> { Ok(desk.thread(&id).await?.away.is_some()) };
+    let asked = desk.thread(&id).await?.newest;
+    assert_eq!(put(tap(), asked, true).await?, Refusal::Outdated.into());
+    desk.answers(&agent, "First").await?;
+    desk.finishes(&agent).await?;
+    desk.is_gone(&agent).await?;
+    assert_eq!(put(tap(), asked, true).await?, Refusal::Outdated.into());
+    let newest = desk.thread(&id).await?.newest;
+    let before = desk.thread(&id).await?;
+
+    let cursor = store.changes("home", None).await?.cursor;
+    done(put(named("away"), newest, true).await?);
+    assert!(is_away().await?);
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert_eq!(
+        (changes.threads, changes.everything),
+        (vec![id.clone()], false)
+    );
+    assert!(desk.thread(&other).await?.away.is_none());
+    done(put(tap(), newest, false).await?);
+    assert_eq!(desk.thread(&id).await?, before, "nothing else changed");
+    // The first tap arrives once more, and it is an old one.
+    let again = put(named("away"), newest, true).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    assert!(!is_away().await?);
+
+    done(put(tap(), newest, true).await?);
+    let next = done(desk.write(&id, Some("Another one")).await?)
+        .unwrap()
+        .worker;
+    assert!(!is_away().await?, "the owner goes on with it");
+    // The agent ends without an answer. That can be put away too, and then nothing is lost of it.
+    assert!(store.confirm_stopped(&next).await?);
+    store.set_aside(&next, None).await?;
+    let view = desk.thread(&id).await?;
+    done(put(tap(), view.newest, true).await?);
+    assert_eq!(desk.thread(&id).await?.waits, view.waits);
+    let missing = store.put_away(tap(), "h9", newest, true).await?;
+    assert_eq!(missing, Refusal::Missing.into());
+    Ok(())
+}

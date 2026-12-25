@@ -1044,6 +1044,7 @@ pub fn thread(status: LeadStatus) -> Thread {
         at: s(AT),
         status,
         waits: stopped.then(|| s(AT)),
+        away: (status == LeadStatus::Idle).then(|| s(AT)),
         is_ending: false,
         needs_review: stopped,
         unread: !stopped,
@@ -1253,6 +1254,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "generation": 2, "working": false, "newest": 4, "reviewed": true}),
         ),
         ("SeeThread", json!({"requestId": "1", "newest": 4})),
+        (
+            "PutAway",
+            json!({"requestId": "1", "away": true, "newest": 4}),
+        ),
         (
             "AllowReader",
             json!({"requestId": "1", "name": "Claude Code"}),

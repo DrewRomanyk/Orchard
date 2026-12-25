@@ -234,6 +234,18 @@ fn nothing_starts_a_thread_again_but_a_tap() {
         (&json!("stopped"), &now["at"])
     );
 
+    // Put away, it asks for nothing. Taken back, it asks again.
+    let put = |away| json!({ "newest": stopped["newest"], "away": away });
+    let away = orchard.tap(&at(&thread, "/away"), &put(true));
+    assert!(
+        away["away"].is_string() && away["waits"].is_null(),
+        "{away:#}"
+    );
+    assert_eq!(orchard.get("/api/inbox")["threads"], json!([]));
+    let back = orchard.tap(&at(&thread, "/away"), &put(false));
+    assert_eq!((&back["away"], &back["waits"]), (&Value::Null, &now["at"]));
+    assert_eq!(orchard.get("/api/inbox")["threads"], json!([thread["id"]]));
+
     // Every message is read and answered by the next one.
     place.script(
         "thread",
