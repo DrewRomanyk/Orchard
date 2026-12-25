@@ -183,8 +183,9 @@ pub enum Find {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seen {
     Reading(Box<Look>),
-    /// Nobody could read it. That says nothing about it.
-    Unknown(String),
+    /// Nobody could read it. That says nothing about it. It can name a time before which nobody
+    /// should ask again.
+    Unknown(String, Option<String>),
     Gone(String),
 }
 
@@ -208,6 +209,10 @@ pub struct Signed {
     pub by: Option<String>,
     pub at: Option<String>,
     pub link: Option<String>,
+    /// Where in the artifact it stands, such as a file and a line.
+    pub place: Option<String>,
+    /// The entry that it answers.
+    pub reply_to: Option<String>,
 }
 
 /// One action on one artifact, as somebody allowed it.
@@ -288,6 +293,7 @@ enum TypeFile {
     Time,
     YesNo,
     Text,
+    LongText,
     Link,
 }
 
@@ -299,6 +305,7 @@ impl From<TypeFile> for Type {
             TypeFile::Time => Self::Time,
             TypeFile::YesNo => Self::YesNo,
             TypeFile::Text => Self::Text,
+            TypeFile::LongText => Self::LongText,
             TypeFile::Link => Self::Link,
         }
     }
@@ -450,6 +457,10 @@ impl Kind {
             })?;
             check_line("title", &one.title, 60)?;
             check_values(one.of, &one.values)?;
+            ensure(!matches!(one.of, TypeFile::LongText), || {
+                "only an input can be a long_text, because a long text in a reading is an entry"
+                    .into()
+            })?;
             for (value, tone) in one.tones {
                 ensure(one.values.contains(&value), || {
                     "tones names something that is not one of the values".into()
@@ -575,15 +586,15 @@ impl Kind {
             let id = id.filter(|id| ids.contains(id));
             let id = id.ok_or("it answered about something that nobody asked for")?;
             let one = match seen.contains_key(&id) {
-                true => Seen::Unknown("The program answered twice about it.".into()),
+                true => unknown("The program answered twice about it."),
                 false => self
                     .seen(line)
-                    .unwrap_or_else(|why| Seen::Unknown(refused(&why))),
+                    .unwrap_or_else(|why| unknown(&refused(&why))),
             };
             seen.insert(id, one);
         }
         for id in ids {
-            let missing = || Seen::Unknown("The program said nothing about it.".into());
+            let missing = || unknown("The program said nothing about it.");
             seen.entry(id.clone()).or_insert_with(missing);
         }
         Ok(seen)
@@ -706,14 +717,18 @@ impl Kind {
         }
     }
 
-    fn seen(&self, line: Map<String, Json>) -> Result<Seen, String> {
+    fn seen(&self, mut line: Line) -> Result<Seen, String> {
+        let not_before = match line.contains_key("unknown") {
+            true => line.remove("notBefore").as_ref().map(time_of).transpose()?,
+            false => None,
+        };
         let mut line = line.into_iter();
         let (Some((answer, body)), None) = (line.next(), line.next()) else {
             return Err("an answer needs exactly one of reading, unknown and gone".into());
         };
         match &*answer {
             "reading" => Ok(Seen::Reading(Box::new(self.reading(&body)?))),
-            "unknown" => Ok(Seen::Unknown(says(&body)?)),
+            "unknown" => Ok(Seen::Unknown(says(&body)?, not_before)),
             "gone" => Ok(Seen::Gone(says(&body)?)),
             _ => Err(other(&answer)),
         }
@@ -793,7 +808,12 @@ impl Kind {
     }
 
     fn entry(&self, one: &Json) -> Result<(Entry, Signed), String> {
-        let one = fields_of(one, &["id", "type", "by", "text", "at", "link", "about"])?;
+        let one = fields_of(
+            one,
+            &[
+                "id", "type", "by", "text", "at", "link", "about", "where", "replyTo",
+            ],
+        )?;
         let sort = text_of(one.get("type"), "type")?;
         ensure(self.entries.iter().any(|(name, _)| name == sort), || {
             "an entry has a type that kind.json does not have".into()
@@ -820,6 +840,14 @@ impl Kind {
             by: name.map(|name| one_line(&name)),
             at: one.get("at").map(time_of).transpose()?,
             link: link_of(one.get("link"))?,
+            place: one
+                .get("where")
+                .map(|_| line_of(one.get("where"), "where", 300))
+                .transpose()?,
+            reply_to: one
+                .get("replyTo")
+                .map(|_| line_of(one.get("replyTo"), "replyTo", 200))
+                .transpose()?,
         };
         Ok((entry, signed))
     }
@@ -871,6 +899,10 @@ pub(crate) fn acted(question: &str, lines: Vec<Line>) -> Result<Acted, String> {
         ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
         _ => Err(other(&answer)),
     }
+}
+
+fn unknown(why: &str) -> Seen {
+    Seen::Unknown(why.into(), None)
 }
 
 fn refused(why: &str) -> String {
@@ -1012,7 +1044,7 @@ fn field_value(field: &Titled, value: &Json) -> Result<Value, String> {
             .ok_or_else(|| wrong("true or false")),
         Type::Time => time_of(value).map(Value::Text),
         Type::Link => Ok(Value::Text(link_of(Some(value))?.unwrap_or_default())),
-        Type::Text => Ok(Value::Text(one_line(&prose(value, name, SAYS)?))),
+        Type::Text | Type::LongText => Ok(Value::Text(one_line(&prose(value, name, SAYS)?))),
         Type::Choice => {
             let one = value
                 .as_str()

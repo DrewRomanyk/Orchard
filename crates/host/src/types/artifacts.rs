@@ -65,7 +65,8 @@ pub struct Wanted {
 }
 
 words! {
-    enum FieldType { Number, Choice, Time, YesNo, Text, Link, }
+    /// `long_text` can have several lines, and only an input is one.
+    enum FieldType { Number, Choice, Time, YesNo, Text, LongText, Link, }
     enum Tone { Good, Warn, Bad, }
     /// - `observe`: it is on the page and goes to nobody.
     /// - `batch`: it goes along with the next messages of the task's agent.
@@ -304,6 +305,10 @@ sent! {
         link: String,
         /// It is about this version, which is not the present one.
         older_version: String,
+        /// Where it stands in the artifact, such as `src/menu.ts:12`.
+        place: String,
+        /// The entry that it answers. It may be one that is not here.
+        reply_to: Id,
     }
 
     struct ArtifactNews {

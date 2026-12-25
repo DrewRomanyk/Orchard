@@ -1317,7 +1317,10 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     assert_eq!(first, EVERYTHING);
     host.feed.changed(task("a"));
     let (cursor, data) = events.next().await;
-    assert_eq!(data, r#"{"tasks":["a"],"projects":[],"threads":[],"artifacts":[]}"#);
+    assert_eq!(
+        data,
+        r#"{"tasks":["a"],"projects":[],"threads":[],"artifacts":[]}"#
+    );
     drop(events);
 
     host.feed.changed(task("b"));

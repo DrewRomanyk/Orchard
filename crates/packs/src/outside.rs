@@ -28,6 +28,7 @@ pub(crate) struct Exchange {
     #[serde(default = "get")]
     method: String,
     url: String,
+    /// What has to be in the JSON that it sends. Without it nobody looks at that.
     sends: Option<Json>,
     status: u16,
     #[serde(default)]
@@ -120,6 +121,20 @@ impl Outside {
     }
 }
 
+/// Whether everything in `part` is there too, at each depth. A list is the whole list.
+fn holds(all: &Json, part: &Json) -> bool {
+    match (all, part) {
+        (Json::Object(all), Json::Object(part)) => {
+            let mut part = part.iter();
+            part.all(|(name, one)| all.get(name).is_some_and(|other| holds(other, one)))
+        }
+        (Json::Array(all), Json::Array(part)) => {
+            all.len() == part.len() && all.iter().zip(part).all(|(all, part)| holds(all, part))
+        }
+        _ => same(all, part),
+    }
+}
+
 struct Request {
     method: String,
     url: String,
@@ -138,10 +153,9 @@ fn answer(stream: &TcpStream, state: &Mutex<State>) -> io::Result<()> {
     let found = {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         let at = state.left.iter().position(|one| {
-            let same_body = match (&one.sends, &sent) {
-                (Some(one), Some(other)) => same(one, other),
-                (one, other) => one.is_none() && other.is_none(),
-            };
+            let sends = one.sends.as_ref();
+            let same_body =
+                sends.is_none_or(|one| sent.as_ref().is_some_and(|all| holds(all, one)));
             one.method == request.method && one.url == request.url && same_body
         });
         if at.is_none() {
