@@ -84,8 +84,14 @@ impl InRoom {
     /// it again, also not in a user namespace of its own.
     #[cfg(target_os = "linux")]
     pub fn set(&self) -> io::Result<()> {
+        self.set_beside(Table::read()?.tasks())
+    }
+
+    /// `inside` is how many run in this room now.
+    #[cfg(target_os = "linux")]
+    fn set_beside(&self, inside: u64) -> io::Result<()> {
         let hard = getrlimit(Resource::Nproc).maximum;
-        let most = match counts_apart(hard)? {
+        let most = match counts_apart(hard, inside)? {
             true => self.own,
             false => self.all,
         };
@@ -103,12 +109,12 @@ impl InRoom {
 /// run in here. **This needs a process list of its own.** With that of the computer, "in here" is
 /// everything of the owner, and the try succeeds although all of it counts together.
 #[cfg(target_os = "linux")]
-fn counts_apart(hard: Option<u64>) -> io::Result<bool> {
+fn counts_apart(hard: Option<u64>, inside: u64) -> io::Result<bool> {
     let limit = |current| Rlimit {
         current,
         maximum: hard,
     };
-    setrlimit(Resource::Nproc, limit(Some(Table::read()?.tasks() + 1)))?;
+    setrlimit(Resource::Nproc, limit(Some(inside + 1)))?;
     let one_more = std::thread::Builder::new().spawn(|| ());
     setrlimit(Resource::Nproc, limit(hard))?;
     Ok(one_more.is_ok_and(|one| one.join().is_ok()))
@@ -245,7 +251,18 @@ mod tests {
                 own: 7,
                 all: 77_777,
             };
-            limits.set().unwrap();
+            // In a container it can be that nothing of the owner runs outside. So these stand for that:
+            // the system counts them, and the room does not.
+            let outside = 50;
+            for _ in 0..outside {
+                std::thread::spawn(|| {
+                    loop {
+                        std::thread::park();
+                    }
+                });
+            }
+            let all = Table::read().unwrap().tasks();
+            limits.set_beside(all - outside).unwrap();
             let own = getrlimit(Resource::Nproc);
             assert_eq!(own.current, own.maximum);
             assert_ne!(own.maximum, Some(7));
