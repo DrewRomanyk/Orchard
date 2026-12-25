@@ -97,6 +97,21 @@ function checkDocs() {
   }
 }
 
+// No plugin can import from another, because the owner agrees to the files of one folder. So a part
+// that two need is a copy between two marks, and it has to stay one.
+function checkCopies() {
+  const list = ["ls-files", "--cached", "--others", "--exclude-standard", "runners/*.mjs"];
+  for (const path of execFileSync("git", list, { encoding: "utf8" }).split("\n").filter(p => p && existsSync(p))) {
+    const [, ...parts] = read(path).split(/^\/\/ The same as /m);
+    for (const part of parts) {
+      const [, from, copy] = /^(\S+), from here\n([\s\S]+?)^\/\/ to here$/m.exec(part) ?? [];
+      assert(copy, path + " has a copy without its two marks");
+      const first = posix.join(posix.dirname(path), from);
+      assert(read(first).includes(copy), `${path} no longer has the same as ${first}. Repair both.`);
+    }
+  }
+}
+
 // Inside Orchard only a part of the tests can run. The owner reads there which ones, so every
 // one of them has to be named, as run or as left out.
 function checkInside() {
@@ -149,6 +164,7 @@ function checkChoice() {
     [["contracts/waits/cases.json"], all, ["contracts"]],
     [["scripts/callers.mjs"], [], ["callers"], []],
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
+    [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
@@ -181,5 +197,6 @@ checkChoice();
 checkCommands();
 checkBoundaries();
 checkDocs();
+checkCopies();
 checkInside();
 console.log("Workspace boundaries, context shims and local documentation links checked");
