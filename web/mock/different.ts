@@ -55,6 +55,15 @@ export function at(kind: T.Kind, text: string | undefined, place?: string): { ac
   return { actions, fields, who, runs };
 }
 
+/** The same where nobody knows the place for sure. */
+export function unsureAt(kind: T.Kind, text: string | undefined): ReturnType<typeof at> {
+  const now = at(kind, text);
+  const places = Object.keys((JSON.parse(text ?? "{}") as Partial<Text>).places ?? {}).map((place) => at(kind, text, place).actions);
+  const besides = (one: T.KindAction | undefined) => JSON.stringify({ ...one, from: undefined });
+  const unsure = "Nobody knows for sure where this is, and at some places you changed this action. So it can be another one than you would want here.";
+  return { ...now, actions: now.actions.map((action) => (places.some((all) => besides(all.find(({ name }) => name === action.name)) !== besides(action)) ? { ...action, unsure } : action)) };
+}
+
 /** Why Orchard cannot take a text, or in words what it changes. */
 export function look(kind: T.Kind, text: string): Pick<T.OverrideLook, "problems" | "changes"> {
   let all: Text;

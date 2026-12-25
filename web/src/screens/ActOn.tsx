@@ -103,6 +103,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           {action.later && <li>{action.from.later === undefined ? "It can take its time, such as in a line." : "This only asks for it."} {action.later.part !== undefined ? <>Orchard follows “<Inert text={action.later.part} />” and says how it went.</> : "Orchard goes on looking and says how it went."}</li>}
           {action.standsInFor && <li>It takes the place of “<Inert text={action.standsInFor} />”.</li>}
           {notSo(action, artifact).map((one) => <li key={one}><b className="font-semibold"><Inert text={one} /></b></li>)}
+          {action.unsure && <li><b className="font-semibold"><Inert text={action.unsure} /></b></li>}
           {action.unprotected && <li><Inert text={action.unprotected} /></li>}
           {action.risk && <li><Inert text={action.risk} /></li>}
           <li className="text-muted-foreground"><Inert text={action.protects} /></li>

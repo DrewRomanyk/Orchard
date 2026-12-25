@@ -1151,9 +1151,14 @@ async fn an_action_that_the_owner_hid_or_changed_since_happens_by_no_rule() -> R
     post.let_act(Who::ByItself).await?;
     // It is another action now, so the yes was not for it.
     let send = post.kind.acts.get_mut(SEND).unwrap();
-    send.digest = "files and other words".into();
+    let before = std::mem::replace(&mut send.digest, "files and other words".into());
     let rests = Allowed::No(NotNow::Rule(No::Rests));
     assert_eq!(post.by_rule(None, 3).await?, rests);
+    // The words are the same again, but nobody knows whether they are the ones where it is.
+    let send = post.kind.acts.get_mut(SEND).unwrap();
+    (send.digest, send.may_differ) = (before, true);
+    let unplaced = Allowed::No(NotNow::Rule(No::Unplaced));
+    assert_eq!(post.by_rule(None, 3).await?, unplaced);
     post.kind.acts.remove(SEND);
     let not_theirs = Allowed::No(NotNow::Rule(No::NotTheirs));
     assert_eq!(post.by_rule(None, 4).await?, not_theirs);

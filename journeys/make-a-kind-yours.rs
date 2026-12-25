@@ -697,6 +697,73 @@ fn each_look_gets_the_values_of_its_place() {
     desk.host.stop();
 }
 
+/// However new the rule is, because the owner could not see which action it will be.
+#[test]
+fn where_nobody_knows_the_place_no_rule_does_what_is_different_somewhere() {
+    let desk = Desk::open(Orchard::start);
+    desk.set(&over(
+        json!({}),
+        json!({"acme/shop": {"actions": {"finish": {"hide": true}}}}),
+    ));
+    let ready = json!({"board": null, "ready": true, "agreed": true});
+    desk.write("nowhere", ready);
+    let ticket = desk.link("nowhere");
+    let finish = can(&ticket, "finish").unwrap();
+    let unsure = text(&finish["unsure"]);
+    assert!(
+        unsure.starts_with("Nobody knows for sure where this is"),
+        "{unsure}"
+    );
+    assert_eq!(can(&ticket, "move").unwrap().get("unsure"), None);
+    let lets = |action: &Value, who: &str, number: u32| {
+        let more = json!({"artifactId": ticket["id"], "number": number,
+            "conditions": [{"field": "ready", "is": true}]});
+        desk.host
+            .tap(&desk.rules(""), &desk.rule(action, who, more))
+    };
+    lets(finish, "by_itself", 0);
+    let shown = desk.waits(&ticket);
+    let why = &shown["rules"][0]["rests"];
+    assert!(text(why).contains("only you can do it"), "{shown}");
+    assert_eq!(desk.says("nowhere")["column"], "Open");
+
+    // For an agent it is the same.
+    lets(finish, "worker", 1);
+    let run = desk.host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let wants = json!({"artifact": ticket["id"], "action": "finish", "reading": shown["reading"],
+        "input": [], "why": "It is ready."});
+    let draft = call(&desk.place, run, "propose_action", &wants).unwrap();
+    assert_eq!(draft["state"], "asks", "{draft}");
+    assert_eq!(desk.says("nowhere")["column"], "Open");
+
+    // Known to be elsewhere, it is the action of the kind, and a rule for that one counts.
+    desk.change("nowhere", json!({"board": "acme/kitchen"}));
+    desk.look(&ticket);
+    let known = desk.host.get(&at(&ticket, ""));
+    let finish = can(&known, "finish").unwrap();
+    assert_eq!(finish.get("unsure"), None, "{known}");
+    lets(finish, "by_itself", 2);
+    until("finished", || {
+        (desk.says("nowhere")["column"] == "Done").then_some(())
+    });
+    desk.host.stop();
+}
+
+#[test]
+fn the_owner_can_do_it_where_nobody_knows_the_place() {
+    let desk = Desk::open(Orchard::start);
+    desk.set(&over(
+        json!({}),
+        json!({"acme/shop": {"actions": {"finish": {"hide": true}}}}),
+    ));
+    desk.write("nowhere", json!({"board": null}));
+    let ticket = desk.link("nowhere");
+    let done = desk.act(&ticket, "finish", json!([]));
+    assert_eq!(desk.says("nowhere")["column"], "Done", "{done:?}");
+    desk.host.stop();
+}
+
 #[test]
 fn a_yes_is_also_for_the_values_that_its_program_gets() {
     let desk = Desk::open(Orchard::start);

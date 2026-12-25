@@ -20,7 +20,7 @@ export function requestSaid({ state, why, stopped }: Pick<AskedOutside, "state" 
 const WHY: Partial<Record<AskedWhy, string>> = { real: "Another try would fail as well.", flaky: "It looks like a fault of the machines.", unknown: "Nobody can tell why." };
 const STOPPED: Partial<Record<AskedStop, string>> = {
   new_version: "There is another version now, so the count begins anew.", condition: "Something that it needs is not so any more.", no_rule: "Only you can ask again.", last_try: "There is no try left.",
-  kind: "What this action does has changed since, so only you can ask again for this version.", place: "It is somewhere else now, so only you can ask again for this version.", rule: "The rule has changed since, so only you can ask again for this version.",
+  kind: "What this action does has changed since, so only you can ask again for this version.", place: "It is somewhere else now, or nobody knows for sure where, so only you can ask again for this version.", rule: "The rule has changed since, so only you can ask again for this version.",
 };
 
 /** How the job itself ended, in the words of the kind. */

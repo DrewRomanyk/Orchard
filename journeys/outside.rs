@@ -93,6 +93,7 @@ pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
         fixed: vec![],
         who: None,
         later: None,
+        may_differ: false,
     }
 }
 

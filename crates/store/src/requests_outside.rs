@@ -46,7 +46,8 @@ pub enum Stopped {
     LastTry,
     /// What the action does is something else than at the yes.
     Kind,
-    /// The artifact is somewhere else than at the yes.
+    /// The artifact is somewhere else than at the yes, or nobody knows for sure where and the action
+    /// is another one somewhere.
     Place,
     /// The rule is another one, or is over.
     Rule,
@@ -800,7 +801,8 @@ async fn next(
     if let Some(kind) = kind {
         let here = (space, artifact, &*one.name);
         let now = Bound::to(tx, here, kind, None).await?;
-        if now.place != one.bound.place {
+        let may_differ = kind.acts.get(&one.name).is_some_and(|act| act.may_differ);
+        if may_differ || now.place != one.bound.place {
             return Ok(Err(Stopped::Place));
         }
         if now.action != one.bound.action {

@@ -126,16 +126,6 @@ impl From<&Later> for OfLater {
     }
 }
 
-impl OfAction {
-    pub fn says_only_who(&self) -> bool {
-        let without = Self {
-            who: None,
-            ..self.clone()
-        };
-        without == Self::default()
-    }
-}
-
 impl Override {
     pub fn at(&self, place: &str) -> Option<&Overlay> {
         let place = place.to_lowercase();
@@ -235,7 +225,8 @@ pub struct Effective {
     pub settings: Values,
     /// The owner changed something about it here, besides who may trigger it.
     pub changed: bool,
-    /// Nobody knows for sure where this is, and at some place the owner changed something about it.
+    /// Nobody knows for sure where this is, and at some place it is another one, or there is none. So only
+    /// the owner can do it.
     pub may_differ: bool,
     /// Why nobody can do it any more, such as that the kind lost what it needs.
     pub rests: Option<String>,
@@ -423,19 +414,16 @@ pub fn resolve(kind: OfKind<'_>, over: Option<&Override>, place: Place<'_>) -> R
     let said: Vec<_> = (of_kind.into_iter().chain(own))
         .map(|name| Said::of(name, &layers))
         .collect();
-    let may_differ = |name: &str| {
-        let mut elsewhere = over.iter().flat_map(|over| over.places.values());
-        place == Place::Unknown
-            && elsewhere.any(|one| {
-                let action = one.actions.get(name);
-                !one.settings.is_empty() || action.is_some_and(|action| !action.says_only_who())
-            })
-    };
+    // Each place that this could be.
+    let could_be: Vec<_> = (over.iter())
+        .filter(|_| place == Place::Unknown)
+        .flat_map(|over| over.places.keys())
+        .map(|place| resolve(kind, over, Place::At(place)))
+        .collect();
     let all = said.iter().map(|one| {
         let mut action = one.resulting(kind, &said);
         action.changed |= !differ.is_empty();
         action.settings.clone_from(&differ);
-        action.may_differ = may_differ(one.name);
         if action.rests.is_none()
             && let Some(choice) = one.who
         {
@@ -445,6 +433,10 @@ pub fn resolve(kind: OfKind<'_>, over: Option<&Override>, place: Place<'_>) -> R
                 Err(why) => action.rests = Some(why),
             }
         }
+        action.may_differ = could_be.iter().any(|there| {
+            let there = there.action(one.name);
+            there.is_none_or(|there| !there.is_like_besides_who(&action))
+        });
         (one.hide, action)
     });
     let (hidden, actions): (Vec<_>, Vec<_>) = all.partition(|(hide, _)| *hide);
@@ -733,6 +725,15 @@ impl Effective {
             }
     }
 
+    fn is_like_besides_who(&self, other: &Self) -> bool {
+        let who = other.who.clone();
+        Self {
+            who,
+            ..self.clone()
+        }
+        .is_like(other)
+    }
+
     /// A choice of the owner with everything that the kind asks for besides. What an agent may say is
     /// open where the owner said nothing. By itself nobody says anything, so there it is an error.
     pub fn choice(&self, mut choice: Choice, fields: &[Titled]) -> Result<Choice, String> {
@@ -843,7 +844,8 @@ fn text<'a>(input: &Input, value: &'a Value) -> Option<&'a String> {
 
 /// The title of another action here that these words would trigger as well, because the owner gave it the
 /// same ones. An agent that writes them would go around the owner's choice for that action, also if it is
-/// hidden. It can do that with each action that others listen to. That holds also for an action that the agent may
+/// hidden. Whose action the words belong to makes no difference, only its own ones are no other order. It can
+/// do that with each action that others listen to. That holds also for an action that the agent may
 /// trigger: as a comment, its words would pass by `everyHours` and by the conditions of its rule.
 pub fn same_as(
     kind: &[Action],
@@ -870,8 +872,7 @@ pub fn same_as(
         for name in names {
             let said = Said::of(name, &layers);
             let of_kind = kind.iter().find(|one| one.name == name);
-            if said.does == name
-                || name == action.name
+            if name == action.name
                 || said.does != action.runs && !(heard(said.does) && heard(&action.runs))
             {
                 continue;
@@ -1611,6 +1612,66 @@ mod tests {
             (does("comment"), does("run_ci")),
             (Some("run_ci".into()), None)
         );
+    }
+
+    #[test]
+    fn what_the_owner_fixed_at_an_action_of_the_kind_is_an_order_too() {
+        let mut kind = kind().to_vec();
+        kind.push(Action {
+            name: "answer".into(),
+            ..kind[1].clone()
+        });
+        let fixed = |text: &str| OfAction {
+            does: None,
+            ..runs("", &[("text", text)])
+        };
+        let mut over = Override {
+            defaults: overlay(&[("comment", fixed("/merge"))]),
+            ..Override::default()
+        };
+        let site = Place::At("github.com/acme/site");
+        let is = |over: &Override, place: Place<'_>, name: &str| {
+            let given = [("text".into(), Value::Text("Now /merge".into()))].into();
+            let all = there(&kind, Some(over), place);
+            let action = all.iter().find(|one| one.name == name).expect("there");
+            same_as(&kind, over, place, (action, &given))
+        };
+        assert_eq!(is(&over, site, "answer"), Some("Comment".into()));
+        assert_eq!(is(&over, site, "comment"), None);
+        over.places = [("github.com/acme/site".into(), over.defaults)].into();
+        over.defaults = Overlay::default();
+        assert_eq!(is(&over, site, "answer"), Some("Comment".into()));
+        assert!(is(&over, Place::Unknown, "answer").is_some());
+        assert_eq!(is(&over, Place::At("github.com/acme/shop"), "answer"), None);
+    }
+
+    #[test]
+    fn it_may_differ_if_at_any_place_it_is_another_one_or_none() {
+        let differs = |places: &[(&str, OfAction)], name: &str| {
+            let over = Override {
+                defaults: overlay(&[("ship", runs("merge", &[]))]),
+                places: [("github.com/acme/site".into(), overlay(places))].into(),
+            };
+            let all = at(&over, Place::Unknown);
+            all[name].may_differ
+        };
+        let hidden = OfAction {
+            hide: Some(true),
+            ..OfAction::default()
+        };
+        let who = OfAction {
+            who: Some(may(Who::Owner)),
+            ..OfAction::default()
+        };
+        assert!(differs(&[("merge", hidden)], "merge"));
+        assert!(!differs(&[("merge", who)], "merge"));
+        // There something else takes the place of what it would run.
+        let bot = || [("merge", runs("comment", &[("text", "/merge")]))];
+        assert_eq!(
+            (differs(&bot(), "merge"), differs(&bot(), "ship")),
+            (true, true)
+        );
+        assert!(!differs(&bot(), "close"));
     }
 
     #[test]

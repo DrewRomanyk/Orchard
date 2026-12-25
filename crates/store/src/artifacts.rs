@@ -58,6 +58,9 @@ pub struct CanAct {
     pub who: Option<ChosenOver>,
     /// If it can only ask for something.
     pub later: Option<ComesLater>,
+    /// Nobody knows for sure where the artifact is, and somewhere this is another action. So only the
+    /// owner can do it, whenever a rule for it was saved.
+    pub may_differ: bool,
 }
 
 impl OfKind {

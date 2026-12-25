@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type * as T from "../src/api/types.ts";
 import { requestNeedsYou } from "../src/ui/asked.ts";
 import { AGAIN, changesSaid, conditionSaid, counting, fixedNow, holds, partOf, ruleSaid, within, wrong, type Scope } from "../src/ui/kinds.ts";
-import { at as differentAt, look } from "./different.ts";
+import { at as differentAt, unsureAt, look } from "./different.ts";
 import { asPanel } from "./panel.ts";
 
 // Stands in for the store, the Host and two kinds with their programs: a pull request and a feature flag.
@@ -229,7 +229,9 @@ export class Artifacts {
   /** The kind with what is different for the owner where this one is. */
   #here(one: Kept) {
     const kind = this.kind(one.kindId);
-    return { kind, ...differentAt(kind, kind.override?.text, one.place) };
+    const text = kind.override?.text;
+    if (one.placeBefore === undefined) return { kind, ...differentAt(kind, text, one.place) };
+    return { kind, ...unsureAt(kind, text) };
   }
 
   shown(id: string): T.Artifact {
@@ -241,7 +243,7 @@ export class Artifacts {
       const { name } = action;
       const found = counting(this.rules(project).rules, { action: name, kindId: kind.id, artifactId: id, taskId: task });
       const wide = one.placeBefore === undefined ? who.get(name) : undefined;
-      const rule = found?.rule ?? (wide && { ...wide, number: 0, rests: undefined, conditions: [...action.always, ...wide.conditions], says: ruleSaid({ fields }, action, { ...wide, conditions: [...action.always, ...wide.conditions] }, one.place) });
+      const rule = (found && { ...found.rule, ...(action.unsure !== undefined && { rests: action.unsure }) }) ?? (wide && { ...wide, number: 0, rests: undefined, conditions: [...action.always, ...wide.conditions], says: ruleSaid({ fields }, action, { ...wide, conditions: [...action.always, ...wide.conditions] }, one.place) });
       if (!rule) return [];
       return [{ projectId: project, number: rule.number, action: name, who: rule.who, says: rule.says, ...(!found && { from: action.from.who! }), ...(rule.rests !== undefined && { rests: rule.rests }), conditions: rule.conditions.map((each) => {
         const now = one.state === "known" ? holds(one.fields, each) : undefined;

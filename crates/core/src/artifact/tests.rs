@@ -171,6 +171,7 @@ const GOOD: Standing = Standing {
     confirmed: true,
     paused: false,
     rests: false,
+    unplaced: false,
     acted_on_version: false,
     same_grounds: false,
     last_ago: None,
@@ -227,6 +228,13 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
                 ..GOOD
             },
             No::Rests,
+        ),
+        (
+            Standing {
+                unplaced: true,
+                ..GOOD
+            },
+            No::Unplaced,
         ),
         (
             Standing {

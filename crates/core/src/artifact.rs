@@ -524,6 +524,9 @@ pub struct Standing {
     pub paused: bool,
     /// The files of its kind changed since the owner chose.
     pub rests: bool,
+    /// Nobody knows for sure where it is, and where it could be the owner changed this action. That holds
+    /// however new the choice is.
+    pub unplaced: bool,
     /// This action ran for this version already, whatever came of it.
     pub acted_on_version: bool,
     /// It ran here before, and no field that the choice names is different since then.
@@ -553,6 +556,7 @@ pub enum No {
     NotConfirmed,
     Paused,
     Rests,
+    Unplaced,
     /// This one does not hold, or nobody knows.
     Condition(usize),
     Input(String),
@@ -608,6 +612,7 @@ impl Choice {
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
             (standing.paused, No::Paused),
+            (standing.unplaced, No::Unplaced),
             (standing.rests, No::Rests),
             (by_itself && already, No::Already),
             (too_soon, No::TooSoon),

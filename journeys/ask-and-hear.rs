@@ -900,6 +900,26 @@ async fn one_at_a_time_and_a_next_try_needs_what_allowed_it() -> Result<()> {
     world.look().await?;
     assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Place));
 
+    let world = World::by_itself().await?;
+    let id = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, None).await?;
+    world.place.set(None);
+    world.wait(5);
+    assert_eq!(world.asks(MERGE).await?, None);
+    assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Place));
+
+    // Nobody ever knew the place, and now the owner changed the action somewhere.
+    let mut world = World::by_itself().await?;
+    world.place.set(None);
+    world.look().await?;
+    let id = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, None).await?;
+    world.kind.acts.get_mut(MERGE).unwrap().may_differ = true;
+    world.wait(5);
+    assert_eq!(world.asks(MERGE).await?, None);
+    assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Place));
+    assert_eq!(world.told().await?, [told(FAILED, Some("unknown"))]);
+
     // Without a rule nothing is tried again, and whoever asked hears of it.
     let world = World::open().await?;
     let id = world.tapped(MERGE).await?;
