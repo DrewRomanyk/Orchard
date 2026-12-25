@@ -1818,25 +1818,10 @@ impl OwnerDesk for Orchard {
     /// Nothing about it is stored before the check has ended. If Orchard ends first, the check
     /// starts over, so the owner sees it running again.
     async fn stop_check(&self, _: &str, phase: &str, stop: StopCheck) -> Reply<Task> {
-        let (view, position) = self.phase_in_task(phase).await?;
-        let full = &view.phases[position];
-        let same_save = full.save.as_ref().is_some_and(|s| s.commit == stop.commit);
-        let mut now = full.checks.iter();
-        let now = now.find(|now| now.name == stop.name && now.attempt == stop.attempt);
-        let Some(now) = now.filter(|_| same_save) else {
-            return Err(outdated(
-                "This check runs for another save or a newer try now.",
-            ));
-        };
-        let waits = [store::CheckState::Waiting, store::CheckState::Running].contains(&now.state);
-        // One that has ended is what the owner wanted, also when the tap comes twice. Another task
-        // can run another command under this name, and that one is not on this screen.
-        if waits && !(now.counts && self.stop_running(&view.summary.project, &stop)) {
-            return Err(outdated(
-                "This check does not run at this moment. Look at it again.",
-            ));
+        if !self.stops(phase, &stop).await? && !self.stops(phase, &stop).await? {
+            return Err(outdated("This check does not run at this moment."));
         }
-        self.full_task(&view.summary.id).await
+        self.full_task(&self.task_of(phase).await?).await
     }
 
     async fn answer(&self, owner: &str, request: &str, answer: Answer) -> Reply<Task> {

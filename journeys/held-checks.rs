@@ -307,7 +307,7 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
         { "name": "Hangs", "command": ["sh", "-c", "echo Waiting for the door; sleep 600"] },
         { "name": "Quick", "command": ["true"] },
     ]);
-    let (story, hold) = Checked::and_hold_at("check printed", &checks);
+    let (story, hold) = Checked::and_hold_at("check printed|check ended", &checks);
     let host = story.host();
     host.until_status(&story.task, BUILD, "result");
     hold.until_there();
@@ -336,8 +336,12 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
     let (status, why) = host.refused(&path, &tap(quick));
     assert_eq!(status, 409, "it waits: {why}");
     let stop = tap(hangs);
+    // The second one comes while it ends.
+    hold.on();
     host.tap(&path, &stop);
+    hold.until_there();
     host.tap(&path, &stop);
+    hold.go_on();
     let task = host.until_checked(&story.task, BUILD);
     let checks = &phase(&task, BUILD)["checks"];
     assert_eq!(checks[0]["state"], "cancelled");
@@ -358,6 +362,43 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
         status == 422 && why.contains("Not every check has passed"),
         "{why}"
     );
+}
+
+/// It ends between the two looks of Orchard at it. That is what the owner wanted.
+#[test]
+fn a_stop_that_comes_after_the_end_is_not_refused() {
+    let checks = json!([{ "name": "Hangs", "command": ["sleep", "600"] }]);
+    let mut hold = None;
+    let story = Checked::on(&checks, |place| {
+        let (host, its) = Orchard::start_and_hold_at(place, "check to stop read");
+        hold = Some(its);
+        host
+    });
+    let hold = hold.unwrap();
+    let host = story.host();
+    host.until_status(&story.task, BUILD, "result");
+    let shown = || phase(&host.task(&story.task), BUILD).clone();
+    wait_for("it runs", || !shown()["checks"][0]["startedAt"].is_null());
+    let shown = shown();
+    let check = &shown["checks"][0];
+    let path = format!("/api/phases/{}/checks/stop", text(&shown["id"]));
+    let stop = || {
+        let body = json!({
+            "requestId": new_id(), "commit": check["commit"], "name": check["name"],
+            "attempt": check["attempt"],
+        });
+        host.tap(&path, &body)
+    };
+    hold.on();
+    std::thread::scope(|scope| {
+        let late = scope.spawn(stop);
+        hold.until_there();
+        stop();
+        host.until_checked(&story.task, BUILD);
+        hold.go_on();
+        let told = late.join().unwrap();
+        assert_eq!(phase(&told, BUILD)["checks"][0]["state"], "cancelled");
+    });
 }
 
 /// A project runs one check at a time. While another task waits for it, the project names it.
