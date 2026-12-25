@@ -67,10 +67,16 @@ The first line links to the session in Omnigent. After it comes what Orchard's o
 The plugin says it in `steered`, as the [contract](../../contracts/runner/README.md) has it:
 
 - **Yes, as soon as it reads it.** That is a message, an order such as `/tidy`, or a command with `!` that ran. It stays yes. A command that was refused does not count.
-- **No, only at the end.** After Omnigent confirmed the end, the plugin reads all messages once more from the beginning. So it also finds one that Omnigent had kept back. Orchard's own message has to be there exactly once, every command with `!` has to be refused, and Omnigent has to say that no message waits, was dropped or never arrived.
-- **Otherwise unknown.** That is the case while the agent works, after you stopped the run, if something cannot be read, or if Omnigent showed a question or a permission, because it does not keep who answered.
-- **Codex cannot ask a person in Omnigent.** Its own tools for that are off in the room, because nobody would hear of the answer. The agent asks through Orchard.
-- **Another session is not covered,** also not one that somebody opens in the same room.
+- **No, only at the end,** and only if nothing is left open. After Omnigent confirmed the end, the plugin reads everything once more from the beginning. So it also finds what Omnigent had kept back. Each item has to be of a known kind and a clear author, Orchard's own message has to be there exactly once, and every command with `!` has to be refused. No message may wait, be dropped or have failed, and the room may have had no other session.
+- **Otherwise unknown.** That is the case while the agent works, after you stopped the run, and if something cannot be read or is not clear. An example is a conversation that got shorter: a person can order that, too, and Omnigent does not say who did.
+- **What a look saw is not forgotten.** Omnigent keeps questions and waiting messages mostly in its memory, and never who answered. So after a question, or a waiting message that is not Orchard's, it stays unknown. The same holds if nobody looked for more than 30 seconds, for example because Orchard was off.
+- **Two things stay invisible.** One is a question that comes and is answered between two looks, normally within a second or two. The other is a side chat that somebody opens with `/side` in Codex's own window: Codex keeps it only in its memory, and Omnigent passes it over. The second was read in the source of both, not tried.
+- **Codex cannot ask a person in Omnigent.** Its own tools for that are off in the room, because nobody would hear of the answer. The agent asks through Orchard, and its question goes to the Lead first.
+- **A permission is only shown, never decided here.** Its text is what Omnigent says, not the whole request. Two with the same words count as one if Omnigent gives them no number. So the text has to become the whole request before this plugin ever takes `decide`.
+
+## No sign of life
+
+Orchard cannot see here whether the model hangs. While the agent thinks for long or runs a command that prints nothing, all that a look can ask for stands still, just as it does if the connection to the model hangs. Codex gives up a silent connection by itself, after about half an hour, and after up to an hour if it changes the kind of connection. This is calculated from its defaults, not measured. Then the run fails, and Orchard says so.
 
 ## Codex's sandbox
 

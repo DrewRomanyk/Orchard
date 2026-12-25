@@ -32,23 +32,34 @@ const json = (text) => {
   }
 };
 
-const words = ({ content }) => (Array.isArray(content) ? content : [])
+export const words = ({ content }) => (Array.isArray(content) ? content : [])
   .map((one) => one?.text).filter((one) => typeof one === "string").join("\n");
 
 /** Whether a command with `!` was refused, by all that it printed. */
 export const isRefused = ({ stdout }) => String(stdout).replace(/\n+/g, "\n") === `${NO_BANG}\n[exit code: 77]`;
 
-/** Whether it has words of a person to this agent. What Orchard sent has none, and neither has a command that
- * was refused. */
-export function isOfPerson(item, message) {
-  const { type, kind, role, is_meta: isMeta, user_authored: isWritten } = item;
-  if (type === "terminal_command") return kind === "output" && !isRefused(item);
-  if (type === "slash_command") return true;
-  return type === "message" && role === "user" && (!isMeta || Boolean(isWritten)) && !isOrchards(item, message);
-}
+// Not "compaction", because a person can order that, too, and it does not say who did.
+const OF_THE_AGENT = [
+  "function_call", "function_call_output", "native_tool", "reasoning", "error", "resource_event",
+];
 
-/** A person can write the same words. So only the first such message is Orchard's for sure. */
-export const isOrchards = (item, message) => item.role === "user" && !item.is_meta && words(item) === message;
+/** Who wrote it: a "person", "orchard" or the "agent". Null if that is not clear, and then nobody may say that no
+ * person did. A command with `!` is of nobody if it was refused, or has no answer yet. */
+export function authorOf(item, message) {
+  const { type, kind, role, origin, is_meta: isMeta, user_authored: isWritten } = item;
+  if (type === "slash_command") return "person";
+  if (type === "terminal_command") {
+    if (kind === "output") return isRefused(item) ? "nobody" : "person";
+    return kind === "input" ? "nobody" : null;
+  }
+  if (type !== "message") return OF_THE_AGENT.includes(type) && !role && !isWritten ? "agent" : null;
+  if (role === "assistant") return isMeta || isWritten || origin ? null : "agent";
+  if (role !== "user") return null;
+  // Omnigent takes a message for one of Codex by its text alone, and a person can write the same.
+  if (isMeta) return isWritten ? "person" : null;
+  // A person can write the same words, too. So only one such message is Orchard's for sure.
+  return words(item) === message ? "orchard" : "person";
+}
 
 const UNREFUSED = "Nothing shows that this command was refused. It could read both sign-ins in the room.";
 

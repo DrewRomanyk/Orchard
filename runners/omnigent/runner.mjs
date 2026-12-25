@@ -4,6 +4,7 @@
 // home folder in there, and talks to the shared server from outside. All it knows about a run is in
 // that run's notes, so it can die at any moment. What it is about to do, it writes down first.
 import { randomUUID } from "node:crypto";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,7 +12,7 @@ import { parseArgs } from "node:util";
 
 import * as codex from "./codex.mjs";
 import { fill, isOpen, renew } from "./home.mjs";
-import { hideAll, hider, isOfPerson, isOrchards, isRefused, MOST_LINES, take } from "./log.mjs";
+import { authorOf, hideAll, hider, isRefused, MOST_LINES, take, words } from "./log.mjs";
 import { alone, Busy, hash, Lasting, Notes, Unfit } from "./notes.mjs";
 import { LAUNCHER, Missing, omnigent, system } from "./programs.mjs";
 import manifest from "./runner.json" with { type: "json" };
@@ -51,6 +52,8 @@ const ANSWERS_WITHIN = 10_000;
 const LASTS = 20 * 60 * 1000;
 // How long one look reads what the agent did. The rest comes with the next one.
 const READS_WITHIN = 3000;
+// Orchard looks each second, and one look takes at most ten. After more than this nobody knows what was there.
+const PAUSE = 30_000;
 // How often the server may fail with the same items before fewer are asked for.
 const FAILS = 3;
 // Omnigent confirmed that everything has ended which could send it more. This is for what was on its way.
@@ -249,7 +252,8 @@ class Runner {
       const session = await there.open({ host: notes.host, title, model, effort, folder });
       file.add(notes, { session });
       await there.say(session, message);
-      file.add(notes, { said: true });
+      // Before that, the agent had nothing to ask about.
+      file.add(notes, { said: true, looked: clocks() });
     } catch (error) {
       if (error instanceof Declined) file.add(notes, { refused: true });
       if (error instanceof Declined || error instanceof SignedOut) throw error;
@@ -280,6 +284,8 @@ class Runner {
   async look(ask, file) {
     const notes = file.read(), { session, nothing } = notes;
     if ((!notes.went || notes.refused) && !notes.closed) return this.seen(ask, notes, { is: "prepared" });
+    // The clock was set back. Then the two seconds after the end begin again, and not much later.
+    if (notes.ended > Date.now()) file.add(notes, { ended: Date.now() });
     // How the agent ended counts only after a last look at the commands of people.
     const isUnchecked = session && notes.ending && !notes.isForced;
     if (!notes.over && !isUnchecked && (nothing || !notes.went)) {
@@ -307,6 +313,7 @@ class Runner {
       this.finish(file, notes, notes.isForced ? notes.ending : { is: "unknown" });
       return this.seen(ask, notes, this.over(notes), this.gone(file, notes));
     }
+    this.watch(file, notes, now);
     if (notes.isLost && now.host_online !== false) {
       file.add(notes, { isLost: false, losses: Math.min((notes.losses ?? 0) + 1, MOST_LOSSES) });
     }
@@ -474,7 +481,8 @@ class Runner {
         const end = page.data.findIndex(({ id }) => id === notes.final) + 1 || page.data.length;
         const room = MOST_LINES - (own.length - told) - read.lines.length;
         const items = page.data.slice(0, end), taken = take(items, room, how);
-        if (!notes.steered && items.some((one) => isOfPerson(one, how.message))) file.add(notes, { steered: true });
+        const isOfPerson = (one) => authorOf(one, how.message) === "person";
+        if (!notes.steered && items.some(isOfPerson)) file.add(notes, { steered: true });
         read.lines.push(...taken.lines);
         read.item = taken.place ?? read.item;
         isEnd = taken.isFull || page.isWhole || !page.data.length;
@@ -503,23 +511,40 @@ class Runner {
     return times % FAILS === 0;
   }
 
+  /** What only this look can see. Omnigent keeps most of it in its memory, and never who answered a question. So
+   * after any of it, or a time in which nobody looked, no person can be ruled out any more. */
+  watch(file, notes, now) {
+    const at = clocks(), since = at.map((one, n) => one - notes.looked?.[n]), { runner_id: runner } = now;
+    const isPause = !since.every((one) => one >= 0 && one <= PAUSE);
+    // After `/clear` this session has none any more.
+    const isOther = notes.runner && notes.runner !== runner && !notes.ended;
+    if (!notes.isUnsure && (isPause || isOther || !isQuiet(now, notes))) file.add(notes, { isUnsure: true });
+    if (!notes.runner && label(runner) === runner) file.add(notes, { runner });
+    // Not at each look, because it goes to the disk.
+    if (!(since[0] >= 0 && since[0] < PAUSE / 6)) file.add(notes, { looked: at });
+  }
+
   /** Whether a person wrote to this agent in Omnigent. The log can say yes at any time. No is a claim, so it needs
-   * all messages once more from the beginning, after the end: one that Omnigent kept back comes in at its old
-   * place. Until all of that is sure, it stays unknown. */
+   * all items once more from the beginning, after the end, and each of them has to be understood. Whatever is not
+   * sure leaves it unknown. */
   async people(file, notes, there) {
-    // Omnigent keeps no trace of who answered a question, or if anybody did.
-    if (notes.steered !== undefined || !notes.isConfirmed || notes.wishes || !this.isSettled(notes)) return;
-    const { session, demands: { message } } = notes;
+    if (notes.steered !== undefined || !notes.isConfirmed || !this.isSettled(notes)) return;
+    const { session, host, runner, isUnsure, demands: { message } } = notes;
     try {
-      if (await this.commands(there, file, notes) !== "refused" || !await there.isDelivered(session)) return;
+      const isRefused = await this.commands(there, file, notes) === "refused";
+      const now = isRefused && !isUnsure && runner && await there.see(session);
+      let isClear = now && isQuiet(now, notes) && !now.pending_inputs.length
+        && await there.isAlone(session, host, runner);
       let own = 0;
-      for (let page; !page?.isWhole;) {
-        page = await there.since(session, page?.data.at(-1).id, undefined, "message");
-        if (!page?.data.length || page.isBroken) return;
-        if (page.data.some((one) => isOfPerson(one, message))) return file.add(notes, { steered: true });
-        own += page.data.filter((one) => isOrchards(one, message)).length;
+      for (let page; !notes.steered && !page?.isWhole;) {
+        page = await there.since(session, page?.data.at(-1).id);
+        if (!page?.data.length) return;
+        const authors = page.data.map((one) => authorOf(one, message));
+        if (authors.includes("person")) file.add(notes, { steered: true });
+        isClear &&= !page.isBroken && !authors.includes(null);
+        own += authors.filter((one) => one === "orchard").length;
       }
-      if (own === 1) file.add(notes, { steered: false });
+      if (!notes.steered && isClear && own === 1) file.add(notes, { steered: false });
     } catch (error) {
       if (!isNoAnswer(error)) throw error;
     }
@@ -648,6 +673,17 @@ function forbidden(there, now) {
   }
   return null;
 }
+
+/** The clock of the computer, which can be set, and the time since it started. */
+const clocks = () => [Date.now(), Math.round(uptime() * 1000)];
+
+/** Whether nothing waits for a person, and nothing of one waits or got lost. Orchard's own message can wait. */
+const isQuiet = (now, { demands: { message } }) => {
+  const { status, pending_inputs: said } = now;
+  const rest = [now.pending_elicitations, now.dropped_pending_inputs, now.failed_inputs];
+  return status !== "waiting" && JSON.stringify(rest) === "[[],0,[]]"
+    && Array.isArray(said) && said.length < 2 && said.every((one) => words({ content: one?.content }) === message);
+};
 
 const isIdle = ({ status, background_task_count: tasks, background_work_running: works, pending_inputs: said }) =>
   ["idle", "failed"].includes(status) && !tasks && !works && !said?.length;

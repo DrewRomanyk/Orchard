@@ -311,13 +311,6 @@ export class Omnigent {
     return page;
   }
 
-  /** Whether each message that somebody sent reached the agent. One that still waits, or never got there, is in
-   * no list of items. */
-  async isDelivered(session) {
-    const now = await this.see(session);
-    return JSON.stringify([now?.pending_inputs, now?.dropped_pending_inputs, now?.failed_inputs]) === "[[],0,[]]";
-  }
-
   /** Which turn answers the first message, which is Orchard's. Undefined until Codex began with it. */
   async turn(session) {
     const { data: [first] } = await this.items(session, "type=message&order=asc", 1);
@@ -337,9 +330,9 @@ export class Omnigent {
   }
 
   /** What came after one item, the oldest first. Null if that item is gone, or the next one is too long. */
-  async since(session, item, limit, type) {
+  async since(session, item, limit) {
     try {
-      return await this.items(session, `order=asc${after(item)}${type ? `&type=${type}` : ""}`, limit);
+      return await this.items(session, `order=asc${after(item)}`, limit);
     } catch (error) {
       if (error instanceof TooLong || isStale(error)) return null;
       throw error;
@@ -373,6 +366,19 @@ export class Omnigent {
     const its = data.find(({ host_id: one }) => one === host);
     if (!its && data.length >= MANY) throw new Away("Omnigent has too many sessions to find the one of this run.");
     return its?.id ?? null;
+  }
+
+  /** Whether this room had no other session. After `/clear` Omnigent makes a new one that names no host, only the
+   * same runner, and its list leaves out side chats. It begins with the newest, so none is missing once the one of
+   * this run is there. */
+  async isAlone(session, host, runner) {
+    const sides = await this.call("GET", `${path(session)}/side_chats?limit=1`);
+    const { data } = await this.call("GET", `/v1/sessions?include_archived=true&kind=any&limit=${MANY}`, null,
+      { most: HISTORY }) ?? {};
+    if (!Array.isArray(sides?.data) || sides.data.length || !Array.isArray(data)) return false;
+    const isElsewhere = (one) => isText(one?.id) && one.host_id !== host && one.runner_id !== runner
+      && one.parent_session_id !== session;
+    return data.some((one) => one?.id === session) && data.every((one) => one?.id === session || isElsewhere(one));
   }
 
   /** Ends Codex there. Omnigent answers once its program in the room is gone. */

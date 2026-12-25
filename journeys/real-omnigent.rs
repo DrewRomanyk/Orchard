@@ -198,10 +198,21 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
     ] {
         assert_eq!(log.matches(&shown).count(), times, "{shown}\n{log}");
     }
-    // Omnigent has Orchard's message once, and both commands were refused. So nobody wrote to this agent.
-    let nobody = "SELECT count(*) FROM plugin_runs WHERE steered=0";
-    until("steered", || {
-        (place.number(nobody) == Some(1)).then_some(())
+    // Somebody had another session in that room. In the next run nobody does anything, and only there Orchard
+    // hears that no person wrote.
+    let runs = |steered: &str| {
+        let count = format!("SELECT count(*) FROM plugin_runs WHERE steered IS {steered}");
+        place.number(&count).unwrap()
+    };
+    assert_eq!((runs("NULL"), runs("0")), (1, 0));
+    let task = host.add_task(&project, "Quiet hours again");
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, text(&account["account"]));
+    host.tap(&path, &body);
+    host.until(&task, "Implement", |phase| phase["status"] != "working");
+    let log = host.log_text(phase(&host.task(&task), "Implement"));
+    until(&format!("steered\n{log}"), || {
+        (runs("0") == 1).then_some(())
     });
     host.stop();
 }
