@@ -1028,7 +1028,11 @@ export type LineStart = {
   asks?: Asks,
 };
 
-export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
+/**
+ * `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
+ * helps to find a fault, so it is no problem by itself.
+ */
+export type LogKind = "said" | "ran" | "edited" | "orchard" | "room" | "problem";
 
 export type LogLine = {
   n: number,
@@ -3091,7 +3095,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LogKind: ["said", "ran", "edited", "orchard", "problem"],
+  LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind" },
   Message: { kind: "MessageKind" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question"],

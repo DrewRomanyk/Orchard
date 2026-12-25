@@ -3,7 +3,7 @@ import type { Read } from "../api/host.ts";
 import type { LogLine, Run } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Wait, When } from "../ui/parts.tsx";
+import { Summary, Wait, When } from "../ui/parts.tsx";
 import { useHost, useRead } from "../ui/use.ts";
 import { count, isOver, logWord } from "../ui/words.ts";
 
@@ -46,12 +46,30 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
           <Button variant="outline" onClick={() => end.current?.focus()}>Go to the end</Button>
         </p>
       )}
-      <div className="@container w-full font-sans text-base">
-        <ol className="grid list-none grid-cols-[auto_minmax(min-content,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
-      </div>
+      <Listed lines={shown.filter((line) => line.kind !== "room")} />
+      <OfRoom lines={shown.filter((line) => line.kind === "room")} run={run} />
       <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : run?.endedAt ? "It ended, and its last lines can still come." : "More follows while it works."}</p>
       {run && isOver(run) && whole && atEnd && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
     </>
+  );
+}
+
+function Listed({ lines }: { lines: LogLine[] }) {
+  return (
+    <div className="@container w-full font-sans text-base">
+      <ol className="grid list-none grid-cols-[auto_minmax(min-content,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{lines.map((line) => <Line key={line.n} line={line} />)}</ol>
+    </div>
+  );
+}
+
+/** What the program in the closed room printed. It only helps to find a fault, so it opens by itself only once the run failed. */
+function OfRoom({ lines, run }: { lines: LogLine[]; run: Run | undefined }) {
+  if (!lines.length) return null;
+  return (
+    <details className="w-full" open={run?.ending === "failed" || run?.ending === "lost"}>
+      <Summary>What the program in the closed room printed ({count(lines.length, "line")})</Summary>
+      <Listed lines={lines} />
+    </details>
   );
 }
 

@@ -111,6 +111,7 @@ export const logWord: Record<LogLine["kind"], string> = {
   ran: "Ran",
   edited: "Edited",
   orchard: "Orchard",
+  room: "Room",
   problem: "Problem",
 };
 

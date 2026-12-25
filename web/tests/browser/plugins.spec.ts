@@ -413,6 +413,31 @@ test("the log of a run that is still being closed does not count as read", async
   await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeEnabled();
 });
 
+test("what the program in a closed room printed is folded away, and open at once when the run failed", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-drafts-build");
+  const lines = mock.world.logs.get(phase.id)!;
+  const last = lines.at(-1)!;
+  lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
+  phase.run!.ending = "finished";
+  await orchard.open("tasks/t-drafts");
+  await page.getByRole("button", { name: "Open its log" }).click();
+  const title = page.getByText("What the program in the closed room printed (1 line)");
+  const line = page.getByRole("listitem").filter({ hasText: "Connected as orchard-c8b79fe7" });
+  await expect(title).toBeVisible();
+  await expect(line).toBeHidden();
+  await expect(page.getByText("The worker ended.", { exact: true })).toBeVisible();
+  await title.click();
+  await expect(line).toContainText("Room");
+  await expect(line).not.toContainText("Problem");
+  await audit(page);
+  await title.click();
+  await expect(line).toBeHidden();
+  phase.run!.ending = "failed";
+  mock.changed([task.id]);
+  await expect(line).toBeVisible();
+});
+
 test("a run says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [review, task] = mock.phase("t-pays-review");

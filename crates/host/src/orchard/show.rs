@@ -1052,6 +1052,7 @@ pub fn log_line(line: store::LogLine) -> LogLine {
             store::LogKind::Ran => LogKind::Ran,
             store::LogKind::Edited => LogKind::Edited,
             store::LogKind::Orchard => LogKind::Orchard,
+            store::LogKind::Room => LogKind::Room,
             store::LogKind::Problem => LogKind::Problem,
         },
         text: line.text,

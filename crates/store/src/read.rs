@@ -887,8 +887,8 @@ impl Store {
         after: i64,
         limit: i64,
     ) -> Result<Vec<LogLine>> {
-        let rows: Vec<(i64, i64, String, String, String)> = sqlx::query_as(
-            "SELECT n,generation,at,kind,text FROM log_lines
+        let rows: Vec<(i64, i64, String, String, String, bool)> = sqlx::query_as(
+            "SELECT n,generation,at,kind,text,from_room FROM log_lines
             WHERE space=? AND phase=? AND n>? ORDER BY n LIMIT ?",
         )
         .bind(space)
@@ -899,11 +899,14 @@ impl Store {
         .await?;
         let rows = rows.into_iter();
         Ok(rows
-            .map(|(n, generation, at, kind, text)| LogLine {
+            .map(|(n, generation, at, kind, text, from_room)| LogLine {
                 n,
                 generation,
                 at,
-                kind: LogKind::named(&kind).unwrap_or(LogKind::Problem),
+                kind: match from_room {
+                    true => LogKind::Room,
+                    false => LogKind::named(&kind).unwrap_or(LogKind::Problem),
+                },
                 text,
             })
             .collect())

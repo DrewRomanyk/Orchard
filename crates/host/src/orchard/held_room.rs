@@ -152,7 +152,8 @@ impl Orchard {
         })
     }
 
-    /// Its program is no agent. What it says is for whoever looks for a fault.
+    /// Its program is no agent, and many write all they say to their error output. So nothing of it is
+    /// a problem by itself. It is for whoever looks for a fault.
     fn hear_room(
         &self,
         worker: &Worker,
@@ -170,11 +171,10 @@ impl Orchard {
                 let mut lines = Vec::new();
                 for event in batch.drain(..) {
                     match event {
-                        // The rest is Orchard's own, about the way out.
-                        Event::Line(line) if line.kind == LineKind::Problem => {
-                            let text =
-                                format!("The program in the closed room says: {}", line.text);
-                            lines.push((log_kind(line.kind), text));
+                        // The rest is Orchard's own, about the way out. That includes the one
+                        // problem that everybody has to see: it sent out more than the log holds.
+                        Event::Line(line) if line.kind == LineKind::Problem && !line.always => {
+                            lines.push((LogKind::Room, line.text));
                         }
                         Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
                         Event::Ended(ended) => how = Some(in_words(ended.ending)),

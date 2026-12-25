@@ -391,6 +391,9 @@ CREATE TABLE IF NOT EXISTS log_lines (
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     kind TEXT NOT NULL CHECK (kind IN ('said', 'ran', 'edited', 'orchard', 'problem')),
     text TEXT NOT NULL,
+    -- 1 for what the program in the run's closed room printed. Its kind is 'orchard' then. A kind of
+    -- its own would need this whole table anew, only for the check above.
+    from_room INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1)),
     PRIMARY KEY (space, phase, n),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
