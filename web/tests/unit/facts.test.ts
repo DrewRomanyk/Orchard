@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Account, HelpRequest, Phase, Task } from "../../src/api/types.ts";
-import { accountsChanged, terms, whyFinal } from "../../src/screens/facts.ts";
+import { accountsChanged, steeredChanged, terms, whyFinal } from "../../src/screens/facts.ts";
 
 test("the Lead's answer can be corrected until its phase is accepted or the design is approved again", () => {
   const why = (status: Phase["status"], approval: number) =>
@@ -11,6 +11,14 @@ test("the Lead's answer can be corrected until its phase is accepted or the desi
   assert.match(why("done", 1)!, /To correct it, reopen Build first/);
   // A note would be refused too.
   assert.match(why("done", 2)!, /newer approval.*reopen Build and say what should change/);
+});
+
+test("that somebody wrote to the agent is news, and that nobody can tell is none", () => {
+  const says = (word: "yes" | "unknown" | "not_yet") => ({ word, products: ["Omnigent"] });
+  assert.equal(steeredChanged(says("not_yet"), says("unknown")), undefined);
+  assert.equal(steeredChanged(says("not_yet"), undefined), undefined);
+  assert.equal(steeredChanged(undefined, says("unknown")), undefined);
+  for (const was of [undefined, says("not_yet"), says("unknown")]) assert.match(steeredChanged(was, says("yes"))!, /somebody also wrote/);
 });
 
 test("the first answer of a tool is no change, but everything the owner could rely on is one", () => {

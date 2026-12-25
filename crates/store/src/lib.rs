@@ -53,7 +53,8 @@ pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
-    KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, TakenBack, Yes,
+    KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
+    Yes,
 };
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{

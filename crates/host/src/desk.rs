@@ -954,6 +954,8 @@ pub enum About {
     ChangedTests,
     Checks,
     Reviews,
+    /// Somebody else wrote to its agents, or Orchard cannot tell. Not there if nobody did.
+    Steered,
     WorkerSays,
     WorkerEvidence,
 }

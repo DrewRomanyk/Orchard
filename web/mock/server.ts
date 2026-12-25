@@ -2314,11 +2314,16 @@ export class Mock {
 
   finish(phase: T.Phase, task: T.Task): void {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
+    const wrote = phase.result?.steered?.word === "yes" ? phase.result.steered : undefined;
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
     delete phase.run!.lastSign;
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso(), ...(isReview(phase) && { review: { word: "clear", generation: phase.run!.generation } }) };
+    const plugin = this.world.accounts.find((one) => one.id === phase.run!.accountId)?.plugin;
+    // The plugins of this story say nothing about it.
+    const steered = wrote ?? (plugin !== undefined && { word: "unknown" as const, products: [this.world.plugins.attached.find((one) => one.id === plugin)?.accounts[0]?.product ?? plugin] });
+    if (steered) phase.result.steered = steered;
     if (task.review) Object.assign(phase.result, { summary: "It rings, and once too late.", findings: FOUND, review: { word: "findings", generation: phase.run!.generation } });
     phase.takenUp.push(...phase.waiting.filter((m) => ["note", "decision", "interpretation"].includes(m.kind)));
     phase.waiting = [];

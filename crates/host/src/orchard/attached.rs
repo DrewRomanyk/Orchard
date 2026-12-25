@@ -2,7 +2,7 @@
 //! that the owner confirmed. A plugin's own words are never taken for Orchard's.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::{OsStr, OsString},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -836,6 +836,13 @@ impl Orchard {
             changed,
             room: answer.room(account).map(rooms::Facts::show),
         }
+    }
+
+    /// The name that each plugin gives its product, by the ID of the plugin.
+    pub(super) fn products(&self) -> BTreeMap<String, String> {
+        let named =
+            |one: &Arc<Attached>| Some((one.id.clone(), said(&one.answer().ok()?.told.name)));
+        self.attached.iter().filter_map(named).collect()
     }
 
     pub(super) fn plugin_called(&self, id: &str) -> Reply<&Arc<Attached>> {

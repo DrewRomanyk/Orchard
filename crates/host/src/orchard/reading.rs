@@ -6,9 +6,9 @@ use std::{collections::BTreeSet, mem::take};
 
 use orchard_core::{delivery::RESULT, touched::Touched};
 use orchard_runner::{Changes, Commit, steers};
-use orchard_store::{Batch, Ran, Worker};
+use orchard_store::{Batch, Ran, Steered, Worker, Wrote};
 
-use super::{Orchard, Reply, SPACE, nothing_here, runner};
+use super::{Orchard, Reply, SPACE, nothing_here, runner, show};
 use crate::desk::{About, ResultPiece, ResultToRead};
 
 /// How many bytes of what changed a Lead reads for one result. The owner has a longer one.
@@ -38,6 +38,17 @@ impl Reading {
             parts: cut(pieces),
             given: BTreeSet::new(),
         }
+    }
+
+    /// One more part, for something short that it does not hold yet. Whoever adds it also says it, so
+    /// it counts as given.
+    pub fn add(&mut self, news: ResultPiece) -> bool {
+        let is_news = !self.parts.iter().flatten().any(|piece| *piece == news);
+        if is_news {
+            self.parts.push(vec![news]);
+            self.given.insert(self.parts.len());
+        }
+        is_news
     }
 }
 
@@ -173,6 +184,19 @@ fn piece(about: About, text: impl Into<String>) -> ResultPiece {
     }
 }
 
+/// Whether somebody else wrote to the agents of a result. `products` are the names of theirs.
+fn who_wrote(wrote: Wrote, products: &[String]) -> String {
+    let (says, and) = match wrote {
+        Wrote::Yes => ("Somebody also wrote", " and "),
+        Wrote::Unknown => ("Orchard cannot tell whether somebody also wrote", " or "),
+        Wrote::NotYet => (
+            "Orchard cannot tell yet whether somebody also wrote",
+            " or ",
+        ),
+    };
+    format!("{says} to this agent in {}.", products.join(and))
+}
+
 fn named(about: About, name: String, text: String) -> ResultPiece {
     ResultPiece {
         name: Some(name),
@@ -254,26 +278,44 @@ impl Orchard {
         worker: &Worker,
         result: &str,
     ) -> Reply<Option<String>> {
-        let missing = self.live.unread(worker, result);
-        if missing.as_ref().is_some_and(Vec::is_empty) {
-            return Ok(None);
-        }
         let offer = self.store.result_offer(SPACE, result).await?;
         if !offer.is_some_and(|offer| offer.with_lead) {
             // The store says what became of it.
             return Ok(None);
         }
-        let first = match missing {
-            None => "Call take_messages, and then read each part with read_result.".into(),
-            Some(parts) => {
+        // Only a yes. An "unknown" at the end of a run would hold up nearly every answer.
+        let steered = self.store.steered(SPACE, result).await?;
+        let wrote = steered.filter(|one| one.wrote == Wrote::Yes);
+        let news = wrote.map(|one| self.who_wrote(&one));
+        let news = news.filter(|news| (self.live).tells(worker, result, news.clone()));
+        let missing = self.live.unread(worker, result);
+        let first = match (missing, news) {
+            (None, _) => "Call take_messages, and then read each part with read_result.".into(),
+            (Some(parts), None) if parts.is_empty() => return Ok(None),
+            (Some(parts), Some(news)) if parts.is_empty() => {
+                return Ok(Some(format!(
+                    "This came up since you began to read this result, so nothing was accepted: \
+                     {} Judge it again with that, and then answer.",
+                    news.text
+                )));
+            }
+            (Some(parts), news) => {
                 let parts: Vec<_> = parts.iter().map(|part| part.to_string()).collect();
-                format!("These parts are missing: {}.", parts.join(", "))
+                let news = news
+                    .map(|news| format!("{} ", news.text))
+                    .unwrap_or_default();
+                format!("{news}These parts are missing: {}.", parts.join(", "))
             }
         };
         Ok(Some(format!(
             "You have not read all of this result, so nothing was accepted. {first} Answer after \
              the last one."
         )))
+    }
+
+    fn who_wrote(&self, steered: &Steered) -> ResultPiece {
+        let products = show::named(&steered.plugins, &self.products());
+        piece(About::Steered, who_wrote(steered.wrote, &products))
     }
 
     async fn result_to_read(
@@ -352,6 +394,9 @@ impl Orchard {
             ),
             piece(About::Checks, lines(checks, "The project has none.")),
             piece(About::Reviews, lines(reviews, "None of this commit.")),
+        ]);
+        pieces.extend(found.steered.as_ref().map(|one| self.who_wrote(one)));
+        pieces.extend([
             piece(About::WorkerSays, &*found.summary),
             piece(
                 About::WorkerEvidence,

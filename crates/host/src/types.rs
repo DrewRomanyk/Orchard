@@ -134,6 +134,10 @@ words! {
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// - `yes`: somebody did.
+    /// - `unknown`: Orchard cannot tell.
+    /// - `not_yet`: Orchard cannot tell before the run is closed.
+    enum SteeredWord { Yes, Unknown, NotYet, }
     /// - `blocks`: it must not be taken like this.
     /// - `matters`: it should be repaired.
     /// - `small`: it can stay, also beside the word `clear`.
@@ -1019,6 +1023,15 @@ sent! {
         review: Reviewed,
         /// What the review of a pull request found, the heaviest first. Absent if it has no such list.
         findings: Vec<Finding>,
+        /// Whether somebody wrote to its agents outside of Orchard. Absent if nobody did, and if
+        /// Orchard ran them itself. It blocks nothing.
+        steered: Steered,
+    }
+
+    struct Steered {
+        word: SteeredWord,
+        /// The names of the products that this is about.
+        products: Vec<String>,
     }
 
     /// Words of a reviewer who read what somebody else wrote. The place was in the reviewed commit.

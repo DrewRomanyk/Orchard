@@ -329,6 +329,15 @@ impl Live {
         Some((reading.give(part), reading.parts()))
     }
 
+    /// Tells the run something that came up after it began to read this result. Returns whether it
+    /// is news. It counts as read, because it stands in the answer to this call.
+    pub fn tells(&self, worker: &Worker, result: &str, news: ResultPiece) -> bool {
+        let mut live = lock(&self.0);
+        let run = live.get_mut(&key(worker));
+        let reading = run.and_then(|run| run.reading.get_mut(result));
+        reading.is_some_and(|reading| reading.add(news))
+    }
+
     /// The parts of this result that the run did not read yet. `None` if it cannot read it.
     pub fn unread(&self, worker: &Worker, result: &str) -> Option<Vec<usize>> {
         let live = lock(&self.0);

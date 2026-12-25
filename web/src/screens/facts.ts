@@ -1,4 +1,4 @@
-import type { Account, HelpRequest, Message, Phase, Project, Task, UsageLimit, Whose } from "../api/types.ts";
+import type { Account, HelpRequest, Message, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
@@ -46,6 +46,9 @@ export const LEFT_OUT = "which phases you went on without";
 /** The result that waits for the owner's decision. Anything they write to the worker makes it outdated. */
 export const undecided = ({ status, result }: Phase) =>
   (status === "result" && result && !result.decision ? { id: result.id, commit: result.commit } : undefined);
+
+/** That somebody wrote is news. That Orchard cannot tell is none, or nearly every result would hold up a tap when its run closes. */
+export const steeredChanged = (_: Steered | undefined, now: Steered | undefined) => (now?.word === "yes" ? "whether somebody also wrote to this agent" : undefined);
 
 /** Why the owner cannot correct the Lead's answer now. The Host refuses it for the same two reasons. */
 export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string | undefined {

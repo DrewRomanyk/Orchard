@@ -298,6 +298,7 @@ impl Orchard {
                 .collect(),
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
+            products: self.products(),
             unseen: self.live.out_of_sight(),
             stuck: lock(&self.stuck).clone(),
             chosen: Vec::new(),

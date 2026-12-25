@@ -199,6 +199,14 @@ const CASES: Record<string, Case> = {
   accept: {
     at: "tasks/t-late", before: passing, button: /^Accept commit/, change: newResult, within: deciding, says: /result/, sends: { decision: "accept" },
   },
+  "accept, when it turns out that somebody wrote to the agent": {
+    at: "tasks/t-late", before: (o) => {
+      passing(o);
+      o.mock.phase("t-late-build")[0].result!.steered = { word: "not_yet", products: ["Omnigent"] };
+    }, button: /^Accept commit/,
+    change: (o) => (o.mock.phase("t-late-build")[0].result!.steered = { word: "yes", products: ["Omnigent"] }),
+    says: /whether somebody also wrote to this agent/, sends: { decision: "accept" },
+  },
   "accept, when a check changes": {
     at: "tasks/t-late", before: passing, button: /^Accept commit/,
     change: (o) => (o.mock.phase("t-late-build")[0].checks[0]!.state = "unknown"), says: /Repository checks/,

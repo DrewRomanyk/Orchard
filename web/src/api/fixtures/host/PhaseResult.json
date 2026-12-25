@@ -11,6 +11,13 @@
     },
     "publication": 3,
     "revision": 1,
+    "steered": {
+      "products": [
+        "T3 Code",
+        "Omnigent"
+      ],
+      "word": "not_yet"
+    },
     "summary": "Done.",
     "testIt": {
       "folder": "/tide-try-c1",
@@ -114,6 +121,13 @@
       "word": "findings"
     },
     "revision": 1,
+    "steered": {
+      "products": [
+        "T3 Code",
+        "Omnigent"
+      ],
+      "word": "yes"
+    },
     "summary": "Done."
   }
 ]

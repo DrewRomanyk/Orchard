@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, opened, test, type Orchard } from "./orchard.ts";
+import { audit, expect, opened, overview, test, type Orchard } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -667,6 +667,40 @@ test("the word of a review stands with who said it, and not as a check", async (
   // The made-up Host ends a review with a word, as the real one does.
   orchard.mock.finish(review, task);
   expect(review.result!.review).toEqual({ word: "clear", generation: 2 });
+});
+
+test("a result says if somebody else wrote to its agent, and blocks nothing", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-late-build");
+  build.checks.forEach((c) => (c.state = "pass"));
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const accept = result.getByRole("button", { name: /^Accept commit/ });
+  await expect(accept).toBeEnabled();
+  // Orchard ran this one itself, or its plugin said that nobody did.
+  await expect(result).not.toContainText("to this agent");
+
+  const says = async (steered: Required<NonNullable<typeof build.result>>["steered"], text: string) => {
+    build.result!.steered = steered;
+    orchard.mock.changed([task.id], []);
+    await expect(result.getByText(text, { exact: true })).toBeVisible();
+  };
+  await says({ word: "not_yet", products: ["Omnigent"] }, "Orchard cannot tell yet whether somebody also wrote to this agent in Omnigent.");
+  await says({ word: "unknown", products: ["T3 Code", "Omnigent"] }, "Orchard cannot tell whether somebody also wrote to this agent in T3 Code or Omnigent.");
+  await expect(accept).toBeEnabled();
+  await expect(result.getByRole("button", { name: "See the log" })).toHaveCount(0);
+  await audit(page);
+
+  await says({ word: "yes", products: ["T3 Code", "Omnigent"] }, "Somebody also wrote to this agent in T3 Code and Omnigent.");
+  await result.getByRole("button", { name: "I read what changed" }).click();
+  await audit(page);
+  await result.getByRole("button", { name: "See the log" }).click();
+  await expect(opened(page)).toContainText("Started from save 3 with design r1.");
+  await overview(page);
+  await accept.click();
+  await expect(page.getByRole("button", { name: /Build Done/ })).toBeVisible();
+  // It stays with the decided result.
+  await page.getByRole("button", { name: /Build Done/ }).click();
+  await expect(result).toContainText("Somebody also wrote to this agent in T3 Code and Omnigent.");
 });
 
 test("a result that is with the Lead asks for nothing, and the owner can still have it", async ({ page, orchard }) => {
