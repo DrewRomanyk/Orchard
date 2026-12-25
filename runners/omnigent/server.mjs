@@ -7,6 +7,10 @@ import { label } from "./text.mjs";
 export class Away extends Error {}
 /** Neither it nor the room can be reached now. What runs there can go on. */
 export class Lost extends Away {}
+/** Its answer is longer than this plugin reads. */
+export class TooLong extends Away {}
+/** It no longer has this session. */
+export class Gone extends Away {}
 /** It answered, and does not take this sign-in. */
 export class SignedOut extends Error {}
 /** It takes the lasting sign-in, but not this access that came from it. */
@@ -60,7 +64,7 @@ async function read(body, most) {
   for await (const part of body ?? []) {
     parts.push(part);
     size += part.length;
-    if (size > most) throw new Error("This is too long.");
+    if (size > most) throw new TooLong("Omnigent says more than this plugin reads.");
   }
   return Buffer.concat(parts).toString("utf8");
 }
@@ -77,7 +81,8 @@ export async function ask(server, path, {
       method, headers, body, redirect: "manual", signal: AbortSignal.timeout(left),
     });
     text = await read(answer.body, most);
-  } catch {
+  } catch (error) {
+    if (error instanceof TooLong && most === HISTORY) throw error;
     if (answer) throw strange(server, answer.status);
     throw new Lost(`${place(server)} does not answer.`);
   }
@@ -175,8 +180,22 @@ const OPENS_WITHIN = 15_000, STARTS_WITHIN = 22_000;
 const MANY = 1000;
 // How much of a history is read at once, and how often. What a command printed can be long.
 const PAGE = 50, PAGES = 40;
+export const fewer = (limit = PAGE) => Math.ceil(limit / 8);
 
 export const isMessage = ({ type }) => type === "message";
+
+// What this plugin reads of each kind has to be a text, if it is there.
+const TEXTS = {
+  message: ["role"], function_call: ["name", "arguments"], function_call_output: ["output"],
+  terminal_command: ["kind", "input", "stdout"], error: ["message", "level"],
+};
+const isFit = (one) => {
+  if (!isText(one?.id) || label(one.id, 150) !== one.id || !isText(one.type)) return false;
+  const names = ["response_id", ...Object.hasOwn(TEXTS, one.type) ? TEXTS[one.type] : []];
+  const texts = names.map((name) => one[name]);
+  if (isMessage(one) && Array.isArray(one.content)) texts.push(...one.content.map((part) => part?.text));
+  return texts.every((text) => (text ?? "") === "" || isText(text));
+};
 
 /** Codex runs a message that starts with `!` as a command beside its sandbox. That was tried. One that
  * starts with `/` is an order to its window. What nobody can see before that sign does not count. */
@@ -189,14 +208,25 @@ export function refuseCommand(text) {
 
 /** What Orchard asks there, as the owner. */
 export class Omnigent {
-  constructor(server, token, isAdmin) {
-    Object.assign(this, { server, token, isAdmin });
+  constructor(server, token, isAdmin, hide) {
+    Object.assign(this, { server, token, isAdmin, hide, until: Infinity });
   }
 
-  async call(method, path, body, { patience, most } = {}) {
+  /** Whether that time is over. It can end a moment before the clock says so. */
+  get isLate() {
+    return Date.now() > this.until - 50;
+  }
+
+  /** From now on, all questions together have only so long. */
+  hurry(time) {
+    this.until = Date.now() + time;
+  }
+
+  async call(method, path, body, { patience = PATIENCE, most } = {}) {
     const isForm = body instanceof FormData;
     const { status, said } = await ask(this.server, path, {
-      method, patience, most, body: isForm ? body : body && JSON.stringify(body),
+      method, most, patience: Math.min(patience, this.until - Date.now()),
+      body: isForm ? body : body && JSON.stringify(body),
       headers: {
         authorization: `Bearer ${this.token}`,
         // Omnigent would ask a model for a title, and that can cost.
@@ -208,8 +238,9 @@ export class Omnigent {
     if (status >= 400 && status < 500 && isItsOwn(said)) {
       if (status === 401) throw new Expired("Omnigent no longer accepts Orchard's sign-in. Sign in again.");
       if (status === 404) return null;
-      const why = plain(said.error?.message, 500);
-      throw new Declined(why ? `Omnigent refused: ${why}` : `Omnigent refused (HTTP ${status}).`);
+      const why = plain(this.hide(said.error?.message), 500);
+      const refusal = new Declined(why ? `Omnigent refused: ${why}` : `Omnigent refused (HTTP ${status}).`);
+      throw Object.assign(refusal, { code: said.error?.code });
     }
     throw strange(this.server, status);
   }
@@ -253,29 +284,78 @@ export class Omnigent {
     return now;
   }
 
-  async items(session, which) {
-    const said = await this.call("GET", `${path(session)}/items?${which}`, null, { most: HISTORY }) ?? {};
+  /** One page of its history, without what has a strange form. `isBroken` is that some of that stands before
+   * the last one of these, and `isWhole` that nothing at all comes after it. `isStuck` is that all of it has one
+   * and more follows. */
+  async page(session, which, limit = PAGE) {
+    const said = await this.call("GET", `${path(session)}/items?${which}&limit=${limit}`, null, { most: HISTORY });
+    if (!said) throw new Gone("Omnigent no longer has this session.");
     if (!Array.isArray(said.data)) throw strange(this.server, 200);
-    return said;
+    const data = said.data.filter(isFit), isBroken = said.data.lastIndexOf(data.at(-1)) >= data.length;
+    const isWhole = said.has_more === false && data.at(-1) === said.data.at(-1);
+    return { data, isBroken, isWhole, isStuck: !data.length && said.has_more !== false };
+  }
+
+  /** The same with fewer, as long as they are too long for one answer. If none of these can be read, once more
+   * with many. */
+  async items(session, which, limit = PAGE) {
+    let page;
+    try {
+      page = await this.page(session, which, limit);
+    } catch (error) {
+      if (!(error instanceof TooLong) || limit === 1) throw error;
+      return this.items(session, which, fewer(limit));
+    }
+    if (page.isStuck && limit < PAGE) page = await this.page(session, which, PAGE);
+    if (page.isStuck) throw new TooLong("Omnigent has too many items that this plugin cannot read.");
+    return page;
   }
 
   /** Which turn answers the first message, which is Orchard's. Undefined until Codex began with it. */
   async turn(session) {
-    const { data: [first] } = await this.items(session, "type=message&order=asc&limit=1");
+    const { data: [first] } = await this.items(session, "type=message&order=asc", 1);
     return label(first?.response_id) ?? undefined;
   }
 
   /** The newest first, back to the last message of this turn, or all if it has none. */
   async backTo(session, turn) {
     const all = [];
-    for (let page = 0, after = ""; page < PAGES; page += 1) {
-      const { data, has_more: more, last_id: last } = await this.items(session, `order=desc&limit=${PAGE}${after}`);
+    for (let page = 0; page < PAGES; page += 1) {
+      const { data, isWhole } = await this.items(session, `order=desc${after(all.at(-1)?.id)}`);
       all.push(...data);
-      if (more === false || data.some((one) => isMessage(one) && one.response_id === turn)) return all;
-      if (!isText(last)) throw strange(this.server, 200);
-      after = `&after=${encodeURIComponent(last)}`;
+      if (isWhole || data.some((one) => isMessage(one) && one.response_id === turn)) return all;
+      if (!data.length) throw strange(this.server, 200);
     }
     throw new Away("So much came after the agent's last words that this plugin does not find them. Look in Omnigent.");
+  }
+
+  /** What came after one item, the oldest first. Null if that item is gone, or the next one is too long. */
+  async since(session, item, limit) {
+    try {
+      return await this.items(session, `order=asc${after(item)}`, limit);
+    } catch (error) {
+      if (error instanceof TooLong || isStale(error)) return null;
+      throw error;
+    }
+  }
+
+  /** Its place, or that of an older one if it has a strange form. Empty if there is none at all. */
+  async newest(session) {
+    const { data, isWhole } = await this.items(session, "order=desc", 1);
+    if (!data.length && !isWhole) throw strange(this.server, 200);
+    return data[0]?.id ?? "";
+  }
+
+  /** What came after one item of the commands that people ran with `!`. Null if nobody can say that for
+   * sure. */
+  async commands(session, item) {
+    try {
+      const page = await this.page(session, `type=terminal_command&order=asc${after(item)}`);
+      return page.isBroken ? null : page;
+    } catch (error) {
+      if (error instanceof TooLong || isStale(error)) return null;
+      throw error;
+    }
   }
 
   /** The one that this room was asked for, if the answer to that never came. Null if there is none. */
@@ -299,4 +379,6 @@ export class Omnigent {
   }
 }
 
+const after = (item) => (item ? `&after=${encodeURIComponent(item)}` : "");
+const isStale = ({ code }) => code === "stale_cursor";
 const path = (session) => `/v1/sessions/${encodeURIComponent(session)}`;

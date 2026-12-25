@@ -55,7 +55,8 @@ pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
-    KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, TakenBack, Yes,
+    KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
+    Yes,
 };
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
@@ -147,7 +148,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 39;
+pub const VERSION: i64 = 40;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -457,6 +458,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> '')",
         ),
         ("plugin_runs", "room", "TEXT CHECK (room <> '')"),
+        (
+            "plugin_runs",
+            "steered",
+            "INTEGER CHECK (steered IN (0, 1))",
+        ),
         (
             "log_lines",
             "from_room",

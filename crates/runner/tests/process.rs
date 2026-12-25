@@ -957,7 +957,8 @@ fn the_token_is_private_and_nowhere_else() {
 /// Cargo removes a program and puts it there again while other tests start it.
 #[test]
 fn a_test_keeps_its_program_when_cargo_replaces_it() {
-    let dir = tempfile::tempdir().unwrap();
+    // Where Cargo puts its programs. A link cannot lead to another file system, as `/tmp` can be.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let program = dir.path().join("a-tool");
     let there = |text: &str| {
         fs::write(dir.path().join("new"), text).unwrap();

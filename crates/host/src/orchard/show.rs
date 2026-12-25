@@ -51,6 +51,8 @@ pub struct Around {
     pub kept: BTreeMap<(String, i64), String>,
     /// When the tool of each worker last wrote anything, by phase and generation.
     pub last_signs: BTreeMap<(String, i64), i64>,
+    /// The name that each attached plugin gives its product, by ID.
+    pub products: BTreeMap<String, String>,
     /// The runs of now whose agents Orchard cannot see.
     pub unseen: BTreeMap<(String, i64), OutOfSight>,
     /// Why a phase that should start by itself does not, by phase, with its task.
@@ -742,6 +744,7 @@ fn phase(
                 .filter(|_| one.decision.is_none() && !full.read_only)
                 .filter(|_| full.base.as_ref() != Some(&one.commit))
                 .map(|copied| copied.test_it(&one.commit)),
+            steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
             ..result(one)
         }),
         delivery: (line.status == Status::Done && !full.read_only)
@@ -867,6 +870,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             repair: some(&offer.repair),
         }),
         test_it: None,
+        steered: None,
         findings: (!result.findings.is_empty())
             .then(|| result.findings.iter().map(finding).collect()),
         review: result.review.map(|word| Reviewed {
@@ -874,6 +878,30 @@ fn result(result: &store::ResultView) -> PhaseResult {
             generation: result.generation,
         }),
     }
+}
+
+fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered {
+    Steered {
+        word: match one.wrote {
+            store::Wrote::Yes => SteeredWord::Yes,
+            store::Wrote::Unknown => SteeredWord::Unknown,
+            store::Wrote::NotYet => SteeredWord::NotYet,
+        },
+        products: named(&one.plugins, products),
+        plugins: one.plugins.clone(),
+    }
+}
+
+/// The names of these plugins' products, each once. One that is not attached has only its ID.
+pub fn named(plugins: &[String], products: &BTreeMap<String, String>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for plugin in plugins {
+        let name = products.get(plugin).unwrap_or(plugin);
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
 }
 
 fn finding(one: &store::Finding) -> Finding {

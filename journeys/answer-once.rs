@@ -23,7 +23,8 @@ use orchard_store::{
     LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask,
     Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
     ProjectCheck, Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role,
-    Saving, SetAside, Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Yes,
+    Saving, SetAside, Shown, Steered, Store, Tap, Tapped, TaskView, Undoes, Verdict, Wording,
+    Worker, Wrote, Yes,
 };
 use sqlx::Result;
 
@@ -3562,6 +3563,96 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
         !one.log_from_plugin(&next, None, "1", None, &more, &[])
             .await?
     );
+    Ok(())
+}
+
+/// Which runs of plugins count for a result, and what they say together about somebody who wrote.
+#[tokio::test]
+async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
+    let team = Team::open().await?;
+    let [build, review, _] = &team.phases[..] else {
+        panic!()
+    };
+    let one = &team.one;
+    let known = |wrote, plugins: &[&str]| {
+        let plugins = plugins.iter().map(|id| id.to_string()).collect();
+        Some(Steered { wrote, plugins })
+    };
+    let goes = async |worker: &Worker, plugin: &str, run: &str| -> Result<()> {
+        assert!(one.record_plugin(worker, plugin, run).await?);
+        assert!(one.record_go(worker, None).await?);
+        Ok(())
+    };
+    let is_gone = async |worker: &Worker| -> Result<()> {
+        assert!(one.confirm_stopped(worker).await?);
+        assert!(one.set_aside(worker, None).await?);
+        Ok(())
+    };
+    let fails = async |worker: &Worker| -> Result<()> {
+        one.end_run(worker, Ending::Failed, "", None).await?;
+        is_gone(worker).await
+    };
+    let says = async |result: &str| team.two.steered("home", result).await;
+
+    // That nobody wrote counts only once its agent is gone.
+    let worker = team.start(build).await?;
+    goes(&worker, "t3", "run-1").await?;
+    let first = team.finish(&worker, 0, "c1").await?;
+    assert_eq!(says(&first).await?, known(Wrote::NotYet, &["t3"]));
+    assert!(one.record_steered(&worker, Some(false), true).await?);
+    assert_eq!(says(&first).await?, known(Wrote::NotYet, &["t3"]));
+    is_gone(&worker).await?;
+    assert_eq!(says(&first).await?, None);
+
+    // The next run is no part of the result that was sent back.
+    done(
+        team.decide(&first, "c1", Verdict::SendBack, "Ramps")
+            .await?,
+    );
+    let worker = team.resume(build).await?.worker;
+    goes(&worker, "t3", "run-2").await?;
+    assert!(one.record_steered(&worker, Some(true), false).await?);
+    assert_eq!(says(&first).await?, None);
+    fails(&worker).await?;
+
+    // An unknown run after a certain one takes nothing back, and one before it adds nothing.
+    let worker = team.resume(build).await?.worker;
+    goes(&worker, "omnigent", "run-3").await?;
+    fails(&worker).await?;
+    let worker = team.resume(build).await?.worker;
+    goes(&worker, "third", "run-4").await?;
+    assert!(one.record_steered(&worker, Some(true), false).await?);
+    let second = team.finish(&worker, 1, "c2").await?;
+    is_gone(&worker).await?;
+    assert_eq!(says(&second).await?, known(Wrote::Yes, &["t3", "third"]));
+    done(team.decide(&second, "c2", ACCEPT, "").await?);
+
+    // What cannot be known names each plugin once.
+    let started = one.start(tap(), review, "c2", &[], &[], on("codex", 1));
+    let mut worker = done(started.await?).worker;
+    for (plugin, run) in [("omnigent", "run-5"), ("t3", "run-6"), ("t3", "run-7")] {
+        goes(&worker, plugin, run).await?;
+        fails(&worker).await?;
+        worker = team.resume(review).await?.worker;
+    }
+    // This one never told its agent to go, so there was none to write to.
+    assert!(one.record_plugin(&worker, "other", "run-8").await?);
+    fails(&worker).await?;
+    worker = team.resume(review).await?.worker;
+    let reviewed = team.finish(&worker, 0, "r1").await?;
+    let unknown = known(Wrote::Unknown, &["omnigent", "t3"]);
+    assert_eq!(says(&reviewed).await?, unknown);
+    done(team.decide(&reviewed, "r1", ACCEPT, "").await?);
+
+    // After a reopening the later phase begins anew. The reopened one goes on.
+    done(team.reopen(&second, "Again").await?);
+    let worker = team.resume(build).await?.worker;
+    let third = team.finish(&worker, 2, "c3").await?;
+    assert_eq!(says(&third).await?, known(Wrote::Yes, &["t3", "third"]));
+    done(team.decide(&third, "c3", ACCEPT, "").await?);
+    let worker = team.resume(review).await?.worker;
+    let anew = team.finish(&worker, 1, "r2").await?;
+    assert_eq!(says(&anew).await?, None);
     Ok(())
 }
 

@@ -33,8 +33,9 @@ class Bench(Computer, Base):
         self.account = account["id"]
 
     def command(self):
-        # A start without its room is refused after a second here.
-        (node, *more), env = self.start("command", "--ready-within", "1000")
+        # A start without its room is refused after a second here, and an end comes sooner. The plugin's own tests
+        # wait as long as Orchard does.
+        (node, *more), env = self.start("command", "--ready-within", "1000", "--settles-within", "200")
         variables = [f"{name}={value}" for name, value in env.items()]
         return ["/usr/bin/env", "-i", *variables, node, "--import", str(HERE / "edge.mjs"), *more]
 

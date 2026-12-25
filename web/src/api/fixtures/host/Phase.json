@@ -147,6 +147,17 @@
       },
       "publication": 3,
       "revision": 1,
+      "steered": {
+        "plugins": [
+          "t3-code",
+          "omnigent"
+        ],
+        "products": [
+          "T3 Code",
+          "Omnigent"
+        ],
+        "word": "not_yet"
+      },
       "summary": "Done.",
       "testIt": {
         "folder": "/tide-try-c1",

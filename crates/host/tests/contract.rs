@@ -474,6 +474,7 @@ const PARTS: &[&str] = &[
     "SetAside",
     "SettingsShown",
     "Skill",
+    "Steered",
     "SuggestedAccept",
     "WorkflowChange",
     "WorkflowPhase",

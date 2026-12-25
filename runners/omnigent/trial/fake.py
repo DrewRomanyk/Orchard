@@ -17,6 +17,11 @@ PLUGIN = Path(__file__).resolve().parents[1]
 HOUR = 3600
 
 
+def of(item, name):
+    """Some tests put an item of a strange form there."""
+    return item.get(name) if isinstance(item, dict) else None
+
+
 class Server(ThreadingHTTPServer):
     """The part of Omnigent 0.27.0 that the plugin asks, after its own source and after what a real
     one said. An agent does what its first message says, and lives as long as its room."""
@@ -29,8 +34,14 @@ class Server(ThreadingHTTPServer):
         self.refresh, self.accesses, self.gives = uuid.uuid4().hex, set(), {}
         self.asked, self.polls, self.late, self.is_admin = [], 0, None, False
         self.hosts, self.gone, self.sessions, self.starts, self.lasts = set(), set(), {}, 0, HOUR
-        self.takes, self.away, self.restless = 0, set(), set()
+        self.takes, self.away, self.restless, self.counted = 0, set(), set(), 0
         self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
+        # How long a stop takes, and what somebody does just before it.
+        self.stops_after, self.on_stop, self.refuses = 0, None, None
+        # Any answer that has this item takes so many seconds.
+        self.slow, self.wish = {}, "Run: cargo fetch"
+        # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
+        self.log = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def end(self):
@@ -67,7 +78,7 @@ class Server(ThreadingHTTPServer):
             return
         self.starts += 1
         what = text.split()[0]
-        self.says(session, "user")
+        self.says(session, "user", text)
         session.update({
             "works": {"status": "running", "alive": ["agent"]},
             "finishes": {"status": "idle"}, "talks": {"status": "idle"},
@@ -77,17 +88,31 @@ class Server(ThreadingHTTPServer):
             "limited": {"status": "failed", "error": "You\u2019ve hit your usage limit. Try again later."},
             "crashes": {"status": "failed", "error": "stream disconnected"},
         }[what])
+        for n in range(1, 13) if what == "talks" else ():
+            self.says(session, "assistant", f"Line {n}", phase="commentary")
         if what not in ("works", "limited", "crashes"):
             self.says(session, "assistant", phase="final_answer")
 
-    def says(self, session, role, **more):
+    def says(self, session, role, text="Hello", **more):
         """Each message of somebody begins a turn."""
         session["turn"] += role == "user"
-        self.does(session, "message", role=role, content=[], **more)
+        return self.does(session, "message", role=role, content=[{"type": "text", "text": text}], **more)
 
-    def does(self, session, kind, **more):
-        items = session["items"]
-        items.append({"id": f"i-{len(items)}", "type": kind, "response_id": f"codex_{session['turn']}", **more})
+    def does(self, session, kind, /, **more):
+        self.counted += 1
+        one = {"id": f"i-{self.counted}", "type": kind, "response_id": f"codex_{session['turn']}", **more}
+        session["items"].append(one)
+        return one
+
+    def calls(self, session, name, output=None, **arguments):
+        """A call that has no output yet still runs."""
+        call = self.does(session, "function_call", name=name, arguments=json.dumps(arguments), call_id=uuid.uuid4().hex)
+        if output is not None:
+            self.answers(session, call, output)
+        return call
+
+    def answers(self, session, call, output):
+        self.does(session, "function_call_output", call_id=call["call_id"], output=output)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -96,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def show(self, session):
         error = session["error"] and {"code": "codex_turn_error", "message": session["error"]}
-        wishes = [{"elicitation_id": "e-1", "params": {"message": "Run: cargo fetch"}}]
+        wishes = [None, {"elicitation_id": "e-1", "params": {"message": self.server.wish}}]
         if session["host"] in self.server.away:
             self.server.come_back()
         return self.tell(200, {
@@ -114,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
     def about_a_run(self, way, body, asked):
         """The hosts and sessions of whoever signed in."""
         all_ = self.server
-        refuses = lambda status, why: self.tell(status, {"error": {"code": "refused", "message": why}})  # noqa: E731
+        refuses = lambda status, why, code="refused": self.tell(status, {"error": {"code": code, "message": why}})  # noqa: E731
         if way == ["hosts"]:
             return self.tell(200, {"hosts": [{"host_id": one, "status": "online"} for one in all_.hosts]})
         if way == ["sessions"] and self.command == "GET":
@@ -133,22 +158,49 @@ class Handler(BaseHTTPRequestHandler):
             if all_.loses:
                 return self.connection.close()
             return self.tell(201, {"session_id": made["id"]})
+        if all_.refuses:
+            return refuses(400, all_.refuses)
         session = all_.sessions.get(way[1])
         if not session:
             return refuses(404, "no such session")
         if self.command == "PATCH":
             session["archived"] = json.loads(body)["archived"]
         elif way[2:] == ["items"]:
-            items = [one for one in session["items"] if one["type"] in asked.get("type", [one["type"]])]
+            items = [one for one in session["items"] if "type" not in asked or of(one, "type") in asked["type"]]
             items = items if asked["order"] == ["asc"] else items[::-1]
             most, (after,) = int(asked["limit"][0]), asked.get("after", [None])
-            at = next((at + 1 for at, one in enumerate(items) if one["id"] == after), 0)
+            if all_.log == "refuses" and "type" not in asked:
+                return refuses(400, "not now")
+            if asked["order"] == ["asc"] and "type" not in asked and all_.log:
+                if all_.log == "fails":
+                    return self.tell(500, {})
+                time.sleep(all_.log * int(asked["limit"][0]) if isinstance(all_.log, float) else 15 if all_.log == "hangs" else 0)
+            if after and after not in (of(one, "id") for one in items):
+                everything = session["items"] if asked["order"] == ["asc"] else session["items"][::-1]
+                at = next((at for at, one in enumerate(everything) if of(one, "id") == after), None)
+                if at is None:
+                    return refuses(400, "no longer exists", "stale_cursor")
+                items = [one for one in everything[at + 1:] if one in items]
+                after = None
+            at = next((at + 1 for at, one in enumerate(items) if after and of(one, "id") == after), 0)
             some = items[at:at + most]
-            return self.tell(200, {"data": some, "last_id": some[-1]["id"] if some else None,
-                                   "has_more": len(items) > at + most})
+            time.sleep(sum(all_.slow.get(of(one, "id"), 0) for one in some))
+            said = {"data": some, "has_more": len(items) > at + most}
+            if all_.log == "breaks off" and asked["order"] == ["asc"] and "type" not in asked:
+                body = json.dumps(said).encode()
+                self.send_response(200)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:-9])
+                self.wfile.flush()
+                return time.sleep(15)
+            return self.tell(200, said)
         elif way[2:] == ["events"] and json.loads(body)["type"] == "stop_session":
             if session["host"] not in all_.hosts:
                 return refuses(503, "Couldn't confirm the session's runner stopped.")
+            time.sleep(all_.stops_after)
+            if all_.on_stop:
+                all_.on_stop()
             if not all_.ignores:
                 session.update(halted=True, alive=[], status="idle")
             return self.tell(202, {})

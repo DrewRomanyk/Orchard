@@ -9,9 +9,9 @@ import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
-import { accountName, checkWord, count, list, modelWord, short, toolWord, weightWord } from "../ui/words.ts";
+import { accountName, checkWord, count, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
-import { approved, designChanged, isHeld } from "./facts.ts";
+import { approved, designChanged, isHeld, steeredChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -89,6 +89,12 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         </p>
       </div>
       {result.review && <Review review={result.review} phase={phase} accounts={view.accounts} />}
+      {result.steered && (
+        <p className={result.steered.word === "yes" ? "" : "text-sm text-muted-foreground"}>
+          <Inert text={steeredSays(result.steered)} />
+          {result.steered.word === "yes" && <>{" "}<Button variant="link" className="h-auto px-0" onClick={() => view.show("log")}>See the log</Button></>}
+        </p>
+      )}
       <Said by="The worker’s summary"><Doc text={result.summary} top={5} /></Said>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <p className="font-semibold">Checks Orchard ran on this commit</p>
@@ -283,10 +289,10 @@ function Decision({ result, phase, view, checks, back, onBack }: Parameters<type
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
-    branch: phase.branch, ...commands,
+    steered: result.steered, branch: phase.branch, ...commands,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", branch: "the branch",
+    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
     commands: "the checks that count for this task", present: "the checks of the project",
   });
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.

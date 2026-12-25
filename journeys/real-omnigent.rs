@@ -179,8 +179,22 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
     let ended = host.until(&task, "Implement", |phase| phase["status"] != "working");
     // The brief got to it, and it handed nothing in.
     let detail = phase(&ended, "Implement")["run"]["detail"].to_string();
-    println!("{detail}\n{}", log());
+    let log = log();
+    println!("{detail}\n{log}");
     assert!(!detail.contains("never reached Orchard"), "{detail}");
+    // Nobody needs Omnigent's own page to see what happened.
+    for (shown, times) in [
+        (format!("in Omnigent: {}/c/", text(&there["address"])), 1),
+        ("echo it tries".into(), 1),
+        ("Somebody ran a command with ! in Omnigent: ".into(), 2),
+        ("It was refused.".into(), 2),
+        ("Somebody wrote in Omnigent".into(), 0),
+        ("Done".into(), 1),
+        ("lost some lines".into(), 0),
+        ("may be missing".into(), 0),
+    ] {
+        assert_eq!(log.matches(&shown).count(), times, "{shown}\n{log}");
+    }
     host.stop();
 }
 

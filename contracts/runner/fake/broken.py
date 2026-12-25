@@ -239,6 +239,16 @@ class Asked_is_answered(Runner):
         return {**told, "facts": {**told["facts"], "asked": "default", "model": "default"}}
 
 
+class Never_heard_of_people(Runner):
+    def is_steered(self, agent):
+        return False
+
+
+class Takes_orchard_for_somebody(Runner):
+    def is_steered(self, agent):
+        return super().is_steered(agent) or bool(self.product.read()["answers"])
+
+
 class Shows_the_token(Runner):
     def prepare(self, ask):
         token = Path(ask["place"]["tools"]["args"][-1]).read_text()

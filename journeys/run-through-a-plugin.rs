@@ -123,7 +123,7 @@ def picture():
         wish = {"id": str(len(said)), "for": "permission", "text": said[-1]["text"]}
         state = {"is": "waiting", "turn": "1", "on": [wish]}
     facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
-    facts |= {name: product[name] for name in ("model", "asked") if name in product}
+    facts |= {name: product[name] for name in ("model", "asked", "steered") if name in product}
     return {
         "is": "seen", "thread": "thread-7", "state": state, "facts": facts, "lines": lines[place:to],
         "missing": "nothing", "next": str(to), "last": not alive and to == len(lines),
@@ -1712,6 +1712,213 @@ fn an_agent_that_stays_out_of_sight_needs_the_owner_once() {
     // Its last lines come sooner that way.
     behaves(&shop.place, &good);
     shop.until_clean();
+    shop.host.stop();
+}
+
+/// A yes stays, and a no counts only from the answer that says how the run ended.
+#[test]
+fn whether_a_person_wrote_to_the_agent_is_kept_with_its_run() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let project = shop.host.add_project(&shop.place);
+    let run = |during: Value, at_the_end: Value| {
+        let product = |steered: &Value| {
+            let mut product = json!({ "proves": "yes" });
+            if steered != "left out" {
+                product["steered"] = steered.clone();
+            }
+            behaves(&shop.place, &product);
+        };
+        product(&during);
+        let task = shop.begin_in(&project);
+        shop.until_said(&task, "Written.");
+        let phase_id = phase(&shop.host.task(&task), "Implement")["id"].clone();
+        let steered = format!(
+            "SELECT steered FROM plugin_runs WHERE phase='{}'",
+            text(&phase_id)
+        );
+        // Whoever wrote is known at once, and that nobody did only at the end.
+        let known = during.as_bool().filter(|wrote| *wrote).map(i64::from);
+        let began = Instant::now();
+        while shop.place.number(&steered) != known {
+            assert!(began.elapsed().as_secs() < 20, "never kept: {during}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // More looks change nothing.
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(shop.place.number(&steered), known, "{during}");
+        product(&at_the_end);
+        let (path, stop) = shop.stop_tap(&task);
+        shop.host.tap(&path, &stop);
+        shop.host.until_status(&task, "Implement", "stopped");
+        shop.place.number(&steered)
+    };
+    let left_out = || json!("left out");
+    assert_eq!(run(json!(false), left_out()), None);
+    assert_eq!(run(json!(false), json!(null)), None);
+    assert_eq!(run(json!(null), json!(false)), Some(0));
+    assert_eq!(run(json!(true), json!(false)), Some(1));
+    assert_eq!(run(left_out(), json!(true)), Some(1));
+    shop.host.stop();
+}
+
+/// Hands in, and its agent goes on for longer than it may.
+const HANDS_IN: &str = r#"
+call get_brief {}
+write quiet.txt From 22 to 7 nothing rings.
+call save_progress {"note": "Written"}
+call take_messages {}
+call finish_phase {"summary": "Quiet at night", "gaps": [], "handled": "$ids"}
+hang
+"#;
+
+/// What the page says beside the result of Implement.
+fn steered(task: &Value) -> &Value {
+    &phase(task, "Implement")["result"]["steered"]
+}
+
+fn says(shop: &Workshop, steered: &Value) {
+    let product = json!({ "proves": "yes", "steered": steered });
+    behaves(&shop.place, &product);
+}
+
+/// There is time to look before the agent ends, and to say how it ended.
+fn hands_in_and_ends_soon() -> Workshop {
+    Workshop::new("yes", &HANDS_IN.replace("hang", "wait 4\nfinish"))
+}
+
+/// A new task whose agent just handed in, while the plugin says this.
+fn hands_in(shop: &Workshop, project: &str, steered: &Value) -> String {
+    says(shop, steered);
+    let task = shop.begin_in(project);
+    let has_one = |one: &Value| one["result"].is_object();
+    shop.host.until(&task, "Implement", has_one);
+    task
+}
+
+fn until_closed(shop: &Workshop, task: &str) -> Value {
+    shop.until_clean();
+    let is_closed = |one: &Value| one["result"]["steered"]["word"] != "not_yet";
+    shop.host.until(task, "Implement", is_closed)
+}
+
+#[test]
+fn that_nobody_wrote_to_the_agent_counts_once_it_has_ended() {
+    let shop = hands_in_and_ends_soon();
+    let project = shop.host.add_project(&shop.place);
+    let task = hands_in(&shop, &project, &json!(false));
+    let expected = json!({ "word": "not_yet", "products": ["Workshop"], "plugins": ["workshop"] });
+    assert_eq!(*steered(&shop.host.task(&task)), expected);
+    assert_eq!(*steered(&until_closed(&shop, &task)), Value::Null);
+
+    // One that says so while the agent works and nothing at the end has not said it.
+    let task = hands_in(&shop, &project, &json!(false));
+    behaves(&shop.place, &json!({ "proves": "yes" }));
+    let expected = json!({ "word": "unknown", "products": ["Workshop"], "plugins": ["workshop"] });
+    assert_eq!(*steered(&until_closed(&shop, &task)), expected);
+
+    // An agent that Orchard runs itself has no other place where somebody could write.
+    let task = shop.host.add_task(&project, "Quiet at noon");
+    shop.host.start_phase(&task, "Implement");
+    let has_one = |one: &Value| one["result"].is_object();
+    let view = shop.host.until(&task, "Implement", has_one);
+    assert_eq!(*steered(&view), Value::Null);
+    shop.host.stop();
+}
+
+/// The next worker goes on with the files of the one before. So whoever wrote to an earlier one also
+/// had a hand in the result.
+#[test]
+fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
+    let shop = hands_in_and_ends_soon();
+    let project = shop.host.add_project(&shop.place);
+    let task = hands_in(&shop, &project, &json!(true));
+    let is_yes = |one: &Value| one["result"]["steered"]["word"] == "yes";
+    shop.host.until(&task, "Implement", is_yes);
+    says(&shop, &Value::Null);
+    let expected = json!({ "word": "yes", "products": ["Workshop"], "plugins": ["workshop"] });
+    assert_eq!(*steered(&until_closed(&shop, &task)), expected);
+
+    let view = shop.host.until_status(&task, "Implement", "result");
+    let (path, mut back) = decide(&view, "Implement", "send_back");
+    back["note"] = "Say when.".into();
+    let view = shop.host.tap(&path, &back);
+    says(&shop, &json!(false));
+    let (path, mut goes_on) = resume(&view, "Implement");
+    goes_on["reviewed"] = true.into();
+    shop.on_it((path, goes_on));
+    let is_second =
+        |one: &Value| one["run"]["generation"] == 2 && one["result"]["decision"].is_null();
+    shop.host.until(&task, "Implement", is_second);
+    assert_eq!(*steered(&until_closed(&shop, &task)), expected);
+    shop.host.stop();
+}
+
+/// Its first yes to something that it has not heard counts for nothing. The next one does.
+#[test]
+fn a_lead_hears_that_somebody_wrote_to_the_agent_before_its_yes_counts() {
+    let shop = Workshop::new("yes", HANDS_IN);
+    shop.place.script("lead", "hang\n");
+    let project = shop.host.add_project(&shop.place);
+    shop.host.add_lead(&project);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    let packs = shop.host.get("/api/packs");
+    let packs = packs.as_array().unwrap().iter();
+    let mut flows = packs.flat_map(|pack| pack["workflows"].as_array().unwrap());
+    let shown = flows.find(|one| one["id"] == BUILD_A_CHANGE).unwrap();
+    let phases = shown["phases"].as_array().unwrap().iter().map(|phase| {
+        let who = match phase["name"] == "Implement" {
+            true => "lead_when_sure",
+            false => "owner",
+        };
+        json!({ "phase": phase["name"], "who": who, "needs": [] })
+    });
+    let set = json!({
+        "workflow": BUILD_A_CHANGE, "fingerprint": shown["fingerprint"],
+        "phases": phases.collect::<Vec<_>>(), "leadAccountId": STAND_IN,
+    });
+    let accepts = format!("/api/projects/{project}/accepts");
+    shop.host.tap(&accepts, &set);
+    says(&shop, &json!(false));
+    shop.on_it(start(&shop.host.task(&task), "Implement"));
+
+    let with_lead = |one: &Value| one["result"]["offer"]["with"] == "lead";
+    let view = shop.host.until(&task, "Implement", with_lead);
+    let result = &phase(&view, "Implement")["result"]["id"];
+    let lead = "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL";
+    let began = Instant::now();
+    let lead = loop {
+        if let Some(lead) = shop.place.rows(lead).first() {
+            break json!({ "id": lead, "run": { "generation": 1 } });
+        }
+        assert!(began.elapsed().as_secs() < 20, "no Lead");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let call = |tool: &str, given: Value| call(&shop.place, &lead, tool, &given);
+    let told = call("take_messages", json!({})).unwrap();
+    assert_eq!(told["results"][0]["parts"], 1, "{told:#}");
+    let read = |part: i64| {
+        let read = call("read_result", json!({ "resultId": result, "part": part }));
+        read.unwrap()["pieces"].clone()
+    };
+    let pieces = read(1);
+    let pieces: Vec<_> = pieces.as_array().unwrap().iter().collect();
+    let at = pieces.iter().position(|one| one["about"] == "steered");
+    let at = at.expect("it says so before the words of the worker");
+    assert_eq!(pieces[at + 1]["about"], "workerSays");
+    let not_yet = "Orchard cannot tell yet whether somebody also wrote to this agent in Workshop.";
+    assert_eq!(pieces[at]["text"], not_yet);
+
+    says(&shop, &json!(true));
+    let is_yes = |one: &Value| one["result"]["steered"]["word"] == "yes";
+    shop.host.until(&task, "Implement", is_yes);
+    let yes = json!({ "resultId": result, "answer": "accept", "reason": "It fits." });
+    let refused = call("answer_result", yes.clone()).unwrap_err();
+    let news = "Somebody also wrote to this agent in Workshop.";
+    assert!(refused.contains(news), "{refused}");
+    assert!(refused.contains("nothing was accepted"), "{refused}");
+    assert_eq!(read(2), json!([{ "about": "steered", "text": news }]));
+    let done = call("answer_result", yes).unwrap();
+    assert_eq!(done["accepted"], true, "{done:#}");
     shop.host.stop();
 }
 
