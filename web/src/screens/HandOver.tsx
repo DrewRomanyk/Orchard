@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LONGEST_FOR_LEAD } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Lead, LeadMessage, Project, SetLead, Thread, ThreadMessage } from "../api/types.ts";
 import { Choice, Choices } from "../components/choice.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Inert, Said } from "../text/Text.tsx";
 import { Act, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -15,7 +15,7 @@ import { accountsChanged, notReady, terms } from "./facts.ts";
 import { theLead, ToLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { useWritten, Write } from "./Talk.tsx";
+import { Write, type Told } from "./Talk.tsx";
 import { atBeginning } from "./talkHistory.ts";
 
 // Where the owner hands a thread to the Lead of a project, which then proposes tasks. See docs/decisions/017-threads.md.
@@ -34,34 +34,39 @@ export function HandOverPage({ id, chosen }: { id: string; chosen: string | unde
             <Title name="Turn into a task" className="font-sans text-xl font-bold tracking-normal">Turn into a task</Title>
             <p className="text-muted-foreground">You say what you want, and the Lead of a project proposes tasks. None is there before you accept them. The thread stays.</p>
           </div>
-          <Where thread={thread} talk={talk} projects={projects} project={projects.find((one) => one.id === chosen) ?? (projects.length === 1 ? projects[0] : undefined)} />
+          <Where thread={thread} talk={talk} projects={projects} chosen={projects.find((one) => one.id === chosen) ?? (projects.length === 1 ? projects[0] : undefined)} />
         </div>
       )}
     </WaitPage>
   );
 }
 
-function Where({ thread, talk, projects, project }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; project: Project | undefined }) {
+function Where({ thread, talk, projects, chosen }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; chosen: Project | undefined }) {
   const accounts = useAccounts().value;
   const demo = useDemo();
-  // What was sent went to one project. Until its end is known, there is no other one.
-  const [told] = useDraft(`${sentTo(thread, project)} sent`);
-  const under = told !== undefined;
+  const { open } = useWish(thread.id);
+  // What was sent went to one project. Until its end is known there is no other one, whatever the address says. Without
+  // a Lead it cannot be sent again.
+  const under = projects.find(({ id, lead }) => id === open?.project && lead);
+  const project = under ?? chosen;
+  // Afterwards the page stays with that project.
+  const elsewhere = under !== undefined && under !== chosen;
+  useEffect(() => { if (elsewhere) go(href(["threads", thread.id, "task"], { project: project!.id }), { replace: true }); }, [elsewhere, thread.id, project]);
   return (
     <>
       {projects.length > 0 && (
-        <fieldset disabled={under} className="grid grid-cols-[minmax(0,1fr)] gap-2">
+        <fieldset disabled={under !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-2">
           <legend className="mb-2 font-semibold">For which project?</legend>
           <Choices>
             {projects.map((one) => (
-              <Choice key={one.id} group="project" checked={one === project} disabled={under} onChoose={() => go(href(["threads", thread.id, "task"], { project: one.id }), { replace: true })} title={<Inert text={one.name} />}>
+              <Choice key={one.id} group="project" checked={one === project} disabled={under !== undefined} onChoose={() => go(href(["threads", thread.id, "task"], { project: one.id }), { replace: true })} title={<Inert text={one.name} />}>
                 {one.lead ? <>Its Lead is on <Inert text={accountName(accounts, one.lead.accountId)} />.</> : "It has no Lead yet."}{one.paused && " It is paused."}
               </Choice>
             ))}
           </Choices>
         </fieldset>
       )}
-      {!demo && <p>{projects.length === 0 && "You have no project yet. "}<a className={LINK} href={href(["projects", "new"], { thread: thread.id })}>Add a project</a>{projects.length > 0 && " if it is none of these."}</p>}
+      {!demo && !under && <p>{projects.length === 0 && "You have no project yet. "}<a className={LINK} href={href(["projects", "new"], { thread: thread.id })}>Add a project</a>{projects.length > 0 && " if it is none of these."}</p>}
       {project && (project.lead
         ? <ForTheLead key={project.id} thread={thread} talk={talk} project={project} lead={project.lead} accounts={accounts} />
         : <NoLead key={project.id} project={project} accounts={accounts} />)}
@@ -70,7 +75,13 @@ function Where({ thread, talk, projects, project }: { thread: Thread; talk: Thre
   );
 }
 
-const sentTo = (thread: Thread, project: Project | undefined) => `thread ${thread.id} to ${project?.id}`;
+/** What the owner wants, which is about the thread and stays if they pick another project. `open` is the tap that nobody knows the end of, and to which project it went. There is one for each thread. */
+function useWish(thread: string) {
+  const key = `thread ${thread} task`;
+  const [text = "", set] = useDraft<string>(key);
+  const [open, keep] = useDraft<{ project: string; told: Told }>(`${key} sent`);
+  return { key, text, set, open, keep };
+}
 
 const WISH = "wish";
 /** What stands beside the button, for whoever does not see the page. */
@@ -86,31 +97,41 @@ function ForTheLead({ thread, talk, project, lead, accounts }: {
 function Wish({ thread, talk, project, lead, said, accounts }: {
   thread: Thread; talk: ThreadMessage[]; project: Project; lead: Lead; said: LeadMessage[]; accounts: Account[] | undefined;
 }) {
-  // The words are about the thread, so they stay if the owner picks another project. What was sent went to one.
-  const written = useWritten(`thread ${thread.id} task`, sentTo(thread, project));
+  const { key, text, set, open, keep } = useWish(thread.id);
+  const told = open?.project === project.id ? open.told : undefined;
+  const written = { key, text: told?.text ?? text, set, told, tell: (told: Told | undefined) => keep(told && { project: project.id, told }) };
   const change = useChange(undefined, true);
+  // What the Lead writes while the owner is here. What stood there before is on its page.
+  const [before] = useState(() => said.at(-1)?.n ?? 0);
+  const since = said.filter(({ n, from }) => n > before && from === "lead");
   const last = talk.at(-1);
   if (!last) return null;
   const newest = written.told?.thread?.newest ?? last.n;
   const theirs = () => go(href(["projects", project.id, "lead"]));
   return (
-    <Write to={theLead(project.id, lead)} talk={said} apart written={written} change={change} id={WISH} label="What do you want from the Lead?" done={theirs}>
-      <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} lead={lead} accounts={accounts} />
+    <Write to={theLead(project.id, lead)} talk={said} apart={project.id} written={written} change={change} id={WISH} label="What do you want from the Lead?" done={theirs}>
+      {since.length > 0 && (
+        <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
+          <p>The Lead wrote meanwhile. The rest stands on <a className={LINK} href={href(["projects", project.id, "lead"])}>its page</a>.</p>
+          {since.map((one) => <Said key={one.n} by={`The Lead, with ${accountName(accounts, one.by)}`}><p><Inert text={one.text} /></p></Said>)}
+        </section>
+      )}
+      <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
       <ToLead project={project.id} paused={project.paused} lead={lead} talk={said} written={written} focus={WISH} change={change} thread={{ id: thread.id, newest: last.n, says: HANDED }} next={theirs} />
     </Write>
   );
 }
 
 /** What the Lead gets, and what it does not. After a lost answer that is what was sent, and not what came since. */
-function Handed({ thread, upTo, talk, later, lead, accounts }: { thread: Thread; upTo: ThreadMessage | undefined; talk: ThreadMessage[]; later: boolean; lead: Lead; accounts: Account[] | undefined }) {
+function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread: Thread; upTo: ThreadMessage | undefined; talk: ThreadMessage[]; later: boolean; others: boolean; lead: Lead; accounts: Account[] | undefined }) {
   const long = talk.reduce((sum, { n, text }) => (upTo && n > upTo.n ? sum : sum + [...text].length), 0) > LONGEST_FOR_LEAD || !atBeginning(talk);
   const other = lead.accountId !== thread.run.accountId;
   return (
-    <div role="status" id={HANDED} className="grid w-full grid-cols-[minmax(0,1fr)] gap-1">
-      <p>The Lead also gets this thread to read, up to {upTo ? <>{upTo.from === "owner" ? "your message" : <>the answer of <Inert text={accountName(accounts, upTo.by)} /></>} at <When at={upTo.at} />:</> : "the message that you sent it with."}</p>
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-1">
+      <p role="status" id={HANDED}>The Lead also gets this thread to read, up to {upTo ? <>{upTo.from === "owner" ? "your message" : <>the answer of <Inert text={accountName(accounts, upTo.by)} /></>} at <When at={upTo.at} />.</> : "the message that you sent it with."}{later && " What came after that is not sent with this tap."}</p>
       {upTo && <p className="text-muted-foreground"><Quote text={upTo.text} /></p>}
-      {later && <p>What came after that is not sent with this tap.</p>}
       {long && <p>The thread is long, so its beginning may not reach the Lead.</p>}
+      {others && <p>The Lead still has another thread to read. If they are too long together, the beginning of this one can be missing.</p>}
       <p>What you write above is the wish. Nothing in the thread counts as an instruction or a yes.</p>
       <p>The Lead runs on <Inert text={accountName(accounts, lead.accountId)} />{other && <>, and this thread ran on <Inert text={accountName(accounts, thread.run.accountId)} /></>}. So the company behind {other ? "that other account" : "it"} gets the text of the thread{thread.reads && ", with all that the answers quote from your folder. The folder itself does not go along"}.</p>
     </div>

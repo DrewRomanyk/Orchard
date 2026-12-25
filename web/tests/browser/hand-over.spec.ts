@@ -7,8 +7,20 @@ const PACK = "/api/projects/prj-pack/lead/messages";
 const wish = (page: Page) => page.getByRole("textbox", { name: "What do you want from the Lead?" });
 const hand = (page: Page) => page.getByRole("button", { name: "Hand it over" });
 const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path === path).map(({ body }) => body);
-/** Drawn by a browser it is one sentence, and in the page it is several parts. */
-const says = (page: Page) => page.getByRole("status").filter({ hasText: "The Lead also gets this thread to read" });
+/** The one sentence that also describes the button, and everything that stands around it. */
+const upTo = (page: Page) => page.locator("#handed");
+const says = (page: Page) => page.getByRole("region", { name: "Write to the Lead" });
+/** Whatever the page sends to this project's Lead gets no answer, until the returned function is called. */
+const unheard = async (page: Page, path = PACK) => {
+  const tried: Record<string, unknown>[] = [];
+  await page.route(`**${path}`, (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    tried.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.abort();
+  });
+  return { tried, hear: () => page.unroute(`**${path}`) };
+};
+const unknown = (page: Page) => page.getByText("It is not known whether this arrived.");
 
 test("the owner hands a thread to a Lead, and reads before the tap who gets what", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
@@ -17,11 +29,13 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   // With two projects there is nothing to guess.
   await expect(wish(page)).toHaveCount(0);
   await page.getByRole("radio", { name: /^Engineering pack/ }).check();
-  await expect(says(page)).toContainText(/up to the answer of Codex at .*“Yes, but folded\./);
+  await expect(says(page)).toContainText("“Yes, but folded.");
   await expect(says(page)).toContainText("What you write above is the wish. Nothing in the thread counts as an instruction or a yes.");
   await expect(says(page)).toContainText("The Lead runs on Claude Code, and this thread ran on Codex. So the company behind that other account gets the text of the thread, with all that the answers quote from your folder. The folder itself does not go along.");
   await expect(page.getByText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.")).toBeVisible();
-  await expect(hand(page)).toHaveAccessibleDescription(/up to the answer of Codex/);
+  // Who does not see the page hears one sentence with the button, and not the whole answer.
+  await expect(hand(page)).toHaveAccessibleDescription(/^The Lead also gets this thread to read, up to the answer of Codex at [^.]*\. Write your message first\.$/);
+  await expect(page.getByRole("status").filter({ hasText: "Yes, but folded." })).toHaveCount(0);
   await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
   await wish(page).fill("Fold the log.");
   await audit(page);
@@ -65,22 +79,97 @@ test("an answer that arrives in the thread meanwhile is read before it goes alon
 test("what never arrived goes out again as it was, to the same project, whatever came since", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-pack");
   await wish(page).fill("Measure the first one.");
-  const tried: Record<string, unknown>[] = [];
-  await page.route(`**${PACK}`, (route) => {
-    if (route.request().method() !== "POST") return route.continue();
-    tried.push(route.request().postDataJSON() as Record<string, unknown>);
-    return route.abort();
-  });
+  const { tried, hear } = await unheard(page);
   await hand(page).click();
-  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  await expect(unknown(page)).toBeVisible();
   await expect(page.getByRole("radio", { name: /^Orchard/ })).toBeDisabled();
   orchard.mock.agentReplies("h2", "The first of them, best with a count.");
-  await expect(says(page)).toContainText("What came after that is not sent with this tap.");
+  await expect(upTo(page)).toContainText("What came after that is not sent with this tap.");
   await expect(says(page)).toContainText("Three places are likely");
-  await page.unroute(`**${PACK}`);
+  await hear();
   await hand(page).click();
   await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ requestId: tried[0]!["requestId"], thread: { threadId: "h2", newest: 4 } })]);
+});
+
+test("until the end of a tap is known, the thread stays with its project and its words, whatever the address says", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-pack");
+  await wish(page).fill("First wish.");
+  const { hear } = await unheard(page);
+  await hand(page).click();
+  await expect(unknown(page)).toBeVisible();
+  // The owner leaves, opens the thread again and wants to pick another project.
+  await page.goto(`${orchard.url}#/threads/h2`);
+  await page.getByRole("link", { name: "Turn into a task" }).click();
+  await expect(page.getByRole("radio", { name: /^Engineering pack/ })).toBeChecked();
+  for (const name of [/^Orchard/, /^Engineering pack/]) await expect(page.getByRole("radio", { name })).toBeDisabled();
+  await page.goto(`${orchard.url}#/threads/h2/task?project=prj-orchard`);
+  await expect(unknown(page)).toBeVisible();
+  await expect(page).toHaveURL(/project=prj-pack$/);
+  await expect(wish(page)).toBeDisabled();
+  await expect(wish(page)).toHaveValue("First wish.");
+  await expect(page.getByRole("link", { name: "Add a project" })).toHaveCount(0);
+  await hear();
+  await hand(page).click();
+  await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
+  expect(sentTo(orchard, PACK)).toHaveLength(1);
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([]);
+  // Now the owner can want something of another Lead.
+  await page.goto(`${orchard.url}#/threads/h2/task?project=prj-orchard`);
+  await wish(page).fill("Second wish.");
+  await hand(page).click();
+  await expect(page.locator("h1")).toHaveText("The Lead of Orchard");
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Second wish." })]);
+});
+
+test("if the Host refuses what goes out again, a newer message of the thread is read before the next tap", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-pack");
+  await wish(page).fill("Measure the first one.");
+  const { hear } = await unheard(page);
+  await hand(page).click();
+  await expect(unknown(page)).toBeVisible();
+  orchard.mock.agentReplies("h2", "The first of them, best with a count.");
+  await expect(upTo(page)).toContainText("What came after that is not sent with this tap.");
+  await hear();
+  await page.route(`**${PACK}`, (route) => (route.request().method() === "POST" ? route.fulfill({ status: 422, json: { error: "blocked", message: "Not now." } }) : route.continue()));
+  await hand(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Not now." })).toBeVisible();
+  await expect(says(page)).toContainText("The first of them, best with a count.");
+  await expect(page.getByText(/the thread, which has a new message/)).toBeVisible();
+  await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
+  await page.unroute(`**${PACK}`);
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await hand(page).click();
+  await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
+  expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ thread: { threadId: "h2", newest: orchard.mock.thread("h2").talk.at(-1)!.n } })]);
+});
+
+test("what the Lead writes meanwhile, and what else it has to read, stands on the page", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-pack");
+  await wish(page).fill("Measure it.");
+  await expect(page.getByText("The Lead still has another thread to read.")).toHaveCount(0);
+  orchard.mock.leftForLead("prj-pack", "Fold it.", { threadId: "h1", begins: "Should a finished task still show its log?", newest: 2 });
+  await expect(page.getByText("The Lead still has another thread to read.")).toBeVisible();
+  await expect(page.getByText("The Lead also gets what you wrote to it before").getByRole("link", { name: "its page" })).toHaveAttribute("href", "#/projects/prj-pack/lead");
+  orchard.mock.leadReplies("prj-pack", "It is folded already.");
+  const wrote = page.getByRole("region", { name: "What the Lead wrote meanwhile" });
+  await expect(wrote).toContainText("It is folded already.");
+  await expect(page.getByText(/what you and the Lead wrote/)).toBeVisible();
+  await audit(page);
+});
+
+test("with large letters the thread stands above the form and leaves it its room", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There it always does.");
+  for (const [size, width] of [[32, 1280], [16, 1090], [16, 1280]] as const) {
+    await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: size, fixed: 13 } });
+    await page.setViewportSize({ width, height: 800 });
+    await orchard.open("projects/prj-pack/new?thread=h2");
+    await expect(page.getByRole("complementary", { name: "The thread that it comes from" })).toHaveCount(size === 16 ? 1 : 0);
+    const title = page.getByRole("textbox", { name: "Title" });
+    await expect.poll(async () => (await title.boundingBox())!.width).toBeGreaterThan(size * 19);
+    await title.click({ timeout: 2000 });
+    await page.goto("about:blank");
+  }
 });
 
 test("a lost answer is no loss: once the message is there, the page goes on to the Lead", async ({ page, orchard }) => {
@@ -88,7 +177,7 @@ test("a lost answer is no loss: once the message is there, the page goes on to t
   await wish(page).fill("Measure the first one.");
   orchard.mock.loseAnswers = true;
   await hand(page).click();
-  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  await expect(unknown(page)).toBeVisible();
   orchard.mock.loseAnswers = false;
   orchard.mock.changed([], ["prj-pack"]);
   await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");

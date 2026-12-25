@@ -107,9 +107,12 @@ function Begin({ last }: { last: Thread | undefined }) {
   const { payer, choosing } = paying;
   const { account } = payer;
   const text = draft.text.trim();
-  const shown = useShown(accounts && { payer: payer.facts, folder: folder.shown }, {
+  // While nobody knows what became of a tap, it is about the commit that was sent.
+  const reads = !told ? folder.shown : told.folder === undefined ? undefined : { ...folder.shown, path: told.folder, ...(told.git !== undefined && { git: told.git }), ...(told.commit !== undefined && { commit: told.commit }) };
+  const shown = useShown(accounts && { payer: payer.facts, folder: reads }, {
     payer: (was, now) => (text ? payer.changed(was, now, true) : undefined),
-    // What was sent goes out again as it was, and the page names what is newer beside it.
+    // What was sent goes out again as it was, and the page names what is newer beside it. If the Host refuses that, the newer
+    // one is a change like any other.
     folder: (was, now) => (told ? undefined : folderChanged(was, now)),
   });
   // A yes is for one repository only, wherever the owner points it next.

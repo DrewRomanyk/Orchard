@@ -109,7 +109,8 @@ function Lost({ at, projectId, project }: { at: string; projectId: string; proje
 }
 
 function Empty({ projectId, thread }: { projectId: string; thread: string | undefined }) {
-  const wide = useWide();
+  // In the size of the letters, as the column is, so that large ones never leave the form without room.
+  const wide = useWide("(min-width: 67.5rem)");
   const packs = useRead(paths.read.packs);
   // The one just picked in the form. The focus then stays there. Any other way here is a new page.
   const picked = useRef<string>(undefined);
@@ -132,7 +133,7 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
         );
         // The same element on every screen, so that a turned phone loses nothing.
         return (
-          <div className={thread !== undefined && wide ? "grid grid-cols-[minmax(0,1fr)_minmax(0,26rem)]" : undefined}>
+          <div className={thread !== undefined && wide ? "grid grid-cols-[minmax(24rem,1fr)_clamp(20rem,40%,26rem)]" : undefined}>
             {form}
             {thread !== undefined && wide && (
               <aside aria-labelledby="beside" className="sticky top-(--over,0px) h-[calc(100dvh-var(--over,0px))] min-w-0 overflow-y-auto border-l border-border bg-popover px-5 pt-7 pb-16 font-sans text-base">
