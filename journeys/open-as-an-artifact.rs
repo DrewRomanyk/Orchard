@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 const KIND: &str = "cafe/pull";
 
 /// The files in the folder of [`GH`] whose names begin with `kind-` change how it answers: `more` is a
-/// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`. It
-/// writes down every question.
+/// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`, and
+/// `job` is a check that passed. It writes down every question.
 const PROGRAM: &str = r#"
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const here = (name) => new URL(name, HERE);
@@ -27,10 +27,11 @@ appendFileSync(here("kind-asked"), JSON.stringify(asked) + "\n");
 const place = is("no-place") ? undefined : "github.com/tide/timer";
 const all = () => JSON.parse(readFileSync(here("all"), "utf8"));
 const link = ({ number }) => `https://github.com/tide/timer/pull/${number}`;
-const look = (id) => {
+const look = ({ id, follow = [] }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
-  return { id, reading: { title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft }, entries: [], data: {} } };
+  const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
+  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -40,11 +41,11 @@ switch (asked.question) {
     break;
   }
   case "look":
-    for (const { id } of asked.artifacts) say(look(id));
+    for (const one of asked.artifacts) say(look(one));
     break;
   case "act":
-    appendFileSync(here("merges"), asked.artifact.id + "\n");
-    say({ did: { says: "It is merged." } });
+    appendFileSync(here(`${asked.action}s`), asked.artifact.id + "\n");
+    say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
     break;
   case "create": {
     const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
@@ -95,7 +96,12 @@ impl Desk {
                 "changes": "It is open.", "seenByOthers": true, "canBeUndone": false},
             "actions": [{"name": "merge", "title": "Merge", "says": "Merges it.", "input": [],
                 "changes": "It is merged.", "protects": "Its commit is the one you saw.",
+                "seenByOthers": true, "canBeUndone": false},
+                {"name": "comment", "title": "Comment", "says": "Writes a comment.",
+                "input": [{"name": "text", "title": "Text", "type": "long_text"}],
+                "changes": "It has your comment.", "protects": "Nothing.", "canAsk": true,
                 "seenByOthers": true, "canBeUndone": false}],
+            "parts": {"title": "Check", "outcomes": {"timed_out": "ran out of time"}},
             "reaches": ["Only a folder."],
         });
         fs::write(kind.join("kind.json"), says.to_string()).unwrap();
@@ -148,6 +154,10 @@ impl Desk {
 
     fn merges(&self) -> usize {
         self.read("merges").lines().count()
+    }
+
+    fn comments(&self) -> usize {
+        self.read("comments").lines().count()
     }
 
     /// Everything that is linked or opened of this task, once.
@@ -342,6 +352,9 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     assert_eq!(desk.asked("find").len(), found);
 }
 
+/// What was sent in `from-43.sql`.
+const COMMIT_43: &str = "51dc563138111f5913be51775408e5a983fcd4e2";
+
 /// Everything that came with this data, taken away again.
 const FROM_BEFORE: &str = "ALTER TABLE sendings DROP COLUMN draft;
     ALTER TABLE sendings DROP COLUMN chose; ALTER TABLE sendings DROP COLUMN shown;
@@ -409,6 +422,101 @@ fn what_gh_opened_becomes_one_too_but_no_older_rule_acts_on_it() {
         orchard.tap(&look, &json!({}));
         until("the rule acts", || desk.merges() == 1);
     }
+}
+
+/// How the newest action at what was sent went, after another look there.
+fn request(orchard: &Orchard, sent: &Value) -> Value {
+    let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
+    orchard.tap(&look, &json!({}))["actions"][0].clone()
+}
+
+#[test]
+fn data_from_right_before_keeps_the_link_what_was_asked_for_and_what_is_different() {
+    let desk = Desk::new();
+    let private = desk.place.data().join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let folder = desk.place.path("").display().to_string();
+    let from_43 = include_str!("from-43.sql").replace("{place}", folder.trim_end_matches('/'));
+    desk.place.new_database(&from_43);
+    let repo = json!({"full_name": "tide/timer"});
+    let there = json!([{"number": 7, "title": "Ring at eight", "body": "Mine", "draft": false,
+        "state": "open", "merged_at": null, "head": {"sha": COMMIT_43, "repo": repo},
+        "base": {"ref": "main", "repo": repo}}]);
+    fs::write(desk.github.join("all"), there.to_string()).unwrap();
+
+    let orchard = Orchard::start(&desk.place);
+    agree(&orchard);
+    // It looks for what nobody follows yet as soon as it starts.
+    orchard.stop();
+    let orchard = Orchard::start(&desk.place);
+    let task = "t2";
+    until("it is known as the same", || {
+        !orchard.task(task)["pullRequest"]["artifactId"].is_null()
+    });
+    let now = orchard.task(task);
+    let (sent, artifacts) = (&now["pullRequest"], now["artifacts"].as_array().unwrap());
+    assert_eq!(
+        (&sent["state"], &sent["commit"]),
+        (&json!("opened"), &json!(COMMIT_43))
+    );
+    assert_eq!(artifacts.len(), 1, "{artifacts:?}");
+    assert_eq!(artifacts[0]["artifact"]["id"], sent["artifactId"]);
+    let linked = link(&orchard, sent);
+    assert_eq!(
+        (&linked["by"], &linked["confirmed"]),
+        (&json!("owner"), &json!(true))
+    );
+    let merge = |orchard: &Orchard| {
+        let kind = kind(orchard, KIND);
+        let mut all = kind["actions"].as_array().unwrap().iter();
+        all.find(|one| one["name"] == "merge").unwrap()["title"].clone()
+    };
+    assert_eq!(merge(&orchard), "Merge with the bot");
+
+    let asked = request(&orchard, sent);
+    assert_eq!(asked["request"]["state"], "no_answer", "{asked}");
+    // An answer that comes later still counts.
+    desk.set("kind-job", true);
+    let asked = request(&orchard, sent);
+    assert_eq!(asked["request"]["state"], "happened", "{asked}");
+    assert_eq!((desk.comments(), desk.by_gh()), (0, 0));
+    assert_eq!(desk.asked("create"), [Value::Null; 0]);
+}
+
+/// The bot is asked at once, and until its job ends nothing goes on top of what it may merge.
+#[test]
+fn what_was_just_opened_is_read_and_a_rule_asks_a_bot_to_merge_it() {
+    let desk = Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    agree(&orchard);
+    let by_bot = json!({"merge": {"title": "Merge with the bot", "does": "comment",
+        "with": {"text": "/merge"}, "later": {"part": "bot/merge"},
+        "who": {"may": "by_itself", "conditions": [{"field": "state", "is": "open"}]}}});
+    differs(&orchard, json!({}), json!({ HERE: { "actions": by_bot } }));
+    let (_, task) = finished_task(&orchard, &desk.place);
+    let path = pull_request(&task);
+    let would = orchard.get(&path);
+    let becomes = &would["sends"]["becomes"];
+    assert_eq!(becomes["byItself"], json!(["Merge with the bot"]));
+    orchard.tap(&path, &draft(&would));
+    let sent = desk.is_there_once(&orchard, &task);
+    until("the bot is asked", || desk.comments() == 1);
+    let asked = request(&orchard, &sent);
+    assert_eq!(asked["title"], "Merge with the bot", "{asked}");
+    assert_eq!(asked["request"]["state"], "asked", "{asked}");
+
+    better(&orchard, &task, "Quieter.");
+    let later = send_all(&orchard.get(&path));
+    let (code, why) = orchard.refused(&path, &later);
+    assert_eq!(code, 422, "{why}");
+    assert!(why.contains("Something was asked for"), "{why}");
+    desk.set("kind-job", true);
+    let asked = request(&orchard, &sent);
+    assert_eq!(asked["request"]["state"], "happened", "{asked}");
+    orchard.tap(&path, &later);
+    assert_eq!(ended(&orchard, &task, 1)["onto"], true);
+    assert_eq!((desk.asked("create").len(), desk.merges()), (1, 0));
 }
 
 fn stops(point: &str, kind_dies: bool) {

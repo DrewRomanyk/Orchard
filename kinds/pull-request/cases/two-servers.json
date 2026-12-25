@@ -179,7 +179,14 @@
                     }
                   ]
                 },
-                "potentialMergeCommit": null
+                "potentialMergeCommit": null,
+                "asked": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
               }
             }
           }
@@ -373,7 +380,14 @@
                     }
                   ]
                 },
-                "potentialMergeCommit": null
+                "potentialMergeCommit": null,
+                "asked": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
               }
             }
           }
@@ -441,7 +455,9 @@
               "head": "new-menu",
               "author": "kim",
               "labels": "",
-              "merge_methods": "squash, rebase"
+              "merge_methods": "squash, rebase",
+              "asked_without_approval": 0,
+              "checks_ended_well": false
             },
             "entries": [
               {
@@ -508,7 +524,8 @@
                 }
               },
               "cut": []
-            }
+            },
+            "place": "github.com/cafe/shop"
           }
         },
         {
@@ -545,7 +562,9 @@
               "head": "new-menu",
               "author": "kim",
               "labels": "",
-              "merge_methods": "squash, rebase"
+              "merge_methods": "squash, rebase",
+              "asked_without_approval": 0,
+              "checks_ended_well": false
             },
             "entries": [
               {
@@ -612,7 +631,8 @@
                 }
               },
               "cut": []
-            }
+            },
+            "place": "git.cafe.example/cafe/shop"
           }
         },
         {

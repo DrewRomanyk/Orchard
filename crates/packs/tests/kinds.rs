@@ -75,6 +75,19 @@ fn the_example_fits() {
     assert_eq!(check(&example()).unwrap(), (6, 20));
 }
 
+/// Their recorded cases go stale unnoticed otherwise, as when a reading gets another field.
+#[test]
+fn the_kinds_of_orchard_fit() {
+    let path = std::env::var("PATH").unwrap();
+    for kind in ["flag-file", "pull-request"] {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+        let work = TempDir::new().unwrap();
+        let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);
+        let fits = fits.unwrap_or_else(|all| panic!("{kind}: {all:?}"));
+        assert!(fits.cases > 0, "{kind}");
+    }
+}
+
 #[test]
 fn a_kind_that_the_contract_refuses_does_not_load() {
     let refused = read(&contract().join("refused.json"));
@@ -272,7 +285,9 @@ fn what_opens_a_pull_request_is_told_only_where_the_commit_is() {
             "operation": "op-1"})
     );
     let no_name = json!({"did": {"says": "It is open."}});
-    for unusable in [made("github.com/strange/shop"), no_name] {
+    let mut only_asked = made("github.com/cafe/shop");
+    only_asked["did"]["asked"] = json!(true);
+    for unusable in [made("github.com/strange/shop"), no_name, only_asked] {
         assert!(matches!(answers(unusable), Acted::Unsure(_)));
     }
     assert!(matches!(
