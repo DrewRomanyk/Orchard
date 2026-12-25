@@ -57,7 +57,7 @@ export function ThreadsPage() {
 }
 
 /** What the owner began to write, on which account it shall start and what it may read. */
-interface Draft { text: string; account?: string; folder?: string }
+interface Draft { text: string; account?: string | undefined; folder?: string }
 
 export function NewThreadPage() {
   const threads = useRead(paths.read.threads);
