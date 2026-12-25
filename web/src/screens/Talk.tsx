@@ -153,10 +153,10 @@ type Body = WriteToLead & WriteInThread;
 /** What was sent. */
 export type Told = Omit<Body, "requestId">;
 
-/** What the owner writes, and what became of it. `sent` is what a tap is known by, if one text can go to several. */
-export function useWritten(key: string, sent = key) {
+/** What the owner writes, and what became of it. */
+export function useWritten(key: string) {
   const [text = "", set] = useDraft<string>(key);
-  const [told, tell] = useDraft<Told>(`${sent} sent`);
+  const [told, tell] = useDraft<Told>(`${key} sent`);
   return { key, text, set, told, tell };
 }
 
@@ -172,9 +172,9 @@ export interface Written {
 /** A thread that goes along with a message to the Lead, as far as the page shows it. `says` is the ID of what tells the owner so. */
 export interface HandedOver { id: string; newest: number; says: string }
 
-/** The field for the owner's words. `apart` means that the page does not show what was written before. What stands in `children` says what becomes of them. `done` puts away what else belonged to a message that arrived. */
-export function Write({ to, talk, apart = false, written, change, id, label, done, children }: {
-  to: Partner; talk: Line[]; apart?: boolean; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; done?: (() => void) | undefined; children: ReactNode;
+/** The field for the owner's words. `apart` means that the page only links to what was written before. What stands in `children` says what becomes of them. `done` puts away what else belonged to a message that arrived. */
+export function Write({ to, talk, apart, written, change, id, label, done, children }: {
+  to: Partner; talk: Line[]; apart?: string; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; done?: (() => void) | undefined; children: ReactNode;
 }) {
   const { text, set, told, tell } = written;
   const { troubles } = useContext(VoiceContext);
@@ -198,7 +198,7 @@ export function Write({ to, talk, apart = false, written, change, id, label, don
       <label htmlFor={id} className="font-semibold">{label}</label>
       <Textarea ref={field} id={id} rows={3} className="scroll-mb-32" disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
       {told !== undefined && !change.busy && <p>It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}
-      {waits > 0 && !told && apart && <p>The Lead also gets what you wrote to it before and what has no answer yet.</p>}
+      {waits > 0 && !told && apart && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className="text-primary" href={href(["projects", apart, "lead"])}>its page</a>.</p>}
       {waits > 0 && !told && !apart && <p>{waits === 1 ? "Your message above has" : `${waits} of your messages above have`} no answer yet. {to.is === "Lead" ? "The Lead gets" : "An agent gets"} {waits === 1 ? "it" : "them"} as soon as you start {to.is === "Lead" ? "it" : "one"}, also without more words.</p>}
       {children}
     </section>
@@ -273,7 +273,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
   const idle = !text && (thread !== undefined || !(starts && waiting(talk).length > 0));
   const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
   const shown = useShown(account && (written || !atWork) ? {
-    payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number }, thread: thread && { newest: thread.newest },
+    payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number }, thread: thread && { newest: written?.told?.thread?.newest ?? thread.newest },
   } : undefined, {
     payer: named((was, now) => payer.changed(was, now, starts)),
     // A new need is never silent, because a confirmation counts for one run only. That it is met takes nothing from anybody.
@@ -287,8 +287,9 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
     },
     // One at work gets it, whatever is paused.
     pause: named((was, now) => (starts ? pauseChanged(was, now) : undefined)),
-    // What was sent goes out again as it was, and the page names what is newer beside it.
-    thread: named((was, now) => (was?.newest === now?.newest || written?.told ? undefined : "the thread, which has a new message")),
+    // What was sent goes out again as it was, and the page names what is newer beside it. If the Host refuses that, the newer
+    // one is a change like any other.
+    thread: named((was, now) => (was?.newest === now?.newest ? undefined : "the thread, which has a new message")),
     // Where the owner writes, they know their own words.
     talk: named((was, now) => (now.some(({ n, from }) => (from !== "owner" || !written) && n > (was.at(-1)?.n ?? 0)) ? `what you and the ${to.is} wrote` : undefined)),
   });
