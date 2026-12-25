@@ -991,3 +991,66 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     breaks_off(&path, &body, Some(&stop(&shown)));
     ended(&task, "Stopped because you paused its project.");
 }
+
+/// Linux has a guard that nothing gets away from, so only a Mac needs this. Each program writes down
+/// its own number and ends by itself.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
+    let place = Place::new();
+    let hide = |name: &str, folder: &str, program: &str| {
+        let file = place.path(name).display().to_string();
+        format!(
+            "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"{file}.new\"; \
+             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"{folder}\"; \
+             exec {program}' >/dev/null 2>&1 </dev/null\n"
+        )
+    };
+    let marked = r#"$ENV{NODE}, "-e", "setTimeout(() => {}, 60000)""#;
+    let script = hide("marked", "/", marked) + &hide("near", ".", r#""/bin/sleep", "60""#);
+    let places = path();
+    let mut places = places.split(':').map(|one| PathBuf::from(one).join("node"));
+    let node = places.find(|one| one.is_file()).unwrap();
+    let script = format!("export NODE='{}'\n{script}", node.display());
+    fs::write(place.path("hide.sh"), script).unwrap();
+    let hide = place.path("hide.sh");
+    place.script(
+        "implement",
+        &format!("call get_brief {{}}\nrun sh {}\nhang\n", hide.display()),
+    );
+
+    let host = Orchard::start(&place);
+    let task = host.add_task(&host.add_project(&place), "Quiet hours");
+    host.start_phase(&task, "Implement");
+    let deadline = Instant::now() + LONG;
+    let [marked, near] = ["marked", "near"].map(|name| {
+        while !place.path(name).exists() {
+            assert!(Instant::now() < deadline, "it never hid");
+            sleep(SOON);
+        }
+        fs::read_to_string(place.path(name)).unwrap()
+    });
+    host.signal("-KILL");
+    host.died();
+    let lives = |id: &str| {
+        let output = Command::new("/bin/ps")
+            .args(["-p", id, "-o", "pid="])
+            .output();
+        !output.unwrap().stdout.is_empty()
+    };
+    assert!(lives(&marked) && lives(&near));
+    let host = Orchard::start(&place);
+    let named = format!("left from this run: sleep ({near}). They began after it started");
+    loop {
+        let log = host.log_text(phase(&host.task(&task), "Implement"));
+        if log.contains(&named) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{log}");
+        sleep(SOON);
+    }
+    let alive = (lives(&marked), lives(&near));
+    Command::new("/bin/kill").arg(&near).status().unwrap();
+    assert_eq!(alive, (false, true));
+    host.stop();
+}

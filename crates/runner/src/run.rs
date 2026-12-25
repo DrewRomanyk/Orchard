@@ -21,6 +21,8 @@ use rustix::{
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_os = "linux"))]
+use crate::hidden::Traces;
 use crate::{
     adapter::{Answered, Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
     error::{Result, failed},
@@ -201,6 +203,11 @@ impl Waiting {
             stdin,
             log: Log::new(reader, events, launch.folder.clone()),
             shared,
+            #[cfg(not(target_os = "linux"))]
+            traces: Traces {
+                folder: launch.folder.clone(),
+                scratch: temporary(launch),
+            },
         };
         thread::spawn(move || watcher.watch());
         Ok((run, received))
@@ -271,6 +278,15 @@ struct Watcher {
     tree: Tree,
     log: Log,
     shared: Arc<Shared>,
+    #[cfg(not(target_os = "linux"))]
+    traces: Traces,
+}
+
+#[cfg(not(target_os = "linux"))]
+fn temporary(launch: &Launch) -> Option<PathBuf> {
+    let mut env = launch.env.iter();
+    let one = env.find(|(name, _)| name == "TMPDIR")?;
+    Some(PathBuf::from(&one.1))
 }
 
 impl Watcher {
@@ -370,7 +386,18 @@ impl Watcher {
             crate::below::finish(&self.recorded, &self.record, grace, &mut read, ended, stop)
         };
         #[cfg(not(target_os = "linux"))]
-        let stopped = self.tree.stop(grace, &mut read);
+        let stopped = match self.tree.stop(grace, &mut read) {
+            Ok(stopped) if stopped.confirmed => {
+                let rest = self.traces.stop(&mut self.tree, &self.recorded, &mut read);
+                rest.map(|(stopped, near)| {
+                    if let Some(near) = near {
+                        self.log.write(LineKind::Problem, &near);
+                    }
+                    stopped
+                })
+            }
+            stopped => stopped,
+        };
         stopped.unwrap_or_else(|_| Stopped {
             confirmed: false,
             left: vec![self.recorded.group],

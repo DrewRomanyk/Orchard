@@ -14,6 +14,7 @@ mod error;
 mod git;
 mod group;
 pub mod guard;
+mod hidden;
 pub mod in_room;
 pub mod leash;
 pub mod limits;
@@ -48,6 +49,7 @@ pub use git::{
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
 pub use guard::stop_guarded;
+pub use hidden::{Traces, stop_hidden};
 pub use only_gateway::{Goal, OnlyGateway};
 pub use port::{Listening, free_port};
 pub use private::{RunFolder, TOOL_LOG};
