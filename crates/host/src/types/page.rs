@@ -167,8 +167,8 @@ const EXACT: u64 = (1 << 53) - 1;
 
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
-const COUNTED: &str = "added after approval attempt choice commits draft drafts files generation \
-    left more n newest number numbers onto openTasks others pace pause plan plugins proposal \
+const COUNTED: &str = "added after approval attempt choice commits draft drafts files generation had \
+    more n newest number numbers onto openTasks others pace pause plan plugins proposal \
     publication questions removed revision save setting steering tries version wording wordings \
     working";
 
@@ -183,14 +183,15 @@ fn no_number_loses_digits_in_the_page() {
     assert_eq!(EXACT / microseconds_in_a_year, 285);
 
     let types = fs::read_to_string(FILE).unwrap();
-    let fields = types
-        .lines()
-        .filter_map(|line| line.trim().split_once(": "));
+    let is_number = |of: &str| {
+        let mut words = of.split(|c: char| !c.is_alphanumeric());
+        words.any(|word| word == "number")
+    };
+    let lines = types.lines().map(str::trim);
+    let fields = lines.filter(|line| !line.starts_with(['/', '*']));
     let numbers: BTreeSet<_> = fields
-        .filter(|(_, of)| {
-            of.split(|c: char| !c.is_alphanumeric())
-                .any(|word| word == "number")
-        })
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(_, of)| is_number(of))
         .map(|(name, _)| name.trim_end_matches('?'))
         .collect();
     let known = COUNTED.split_whitespace().chain([WRITTEN]).collect();
@@ -198,6 +199,6 @@ fn no_number_loses_digits_in_the_page() {
 
     let contract = include_str!("../../../../contracts/worker-tools/finish_phase.schema.json");
     let contract: serde_json::Value = serde_json::from_str(contract).unwrap();
-    let found = "/properties/findings/items/properties/where/properties/line/maximum";
+    let found = "/properties/findings/items/properties/place/properties/line/maximum";
     assert_eq!(contract.pointer(found), Some(&EXACT.into()));
 }
