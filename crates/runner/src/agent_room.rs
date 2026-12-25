@@ -221,6 +221,7 @@ fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
 
 /// Ends the room of this run, whoever started it, and says what is left. If there never was one,
 /// none can start any more. An error means that nobody knows, and then nobody may take its place.
+/// The run's token is written before, so without it and without a note something was removed.
 /// `since` is what [`this_start`] said right before the room was about to begin. A room from another
 /// start of the computer has ended, whatever became of the notes about it.
 /// It asks nothing in the room to end: a guard without its Host has done that, and only the Host that
@@ -231,6 +232,9 @@ pub fn end_room(run: &RunFolder, since: &str, known: &[Seen], grace: Duration) -
         return Ok(Stopped::left(vec![]));
     }
     let mut note = Note::read(run)?;
+    if note.is_none() && !run.has_token_for_room()? {
+        return failed("Somebody removed files of this run, so nobody knows whether it had a room");
+    }
     if note.is_none() && !Note::create(run, None)? {
         // A start was faster.
         note = Note::read(run)?;

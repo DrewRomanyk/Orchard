@@ -633,6 +633,7 @@ fn a_run_gets_one_room_at_most() {
     // An end that comes first is one, too.
     let stage = Stage::new();
     fs::write(stage.path("tool/program.py"), "").unwrap();
+    stage.run().write_token_for_room("a token").unwrap();
     assert!(stage.nothing_is_left());
     refused(&stage);
     assert!(stage.nothing_is_left());
@@ -800,6 +801,28 @@ fn a_file_that_somebody_removed_does_not_end_a_room() {
     assert!(runs(&nap));
     assert!(stage.nothing_is_left());
     assert!(!runs(&nap), "it counted as ended, and still runs");
+}
+
+/// Then it looks as if there never was a room. But the token was there before.
+#[test]
+fn a_run_whose_folder_was_emptied_is_not_free() {
+    let (stage, nap) = (Stage::new(), nap("emptied"));
+    let (_run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    fs::remove_dir_all(stage.path("private/runs/p1-1")).unwrap();
+    // Also not at the second try.
+    for _ in 0..2 {
+        let why = end_room(&stage.run(), &now(), &[], SECOND).unwrap_err();
+        assert!(why.to_string().contains("Somebody removed"), "{why}");
+        assert!(runs(&nap));
+    }
+    assert!(
+        end_room(&stage.run(), EARLIER, &[], SECOND)
+            .unwrap()
+            .confirmed
+    );
 }
 
 /// The first program in the room compares them, so they have to be those of what was looked at.
