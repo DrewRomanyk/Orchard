@@ -2845,17 +2845,6 @@ export type TryCheck = {
 };
 
 /**
- * Sections of a design that still say exactly what the template says. The template is the one of
- * the workflow as it was when the task or the list was made. It refuses nothing.
- */
-export type Untouched = {
-  /** Their headings, in the order of the text. */
-  sections: Array<string>,
-  /** Nothing else stands there: the design is still the template. */
-  all: boolean,
-};
-
-/**
  * The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
  * in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
  * that cannot be started at all is not meant here, see `Inbox.plugins`.
@@ -2864,6 +2853,17 @@ export type Unseen = {
   since: string,
   /** One sentence of Orchard's. What the plugin says is in the log. */
   why: string,
+};
+
+/**
+ * Sections of a design that still say exactly what the template says. The template is the one of
+ * the workflow as it was when the task or the list was made. It refuses nothing.
+ */
+export type Untouched = {
+  /** Their headings, in the order of the text. */
+  sections: Array<string>,
+  /** Nothing else stands there: the design is still the template. */
+  all: boolean,
 };
 
 /** A thread as far as the page showed it. */
