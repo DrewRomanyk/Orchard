@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, WaitsThere } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, Thread, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -41,6 +41,10 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   pull_request: "Pull request not finished",
   dropped: "Dropped",
 };
+
+/** What a thread is at, if there is anything to say. */
+export const threadWord = ({ status, waits, unread }: Pick<Thread, "status" | "waits" | "unread">): string | undefined =>
+  (waits ? "Your message waits" : status === "working" ? "At work" : unread ? "New answer" : undefined);
 
 const INITIATIVE: Record<InitiativeState, string> = {
   empty: "No tasks yet",

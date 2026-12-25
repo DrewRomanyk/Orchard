@@ -287,7 +287,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
         : <p className="text-muted-foreground">{They(to)} is at work and reads this before it ends. Nothing else starts.</p>}
       {starts && paused && <p className="text-muted-foreground">The project is paused. Only the Lead starts with this tap.</p>}
       {starts && account && <RunsAs account={account} />}
-      {starts && (needsReview ? <LookedAt to={to} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !atWork && <LastRun to={to} />)}
+      {starts && (needsReview ? <LookedAt to={to} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !atWork && (lead || run?.ending !== "finished") && <LastRun to={to} />)}
       {starts && account && <Through account={account} who={to.is === "Lead" ? "Lead" : "thread"} />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
@@ -306,7 +306,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
       }}>
         {!starts ? "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></>
           : lead ? text ? "Send and start the Lead" : "Start the Lead"
-          : text ? "Send and start" : "Start an agent"}
+          : text || idle ? "Send and start" : "Start an agent"}
       </Act>
     </>
   );

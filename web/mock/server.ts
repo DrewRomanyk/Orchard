@@ -6,6 +6,7 @@ import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { Threads, type KeptThread } from "./threads.ts";
 import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
 const STATUS: Record<T.Refusal["error"], number> = {
@@ -97,6 +98,7 @@ export class Mock {
 
   /** The result that the owner tries. */
   readonly previews = new Previews();
+  readonly threads: Threads;
 
   readonly #live: boolean;
   /** How each check ends the next time it runs. */
@@ -125,6 +127,7 @@ export class Mock {
   constructor(options: { live?: boolean; world?: World } = {}) {
     this.#live = options.live ?? false;
     this.world = options.world ?? story();
+    this.threads = new Threads(this.world.threads, this.world.owner);
   }
 
   task(id: string): T.Task {
@@ -151,16 +154,20 @@ export class Mock {
     return found(this.initiatives.find((one) => one.id === id));
   }
 
+  thread(id: string): KeptThread {
+    return found(this.threads.get(id));
+  }
+
   project(id: string): T.Project {
     return found(this.world.projects.find((p) => p.id === id));
   }
 
   /** Tells every open page to load again. */
-  changed(tasks: string[] = [], projects: string[] = []): void {
+  changed(tasks: string[] = [], projects: string[] = [], threads: string[] = []): void {
     this.#settle();
     if (this.previews.settle((id) => this.world.tasks.find((t) => t.id === id))) this.#later(1, () => this.previewIs("ended", { why: DECIDED }));
     this.#cursor++;
-    const data: T.Changed = { tasks, projects, threads: [] };
+    const data: T.Changed = { tasks, projects, threads };
     for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
@@ -286,6 +293,65 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  #startThread(body: T.StartThread): string {
+    const no = this.threads.text(body.text);
+    if (no) throw new Refused(...no);
+    this.#maySend(body);
+    const one = this.threads.start(body);
+    this.#answersIn(one);
+    this.changed([], [], [one.id]);
+    return one.id;
+  }
+
+  /** What `usable` and `can_ask` of the Host look at before a run starts. */
+  #maySend({ accountId, signedIn, asks }: Pick<T.StartThread, "accountId" | "signedIn" | "asks">): void {
+    const account = this.#account(accountId);
+    if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
+    this.#canAsk(account, asks);
+    this.#samePerson(accountId, signedIn);
+    if (account.budget === "spent") throw new Refused("blocked", "This account cannot be used now.");
+  }
+
+  #changeThread(one: KeptThread, part: string | undefined, body: T.WriteInThread & T.Stop & T.SeeThread): string {
+    if (part === "seen") this.threads.see(one, body.newest);
+    else if (part === "stop") {
+      if (one.run.generation !== body.generation || one.status !== "working") throw outdated("This worker already ended.");
+      this.threads.ends(one, "stopped", "You stopped it.");
+      this.#log(one.id, "orchard", "You stopped it.");
+    } else {
+      const no = this.threads.text(body.text);
+      if (no) throw new Refused(...no);
+      if (!body.working) this.#maySend(body);
+      const not = this.threads.write(one, body);
+      if (not) throw new Refused(...not);
+      if (!body.working) this.#answersIn(one);
+    }
+    this.changed([], [], [one.id]);
+    return one.id;
+  }
+
+  /** In development the agent reads and answers. A test does both by hand. */
+  #answersIn(one: KeptThread): void {
+    this.#log(one.id, "orchard", "Started for your message.");
+    const { run } = one;
+    const step = (seconds: number, act: () => void) => this.#later(seconds, () => {
+      if (one.run === run && one.status === "working") act();
+      this.changed([], [], [one.id]);
+    });
+    step(3, () => this.threads.reads(one));
+    step(9, () => this.agentReplies(one.id, "Two things decide that: how often it happens, and who notices. Start with the one that you can measure today."));
+  }
+
+  /** It reads what is there, answers and ends. */
+  agentReplies(id: string, text: string): void {
+    const one = this.thread(id);
+    this.threads.reads(one);
+    this.threads.replies(one, text);
+    this.threads.ends(one, "finished");
+    this.#log(id, "said", "Answered your message.");
+    this.changed([], [], [id]);
+  }
+
   #leadRests(projectId: string, text: string): void {
     const lead = this.project(projectId).lead;
     if (!lead) return;
@@ -390,8 +456,7 @@ export class Mock {
     const { attached, missing } = this.world.plugins;
     return {
       items, asks, leads, proposals, plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
-      // The mock has none yet.
-      threads: [],
+      threads: this.threads.waiting(),
       paused: [...waiting.values()].sort((a, b) => a.projectId.localeCompare(b.projectId)),
     };
   }
@@ -565,7 +630,7 @@ export class Mock {
     const cursor = req.headers["last-event-id"];
     this.cursors.push(typeof cursor === "string" ? cursor : undefined);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", date: this.#date() });
-    res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[]}\n\n` : ": hello\n\n");
+    res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[],"threads":[]}\n\n` : ": hello\n\n");
     this.#streams.add(res);
     const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
     res.on("close", () => {
@@ -593,6 +658,13 @@ export class Mock {
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives;
     if (kind === "news") return [];
     if (kind === "previews") return this.previews.list();
+    if (kind === "threads") {
+      if (!id) return this.threads.list();
+      const { talk } = this.thread(id);
+      if (part === "log") return lines(id);
+      if (part === "messages") return talk.filter((one) => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
+      if (!part) return this.threads.shown(id);
+    }
     if (kind === "projects") {
       if (!id) return w.projects.map((one) => this.#withUnseen(one));
       this.project(id);
@@ -683,6 +755,7 @@ export class Mock {
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
     }
+    if (kind === "threads") return this.threads.shown(!id ? repeat ?? this.#startThread(body) : repeat ? id : this.#changeThread(this.thread(id), part, body));
     if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);
     if (kind === "accounts" && part === "ask") {
       const account = Object.assign(this.#account(id), this.toolsHang ? {} : this.toolSays);

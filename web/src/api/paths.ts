@@ -11,6 +11,8 @@ export const phase = (id: T.Id) => `/api/phases/${segment(id)}`;
 export const request = (id: T.Id) => `/api/requests/${segment(id)}`;
 export const project = (id: T.Id) => `/api/projects/${segment(id)}`;
 export const leadTalk = (id: T.Id) => `${project(id)}/lead/messages`;
+export const threads = "/api/threads";
+export const thread = (id: T.Id) => `${threads}/${segment(id)}`;
 export const initiative = (id: T.Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: T.Id) => `/api/accounts/${segment(id)}`;
 export const plugin = (id: T.Id) => `/api/plugins/${segment(id)}`;
@@ -53,6 +55,12 @@ export const read = {
   feedback: (id: T.Id) => `${project(id)}/feedback` as Read<T.Feedback[]>,
   /** What the owner and the Lead wrote to each other: the newest 100, oldest first. */
   leadTalk: (id: T.Id) => leadTalk(id) as Read<T.LeadMessage[]>,
+  threads: threads as Read<T.Thread[]>,
+  thread: (id: T.Id) => thread(id) as Read<T.Thread>,
+  /** The newest 100, oldest first. The owner's words go to the same address. */
+  threadTalk: (id: T.Id) => `${thread(id)}/messages` as Read<T.ThreadMessage[]>,
+  /** Of all its runs. */
+  threadLog: (id: T.Id) => `${thread(id)}/log` as Read<T.LogLine[]>,
   /** The newest list of tasks that the Lead proposed, or none. */
   proposals: (id: T.Id) => `${project(id)}/proposals` as Read<T.Proposal[]>,
   /** What pausing it, or going on, would be about now. */

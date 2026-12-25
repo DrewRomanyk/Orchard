@@ -3,6 +3,11 @@ import { expect, sidebar, test } from "./orchard.ts";
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 type Address = [address: string, heading: string, place: string | undefined];
 const ADDRESSES: Record<string, Address[]> = {
+  "from when threads came": [
+    ["#/threads", "Threads", "All threads"],
+    ["#/threads/new", "New thread", "New thread"],
+    ["#/threads/h2", "Why do people leave the first run?", "Why do people leave the first run?"],
+  ],
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
     ["#/work", "All work", "All work"],
