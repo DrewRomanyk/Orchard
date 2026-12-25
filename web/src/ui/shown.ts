@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useRenewing } from "./use.ts";
 
 /**
  * How to name each fact when it changes, or how to say what it was and what it is now. It says nothing
@@ -25,6 +26,9 @@ interface Held<T> {
   round: number;
 }
 
+/** What was confirmed before there was anything to read counts for nothing. */
+const UNREAD = -1;
+
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -34,11 +38,16 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
  * wherever it was at that moment. A change that is undone still counts as one.
  *
  * The only exception is a change that `names` says nothing about. It is then what they read.
+ *
+ * What the owner saved themselves is no news to them. So nobody begins to read right after it, while the page can
+ * still show what was there before. Whoever had begun already is told, because more than that can come with it.
  */
 export function useShown<T extends object>(now: T | undefined, names: Names<T>): Shown<T> {
   const [held, hold] = useState<Held<T>>();
+  const renewing = useRenewing();
   let next = held;
-  if (now && !held) next = { facts: now, latest: now, changed: [], round: 0 };
+  if (now && !held && renewing && Object.keys(names).length) next = undefined;
+  else if (now && !held) next = { facts: now, latest: now, changed: [], round: 0 };
   else if (now && held && !same(held.latest, now)) {
     const changed = (Object.keys(names) as (keyof T)[])
       .filter((key) => !same(held.facts[key], now[key]))
@@ -53,7 +62,7 @@ export function useShown<T extends object>(now: T | undefined, names: Names<T>):
   const read = useCallback((round: number) => {
     hold((h) => (h && h.round === round ? { ...h, facts: h.latest, changed: [] } : h));
   }, []);
-  return { facts: now && next?.facts, changed: next?.changed ?? [], round: next?.round ?? 0, read };
+  return { facts: now && next?.facts, changed: next?.changed ?? [], round: next?.round ?? UNREAD, read };
 }
 
 /** For a button whose whole meaning is what the owner typed. */
