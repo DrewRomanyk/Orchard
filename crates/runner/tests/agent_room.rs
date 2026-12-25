@@ -44,6 +44,11 @@ fn helper() -> GuardCommand {
     }
 }
 
+/// For a test that starts the program of a room without one.
+fn limits() -> Value {
+    json!({"own": 1000, "all": 50_000})
+}
+
 struct Stage {
     root: PathBuf,
     /// `None` in the process that plays the Host.
@@ -579,7 +584,8 @@ fn a_room_ends_when_nobody_holds_it() {
     let dir = tempfile::tempdir().unwrap();
     let door = dir.path().join("out");
     let host = UnixListener::bind(&door).unwrap();
-    let inside = json!({"made_of": [], "door": door, "ports": []}).to_string();
+    let inside =
+        json!({"made_of": [], "door": door, "ports": [], "processes": limits()}).to_string();
     let start = || {
         Command::new(helper().program)
             .args([&inside, "/usr/bin/sleep", "60"])
@@ -921,7 +927,7 @@ fn a_second_mount_is_no_other_folder() {
 #[test]
 fn a_room_of_something_else_starts_nothing() {
     let stage = Stage::new();
-    let made_of = json!({"made_of": [[stage.path("tool"), [1, 2]]], "door": "/", "ports": []});
+    let made_of = json!({"made_of": [[stage.path("tool"), [1, 2]]], "door": "/", "ports": [], "processes": limits()});
     let output = Command::new(helper().program)
         .args([&made_of.to_string(), "/bin/echo", "it started"])
         .output()

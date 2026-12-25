@@ -719,7 +719,8 @@ fn a_room_starts_nothing_if_its_ports_went_elsewhere() {
         let (end, held) = std::io::pipe().unwrap();
         let end = rustix::io::fcntl_dupfd_cloexec(&end, 10).unwrap();
         rustix::io::fcntl_setfd(&end, rustix::io::FdFlags::empty()).unwrap();
-        let inside = json!({"made_of": [], "door": door, "ports": []}).to_string();
+        let inside =
+            json!({"made_of": [], "door": door, "ports": [], "processes": limits()}).to_string();
         let room = Command::new(helper().program)
             .args([&inside, "/bin/echo", "it started"])
             .env("ORCHARD_LEASH_END", end.as_raw_fd().to_string())
