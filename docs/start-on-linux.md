@@ -1,8 +1,8 @@
 # Start on Linux
 
-The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. We did not try an Intel or AMD processor.
+The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. On 2026-12-24 somebody followed steps 2 to 6 word by word on a computer with an AMD or Intel processor and Ubuntu 24.04 under WSL, with an empty home folder, a script as the agent, the page opened on the same computer, and a build from the day before that was brought up to date.
 
-You need a normal user who may use `sudo`, and `ssh` from the laptop to the machine.
+You need a normal user who may use `sudo`, about 3 GB of space, and `ssh` from the laptop to the machine. If you sit at the machine itself, you need no `ssh` and leave out [step 4](#4-open-it-on-your-laptop): open the link there.
 
 ## 1. Install what is missing
 
@@ -24,7 +24,7 @@ curl -fsS https://mise.run | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-A new login finds `mise` without the second line. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
+A new login finds `mise` without the second line. What the script says at its end about activating mise in your shell is not needed for Orchard. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
 
 ### One sandbox inside another
 
@@ -45,7 +45,7 @@ Tried on 2026-12-24 on Ubuntu 24.04.5 with an ARM processor, its own kernel 6.8 
 
 ## 2. Get Orchard and build it
 
-Clone it to where it can stay, because the program reads its page and packs from there:
+Clone it to where it can stay, because the program reads its packs from there:
 
 ```sh
 git clone --branch next <address of this repository> ~/orchard
@@ -74,7 +74,7 @@ Orchard answers only on the machine itself. In a second terminal **on the laptop
 ssh -N -L 4777:127.0.0.1:4777 <user>@<machine>
 ```
 
-Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one.
+Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one. You also need a new one after you quit the browser.
 
 - **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and forward `4801:127.0.0.1:4801`.
 - `channel … open failed: administratively prohibited` means that the machine's administrator does not allow forwards.
@@ -112,13 +112,14 @@ Or from the laptop, with the user and machine from step 4:
 ssh -t <user>@<machine> '~/orchard/target/release/orchard link'
 ```
 
-You need a new one after each start of Orchard, because that signs everyone out.
+You need a new one after each start of Orchard, because that signs everyone out. Nothing puts `orchard` on your `PATH`, so wherever you read `orchard link`, it is this command.
 
 | What | How |
 |---|---|
 | Is it running, and what did it say? | `systemctl --user status orchard`, `journalctl --user -u orchard` |
 | Stop, start | `systemctl --user stop orchard`, `systemctl --user start orchard`. Agents are stopped, and their unsaved edits are kept apart. A check that ran starts again. |
-| Another port | `systemctl --user edit orchard`, with the three lines below |
+| Another port | `systemctl --user edit orchard`, with the three lines below, between the two comments that the editor shows. Then `systemctl --user restart orchard`. `orchard link` finds the new port by itself. Forward that one from the laptop. |
+| It says `failed`, and `start-limit-hit` | It started more than five times in five minutes, for example because an Orchard in a terminal still had the data. The log says why. Repair that, then `systemctl --user reset-failed orchard` and start it. |
 | A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself. There is no way back, so copy `~/.local/share/orchard` before, while it is stopped. |
 
 ```ini
