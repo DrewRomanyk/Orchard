@@ -1,5 +1,3 @@
-//! Who may answer a question, and which answers still match it.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Clarification,
@@ -44,18 +42,17 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Open,
-    /// Only the Lead answered, so the owner can still replace that.
+    /// The owner can still replace that.
     Interpreted,
     Decided,
     /// A newer approval closed it. It never reopens.
     Closed,
 }
 
-/// The question as it is now.
 #[derive(Clone, Copy, Debug)]
 pub struct Question {
     pub kind: Kind,
-    /// It asks to be allowed something, whatever its kind says.
+    /// Whatever its kind says.
     pub asks_for_scope: bool,
     pub state: State,
     pub with_lead: bool,
@@ -71,7 +68,7 @@ pub enum Speaker {
     Lead,
 }
 
-/// The answer, with the wording and approval that were on screen.
+/// With the wording and approval that were on screen.
 #[derive(Clone, Copy, Debug)]
 pub struct Answer {
     pub by: Speaker,
@@ -94,9 +91,7 @@ pub enum Response {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     Closed,
-    /// Someone answered first.
     Answered,
-    /// Only the owner decides a design or gives permission.
     OwnerDecides,
     NotWithLead,
     /// Its wording changed, or someone else has it since.
