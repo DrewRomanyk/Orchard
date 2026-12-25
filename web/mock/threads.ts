@@ -1,5 +1,5 @@
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import type { FolderRead, ReadAt, Refusal, Run, StartThread, Thread, ThreadMessage, WriteInThread } from "../src/api/types.ts";
+import type { FolderRead, ReadAt, Refusal, Run, StartThread, Task, Thread, ThreadMessage, WriteInThread } from "../src/api/types.ts";
 
 type No = [error: Refusal["error"], message: string];
 
@@ -13,18 +13,21 @@ export interface KeptThread {
   seen: number;
   /** The folder that it reads, and what the newest run got of it. */
   reads?: FolderRead;
+  /** The tasks that the owner made of it. */
+  became?: Thread["became"];
+  handedTo?: Thread["handedTo"];
   isEnding?: boolean;
   needsReview?: boolean;
 }
 
 const open = ({ state }: ThreadMessage) => state !== undefined && state !== "answered";
 
-const shown = ({ id, talk, run, status, seen, reads, isEnding = false, needsReview = false }: KeptThread): Thread => {
+const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, needsReview = false }: KeptThread): Thread => {
   const waits = status !== "working" && !isEnding ? talk.find(open) : undefined;
   const last = talk.at(-1)!;
   return {
     id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, isEnding, needsReview,
-    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, ...(waits && { waits: waits.at }), ...(reads && { reads }),
+    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, handedTo, ...(waits && { waits: waits.at }), ...(reads && { reads }),
   };
 };
 
@@ -80,6 +83,21 @@ export class Threads {
 
   see(one: KeptThread, newest: number): void {
     one.seen = Math.max(one.seen, ...one.talk.map(({ n }) => n).filter((n) => n <= newest));
+  }
+
+  /** The owner had it beside them when they wrote this task. */
+  becomes(one: KeptThread, task: Thread["became"][number]): Task["cameFrom"] {
+    one.became = [...one.became ?? [], task];
+    return { threadId: one.id, begins: shown(one).begins };
+  }
+
+  /** With a message to the Lead of this project. */
+  handOver(one: KeptThread, projectId: string, newest: number): No | undefined {
+    if (!one.talk.some(({ n }) => n === newest)) return ["not_found", "Orchard has no such thing any more, or it does not belong here."];
+    const before = one.handedTo?.find((to) => to.projectId === projectId);
+    if (before && before.newest > newest) return undefined;
+    one.handedTo = [...(one.handedTo ?? []).filter((to) => to !== before), { projectId, newest, at: new Date().toISOString() }];
+    return undefined;
   }
 
   /** Only an agent that looked has read what waits, some time after its start. */

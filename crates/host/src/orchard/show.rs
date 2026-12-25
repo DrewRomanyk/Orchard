@@ -24,7 +24,10 @@ use super::{
     Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
     upstream::Asked,
 };
-use crate::types::*;
+use crate::{
+    desk::{HandedThread, TalkLine},
+    types::*,
+};
 
 /// What a view needs beside the store's answer.
 pub struct Around {
@@ -328,6 +331,23 @@ pub fn news(news: store::NewsView) -> NewsLine {
     }
 }
 
+/// The same for an agent, without the first line of a thread: it would look like the owner's words.
+pub fn talk_line(message: store::TalkView) -> TalkLine {
+    let told = talk(message);
+    TalkLine {
+        n: told.n,
+        from: told.from,
+        by: told.by,
+        at: told.at,
+        text: told.text,
+        state: told.state,
+        thread: told.thread.map(|with| HandedThread {
+            thread_id: with.thread_id,
+            newest: with.newest,
+        }),
+    }
+}
+
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
         n: message.seq,
@@ -342,6 +362,11 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             store::TalkState::Waits => TalkState::Waits,
             store::TalkState::WithLead => TalkState::WithLead,
             store::TalkState::Answered => TalkState::Answered,
+        }),
+        thread: message.thread.map(|with| WithThread {
+            thread_id: with.thread,
+            begins: with.begins,
+            newest: with.newest,
         }),
     }
 }
@@ -400,6 +425,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         pace: design.plan.pace,
         drafted_by: view.drafted_by.clone(),
+        came_from: view.came_from.as_ref().map(|from| CameFrom {
+            thread_id: from.thread.clone(),
+            begins: from.begins.clone(),
+        }),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
             .map(|shown| StartsShown {

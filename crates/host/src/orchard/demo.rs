@@ -237,6 +237,7 @@ impl Visitor {
             fingerprint: flow.map(|flow| flow.fingerprint).unwrap_or_default(),
             design: design(outcome, acceptance, scope),
             draft: None,
+            thread: None,
         };
         self.orchard.add_task(&self.owner, project, new).await
     }

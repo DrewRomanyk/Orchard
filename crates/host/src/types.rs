@@ -544,6 +544,8 @@ sent! {
         rest: Rest,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
+        /// The thread that the owner made it of.
+        came_from: CameFrom,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
     }
@@ -784,6 +786,17 @@ sent! {
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
+        /// Only for the owner's: the thread that they handed over with it.
+        thread: WithThread,
+    }
+
+    /// The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
+    /// instruction.
+    struct WithThread {
+        thread_id: Id,
+        /// `Thread.begins`.
+        begins: String,
+        newest: i64,
     }
 
     struct Design {
@@ -1223,6 +1236,11 @@ sent! {
         unread: bool,
         /// The newest one.
         run: Run,
+        /// The tasks that came from it, oldest first. The owner wrote them beside it, or accepted them
+        /// in the list of a Lead that had it to read.
+        became: Vec<Became>,
+        /// The projects whose Leads the owner handed it to, each with the time that reached furthest.
+        handed_to: Vec<HandedTo>,
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
@@ -1230,6 +1248,25 @@ sent! {
         waits: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
+    }
+
+    struct Became {
+        task_id: Id,
+        title: String,
+    }
+
+    /// The owner handed the thread to the Lead of this project, up to its message `newest` and with
+    /// nothing that came after it. Whether the Lead read it is not known.
+    struct HandedTo {
+        project_id: Id,
+        newest: i64,
+        at: String,
+    }
+
+    struct CameFrom {
+        thread_id: Id,
+        /// `Thread.begins`.
+        begins: String,
     }
 
     /// A folder of the owner's, and the commit of it that the newest run got a copy of.
@@ -1340,6 +1377,8 @@ sent! {
         starts: ProposalStarts,
         /// The task that it became.
         task_id: Id,
+        /// The thread that the Lead made it of. The Host lets it name only one that it was given.
+        came_from: CameFrom,
     }
 
     struct ProposalWait {
@@ -2229,6 +2268,9 @@ received! {
         design: String,
         /// The draft that the owner began with. It ends with this.
         draft: Option<i64>,
+        /// The thread that they had beside it. It stays, and the task says that it came from there.
+        /// Not together with a draft.
+        thread: Option<Id>,
     }
 
     struct NewRevision {
@@ -2601,6 +2643,8 @@ received! {
         request_id: RequestId,
         /// Left out, the tap only starts the Lead for the messages that have no answer.
         text: Option<String>,
+        /// Hands over a thread with the text, which it then needs. The text is the wish.
+        thread: Option<UpTo>,
         /// The Lead's account, which this may start.
         account_id: Id,
         /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
@@ -2615,6 +2659,9 @@ received! {
         /// As in `AskLead`.
         pause: Option<i64>,
     }
+
+    /// A thread as far as the page showed it.
+    struct UpTo { thread_id: Id, newest: i64, }
 
     /// All tasks of the list on screen, or nothing.
     struct AcceptProposal {
