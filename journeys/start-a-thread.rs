@@ -501,6 +501,22 @@ fn a_folder_that_cannot_be_read_starts_nothing() {
         "{why}"
     );
     assert_eq!(with("folder", json!(place.path("nothing"))).0, 400);
+    let below = place.repo().join("deep/er");
+    fs::create_dir_all(&below).unwrap();
+    let (_, why) = with("folder", json!(below));
+    let top = format!("inside the one at {}.", place.repo().display());
+    assert!(why.contains(&top), "{why}");
+    // Before the start the page offers to make a repository only where that helps.
+    let looked = |folder: &std::path::Path| {
+        let folder = folder.to_string_lossy().replace('/', "%2F");
+        let path = format!("/api/repository?folder={folder}");
+        orchard.try_get(&path).unwrap().0
+    };
+    let nothing = place.path("nothing");
+    assert_eq!(
+        [&plain, &below, &nothing].map(|one| looked(one)),
+        [404, 400, 400]
+    );
     assert_eq!(
         with("git", Value::Null).0,
         400,
@@ -552,4 +568,143 @@ fn a_folder_that_cannot_be_read_starts_nothing() {
     let why = refused();
     assert!(why.contains("belongs to the repository"), "{why}");
     assert_eq!(orchard.get(&at(&thread, ""))["newest"], done["newest"]);
+}
+
+const TWICE: &str = r#"
+call take_messages {}
+call reply_to_owner {"answers": 1, "text": "Bells."}
+call finish {"note": "Said it"}
+finish
+
+== run 2
+call take_messages {}
+call reply_to_owner {"answers": 3, "text": "Still bells."}
+call finish {"note": "Said it"}
+finish
+"#;
+
+/// The same path says nothing about what is there now. What the owner agreed to is one repository.
+#[test]
+fn another_repository_at_the_same_place_is_not_read_by_an_older_thread() {
+    let place = Place::new();
+    place.script("thread", TWICE);
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = orchard.tap("/api/threads", &with_folder(&place));
+    until(&orchard, &thread, "idle");
+    // Another branch, and a commit that is on none any more, are still the same repository.
+    place.git(&["checkout", "--quiet", "-b", "other"]);
+    place.git(&[
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "--amend",
+        "--message=Anew",
+    ]);
+    let done = until(&orchard, &thread, "idle");
+    orchard.tap(&at(&thread, "/messages"), &write(&done, Some("And now?")));
+    let done = until(&orchard, &thread, "idle");
+    assert_eq!(done["reads"]["at"]["branch"], "other");
+
+    fs::rename(place.repo(), place.path("moved")).unwrap();
+    fs::create_dir(place.repo()).unwrap();
+    git(
+        &place.repo(),
+        &["init", "--quiet", "--initial-branch=other"],
+    );
+    fs::write(place.repo().join("private.txt"), "Secrets\n").unwrap();
+    git(&place.repo(), &["add", "."]);
+    git(&place.repo(), &["commit", "--quiet", "--message=Private"]);
+    let more = write(&done, Some("What is private.txt?"));
+    let (status, why) = orchard.refused(&at(&thread, "/messages"), &more);
+    assert!(
+        status == 422 && why.contains("looks like another repository"),
+        "{status} {why}"
+    );
+    assert_eq!(orchard.get(&at(&thread, "")), done, "nothing was sent");
+    // The owner can still give it to a new thread, which names its commit.
+    let new = with_folder(&place);
+    let reads = &orchard.tap("/api/threads", &new)["reads"];
+    assert_eq!(reads["at"]["commit"], new["commit"]);
+}
+
+/// Reading a large repository takes a while, and the owner works on in it.
+#[test]
+fn a_branch_that_changes_while_it_is_read_is_read_once_more() {
+    let place = Place::new();
+    place.script("thread", TWICE);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "folder read");
+    orchard.allow_spending();
+    let start = with_folder(&place);
+    let again = |name: &str| {
+        hold.until_there();
+        place.git(&["checkout", "--quiet", "-b", name]);
+    };
+    hold.on();
+    let thread = std::thread::scope(|all| {
+        let sent = all.spawn(|| orchard.tap("/api/threads", &start));
+        again("one");
+        hold.go_on();
+        sent.join().unwrap()
+    });
+    assert_eq!(thread["reads"]["at"]["branch"], "one");
+    let done = until(&orchard, &thread, "idle");
+
+    hold.on();
+    let more = write(&done, Some("And now?"));
+    let (status, why) = std::thread::scope(|all| {
+        let sent = all.spawn(|| orchard.refused(&at(&thread, "/messages"), &more));
+        again("two");
+        hold.on();
+        hold.go_on();
+        again("three");
+        hold.go_on();
+        sent.join().unwrap()
+    });
+    assert!(
+        status == 422 && why.contains("changed to another branch"),
+        "{status} {why}"
+    );
+    assert_eq!(orchard.get(&at(&thread, "")), done, "nothing was sent");
+}
+
+/// The page sends its tap again if no answer comes, and the first one can still be at it.
+#[test]
+fn the_same_tap_twice_at_once_is_one_thread_and_one_message() {
+    let place = Place::new();
+    place.script("thread", TWICE);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "folder asked");
+    orchard.allow_spending();
+    // The first one finds a newer commit after the second one was made.
+    let twice = |path: &str, body: &Value| {
+        hold.on();
+        std::thread::scope(|all| {
+            let first = all.spawn(|| orchard.tap(path, body));
+            hold.until_there();
+            let second = orchard.tap(path, body);
+            place.git(&[
+                "commit",
+                "--quiet",
+                "--no-verify",
+                "--allow-empty",
+                "--message=New",
+            ]);
+            place.git(&["checkout", "--quiet", "--detach"]);
+            hold.go_on();
+            assert_eq!(first.join().unwrap()["id"], second["id"]);
+            place.git(&["checkout", "--quiet", "own-work"]);
+            second
+        })
+    };
+    let mut start = with_folder(&place);
+    start["requestId"] = json!("one-start");
+    let thread = twice("/api/threads", &start);
+    assert_eq!(orchard.get("/api/threads").as_array().unwrap().len(), 1);
+    let done = until(&orchard, &thread, "idle");
+    let mut more = write(&done, Some("And now?"));
+    more["requestId"] = json!("one-message");
+    twice(&at(&thread, "/messages"), &more);
+    until(&orchard, &thread, "idle");
+    let said = says(&orchard, &thread);
+    assert_eq!(said.len(), 4, "{said:?}");
 }

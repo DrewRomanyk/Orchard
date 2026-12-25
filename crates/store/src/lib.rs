@@ -74,7 +74,7 @@ pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
-pub use threads::{Finds, Folder, FolderRead, ReadAt, ThreadView};
+pub use threads::{Finds, Folder, FolderRead, NewFolder, ReadAt, ThreadView};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,

@@ -82,9 +82,16 @@ impl Orchard {
         let asks = asks::asked(start.asks.as_ref());
         let mut reads = asked_to_read(&start)?;
         if !self.store.was_made(tap).await? {
-            self.may_begin(&start.account_id, &asks).await?;
-            if let Some(asked) = reads {
-                reads = Some(self.folder_to_read(asked).await?);
+            let ready = async {
+                self.may_begin(&start.account_id, &asks).await?;
+                match reads.clone() {
+                    Some(asked) => self.folder_to_read(asked).await.map(Some),
+                    None => Ok(None),
+                }
+            };
+            match ready.await {
+                Ok(found) => reads = found,
+                Err(why) => self.unless_made(tap, why).await?,
             }
         }
         let _turn = self.owner_turn.lock().await;
@@ -96,7 +103,11 @@ impl Orchard {
             (account, self.no_files().await?)
         };
         let order = self.order(&account, 0, 0, &asks);
-        let begun = (self.store).start_thread(tap, &start.text, reads.as_ref(), &base, order);
+        let folder = reads.as_ref().map(|reads| store::NewFolder {
+            sent: start.folder.as_deref().unwrap_or_default(),
+            reads,
+        });
+        let begun = (self.store).start_thread(tap, &start.text, folder, &base, order);
         let id = match did(begun.await?).map_err(about_a_thread)? {
             Did::Now((id, handed)) => {
                 fault::point("thread started");
@@ -125,9 +136,19 @@ impl Orchard {
         let mut reads = None;
         // An agent at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
-            self.may_begin(&write.account_id, &asks).await?;
-            if let Some(read) = &view.reads {
-                reads = Some(self.read_folder(&read.folder).await?);
+            let ready = async {
+                self.may_begin(&write.account_id, &asks).await?;
+                match &view.reads {
+                    Some(read) => {
+                        let last = Some(&*read.at.commit);
+                        self.read_folder(&read.folder, last).await.map(Some)
+                    }
+                    None => Ok(None),
+                }
+            };
+            match ready.await {
+                Ok(found) => reads = found,
+                Err(why) => self.unless_made(tap, why).await?,
             }
         }
         let _turn = self.owner_turn.lock().await;
@@ -158,6 +179,16 @@ impl Orchard {
         }
         self.changed();
         self.show_thread(thread).await
+    }
+
+    /// Reading a folder can take long, and the page can send its tap again meanwhile. If one of the two
+    /// was made, the other one finds that and has nothing to refuse.
+    async fn unless_made(&self, tap: store::Tap<'_>, why: Refusal) -> Reply<()> {
+        let _turn = self.owner_turn.lock().await;
+        match self.store.was_made(tap).await? {
+            true => Ok(()),
+            false => Err(why),
+        }
     }
 
     pub(super) async fn stop_there(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
@@ -195,7 +226,7 @@ impl Orchard {
         self.not_in_a_demo(&real)?;
         same_repository(&real, &folder.git).await?;
         folder.path = real.to_string_lossy().into_owned();
-        let at = self.read_folder(&folder).await?;
+        let at = self.read_folder(&folder, None).await?;
         if at.commit != asked.at.commit {
             return Err(outdated(
                 "This folder has another last commit now than the one the page showed.",
