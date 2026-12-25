@@ -75,6 +75,10 @@ name = "run-through-a-plugin"
 path = "../../journeys/run-through-a-plugin.rs"
 
 [[test]]
+name = "run-in-a-room"
+path = "../../journeys/run-in-a-room.rs"
+
+[[test]]
 name = "killed-host"
 path = "../../journeys/killed-host.rs"
 

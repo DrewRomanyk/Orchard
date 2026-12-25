@@ -8,7 +8,7 @@ use std::{env, io, path::PathBuf, process::ExitCode};
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::Ids;
+use crate::{limits::InRoom, sandbox::Ids};
 
 /// The first argument of [`main`]. The program and its arguments follow.
 #[derive(Serialize, Deserialize)]
@@ -21,6 +21,9 @@ pub(crate) struct Inside {
     /// The program gets what this one has to read.
     #[serde(default)]
     pub reads: bool,
+    /// Only for a room with a process list of its own. Any other keeps the limit from outside.
+    #[serde(default)]
+    pub processes: Option<InRoom>,
 }
 
 pub fn main(args: &[String]) -> ExitCode {
@@ -101,6 +104,10 @@ mod inside {
         close_fds::set_fds_cloexec(3, &[]);
         if !inside.reads {
             command.stdin(Stdio::null());
+        }
+        // The last thing, because it counts what runs in here.
+        if let Some(limits) = &inside.processes {
+            limits.set()?;
         }
         let status = spawning(command.args(args))
             .map_err(|error| {

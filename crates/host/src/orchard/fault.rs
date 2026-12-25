@@ -106,6 +106,24 @@ pub fn patience() -> Option<std::time::Duration> {
     None
 }
 
+/// Whether agents start in closed rooms already, because `ORCHARD_OPENS_ROOMS` is set. Goes once every
+/// owner can start one.
+pub fn opens_rooms() -> bool {
+    let is_set = std::env::var_os("ORCHARD_OPENS_ROOMS").is_some();
+    opens(cfg!(debug_assertions), is_set)
+}
+
+fn opens(is_debug: bool, is_set: bool) -> bool {
+    is_debug && is_set
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_debug_build_opens_rooms() {
+    assert!(opens(true, true) && !opens(true, false));
+    assert!(!opens(false, true) && !opens(false, false));
+}
+
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]
 pub fn answers_age() -> bool {

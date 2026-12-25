@@ -778,6 +778,15 @@ fn result(result: &store::ResultView) -> PhaseResult {
                 });
                 checks.collect()
             }),
+            setting: (decision.rested_on.as_ref()).and_then(|then| then.setting),
+            reviews: decision.rested_on.as_ref().map(|then| {
+                let reviews = then.reviews.iter();
+                let reviews = reviews.map(|(id, word)| ReviewThen {
+                    result_id: id.clone(),
+                    word: review_word(*word),
+                });
+                reviews.collect()
+            }),
         }),
         offer: result.offer.as_ref().map(|offer| LeadOffer {
             with: match offer.with_lead {
@@ -792,10 +801,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
         findings: (!result.findings.is_empty())
             .then(|| result.findings.iter().map(finding).collect()),
         review: result.review.map(|word| Reviewed {
-            word: match word {
-                Says::Clear => ReviewWord::Clear,
-                Says::Findings => ReviewWord::Findings,
-            },
+            word: review_word(word),
             generation: result.generation,
         }),
     }
@@ -864,6 +870,13 @@ pub fn message(message: &store::MessageView) -> Message {
         kind,
         text,
         at: message.at.clone(),
+    }
+}
+
+fn review_word(word: Says) -> ReviewWord {
+    match word {
+        Says::Clear => ReviewWord::Clear,
+        Says::Findings => ReviewWord::Findings,
     }
 }
 

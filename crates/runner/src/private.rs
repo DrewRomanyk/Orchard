@@ -49,6 +49,16 @@ impl RunFolder {
         self.write("secret/token", token.as_bytes())
     }
 
+    /// The same for a run in a closed room, which sees the whole folder. So nothing else is in there.
+    pub fn write_token_for_room(&self, token: &str) -> Result<PathBuf> {
+        self.folder("for-room")?;
+        self.write("for-room/token", token.as_bytes())
+    }
+
+    pub(crate) fn has_token_for_room(&self) -> Result<bool> {
+        Ok(self.dir.join("for-room/token").try_exists()?)
+    }
+
     /// Everything about the run, token included. Call it once the worker is confirmed stopped.
     pub fn remove(self) -> Result<()> {
         Ok(fs::remove_dir_all(self.dir)?)
