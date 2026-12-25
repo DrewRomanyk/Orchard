@@ -25,8 +25,8 @@ use common::{
     own_program::own,
 };
 use orchard_runner::{
-    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Run, RunFolder, Tools,
-    contract::RoomPlan, end_room,
+    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Route, Run, RunFolder,
+    Tools, contract::RoomPlan, end_room,
 };
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -65,6 +65,8 @@ struct Stage {
     instead: Option<(&'static str, PathBuf)>,
     /// What the plan names and the owner confirmed.
     servers: BTreeMap<String, Reach>,
+    /// The way to all of them, if it is not the direct one.
+    by: Option<Route>,
     tools: Tools,
 }
 
@@ -90,6 +92,7 @@ impl Stage {
             helper: helper(),
             instead: None,
             servers: BTreeMap::new(),
+            by: None,
             // Nobody has this one here.
             tools: Tools {
                 port: 4567,
@@ -132,6 +135,10 @@ impl Stage {
         };
         let room = AgentRoom::try_out(&private, &helper())?;
         fs::write(self.path("begins"), "").unwrap();
+        let route = |reach: &Reach| self.by.clone().unwrap_or(Route::Direct(*reach));
+        let servers = self.servers.iter();
+        let routes = servers.map(|(name, reach)| (name.clone(), route(reach)));
+        let routes = routes.collect();
         room.start(
             &Needs {
                 plan,
@@ -142,7 +149,7 @@ impl Stage {
                 scratch: &own("scratch"),
                 home: &own("private/notes/home"),
                 readable: &[token],
-                reach: &self.servers,
+                routes: &routes,
                 tools: self.tools.clone(),
             },
             &guard(),

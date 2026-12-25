@@ -13,7 +13,7 @@ use std::{
 };
 
 use orchard_runner::{
-    AgentRoom, GuardCommand, Reach,
+    AgentRoom, GuardCommand, Reach, Route,
     contract::{self, Limit, Planned, RoomFor, RoomPlan, Runner},
 };
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,10 @@ use super::{
     plugins::{SAID, fault_in_words, its_words, said},
     sentence,
 };
-use crate::types::{ClosedRoom, RoomPath, RoomServer};
+use crate::{
+    by_use::{CAN_READ, Proxy},
+    types::{ClosedRoom, RoomPath, RoomServer},
+};
 
 /// The call of an account whose agent works in such a room.
 pub(super) const ROOM: &str = "room";
@@ -101,21 +104,22 @@ enum Silent {
 }
 
 impl Searches {
-    /// Where a server of this plugin's room is. An address stands for itself and takes no place.
-    async fn find(&self, id: &str, server: &str, own: u16, end: Instant) -> Result<Reach, String> {
-        let name = server.to_owned();
-        let search = move || find(&name, own);
+    /// Where a server of this plugin's room is, or the proxy on the way there. `who` stands before its
+    /// name in a sentence. An address stands for itself and takes no place.
+    async fn find(&self, id: &str, who: &str, server: &str, end: Instant) -> Result<Reach, String> {
+        let shown = format!("{who}{}", said(server));
+        let (name, inside) = (server.to_owned(), shown.clone());
+        let search = move || find(&name, &inside);
         if server.parse::<SocketAddr>().is_ok() {
             let found = blocking(search).await;
             return found.map_err(|refusal| refusal.message)?;
         }
         match self.run(id, end, search).await {
             Ok(found) => found,
-            Err(Silent::NoAnswer) => Err(not_found(server)),
+            Err(Silent::NoAnswer) => Err(not_found(&shown)),
             Err(Silent::NoPlace) => Err(format!(
-                "Orchard could not look for {} yet, because it still waits for the answers to \
-                 other searches. It tries again by itself.",
-                said(server)
+                "Orchard could not look for {shown} yet, because it still waits for the answers to \
+                 other searches. It tries again by itself."
             )),
         }
     }
@@ -158,7 +162,11 @@ pub(super) struct Facts {
     args: Vec<String>,
     // The order of these two means nothing.
     readable: BTreeSet<String>,
-    servers: BTreeMap<String, Reach>,
+    /// Each with where it is. Behind a proxy only the proxy knows that, so there is `None`.
+    servers: BTreeMap<String, Option<Reach>>,
+    /// On the way to all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proxy: Option<Proxy>,
     /// The tools whose sign-in lies in a place, by its path.
     sign_ins: BTreeMap<String, BTreeSet<String>>,
 }
@@ -207,7 +215,7 @@ fn command<'a>(program: &'a str, args: impl Iterator<Item = &'a str>) -> String 
 impl Facts {
     fn of(
         plan: &RoomPlan,
-        servers: BTreeMap<String, Reach>,
+        (servers, proxy): (BTreeMap<String, Option<Reach>>, Option<Proxy>),
         known: &[(&'static str, PathBuf)],
     ) -> Self {
         let readable: BTreeSet<_> = plan.readable.iter().map(|one| one.to_string()).collect();
@@ -222,6 +230,7 @@ impl Facts {
             sign_ins: sign_ins.collect(),
             readable,
             servers,
+            proxy,
         }
     }
 
@@ -235,13 +244,24 @@ impl Facts {
         serde_json::from_value(plan).ok()
     }
 
-    pub fn reach(&self) -> &BTreeMap<String, Reach> {
-        &self.servers
+    /// The way to each server. `None` if what is stored does not say it.
+    pub fn routes(&self) -> Option<BTreeMap<String, Route>> {
+        let servers = self.servers.iter().map(|(name, place)| {
+            let route = match (*place, &self.proxy) {
+                (Some(reach), None) => Route::Direct(reach),
+                (None, Some(proxy)) => proxy.route(),
+                _ => return None,
+            };
+            Some((name.clone(), route))
+        });
+        servers.collect()
     }
 
     /// What is different from the room that the owner confirmed.
     pub fn changed(&self, before: &Self) -> Vec<String> {
         let names = |facts: &Self| facts.servers.keys().cloned().collect::<BTreeSet<_>>();
+        let (proxy, old) = (self.proxy.as_ref(), before.proxy.as_ref());
+        let is_other = |old: &Proxy, new: &Proxy| old.server != new.server;
         // One that is gone takes nothing from what they confirmed.
         let mut sign_ins = self.sign_ins.iter();
         let more_sign_ins = sign_ins.any(|(path, tools)| {
@@ -259,14 +279,27 @@ impl Facts {
                 "which servers its room reaches",
                 names(self) != names(before),
             ),
+            (
+                "the proxy on the way to its servers",
+                match (old, proxy) {
+                    (Some(old), Some(new)) => is_other(old, new),
+                    (old, new) => old.is_some() != new.is_some(),
+                },
+            ),
         ];
         let all = all.into_iter().filter(|(_, is_other)| *is_other);
         let moved = self.servers.iter().filter(|(name, reach)| {
-            let was = before.servers.get(*name);
-            was.is_some_and(|was| was != *reach)
+            let was = before.servers.get(*name).copied().flatten();
+            was.zip(**reach).is_some_and(|(was, now)| was != now)
         });
+        let moved = moved.map(|(name, _)| format!("where {} is", said(name)));
+        let its_place = old
+            .zip(proxy)
+            .filter(|(old, new)| !is_other(old, new) && old.place != new.place);
+        let its_place = its_place.map(|(_, new)| format!("where your proxy {} is", new.server));
         all.map(|(what, _)| what.into())
-            .chain(moved.map(|(name, _)| format!("where {} is", said(name))))
+            .chain(moved)
+            .chain(its_place)
             .collect()
     }
 
@@ -283,7 +316,15 @@ impl Facts {
             servers: (self.servers.iter())
                 .map(|(name, reach)| RoomServer {
                     name: said(name),
-                    place: place(*reach).into(),
+                    place: match (reach, &self.proxy) {
+                        (Some(reach), _) => format!("This server is {}.", place(*reach)),
+                        (None, Some(Proxy { server, .. })) => format!(
+                            "Orchard asks your proxy {server} for this server. The proxy decides \
+                             where the name leads, also to a server inside your company, and \
+                             Orchard cannot check that."
+                        ),
+                        (None, None) => "Orchard does not know where this server is.".into(),
+                    },
                 })
                 .collect(),
             warnings: self.warnings(),
@@ -320,15 +361,22 @@ impl Facts {
             "Say yes only if you trust them with that, and if you may use this account there."
                 .to_owned()
         });
-        [places, steers, trust].into_iter().flatten().collect()
+        let proxy = self.proxy.as_ref().map(|proxy| {
+            let place = place(proxy.place);
+            format!("Your proxy {} is {place}. {CAN_READ}", proxy.server)
+        });
+        [places, proxy, steers, trust]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 }
 
 fn place(reach: Reach) -> &'static str {
     match reach {
-        Reach::Outside => "This server is on the internet.",
-        Reach::OwnNetwork => "This server is in your own network.",
-        Reach::ThisComputer => "This server is on this computer.",
+        Reach::Outside => "on the internet",
+        Reach::OwnNetwork => "in your own network",
+        Reach::ThisComputer => "on this computer",
     }
 }
 
@@ -365,26 +413,23 @@ fn sign_ins(
         .collect()
 }
 
-/// Where this server is, or why no room may reach it.
-fn find(server: &str, own: u16) -> Result<Reach, String> {
-    let reach = Reach::of(server).map_err(|_: io::Error| not_found(server))?;
-    let reach = reach.ok_or_else(|| {
-        format!(
-            "{} leads to an address that no room may reach.",
-            said(server)
-        )
-    })?;
-    match AgentRoom::allows_server(server, reach, own) {
-        Ok(()) => Ok(reach),
-        Err(why) => Err(sentence(&said(&why.to_string()))),
-    }
+/// Where this server is, or why no room may reach it. `shown` is its name in a sentence.
+fn find(server: &str, shown: &str) -> Result<Reach, String> {
+    let reach = Reach::of(server).map_err(|_: io::Error| not_found(shown))?;
+    reach.ok_or_else(|| {
+        let why = format!("{shown} leads to an address that no room may reach");
+        sentence(&why)
+    })
 }
 
-fn not_found(server: &str) -> String {
-    format!(
-        "Orchard cannot find out where {} is. Look whether this computer is online.",
-        said(server)
-    )
+/// `own` is the port of the Host.
+fn allowed(server: &str, route: &Route, own: u16) -> Result<(), String> {
+    let allowed = AgentRoom::allows_server(server, route, own);
+    allowed.map_err(|why| sentence(&said(&why.to_string())))
+}
+
+fn not_found(shown: &str) -> String {
+    format!("Orchard cannot find out where {shown} is. Look whether this computer is online.")
 }
 
 impl Orchard {
@@ -505,15 +550,40 @@ impl Orchard {
         })?;
         // All are asked at once, and one that nobody finds takes long.
         let end = end.min(Instant::now() + FIND);
-        let found = plan.servers.iter().map(async |server| {
-            let found = self.rooms.searches.find(id, server, own, end).await;
-            found.map(|reach| (server.to_string(), reach))
-        });
-        let servers = futures_util::future::join_all(found).await;
-        let servers = servers.into_iter().collect::<Result<_, _>>()?;
+        let searches = &self.rooms.searches;
+        let proxy = self.options.room_proxy.as_ref();
+        let ways = match proxy.filter(|_| !plan.servers.is_empty()) {
+            None => {
+                let found = plan.servers.iter().map(async |server| {
+                    let reach = searches.find(id, "", server, end).await?;
+                    allowed(server, &Route::Direct(reach), own)?;
+                    Ok::<_, String>((server.to_string(), Some(reach)))
+                });
+                let servers = futures_util::future::join_all(found).await;
+                (servers.into_iter().collect::<Result<_, _>>()?, None)
+            }
+            // Only the proxy is looked for. The names behind it are its own matter.
+            Some(proxy) => {
+                let proxy = Proxy {
+                    server: proxy.clone(),
+                    place: searches.find(id, "your proxy ", proxy, end).await?,
+                };
+                let servers = plan.servers.iter().map(|server| {
+                    let ok = allowed(server, &proxy.route(), own);
+                    ok.map(|()| (server.to_string(), None))
+                });
+                let servers = servers.collect::<Result<_, _>>().map_err(|why| {
+                    format!(
+                        "{why} All servers of a closed room go through the proxy that you named \
+                         with `--room-proxy`."
+                    )
+                })?;
+                (servers, Some(proxy))
+            }
+        };
         blocking(move || {
             let known = sign_ins(&home, |name| env::var_os(name));
-            Facts::of(&plan, servers, &known)
+            Facts::of(&plan, ways, &known)
         })
         .await
         .map_err(failed)
@@ -530,8 +600,9 @@ mod tests {
             args: vec!["--in-a-room".into()],
             readable: readable.iter().map(|one| (*one).into()).collect(),
             servers: (servers.iter())
-                .map(|(name, reach)| ((*name).into(), *reach))
+                .map(|(name, reach)| ((*name).into(), Some(*reach)))
                 .collect(),
+            proxy: None,
             sign_ins: BTreeMap::new(),
         }
     }
@@ -592,7 +663,9 @@ mod tests {
         let fits = "a".repeat(SAID - "/opt/agent/host ".len());
         let (plan, more) = (plan(&[&fits], "/opt/agent"), format!("{fits}a"));
         assert_eq!(unclear(&plan), None);
-        let shown = Facts::of(&plan, BTreeMap::new(), &[]).show().command;
+        let shown = Facts::of(&plan, (BTreeMap::new(), None), &[])
+            .show()
+            .command;
         assert_eq!(shown, format!("/opt/agent/host {fits}"));
         assert!(of(&[&more]).is_some());
     }
@@ -612,7 +685,7 @@ mod tests {
             let known = sign_ins(&home, |name| {
                 (name == "CODEX_HOME").then(|| elsewhere.clone().into())
             });
-            Facts::of(&plan(&[], place), BTreeMap::new(), &known)
+            Facts::of(&plan(&[], place), (BTreeMap::new(), None), &known)
         };
         let beside = |facts: &Facts| facts.show().readable.remove(0).sign_in;
         let none = look();
@@ -662,7 +735,7 @@ mod tests {
             }
         }
         // Now all are taken. That says nothing about the server, and an address needs no place.
-        let found = searches.find("e", "agents.example.com:443", 1, soon());
+        let found = searches.find("e", "", "agents.example.com:443", soon());
         let why = found.await.unwrap_err();
         assert!(
             why.starts_with("Orchard could not look for agents"),
@@ -672,7 +745,7 @@ mod tests {
             ("192.0.2.7:443", Reach::Outside),
             ("[::1]:4000", Reach::ThisComputer),
         ] {
-            let found = searches.find("a", address, 1, soon()).await;
+            let found = searches.find("a", "", address, soon()).await;
             match cfg!(target_os = "linux") {
                 true => assert_eq!(found, Ok(reach)),
                 // No room can be built here, so nobody can say where an address is. It was tried.
@@ -708,6 +781,51 @@ mod tests {
             "{stored}"
         );
         assert_eq!(serde_json::from_str::<Facts>(&stored).unwrap(), moved);
+    }
+
+    #[test]
+    fn a_proxy_and_its_place_belong_to_the_room() {
+        let one = "agents.example.com:443";
+        let direct = facts(&[], &[(one, Reach::Outside)]);
+        let by = |server: &str, place| Facts {
+            servers: [(one.into(), None)].into(),
+            proxy: Some(Proxy {
+                server: server.into(),
+                place,
+            }),
+            ..direct.clone()
+        };
+        let known = by("proxy.example:3128", Reach::OwnNetwork);
+        let other = by("other.example:3128", Reach::Outside);
+        let moved = by("proxy.example:3128", Reach::Outside);
+        let its = ["the proxy on the way to its servers"];
+        assert_eq!(known.changed(&known), Vec::<String>::new());
+        assert_eq!(known.changed(&direct), its);
+        assert_eq!(direct.changed(&known), its);
+        assert_eq!(other.changed(&known), its);
+        assert_eq!(
+            moved.changed(&known),
+            ["where your proxy proxy.example:3128 is"]
+        );
+        // Never the direct way, also if only a part of it is there.
+        let route = Route::Proxy {
+            server: "proxy.example:3128".into(),
+            reach: Reach::OwnNetwork,
+        };
+        assert_eq!(known.routes(), Some([(one.into(), route)].into()));
+        let torn = |change: &dyn Fn(&mut Facts)| {
+            let mut facts = known.clone();
+            change(&mut facts);
+            facts.routes()
+        };
+        assert_eq!(torn(&|facts| facts.proxy = None), None);
+        let both = torn(&|facts| facts.servers = [(one.into(), Some(Reach::Outside))].into());
+        assert_eq!(both, None);
+        // One without a proxy is stored as before.
+        let stored = |facts: &Facts| serde_json::to_string(facts).unwrap();
+        assert!(!stored(&direct).contains("proxy"));
+        let back: Facts = serde_json::from_str(&stored(&known)).unwrap();
+        assert_eq!(back, known);
     }
 
     #[test]

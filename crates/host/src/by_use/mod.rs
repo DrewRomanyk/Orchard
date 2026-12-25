@@ -91,17 +91,24 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    pub fn route(&self) -> Route {
+        Route::Proxy {
+            server: self.server.clone(),
+            reach: self.place,
+        }
+    }
+
     /// The name and the port in such an address. An error does not repeat it, because a password can
     /// be in there.
-    fn server_in(address: &str) -> Result<String, &'static str> {
+    pub fn server_in(address: &str) -> Result<String, &'static str> {
         if address.contains('@') {
             return Err(
                 "The address of the proxy has a name or a password in it. Orchard cannot sign in \
                  at a proxy yet.",
             );
         }
-        let form = "--proxy has to look like http://proxy.example:3128. Orchard cannot use another \
-                    kind yet.";
+        let form = "The address of the proxy has to look like http://proxy.example:3128. Orchard \
+                    cannot use another kind yet.";
         let rest = address.strip_prefix("http://").ok_or(form)?;
         let server = rest.strip_suffix('/').unwrap_or(rest).to_lowercase();
         let (host, port) = server.rsplit_once(':').ok_or(form)?;
@@ -196,11 +203,10 @@ impl ByUse {
 
     /// How a run gets there. `None` if the owner has not confirmed that yet.
     pub fn route(&self) -> Option<Route> {
-        let Some(Proxy { server, place }) = self.proxy.clone() else {
-            return self.place.map(Route::Direct);
-        };
-        let reach = place;
-        Some(Route::Proxy { server, reach })
+        match &self.proxy {
+            None => self.place.map(Route::Direct),
+            Some(proxy) => Some(proxy.route()),
+        }
     }
 
     /// Why this cannot be an account, in one sentence.

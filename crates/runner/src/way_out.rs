@@ -261,7 +261,7 @@ pub(crate) fn allows(server: &str, route: &Route, tools: u16) -> Result<()> {
         is_proxy,
     } = route.next(server);
     if is_proxy {
-        proxy::fits(server)?;
+        proxy::fits(server, next)?;
     }
     let server = next;
     let port: Option<u16> = server
@@ -791,7 +791,8 @@ fn no_answer(next: &Next<'_>, what: &str, behind_a_proxy: bool) -> String {
     let hint = match behind_a_proxy && !next.is_proxy && next.reach == Reach::Outside {
         true => {
             " This computer is set up to reach the internet through a proxy. An account that is \
-                 paid by use can name it with `--proxy`. A closed room cannot use one yet."
+                 paid by use can name it with `--proxy`. For closed rooms, start Orchard with \
+                 `--room-proxy`."
         }
         false => "",
     };

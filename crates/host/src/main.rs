@@ -24,7 +24,7 @@ const LAST_WORK: Duration = Duration::from_secs(20);
 const USAGE: &str = "\
 Usage:
   orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
-                [--bundle <folder>] [--runner <folder>] [--print-link]
+                [--bundle <folder>] [--runner <folder>] [--room-proxy <address>] [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
       --demo         shows a sample project with work in every state. Stand-ins do the work, no
                      model is asked, and everything is gone afterwards.
@@ -35,6 +35,8 @@ Usage:
       --bundle       uses this private bundle. Can be repeated. None of its programs run yet.
       --runner       attaches this plugin that starts agents. Can be repeated. It starts none
                      before you confirm an account of it on the page.
+      --room-proxy   leads all servers of a plugin's closed room through this proxy, such as
+                     http://proxy.example:3128. You confirm it with the room.
       --print-link   shows the link even if the output is not a terminal
 
   orchard link [--data <folder>] [--print-link]
@@ -149,6 +151,7 @@ struct Serve {
     packs: Vec<PathBuf>,
     bundles: Vec<PathBuf>,
     runners: Vec<PathBuf>,
+    room_proxy: Option<String>,
     demo: bool,
     /// Scripts for a stand-in, for tests.
     stand_in: Option<PathBuf>,
@@ -170,6 +173,7 @@ impl Serve {
             packs: vec![],
             bundles: vec![],
             runners: vec![],
+            room_proxy: None,
             demo: false,
             stand_in: None,
         };
@@ -188,6 +192,10 @@ impl Serve {
                 "--packs" => serve.packs.push(value()?.into()),
                 "--bundle" => serve.bundles.push(value()?.into()),
                 "--runner" => serve.runners.push(value()?.into()),
+                "--room-proxy" => {
+                    let proxy = by_use::Proxy::server_in(&value()?);
+                    serve.room_proxy = Some(proxy.map_err(|why| Stop::Usage(why.into()))?);
+                }
                 "--demo" => serve.demo = true,
                 "--stand-in" => serve.stand_in = Some(value()?.into()),
                 "--web" => serve.web = Some(value()?.into()),
@@ -269,6 +277,7 @@ async fn host(
         packs,
         bundles: serve.bundles.clone(),
         runners: serve.runners.clone(),
+        room_proxy: serve.room_proxy.clone(),
         own_pack: own.join("packs/orchard"),
         run_checks: own.join("extensions/run-checks"),
         path,

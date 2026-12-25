@@ -1635,6 +1635,7 @@ mod tests {
             packs: vec![],
             bundles: vec![],
             runners: vec![],
+            room_proxy: None,
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             path: String::new(),

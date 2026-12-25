@@ -87,8 +87,9 @@ impl Orchard {
         own: Own<'_>,
     ) -> Reply<HeldRoom> {
         let missing = |why: &str| Refusal::new(Problem::Failed, why);
-        let plan = facts.plan();
-        let plan = plan.ok_or_else(|| missing("Orchard cannot read what you confirmed."))?;
+        let confirmed = facts.plan().zip(facts.routes());
+        let confirmed = confirmed.ok_or_else(|| missing("Orchard cannot read what you confirmed."));
+        let (plan, routes) = confirmed?;
         let outside = self.outside.get();
         let outside = outside.ok_or_else(|| missing("Orchard is still starting."))?;
         let (orchard, its) = (self.clone(), worker.clone());
@@ -135,7 +136,7 @@ impl Orchard {
                 scratch: &scratch,
                 home: &home,
                 readable: &readable,
-                reach: facts.reach(),
+                routes: &routes,
                 tools,
             };
             room.start(&needs, &guard, &helper)

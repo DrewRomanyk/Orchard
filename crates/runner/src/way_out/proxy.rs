@@ -57,10 +57,21 @@ impl Next<'_> {
 }
 
 /// Refuses a server that is known to be near, because a proxy would look for it elsewhere. A name of
-/// the own network cannot be told from others, and is not looked up here.
-pub(super) fn fits(server: &str) -> Result<()> {
-    let name = server.rsplit_once(':').map_or(server, |(name, _)| name);
-    let name = name.trim_end_matches('.').to_ascii_lowercase();
+/// the own network cannot be told from others, and is not looked up here. Also refuses the proxy
+/// itself, because it would connect whoever reaches it to anything. Another name of it cannot be
+/// told.
+pub(super) fn fits(server: &str, proxy: &str) -> Result<()> {
+    let parts = |server: &str| {
+        let (name, port) = server.rsplit_once(':').unwrap_or((server, ""));
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        (name, port.to_owned())
+    };
+    let (name, port) = parts(server);
+    if (name.clone(), port) == parts(proxy) {
+        return refused(format!(
+            "{server} is your proxy itself, and no run may ask for that"
+        ));
+    }
     let last = name.rsplit('.').next().unwrap_or_default();
     let is_number = last.starts_with("0x") || last.bytes().all(|byte| byte.is_ascii_digit());
     let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-_".contains(c);
@@ -125,6 +136,17 @@ fn number(head: &str) -> Option<u16> {
 mod tests {
     use super::*;
 
+    const PROXY: &str = "proxy.example:3128";
+
+    #[test]
+    fn nobody_asks_a_proxy_for_itself() {
+        for server in ["proxy.example:3128", "Proxy.Example.:3128"] {
+            let said = fits(server, PROXY).unwrap_err().to_string();
+            assert!(said.contains("is your proxy itself"), "{said}");
+        }
+        assert!(fits("proxy.example:443", PROXY).is_ok());
+    }
+
     #[test]
     fn what_is_known_to_be_near_never_goes_through_a_proxy() {
         for server in [
@@ -136,7 +158,7 @@ mod tests {
             "1.1.1.1:443",
             "[2606:4700::1111]:443",
         ] {
-            assert!(fits(server).is_ok(), "{server}");
+            assert!(fits(server, PROXY).is_ok(), "{server}");
         }
         let near = "is not on the internet";
         let odd = "is not a name or an address in its usual form";
@@ -171,7 +193,7 @@ mod tests {
             ("１２７.0.0.a:443", odd),
             (":443", odd),
         ] {
-            let said = fits(server).unwrap_err().to_string();
+            let said = fits(server, PROXY).unwrap_err().to_string();
             assert!(said.starts_with(server) && said.contains(why), "{said}");
         }
     }
