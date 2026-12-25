@@ -11,7 +11,7 @@ use std::{
     ops::RangeInclusive,
     path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, AtomicU16, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
     thread::{scope, sleep},
     time::{Duration, Instant},
 };
@@ -21,16 +21,16 @@ use orchard_runner::{Attempt, GuardCommand, Launch, Network, Served, WayIn};
 
 const SECOND: Duration = Duration::from_secs(1);
 
-/// Eight numbers that no other test here gets, not even one that has just become free. Another
-/// process with these tests begins elsewhere. Far from the ones of the Host, and below those that
-/// the system gives to connections.
+/// Seven numbers that no other test here gets, not even one that has just become free. This keeps
+/// the one before them until its process ends, so another process with these tests goes past them
+/// too. Far from the ones of the Host, and below those that the system gives to connections.
 fn ports() -> RangeInclusive<u16> {
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    const BLOCKS: u16 = 750;
-    let start = u16::try_from(std::process::id() % u32::from(BLOCKS)).unwrap();
-    let block = (start + NEXT.fetch_add(1, Ordering::SeqCst)) % BLOCKS;
-    let first = 26000 + 8 * block;
-    first..=first + 7
+    let mut keepers = (26000..32000).step_by(8);
+    let keeper = keepers.find_map(|number| TcpListener::bind(("127.0.0.1", number)).ok());
+    let keeper = keeper.expect("a free number");
+    let number = keeper.local_addr().unwrap().port();
+    std::mem::forget(keeper);
+    number + 1..=number + 7
 }
 
 /// Answers everybody at the address that it gets, on the port that `PORT` names.
