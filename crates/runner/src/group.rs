@@ -957,6 +957,7 @@ mod tests {
                 child.wait().unwrap();
             }
         });
+        child.wait().unwrap();
         assert!(asked && table.unwrap().started(id).is_none());
     }
 
