@@ -16,6 +16,7 @@ import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
+import { Unseen, useAsksAboutUnseen } from "./OutOfSight.tsx";
 import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 import { WaitList } from "./Waits.tsx";
@@ -321,12 +322,14 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   const [asked, setAsked] = useState(false);
   const { task, accounts } = view;
   const run = phase.run!;
+  const asksToLook = useAsksAboutUnseen(phase);
   const account = accounts?.find((a) => a.id === run.accountId);
   const model = modelWord(run);
   return (
-    <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
+    <section className={cardVariants({ tone: asksToLook ? "needs" : "calm" })} aria-label={`Worker of ${phase.name}`}>
       <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>
       {model && <p><Inert text={model} />.</p>}
+      <Unseen phase={phase} task={task} />
       {run.lastSign && <Silence of={accountName(accounts, run.accountId)} lastSign={run.lastSign} />}
       <Facts rows={[...what(account, task).map((row, i): [string, ReactNode] => i === 0 && run.publication !== task.design.publication?.number
         ? ["Works from", `Design r${run.revision}, an earlier approval`] : row),

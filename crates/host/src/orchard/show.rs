@@ -23,7 +23,7 @@ use orchard_store as store;
 
 use super::{
     Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
-    upstream::Asked,
+    runs::OutOfSight, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -51,6 +51,8 @@ pub struct Around {
     pub kept: BTreeMap<(String, i64), String>,
     /// When the tool of each worker last wrote anything, by phase and generation.
     pub last_signs: BTreeMap<(String, i64), i64>,
+    /// The runs of now whose agents Orchard cannot see.
+    pub unseen: BTreeMap<(String, i64), OutOfSight>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
     /// What a phase would start without, by phase.
@@ -147,6 +149,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         id: phase.id.clone(),
         name: phase.name.clone(),
         status: status(phase.status),
+        unseen: None,
     });
     TaskSummary {
         id: task.id.clone(),
@@ -172,6 +175,30 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         only_reads: task.only_reads,
         initiative_id: task.initiative.clone(),
     }
+}
+
+/// Names what Orchard cannot see now. A phase whose worker handed its result in misses nothing.
+pub fn with_sight(
+    mut task: TaskSummary,
+    unseen: &BTreeMap<(String, i64), OutOfSight>,
+) -> TaskSummary {
+    let working = task.phases.iter_mut();
+    for phase in working.filter(|phase| phase.status == PhaseStatus::Working) {
+        phase.unseen = out_of_sight(&phase.id, unseen).map(|one| Unseen {
+            since: moment(one.since),
+            why: one.why.clone(),
+        });
+    }
+    task
+}
+
+/// A phase has one run at a time.
+fn out_of_sight<'a>(
+    phase: &str,
+    unseen: &'a BTreeMap<(String, i64), OutOfSight>,
+) -> Option<&'a OutOfSight> {
+    let mut all = unseen.iter();
+    all.find(|((id, _), _)| id == phase).map(|(_, one)| one)
 }
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
@@ -381,7 +408,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
-        summary: summary(&design.line()),
+        summary: with_sight(summary(&design.line()), &around.unseen),
         outcome: view.outcome.clone(),
         design: Design {
             // A task has one design, so they share an ID.
@@ -1733,6 +1760,19 @@ fn phase_item(
         }
         Status::Working => {
             let run = run?;
+            // One for as long as it lasts, however often Orchard looks meanwhile.
+            if let Some(one) = out_of_sight(&phase.id, &around.unseen).filter(|one| one.asks) {
+                return Some(InboxItem {
+                    kind: InboxKind::Unseen,
+                    detail: format!(
+                        "{} That does not end it, and what it hands in counts. Stop it if this \
+                         stays so.",
+                        one.why
+                    ),
+                    at: moment(one.since),
+                    ..base
+                });
+            }
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,

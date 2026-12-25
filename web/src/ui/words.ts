@@ -40,6 +40,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   question: "Question",
   result: "Result ready",
   stopped: "Stopped",
+  unseen: "Worker not seen",
   continue: "Ready to continue",
   approve_design: "Design to approve",
   start: "Ready to start",

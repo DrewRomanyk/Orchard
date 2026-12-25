@@ -146,12 +146,25 @@ struct Watched {
     last_sign: Option<i64>,
     /// Until then the pages need not hear of it again.
     told_until: Option<Deadline>,
+    /// Only through a plugin, while Orchard cannot see its agent.
+    unseen: Option<OutOfSight>,
     /// Only for a Lead: the results that it can read, by their IDs.
     reading: HashMap<String, Reading>,
     /// How many bytes its agent gets whole in one answer.
     longest: usize,
     /// The last long answer of each tool that comes in parts.
     answers: HashMap<Tool, Reading<String>>,
+}
+
+/// Its agent may still be working, but nobody can tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutOfSight {
+    /// In Unix milliseconds.
+    pub since: i64,
+    /// One sentence of Orchard's.
+    pub why: String,
+    /// It has lasted so long that the owner has to look at it.
+    pub asks: bool,
 }
 
 /// What became of the wish for one part of an answer.
@@ -204,6 +217,7 @@ impl Live {
             called: false,
             last_sign: None,
             told_until: None,
+            unseen: None,
             reading: HashMap::new(),
             longest: PART,
             answers: HashMap::new(),
@@ -255,6 +269,26 @@ impl Live {
         let signs = live.iter();
         signs
             .filter_map(|(key, one)| Some((key.clone(), one.last_sign?)))
+            .collect()
+    }
+
+    /// Returns whether that is news.
+    pub fn sees(&self, worker: &Worker, unseen: Option<OutOfSight>) -> bool {
+        let mut live = lock(&self.0);
+        let Some(one) = live.get_mut(&key(worker)) else {
+            return false;
+        };
+        let is_news = one.unseen != unseen;
+        one.unseen = unseen;
+        is_news
+    }
+
+    /// By phase and generation, for those that run now.
+    pub fn out_of_sight(&self) -> BTreeMap<Key, OutOfSight> {
+        let live = lock(&self.0);
+        let unseen = live.iter();
+        unseen
+            .filter_map(|(key, one)| Some((key.clone(), one.unseen.clone()?)))
             .collect()
     }
 
@@ -825,7 +859,7 @@ impl Orchard {
     }
 
     /// Nothing was stored, so the store has no news of it.
-    async fn tell_of(&self, worker: &Worker) {
+    pub(super) async fn tell_of(&self, worker: &Worker) {
         let Ok(standing) = self.standing(worker).await else {
             return;
         };

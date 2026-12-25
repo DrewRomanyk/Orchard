@@ -28,7 +28,7 @@ use super::{
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
     reviews::may_read_unheld,
     rooms,
-    runs::{End, LAST_WORDS, Remains, Why},
+    runs::{End, LAST_WORDS, OutOfSight, Remains, Why, now},
 };
 use crate::{
     RunFile, hash, secret,
@@ -48,6 +48,9 @@ const LAST_CALLS: Duration = Duration::from_secs(5);
 const LONGEST_CALL: Duration = Duration::from_secs(300);
 /// So many looks without a picture are told, and as many with one again.
 const BLIND: u32 = 3;
+
+/// Orchard not seeing an agent for so long needs the owner. A gap in the network is over by then.
+const UNSEEN_ASKS: Duration = Duration::from_secs(300);
 
 /// Waits for things as long as nobody ends the run.
 struct Patience<'a> {
@@ -434,6 +437,9 @@ impl Orchard {
         // What the log says about Orchard not seeing it, as long as that holds.
         let mut told = HashSet::new();
         let mut asked = HashSet::new();
+        // Since when nobody saw it.
+        let mut dark: Option<(i64, Instant)> = None;
+        let unseen_asks = fault::unseen_asks().unwrap_or(UNSEEN_ASKS);
         loop {
             let next = Instant::now() + PAUSE;
             let look = followed.look.clone();
@@ -461,7 +467,7 @@ impl Orchard {
             }
             let trouble = match looked {
                 Ok(Looked::Seen(seen)) => {
-                    blind = 0;
+                    (blind, dark) = (0, None);
                     self.store_seen(worker, &mut tail, &seen).await?;
                     run.after.clone_from(&tail.after);
                     followed.look.after = Some(seen.next.clone());
@@ -520,8 +526,16 @@ impl Orchard {
                 }
                 Err(fault) => Some(("does not say how this agent is", fault_in_words(&fault))),
             };
+            // A plugin that cannot be started at all asks the owner by itself, see `is_held`.
+            let mut unseen = None;
             if let Some((what, why)) = trouble {
                 blind += 1;
+                let (since, began) = dark.get_or_insert_with(|| (now(), Instant::now()));
+                unseen = (blind >= BLIND).then(|| OutOfSight {
+                    since: *since,
+                    why: format!("The plugin {id} {what}."),
+                    asks: began.elapsed() >= unseen_asks,
+                });
                 // Also if the trouble is another one by now. Each is told once.
                 if blind >= BLIND && told.insert(what) {
                     let line = format!(
@@ -530,6 +544,9 @@ impl Orchard {
                     );
                     self.write_down(worker, &[(LogKind::Problem, &line)]).await;
                 }
+            }
+            if self.live.sees(worker, unseen) {
+                self.tell_of(worker).await;
             }
             if !followed.is_sure {
                 followed.is_sure = self.live.has_called(worker)

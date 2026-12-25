@@ -371,6 +371,10 @@ pub fn summary() -> TaskSummary {
             id: s("p-1"),
             name: s("Build"),
             status,
+            unseen: (status == PhaseStatus::Working).then(|| Unseen {
+                since: s(AT),
+                why: s("The plugin t3-code cannot see this agent now."),
+            }),
         }),
         stage: TaskStage::Open,
         waits: vec![WaitLine {

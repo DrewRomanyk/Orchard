@@ -34,14 +34,14 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
+const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", unseen: "Workers not seen", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
 /** The sign its rows have. */
-const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", draft: "approve_design", start: "start", lead: "start", thread: "start", initiative: "complete" };
+const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", draft: "approve_design", start: "start", unseen: "unseen", lead: "start", thread: "start", initiative: "complete" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
 const kindOf: Partial<Record<InboxItem["kind"], Kind>> = {
-  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start",
+  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start", unseen: "unseen",
 };
 
 /** What is chosen stands in the address, so that Back from a task finds it again. */
@@ -171,6 +171,7 @@ function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
   switch (item.kind) {
     case "result": return <>Review the result of {name}</>;
     case "stopped": return <>{name} stopped</>;
+    case "unseen": return <>Orchard cannot see the worker of {name}</>;
     case "continue": return <>Continue {name}</>;
     case "start": return <>Start {name}</>;
     case "branch": return <>The result of {name} is not in your repository</>;

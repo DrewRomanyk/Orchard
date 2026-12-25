@@ -170,9 +170,10 @@ words! {
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
+    /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest,
+        Done, Branch, PullRequest, Unseen,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -499,7 +500,23 @@ sent! {
         detail: String,
     }
 
-    struct PhaseLine { id: Id, name: String, status: PhaseStatus, }
+    struct PhaseLine {
+        id: Id,
+        name: String,
+        status: PhaseStatus,
+        ;
+        /// Present while a worker is at work and Orchard cannot see it.
+        unseen: Unseen,
+    }
+
+    /// The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
+    /// in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
+    /// that cannot be started at all is not meant here, see `Inbox.plugins`.
+    struct Unseen {
+        since: String,
+        /// One sentence of Orchard's. What the plugin says is in the log.
+        why: String,
+    }
 
     struct TaskSummary {
         id: Id,

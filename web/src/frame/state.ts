@@ -1,11 +1,11 @@
 import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 
-/** What the owner sees of a task at a glance. The first eight need them. */
+/** What the owner sees of a task at a glance. The first nine need them. */
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
 
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
-const NEEDS: State[] = ["question", "result", "stopped", "branch", "pull_request", "approve_design", "continue", "start"];
+const NEEDS: State[] = ["question", "result", "stopped", "unseen", "branch", "pull_request", "approve_design", "continue", "start"];
 
 /** The most urgent first. */
 export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
@@ -48,6 +48,16 @@ export function homeOf(task: TaskSummary, state: State, initiatives: InitiativeS
   return one && one.confirmedAt === undefined ? one.id : task.projectId;
 }
 
+/** The phases that the state of a task is about. */
+const phasesAt = ({ phases }: TaskSummary, state: State, about: InboxItem[]) => (state === "working" ? phases.filter((phase) => phase.status === "working")
+  : isQuiet(state) ? [] : phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id)));
+
+/** Those among them that Orchard cannot see at work. */
+export function unseenIn(task: TaskSummary, state: State, about: InboxItem[]) {
+  const of = phasesAt(task, state, about);
+  return { of, unseen: of.filter((phase) => phase.unseen !== undefined) };
+}
+
 /** What a task is at, in words, and which phase that is about. `about` is what the inbox says of this task. */
 export function inWords(task: TaskSummary, state: State, about: InboxItem[]): string {
   if (state === "waiting" && about.some((item) => item.section === "paused")) return "Waits, because its project is paused";
@@ -56,8 +66,7 @@ export function inWords(task: TaskSummary, state: State, about: InboxItem[]): st
   if (state === "waiting" && about.some((item) => item.kind === "result")) return "The Lead is looking at a result";
   const without = withoutOf(task.phases);
   if (without && (state === "on_its_way" || state === "done")) return (state === "done" ? stateWord.done : "Accepted") + without;
-  const inside = state === "working" ? task.phases.filter((phase) => phase.status === "working")
-    : isQuiet(state) ? [] : task.phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id));
+  const inside = phasesAt(task, state, about);
   const word = state === "branch" || !inside[0] ? stateWord[state] : phaseWord[inside[0].status];
   return inside.length ? `${list(inside.map((phase) => phase.name))}: ${word.toLowerCase()}` : word;
 }

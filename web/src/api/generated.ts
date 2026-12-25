@@ -839,8 +839,11 @@ export type InboxItem = {
   requestId?: string,
 };
 
-/** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
+/**
+ * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
+ * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+ */
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen";
 
 /**
  * An open pull request at the project's place. All texts and names in it are
@@ -1410,6 +1413,8 @@ export type PhaseLine = {
   id: string,
   name: string,
   status: PhaseStatus,
+  /** Present while a worker is at work and Orchard cannot see it. */
+  unseen?: Unseen,
 };
 
 export type PhaseResult = {
@@ -2850,6 +2855,17 @@ export type Untouched = {
   all: boolean,
 };
 
+/**
+ * The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
+ * in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
+ * that cannot be started at all is not meant here, see `Inbox.plugins`.
+ */
+export type Unseen = {
+  since: string,
+  /** One sentence of Orchard's. What the plugin says is in the log. */
+  why: string,
+};
+
 /** A thread as far as the page showed it. */
 export type UpTo = {
   threadId: string,
@@ -3168,7 +3184,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpState: ["open", "answered", "closed"],
   Inbox: { items: "InboxItem", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen"],
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
@@ -3198,7 +3214,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery" },
-  PhaseLine: { status: "PhaseStatus" },
+  PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out"],
   Plugin: { accounts: "PluginAccount" },

@@ -122,6 +122,19 @@ pub fn patience() -> Option<std::time::Duration> {
     None
 }
 
+/// How long Orchard may not see an agent before that needs the owner, if not five minutes.
+/// `ORCHARD_UNSEEN_ASKS` has the milliseconds.
+#[cfg(debug_assertions)]
+pub fn unseen_asks() -> Option<std::time::Duration> {
+    let limit = std::env::var("ORCHARD_UNSEEN_ASKS").ok()?;
+    limit.parse().ok().map(std::time::Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+pub fn unseen_asks() -> Option<std::time::Duration> {
+    None
+}
+
 /// Whether agents start in closed rooms already, because `ORCHARD_OPENS_ROOMS` is set. Goes once every
 /// owner can start one.
 pub fn opens_rooms() -> bool {
