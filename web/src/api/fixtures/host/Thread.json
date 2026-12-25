@@ -1,6 +1,12 @@
 [
   {
     "at": "2026-12-21T22:20:00Z",
+    "became": [
+      {
+        "taskId": "t-1",
+        "title": "Cache the export"
+      }
+    ],
     "begins": "Why is the export slow?",
     "id": "h1",
     "isEnding": false,
@@ -30,6 +36,12 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "became": [
+      {
+        "taskId": "t-1",
+        "title": "Cache the export"
+      }
+    ],
     "begins": "Why is the export slow?",
     "id": "h1",
     "isEnding": false,
@@ -59,6 +71,7 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "became": [],
     "begins": "Why is the export slow?",
     "id": "h1",
     "isEnding": false,

@@ -539,6 +539,8 @@ sent! {
         rest: Rest,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
+        /// The thread that the owner made it of.
+        came_from: CameFrom,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
     }
@@ -1212,6 +1214,8 @@ sent! {
         unread: bool,
         /// The newest one.
         run: Run,
+        /// The tasks that the owner made of it, oldest first.
+        became: Vec<Became>,
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
@@ -1219,6 +1223,17 @@ sent! {
         waits: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
+    }
+
+    struct Became {
+        task_id: Id,
+        title: String,
+    }
+
+    struct CameFrom {
+        thread_id: Id,
+        /// `Thread.begins`.
+        begins: String,
     }
 
     /// A folder of the owner's, and the commit of it that the newest run got a copy of.
@@ -2203,6 +2218,9 @@ received! {
         design: String,
         /// The draft that the owner began with. It ends with this.
         draft: Option<i64>,
+        /// The thread that they had beside it. It stays, and the task says that it came from there.
+        /// Not together with a draft.
+        thread: Option<Id>,
     }
 
     struct NewRevision {

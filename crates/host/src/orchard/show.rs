@@ -400,6 +400,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         pace: design.plan.pace,
         drafted_by: view.drafted_by.clone(),
+        came_from: view.came_from.as_ref().map(|from| CameFrom {
+            thread_id: from.thread.clone(),
+            begins: from.begins.clone(),
+        }),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
             .map(|shown| StartsShown {

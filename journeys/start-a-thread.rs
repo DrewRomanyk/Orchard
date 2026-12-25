@@ -553,3 +553,59 @@ fn a_folder_that_cannot_be_read_starts_nothing() {
     assert!(why.contains("belongs to the repository"), "{why}");
     assert_eq!(orchard.get(&at(&thread, ""))["newest"], done["newest"]);
 }
+
+/// The task and the thread name each other. The thread gives the task nothing else, and goes on.
+#[test]
+fn a_task_that_the_owner_writes_beside_a_thread_says_where_it_came_from() {
+    let place = Place::new();
+    place.script(
+        "thread",
+        "call take_messages {}\ncall reply_to_owner {\"answers\": 1, \"text\": \"Cache it.\"}\n\
+         call finish {\"note\": \"Said it\"}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let project = orchard.add_project(&place);
+    let thread = started(&orchard, "Why is it slow?\nIt was fast.");
+    let done = until(&orchard, &thread, "idle");
+    assert_eq!(done["became"], json!([]));
+
+    let tasks = format!("/api/projects/{project}/tasks");
+    let task = |title: &str| {
+        json!({
+            "title": title, "outcome": "It is fast.", "workflow": BUILD_A_CHANGE,
+            "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": "# Cache it",
+            "thread": thread["id"], "requestId": title.replace(' ', "-"),
+        })
+    };
+    let first = orchard.tap(&tasks, &task("Cache the export"));
+    assert_eq!(
+        first["cameFrom"],
+        json!({ "threadId": thread["id"], "begins": "Why is it slow?" })
+    );
+    let again = orchard.tap(&tasks, &task("Cache the export"));
+    assert_eq!(again["id"], first["id"], "sent twice, it is one task");
+    assert_eq!(
+        first["phaseDetails"][0]["status"], "blocked",
+        "nobody approved it"
+    );
+    let second = orchard.tap(&tasks, &task("Measure it"));
+    let named = |task: &Value| json!({ "taskId": task["id"], "title": task["title"] });
+    let now = orchard.get(&at(&thread, ""));
+    assert_eq!(now["became"], json!([named(&first), named(&second)]));
+    let without = ["run", "newest", "status", "unread"];
+    for field in without {
+        assert_eq!(now[field], done[field], "{field} of the thread");
+    }
+
+    // A thread that is not there makes no task, and neither does one beside a draft.
+    let mut wrong = task("Another");
+    wrong["thread"] = json!("h99");
+    assert_eq!(orchard.refused(&tasks, &wrong).0, 404);
+    let mut both = task("Both");
+    both["draft"] = json!(1);
+    assert_eq!(orchard.refused(&tasks, &both).0, 400);
+    let all = orchard.get(&at(&thread, ""));
+    assert_eq!(all["became"].as_array().unwrap().len(), 2);
+    assert!(orchard.stop().success());
+}

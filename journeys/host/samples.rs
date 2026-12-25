@@ -553,6 +553,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         left_out: None,
         rest: None,
         drafted_by: None,
+        came_from: None,
         review: None,
     }
 }
@@ -1019,6 +1020,13 @@ pub fn thread(status: LeadStatus) -> Thread {
         needs_review: stopped,
         unread: !stopped,
         run: run(),
+        became: match stopped {
+            true => vec![],
+            false => vec![Became {
+                task_id: s("t-1"),
+                title: s("Cache the export"),
+            }],
+        },
         // One that stopped reads none.
         reads: (!stopped).then(|| FolderRead {
             folder: s("/Users/drew/bells"),
@@ -1285,7 +1293,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
-            "design": "# d", "draft": 7}),
+            "design": "# d", "draft": 7, "thread": "h-1"}),
         ),
         (
             "StartReview",
@@ -1727,6 +1735,10 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        came_from: Some(CameFrom {
+            thread_id: s("h-1"),
+            begins: s("Why is the export slow?"),
+        }),
         review: Some(review()),
         ..task
     }

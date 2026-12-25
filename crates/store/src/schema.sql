@@ -1208,6 +1208,19 @@ CREATE TABLE IF NOT EXISTS thread_reads (
     FOREIGN KEY (space, phase) REFERENCES thread_folders (space, phase)
 ) STRICT;
 
+-- The thread that the owner had beside them when they wrote a task. It only says where the task came
+-- from, and nobody may do more because of it. A thread can become several tasks.
+CREATE TABLE IF NOT EXISTS thread_tasks (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, phase) REFERENCES threads (space, phase)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS thread_tasks_by_phase ON thread_tasks (space, phase);
+
 -- The same as `lead_messages`, for a thread.
 CREATE TABLE IF NOT EXISTS thread_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1233,6 +1246,11 @@ CREATE INDEX IF NOT EXISTS thread_messages_waiting ON thread_messages (space, ph
 
 CREATE TRIGGER IF NOT EXISTS threads_seen AFTER UPDATE OF seen ON threads BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS thread_tasks_insert AFTER INSERT ON thread_tasks BEGIN
+    INSERT INTO changes (space, project) SELECT space, id FROM threads
+        WHERE space = new.space AND phase = new.phase;
 END;
 
 CREATE TRIGGER IF NOT EXISTS thread_messages_insert AFTER INSERT ON thread_messages BEGIN

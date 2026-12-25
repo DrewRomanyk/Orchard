@@ -6,6 +6,7 @@ use orchard_core::{
     handoff::Blocked,
     lead::{LastRun, may_start_for_owner},
 };
+use serde::Deserialize;
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
@@ -16,7 +17,7 @@ use crate::{
     projects::dispatch,
     read::{LeadStatus, RunView, models},
     talk::{Talk, TalkShown, TalkView},
-    values::{json, new_id, one_line},
+    values::{from_json, json, new_id, one_line},
     workers::{Handed, Order, Worker, review},
 };
 
@@ -75,6 +76,23 @@ pub struct ThreadView {
     pub run: RunView,
     /// What that run reads.
     pub reads: Option<FolderRead>,
+    /// The tasks that the owner made of it, oldest first.
+    pub became: Vec<Became>,
+}
+
+/// A task that came from a thread.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Became {
+    pub task: String,
+    pub title: String,
+}
+
+/// The thread that a task came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameFrom {
+    pub thread: String,
+    /// The first line of its first message.
+    pub begins: String,
 }
 
 impl Store {
@@ -337,6 +355,46 @@ async fn reads_at(tx: &mut SqliteConnection, worker: &Worker, at: &ReadAt) -> Re
     Ok(())
 }
 
+/// The task came from this thread. `false` if there is no such thread.
+pub(crate) async fn became(
+    tx: &mut SqliteConnection,
+    space: &str,
+    thread: &str,
+    task: &str,
+) -> Result<bool> {
+    let kept = sqlx::query(
+        "INSERT INTO thread_tasks(space,task,phase)
+        SELECT space, ?, phase FROM threads WHERE space=? AND id=?",
+    )
+    .bind(task)
+    .bind(space)
+    .bind(thread)
+    .execute(tx)
+    .await?;
+    Ok(kept.rows_affected() > 0)
+}
+
+pub(crate) async fn came_from(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<CameFrom>> {
+    let found: Option<(String, String)> = sqlx::query_as(
+        "SELECT t.id, (SELECT says FROM thread_messages m WHERE m.space=t.space
+            AND m.phase=t.phase ORDER BY m.seq LIMIT 1)
+        FROM thread_tasks x JOIN threads t ON t.space=x.space AND t.phase=x.phase
+        WHERE x.space=? AND x.task=?",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(tx)
+    .await?;
+    Ok(found.map(|(thread, begins)| CameFrom {
+        thread,
+        begins: one_line(&begins).into(),
+    }))
+}
+
 async fn phase_of(tx: &mut SqliteConnection, space: &str, thread: &str) -> Result<Option<String>> {
     sqlx::query_scalar("SELECT phase FROM threads WHERE space=? AND id=?")
         .bind(space)
@@ -357,6 +415,9 @@ const THREADS: &str = concat!(
             AND m.speaker='owner' AND m.answer IS NULL ORDER BY m.seq LIMIT 1) AS waits,
         EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.seq>t.seen AND m.speaker='agent') AS unread,
+        (SELECT json_group_array(json_object('task',k.id,'title',k.title) ORDER BY x.rowid)
+            FROM thread_tasks x JOIN tasks k ON k.space=x.space AND k.id=x.task
+            WHERE x.space=t.space AND x.phase=t.phase) AS became,
         f.folder, f.git, a.branch, a.version, ",
     models!(),
     "
@@ -413,6 +474,7 @@ impl ThreadView {
             status,
             run: RunView::from(row)?,
             reads: FolderRead::from(row)?,
+            became: from_json(row.try_get("became")?)?,
         })
     }
 }

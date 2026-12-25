@@ -273,6 +273,12 @@ fn shown(view: &ThreadView) -> Thread {
         needs_review: view.needs_review,
         unread: view.unread,
         run: show::run(&view.run),
+        became: (view.became.iter())
+            .map(|one| Became {
+                task_id: one.task.clone(),
+                title: one.title.clone(),
+            })
+            .collect(),
         reads: view.reads.as_ref().map(|read| FolderRead {
             folder: read.folder.path.clone(),
             at: read_at(&read.at),
@@ -363,6 +369,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             models: None,
         },
         reads: None,
+        became: vec![],
     };
     assert!(needs_a_tap(&view(true, Status::Stopped, false)));
     assert!(needs_a_tap(&view(true, Status::Idle, false)));

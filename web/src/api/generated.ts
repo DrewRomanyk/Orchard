@@ -250,6 +250,11 @@ export type AwaitedFlag = {
   flag?: string,
 };
 
+export type Became = {
+  taskId: string,
+  title: string,
+};
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */
@@ -295,6 +300,12 @@ export type ByItself = {
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
   asks?: Asks,
+};
+
+export type CameFrom = {
+  threadId: string,
+  /** `Thread.begins`. */
+  begins: string,
 };
 
 /** All of it replaces what was there. */
@@ -1128,6 +1139,11 @@ export type NewTask = {
   design: string,
   /** The draft that the owner began with. It ends with this. */
   draft?: number,
+  /**
+   * The thread that they had beside it. It stays, and the task says that it came from there.
+   * Not together with a draft.
+   */
+  thread?: string,
 };
 
 export type NewWait = {
@@ -2565,6 +2581,8 @@ export type Task = {
   rest?: Rest,
   /** The connected tool that wrote its first text, by the owner's name for it. */
   draftedBy?: string,
+  /** The thread that the owner made it of. */
+  cameFrom?: CameFrom,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
   id: string,
@@ -2678,6 +2696,8 @@ export type Thread = {
   unread: boolean,
   /** The newest one. */
   run: Run,
+  /** The tasks that the owner made of it, oldest first. */
+  became: Array<Became>,
   /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
