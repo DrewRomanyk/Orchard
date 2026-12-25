@@ -296,3 +296,68 @@ test("what a review found stands in the order of its weight, each at its place, 
   await expect(result.getByRole("group", { name: "What the review could not check" })).toContainText("Not the sounds.");
   await audit(page);
 });
+
+/** An accepted review, with its task open. */
+async function accepted(page: Page, orchard: Orchard) {
+  place(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await start(page).click();
+  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  const task = mock.world.tasks.at(-1)!;
+  mock.finish(task.phaseDetails[0]!, task);
+  mock.changed([task.id], [task.projectId]);
+  const tell = page.getByRole("region", { name: "Tell the author" });
+  const accept = page.getByRole("button", { name: /^Accept commit/ });
+  await expect(accept).toBeVisible();
+  await expect(tell).toHaveCount(0);
+  await accept.click();
+  await expect(tell).toContainText("Orchard sends nothing to GitHub.");
+  return { task, tell };
+}
+
+test("from a stranger's copy the owner adds each part of the text, changes it and copies it", async ({ page, orchard, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { task, tell } = await accepted(page, orchard);
+  const before = orchard.sent().length;
+  await tell.getByRole("button", { name: "Prepare the text…" }).click();
+  await expect(page).toHaveURL(/text=1/);
+  await expect(tell).toContainText("A model wrote this after reading what sam wrote.");
+  const field = tell.getByLabel("Text for the pull request");
+  const short = task.review!.version.slice(0, 7);
+  const last = "A model wrote this review with Orchard. I read it before I sent it.";
+  await expect(field).toHaveValue(new RegExp(`^\\*\\*Review of commit ${short}\\.\\*\\* [^\\n]+\\n\\n${last}$`));
+  await audit(page);
+  await tell.getByRole("button", { name: "Add part 2" }).click();
+  await expect(tell.getByRole("button", { name: "Part 2 is in the text" })).toHaveAttribute("aria-disabled", "true");
+  await expect(field).toHaveValue(new RegExp(`ring\\.sh#L4\\)\\nThe timer rings[^]+${last}$`));
+
+  // What nobody can see does not go out by accident.
+  const copy = tell.getByRole("button", { name: "Copy the text" });
+  await field.fill("Good\u200b work.");
+  await expect(tell).toContainText("It has signs that one cannot see.");
+  await expect(copy).toHaveAttribute("aria-disabled", "true");
+  await tell.getByRole("button", { name: "Take them out" }).click();
+  await copy.click();
+  await expect(tell.getByRole("status")).toHaveText("Copied.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Good work.");
+  // An empty field stays empty, and what they wrote is there after they looked elsewhere.
+  await field.fill("");
+  await expect(field).toHaveValue("");
+  await field.fill("Mine.");
+  await tell.getByRole("button", { name: "Not now" }).click();
+  await tell.getByRole("button", { name: "Prepare the text…" }).click();
+  await expect(field).toHaveValue("Mine.");
+  expect(orchard.sent()).toHaveLength(before);
+});
+
+test("from a branch in the project's own place all parts are in the text", async ({ page, orchard }) => {
+  orchard.mock.incoming = { whose: "place" };
+  const { tell } = await accepted(page, orchard);
+  await tell.getByRole("button", { name: "Prepare the text…" }).click();
+  await expect(tell.getByRole("list", { name: "Parts of the review" })).toHaveCount(0);
+  const field = tell.getByLabel("Text for the pull request");
+  for (const says of [/It rings, and once too late\./, /The timer rings/, /The name says nothing/]) await expect(field).toHaveValue(says);
+  await audit(page);
+});

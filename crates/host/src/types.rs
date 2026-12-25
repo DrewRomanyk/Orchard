@@ -1750,6 +1750,18 @@ sent! {
         conflicts: Vec<String>,
     }
 
+    /// What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
+    /// Each part is Markdown in which no word of the reviewer does anything on GitHub.
+    struct ReviewText {
+        /// Which commit it is about, and what the review says.
+        start: String,
+        /// The summary, each finding with the heaviest first, and what could not be checked. If
+        /// `Review.whose` is `others_copy`, the owner chooses each one.
+        parts: Vec<String>,
+        /// That a model wrote it.
+        end: String,
+    }
+
     /// The words of a pull request at GitHub. Somebody else can have written them.
     struct StaysThere { title: String, text: String, }
 

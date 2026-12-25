@@ -623,6 +623,7 @@ export class Mock {
       const task = this.task(id);
       if (!part) return this.#full(task);
       if (part === "pull-request") return this.#proposed(task);
+      if (part === "review-text") return this.#reviewText(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
@@ -869,6 +870,24 @@ export class Mock {
   #texts = new Map<string, { title: string; text: string; parent: string }>();
   /** The words of each task's pull request at GitHub, where somebody can change them. */
   readonly words = new Map<string, T.StaysThere>();
+
+  /** The Host cleans what the reviewer wrote. In this story it is clean. */
+  #reviewText({ review, phaseDetails }: T.Task): T.ReviewText {
+    const { result } = found(phaseDetails.at(-1));
+    if (!review || result?.decision?.kind !== "accepted") throw new Refused("blocked", "Only an accepted review of a pull request has a text to copy.");
+    const names = { blocks: "Blocks", matters: "Should be repaired", small: "Small" };
+    const place = ({ place }: T.Finding) => place && `[\`${place.file}\`${place.line ? `, line ${place.line}` : ""}](https://${review.host}/${review.id.scope}/blob/${review.version}/${place.file}${place.line ? `#L${place.line}` : ""})`;
+    const says = result.review?.word === "clear" ? "It found nothing that has to be repaired. This is no approval." : "It found something that has to be repaired or could not be checked.";
+    return {
+      start: `**Review of commit ${review.version.slice(0, 7)}.** ${says}`,
+      parts: [
+        result.summary,
+        ...(result.findings ?? []).map((one) => `**${names[one.weight]}** ${place(one) ?? ""}\n${one.text}\n\nEvidence: ${one.evidence}`),
+        ...(result.gaps.length ? [`**Not checked**\n\n${result.gaps.map((gap) => `- ${gap}`).join("\n")}`] : []),
+      ],
+      end: "A model wrote this review with Orchard. I read it before I sent it.",
+    };
+  }
 
   #proposed(task: T.Task): T.PullRequest {
     if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
