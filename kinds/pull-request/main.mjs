@@ -1,6 +1,7 @@
 // One question on standard input, one JSON line for each answer, and `done` at the end.
 import { readFileSync } from "node:fs";
 import { act, didIt, propose } from "./act.mjs";
+import { create } from "./create.mjs";
 import { graphql, signedIn, signIn } from "./github.mjs";
 import { look } from "./look.mjs";
 
@@ -51,6 +52,9 @@ switch (asked.question) {
     break;
   case "did_it":
     say(await didIt(...place(asked.artifact), asked));
+    break;
+  case "create":
+    say(await create(asked));
     break;
   case "moment":
     say({ proposals: await propose(...place(asked.artifact), asked) });

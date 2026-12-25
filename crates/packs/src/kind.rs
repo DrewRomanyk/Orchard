@@ -41,6 +41,9 @@ pub const MOST_ASKED: usize = 16;
 /// How long to wait for a program that was asked to end.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// What the owner, rules and overrides call the way in which a kind creates an artifact.
+pub const CREATE: &str = "create";
+
 /// How many characters Orchard keeps.
 const TITLE: usize = 300;
 const NAME: usize = 200;
@@ -110,6 +113,8 @@ pub struct Kind {
     pub entries: Vec<(String, String)>,
     pub events: Vec<KindEvent>,
     pub actions: Vec<KindAction>,
+    /// Opens a new one from a commit. It is not among the actions, because those need an artifact.
+    pub creates: Option<KindAction>,
     pub moments: BTreeSet<Moment>,
     pub reaches: Vec<String>,
     pub token: Option<Vec<String>>,
@@ -198,6 +203,18 @@ pub struct Act<'a> {
     pub operation: &'a str,
 }
 
+/// A new artifact out of a commit that Orchard has pushed already.
+#[derive(Clone, Debug)]
+pub struct Create<'a> {
+    /// The host and the repository, such as `github.com/acme/site`.
+    pub place: &'a str,
+    pub commit: &'a str,
+    pub branch: &'a str,
+    pub base: &'a str,
+    pub input: &'a Values,
+    pub operation: &'a str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Acted {
     Did {
@@ -252,6 +269,7 @@ struct KindFile {
     events: Vec<EventFile>,
     #[serde(default)]
     actions: Vec<ActionFile>,
+    creates: Option<CreatesFile>,
     #[serde(default)]
     moments: Vec<Moment>,
     reaches: Vec<String>,
@@ -350,6 +368,26 @@ struct ActionFile {
     possible_if: Vec<ConditionFile>,
     #[serde(default)]
     sets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreatesFile {
+    #[serde(rename = "from")]
+    _from: FromFile,
+    title: String,
+    says: String,
+    input: Vec<InputFile>,
+    changes: String,
+    risk: Option<String>,
+    seen_by_others: bool,
+    can_be_undone: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FromFile {
+    Commit,
 }
 
 #[derive(Deserialize)]
@@ -500,7 +538,12 @@ impl Kind {
             .actions
             .into_iter()
             .map(|one| action(one, &fields, &entries));
-        let actions = actions.collect::<Result<_, _>>()?;
+        let actions: Vec<KindAction> = actions.collect::<Result<_, _>>()?;
+        let taken = actions.iter().any(|one| one.name == CREATE);
+        ensure(file.creates.is_none() || !taken, || {
+            format!("a kind with creates cannot have an action with the name {CREATE}")
+        })?;
+        let creates = file.creates.map(creates).transpose()?;
         let moments: BTreeSet<_> = file.moments.iter().copied().collect();
         ensure(moments.len() == file.moments.len(), || {
             "moments has one twice".into()
@@ -520,6 +563,7 @@ impl Kind {
             entries,
             events,
             actions,
+            creates,
             moments,
             reaches: file.reaches,
             token: file.token,
@@ -650,14 +694,38 @@ impl Kind {
             "input": to_json(act.input),
             "operation": act.operation,
         });
-        let answered = self.ask(ask, &body).and_then(|said| {
+        self.outcome(ask, &body, question != "did_it", |lines| {
+            acted(question, lines)
+        })
+    }
+
+    /// Whatever it says, only a look at the place itself tells whether there is one now.
+    pub fn create(&self, ask: Ask<'_>, new: &Create<'_>) -> (Acted, String) {
+        let body = json!({
+            "question": CREATE,
+            "place": new.place,
+            "commit": {"id": new.commit, "branch": new.branch, "base": new.base},
+            "input": to_json(new.input),
+            "operation": new.operation,
+        });
+        self.outcome(ask, &body, true, |lines| created(new.place, lines))
+    }
+
+    fn outcome(
+        &self,
+        ask: Ask<'_>,
+        body: &Json,
+        changes: bool,
+        read: impl FnOnce(Vec<Line>) -> Result<Acted, String>,
+    ) -> (Acted, String) {
+        let answered = self.ask(ask, body).and_then(|said| {
             let log = said.log.clone();
-            Ok((said.read(|lines| acted(question, lines))?, log))
+            Ok((said.read(read)?, log))
         });
         answered.unwrap_or_else(|problem| {
             let why = problem.why.to_string();
             let acted = match problem.why {
-                Why::NotStarted(_) if question == "act" => Acted::Refused(why),
+                Why::NotStarted(_) if changes => Acted::Refused(why),
                 _ => Acted::Unsure(why),
             };
             (acted, problem.log)
@@ -932,6 +1000,23 @@ pub(crate) fn acted(question: &str, lines: Vec<Line>) -> Result<Acted, String> {
         ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
         _ => Err(other(&answer)),
     }
+}
+
+/// What came of `create` at this place.
+pub(crate) fn created(place: &str, mut lines: Vec<Line>) -> Result<Acted, String> {
+    let made = lines
+        .first_mut()
+        .and_then(|line| line.get_mut("did")?.get_mut("made")?.as_object_mut());
+    if let Some(made) = made {
+        let at = made.remove("place");
+        ensure(at.as_ref().and_then(Json::as_str) == Some(place), || {
+            "it made something in another place".into()
+        })?;
+    }
+    let acted = acted("act", lines)?;
+    let named = !matches!(acted, Acted::Did { made: None, .. });
+    ensure(named, || "it does not say what it made".into())?;
+    Ok(acted)
 }
 
 fn unknown(why: &str) -> Seen {
@@ -1224,6 +1309,36 @@ fn event(
         says: file.says,
         suggests: How::named(&file.suggests).ok_or("suggests has to be observe, batch or wake")?,
     })
+}
+
+/// These three are Orchard's own form, so a kind cannot ask for more.
+fn creates(file: CreatesFile) -> Result<KindAction, String> {
+    let asks = file.input.iter().map(|one| (&*one.name, one.of.into()));
+    let form = [
+        ("title", Type::Text),
+        ("text", Type::LongText),
+        ("draft", Type::YesNo),
+    ];
+    ensure(asks.eq(form), || {
+        "creates needs exactly the inputs title (text), text (long_text) and draft (yes_no)".into()
+    })?;
+    let as_action = ActionFile {
+        name: CREATE.into(),
+        title: file.title,
+        says: file.says,
+        input: file.input,
+        changes: file.changes,
+        protects: "The commit that the owner accepted.".into(),
+        risk: file.risk,
+        did_it: false,
+        seen_by_others: file.seen_by_others,
+        can_be_undone: file.can_be_undone,
+        suggests: vec![],
+        always: vec![],
+        possible_if: vec![],
+        sets: vec![],
+    };
+    action(as_action, &[], &[])
 }
 
 fn action(

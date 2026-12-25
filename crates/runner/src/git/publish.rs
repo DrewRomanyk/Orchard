@@ -50,6 +50,8 @@ pub struct Request {
     /// Neither title nor text is sent to a pull request that is open already.
     pub title: String,
     pub text: String,
+    /// Only counts for a new one.
+    pub draft: bool,
     /// `None` opens a new one.
     pub onto: Option<Onto>,
 }
@@ -139,6 +141,18 @@ pub struct Looked {
     pub got: Got,
     /// What somebody else did with it, for people.
     pub says: Option<String>,
+}
+
+/// What somebody said who was asked to open it in place of `gh`. Whether there is one now, only a
+/// look tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    /// That it is open.
+    Did,
+    /// Why nothing happened.
+    Refused(String),
+    /// Why nobody knows.
+    Unsure(String),
 }
 
 /// It did not get to the end.
@@ -459,14 +473,7 @@ impl Project {
         if let Some(onto) = &one.onto {
             return one.has_arrived(onto);
         }
-        let why = match self.branch_at(one) {
-            Ok(At::Ours) => None,
-            Ok(at) => Some(one.somebody_changed(at)),
-            Err(error) => Some(error.to_string()),
-        };
-        if let Some(why) = why {
-            return Err(Half { got, why });
-        }
+        self.is_still_ours(one, got)?;
         let NotOpened { error, refused } = match one.ask_to_open() {
             Ok(listed) => return one.as_opened(&listed, got),
             Err(why) => why,
@@ -482,6 +489,57 @@ impl Project {
             got.request = Known::Maybe;
         }
         let why = error.to_string();
+        Err(Half { got, why })
+    }
+
+    /// The same for a new one that `open` opens. Whatever it says, only one that is there counts.
+    pub fn ask_for_through(
+        &self,
+        one: &Request,
+        mut got: Got,
+        open: impl FnOnce() -> Said,
+    ) -> std::result::Result<Opened, Half> {
+        got.branch = Known::Yes;
+        self.is_still_ours(one, got)?;
+        let said = open();
+        let refused = matches!(said, Said::Refused(_));
+        if !refused {
+            got.request = Known::Maybe;
+        }
+        // GitHub can take a moment to show it.
+        let pauses = if refused { &ARRIVES[..1] } else { &ARRIVES };
+        let mut found = Ok(Found::Nothing);
+        for pause in pauses {
+            std::thread::sleep(*pause);
+            found = one.find(true);
+            match found {
+                Ok(Found::Ours(opened)) => return Ok(opened),
+                Ok(Found::Nothing) => {}
+                _ => break,
+            }
+        }
+        let there = match found {
+            Ok(found) => one.says(&found),
+            Err(error) => Some(error.to_string()),
+        };
+        let why = match (said, there) {
+            (Said::Did, there) => format!(
+                "It was said to be open, but nobody found one with your commit at {}.{}",
+                one.place.repository,
+                there.map_or(String::new(), |there| format!(" {there}")),
+            ),
+            (Said::Refused(why) | Said::Unsure(why), None) => why,
+            (Said::Refused(why) | Said::Unsure(why), Some(there)) => format!("{why} {there}"),
+        };
+        Err(Half { got, why })
+    }
+
+    fn is_still_ours(&self, one: &Request, got: Got) -> std::result::Result<(), Half> {
+        let why = match self.branch_at(one) {
+            Ok(At::Ours) => return Ok(()),
+            Ok(at) => one.somebody_changed(at),
+            Err(error) => error.to_string(),
+        };
         Err(Half { got, why })
     }
 
@@ -746,12 +804,15 @@ impl Request {
     }
 
     fn ask_to_open(&self) -> std::result::Result<Listed, NotOpened> {
-        let what = json!({
+        let mut what = json!({
             "title": self.title,
             "body": self.text,
             "head": self.branch,
             "base": self.place.branch,
         });
+        if self.draft {
+            what["draft"] = json!(true);
+        }
         let path = format!("repos/{}/pulls", self.place.repository);
         let args = ["--method", "POST", &path, "--input", "-"];
         let lost = |error| NotOpened {

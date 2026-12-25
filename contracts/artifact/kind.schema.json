@@ -552,6 +552,63 @@
         }
       }
     },
+    "creates": {
+      "description": "It can open a new one from a commit that Orchard has pushed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "title", "says", "input", "changes", "seenByOthers", "canBeUndone"],
+      "properties": {
+        "from": { "const": "commit" },
+        "title": { "$ref": "#/$defs/text", "maxLength": 60 },
+        "says": { "$ref": "#/$defs/text", "maxLength": 300 },
+        "input": {
+          "description": "The three of Orchard's own form, in this order.",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "title", "type"],
+              "properties": {
+                "name": { "const": "title" },
+                "title": { "$ref": "#/$defs/text", "maxLength": 60 },
+                "type": { "const": "text" }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "title", "type"],
+              "properties": {
+                "name": { "const": "text" },
+                "title": { "$ref": "#/$defs/text", "maxLength": 60 },
+                "type": { "const": "long_text" }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "title", "type"],
+              "properties": {
+                "name": { "const": "draft" },
+                "title": { "$ref": "#/$defs/text", "maxLength": 60 },
+                "type": { "const": "yes_no" }
+              }
+            }
+          ]
+        },
+        "changes": {
+          "description": "What is different outside afterwards. {name} stands for that input.",
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        },
+        "risk": { "$ref": "#/$defs/text", "maxLength": 300 },
+        "seenByOthers": { "type": "boolean" },
+        "canBeUndone": { "type": "boolean" }
+      }
+    },
     "moments": {
       "type": "array",
       "uniqueItems": true,

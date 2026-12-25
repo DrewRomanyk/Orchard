@@ -45,7 +45,7 @@ pub use error::{Error, Result};
 pub use git::{
     Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got,
     Half, Joined, Kept, Known, LeftOut, Looked, Misplaced, Name, Named, Newer, OneCommit, Onto,
-    Opened, Place, Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack,
+    Opened, Place, Programs, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, TakenBack,
     Upstream, Words, WouldJoin, Written, author, incoming, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};

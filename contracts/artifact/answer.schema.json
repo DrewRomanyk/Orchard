@@ -259,7 +259,7 @@
               "maxLength": 200
             },
             "made": {
-              "description": "Another artifact of this kind that came of it.",
+              "description": "Another artifact of this kind that came of it. Required after `create`.",
               "type": "object",
               "additionalProperties": false,
               "required": [
@@ -278,6 +278,11 @@
                 },
                 "link": {
                   "$ref": "#/$defs/link"
+                },
+                "place": {
+                  "description": "Only after `create`, and required there: the place that the question named.",
+                  "$ref": "#/$defs/text",
+                  "maxLength": 500
                 }
               }
             },
