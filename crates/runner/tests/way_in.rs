@@ -262,6 +262,66 @@ fn a_room_without_a_way_in_has_none() {
     assert!(get("127.0.0.1", port).is_err() && is_free(port));
 }
 
+/// Longer than anybody gets for their last words, and the look before that.
+const PAUSE: Duration = Duration::from_secs(15);
+
+/// As a page that is loaded while the owner's computer has other things to do. The server is done
+/// long before the browser, in most of these sizes also with what Orchard still holds.
+#[test]
+fn a_server_that_closes_loses_nothing_to_a_browser_that_pauses() {
+    let closes = "import os, socket, threading\n\
+        s = socket.create_server(('127.0.0.1', int(os.environ['PORT'])))\n\
+        def give(c):\n\
+        \x20   size = int(c.makefile().readline()); c.sendall(b'7' * size); c.close()\n\
+        while True: threading.Thread(target=give, args=(s.accept()[0],)).start()";
+    let one = Try::start(closes, &[]);
+    one.until_answered();
+    scope(|scope| {
+        for step in 1..=24 {
+            let (size, port) = (step * 500_000, one.port);
+            scope.spawn(move || {
+                let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                browser.write_all(format!("{size}\n").as_bytes()).unwrap();
+                sleep(PAUSE);
+                let mut got = Vec::new();
+                browser.set_read_timeout(Some(10 * SECOND)).unwrap();
+                browser.read_to_end(&mut got).unwrap();
+                assert_eq!(got.len(), size);
+            });
+        }
+    });
+}
+
+/// The second browser stands in another list of the kernel than its server, and one in a container
+/// in none. Nobody can tell whether it is still there, so it is.
+#[test]
+fn a_program_that_pauses_loses_no_upload_of_a_browser_that_waits() {
+    let pauses = "import os, socket, sys, threading, time\n\
+        s = socket.create_server(('127.0.0.1', int(os.environ['PORT'])))\n\
+        def take(c):\n\
+        \x20   left = 40_000_000; time.sleep(int(sys.argv[1]))\n\
+        \x20   while left: left -= len(c.recv(min(left, 1 << 20))) or left\n\
+        \x20   c.sendall(b'all'); c.close()\n\
+        while True: threading.Thread(target=take, args=(s.accept()[0],)).start()";
+    let one = Try::start(pauses, &[&PAUSE.as_secs().to_string()]);
+    one.until_answered();
+    scope(|scope| {
+        for address in ["127.0.0.1", "::ffff:127.0.0.1"] {
+            let port = one.port;
+            scope.spawn(move || {
+                let mut browser = TcpStream::connect((address, port)).unwrap();
+                let began = Instant::now();
+                browser.write_all(&vec![7; 40_000_000]).unwrap();
+                assert!(began.elapsed() > PAUSE / 2, "nothing had to wait");
+                let mut said = [0; 3];
+                browser.set_read_timeout(Some(10 * SECOND)).unwrap();
+                browser.read_exact(&mut said).unwrap();
+                assert_eq!(&said, b"all", "{address}");
+            });
+        }
+    });
+}
+
 fn kill(what: &str) {
     let killed = Command::new("/bin/kill")
         .args(["-KILL", "--", what])
