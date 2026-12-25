@@ -1461,7 +1461,7 @@ impl Orchard {
             if kinds.is_empty() || tries > 0 && last.elapsed() < pause && !fault::waited() {
                 continue;
             }
-            match self.link_to_task(&all, &kinds, &one.id, address).await? {
+            match self.link_to_task(&kinds, &one.id, address).await? {
                 true => lock(&self.linking).remove(&one.id),
                 false => lock(&self.linking).insert(one.id, (tries + 1, Instant::now())),
             };
@@ -1472,7 +1472,6 @@ impl Orchard {
     /// Whether one of these kinds found it.
     async fn link_to_task(
         &self,
-        all: &AllKinds,
         kinds: &[&Arc<Known>],
         sending: &str,
         address: String,
@@ -1496,10 +1495,9 @@ impl Orchard {
             );
             fault::point("sending found");
             let linked = self.store.link_sending(SPACE, sending, found, now());
-            if let Some(ids) = linked.await? {
+            if linked.await?.is_some() {
                 self.changed();
-                self.read_first(all, &ids.artifact).await?;
-                self.rules_soon(&ids.artifact);
+                self.look_soon.notify_one();
             }
             return Ok(true);
         }

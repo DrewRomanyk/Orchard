@@ -488,7 +488,9 @@ fn data_from_right_before_keeps_the_link_what_was_asked_for_and_what_is_differen
 #[test]
 fn what_was_just_opened_is_read_and_a_rule_asks_a_bot_to_merge_it() {
     let desk = Desk::new();
-    let orchard = Orchard::start(&desk.place);
+    // Nothing comes just because it is time to look around again.
+    let seldom = ("ORCHARD_LIMITS", "look around=600000");
+    let orchard = Orchard::start_as(&desk.place, Some(seldom));
     agree(&orchard);
     let by_bot = json!({"merge": {"title": "Merge with the bot", "does": "comment",
         "with": {"text": "/merge"}, "later": {"part": "bot/merge"},
