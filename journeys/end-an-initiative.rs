@@ -1005,7 +1005,7 @@ const STILL: &[(&str, &str)] = &[
     ("act", "needs a worker that is not cut off"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),
-    ("finish", "needs a worker that is not cut off"),
+    ("finish_review", "needs a worker that is not cut off"),
     ("save", "needs a worker that is not cut off"),
     ("lease", "needs a worker that is not cut off"),
     ("admit", "needs a worker that is not cut off"),
