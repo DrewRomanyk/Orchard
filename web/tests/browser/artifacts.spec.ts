@@ -195,6 +195,55 @@ test("a kind runs only after a yes to its files, and again after they changed", 
   await expect(page.getByRole("article", { name: /Local flagd flag/ })).toContainText("main.py");
 });
 
+test("a kind comes in by its folder, an update waits beside it, and it goes out again", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const flag = artifacts.kind("orchard/flag-file");
+  const folder = "/Users/you/code/flag-file";
+  artifacts.kinds = artifacts.kinds.filter((one) => one !== flag);
+  const { agreedAt: _, yesAt: _y, ...mine } = { ...flag, own: false, folder: "/Users/you/.orchard/kinds-copied/flag" };
+  artifacts.folders.set(folder, mine);
+  await orchard.open("kinds");
+  const path = page.getByLabel("Folder of the kind");
+  await path.fill("code/flag-file");
+  await expect(page.getByText("Enter the full path of the folder")).toBeVisible();
+  await path.fill("/nowhere");
+  await page.getByRole("button", { name: "Copy this folder" }).click();
+  await expect(page.getByText("/nowhere/kind.json is missing.")).toBeVisible();
+  await expect(path).toHaveValue("/nowhere");
+  await path.fill(folder);
+  await page.getByRole("button", { name: "Copy this folder" }).click();
+  const card = page.getByRole("article", { name: /Local flagd flag/ });
+  await expect(card).toContainText(`Copied from ${folder}`);
+  await expect(path).toHaveValue("");
+  await card.getByRole("button", { name: "Let Orchard run “Local flagd flag”" }).click();
+  await expect(card).toContainText("You agreed");
+
+  const again = card.getByRole("button", { name: "Look for an update there" });
+  await again.click();
+  await expect(card).toContainText("Nothing is different.");
+  artifacts.folders.set(folder, { ...mine, version: "9.0.0", shown: "newer files", changed: ["main.py"] });
+  await again.click();
+  const update = card.getByRole("region", { name: "An update of Local flagd flag" });
+  await expect(update).toContainText("An update waits: 9.0.0. Until you agree to it, the one that you have goes on.");
+  await expect(update).toContainText("main.py");
+  await expect(card).toContainText("You agreed");
+  await audit(page);
+  await update.getByRole("button", { name: "Keep the one I have" }).click();
+  await expect(update).toBeHidden();
+  await again.click();
+  await update.getByRole("button", { name: "Let Orchard run the update" }).click();
+  await expect(update).toBeHidden();
+  await expect(card).toContainText("9.0.0");
+  expect(orchard.sent().filter(({ path: at }) => at.endsWith("/agree")).at(-1)?.body).toMatchObject({ shown: "newer files" });
+
+  await card.getByText("Take it out of Orchard").click();
+  await expect(card.getByRole("list", { name: "You still use it here:" }).getByRole("link", { name: "who-pays" })).toBeVisible();
+  await audit(page);
+  await card.getByRole("button", { name: "Take it out" }).click();
+  await expect(card).toBeHidden();
+  expect(orchard.sent().at(-1)?.body).toMatchObject({ shown: "newer files", uses: ["art-flag"] });
+});
+
 test("words of others wait until the owner sends them on", async ({ page, orchard }) => {
   await orchard.open(PULL);
   const held = page.getByRole("region", { name: "Should an agent read this?" });

@@ -42,6 +42,7 @@
       "main.mjs"
     ],
     "command": "node ./main.mjs",
+    "copiedFrom": "/Users/drew/code/switch-file",
     "description": "One switch of a program that stands in a JSON file on this computer.",
     "entries": [
       {
@@ -94,6 +95,126 @@
     "moments": [
       "result_accepted"
     ],
+    "newer": {
+      "actions": [
+        {
+          "always": [
+            {
+              "field": "test",
+              "is": "passed"
+            }
+          ],
+          "canBeUndone": true,
+          "changes": "{percent} % of the people get it.",
+          "input": [
+            {
+              "atLeast": 0,
+              "atMost": 100,
+              "name": "percent",
+              "optional": false,
+              "startsWith": "percent",
+              "title": "Percent",
+              "type": "number",
+              "valueTitles": {},
+              "values": []
+            }
+          ],
+          "name": "set_percent",
+          "protects": "The switch still says what it said when you looked.",
+          "risk": "If another program writes the file, one change is lost.",
+          "says": "Writes the new number into the file.",
+          "seenByOthers": true,
+          "suggests": [
+            {
+              "field": "test",
+              "is": "passed"
+            }
+          ],
+          "title": "Change how many people get it"
+        }
+      ],
+      "agreedAt": "2026-12-21T22:20:00Z",
+      "changed": [
+        "main.mjs"
+      ],
+      "command": "node ./main.mjs",
+      "copiedFrom": "/Users/drew/code/switch-file",
+      "description": "One switch of a program that stands in a JSON file on this computer.",
+      "entries": [
+        {
+          "name": "remark",
+          "title": "Remark"
+        }
+      ],
+      "events": [
+        {
+          "name": "test_failed",
+          "says": "The test failed",
+          "suggests": "wake"
+        }
+      ],
+      "everyone": false,
+      "fields": [
+        {
+          "closed": true,
+          "name": "percent",
+          "title": "People who get it",
+          "type": "number",
+          "valueTitles": {},
+          "values": []
+        },
+        {
+          "closed": true,
+          "name": "test",
+          "title": "Test",
+          "type": "choice",
+          "valueTitles": {
+            "failed": "failed",
+            "passed": "passed"
+          },
+          "values": [
+            "passed",
+            "failed"
+          ]
+        }
+      ],
+      "finds": [
+        {
+          "example": "/home/kim/shop/new-menu.switch.json",
+          "says": "The full path of its file"
+        }
+      ],
+      "folder": "/Users/drew/kinds/switch-file",
+      "hasPanel": true,
+      "icon": "switch",
+      "id": "example/switch-file",
+      "moments": [
+        "result_accepted"
+      ],
+      "own": false,
+      "people": [
+        {
+          "id": "kim",
+          "name": "Kim"
+        }
+      ],
+      "reaches": [
+        "Reads and writes the files that you name, and nothing else."
+      ],
+      "shown": "f1",
+      "title": "Switch in a file",
+      "token": "switch-login token",
+      "uses": [
+        {
+          "artifactId": "a-1",
+          "id": "a-1",
+          "says": "new-menu"
+        }
+      ],
+      "version": "1.0.0",
+      "why": "It got no token.",
+      "yesAt": "2026-12-21T22:20:00Z"
+    },
     "own": false,
     "people": [
       {
@@ -107,6 +228,13 @@
     "shown": "f1",
     "title": "Switch in a file",
     "token": "switch-login token",
+    "uses": [
+      {
+        "artifactId": "a-1",
+        "id": "a-1",
+        "says": "new-menu"
+      }
+    ],
     "version": "1.0.0",
     "why": "It got no token.",
     "yesAt": "2026-12-21T22:20:00Z"
@@ -216,6 +344,13 @@
     ],
     "shown": "f1",
     "title": "Switch in a file",
+    "uses": [
+      {
+        "artifactId": "a-1",
+        "id": "a-1",
+        "says": "new-menu"
+      }
+    ],
     "version": "1.0.0"
   }
 ]

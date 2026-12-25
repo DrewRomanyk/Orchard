@@ -7,6 +7,7 @@
 
 mod bundle;
 mod check;
+mod copy;
 mod extension;
 mod files;
 mod group;

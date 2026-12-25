@@ -78,6 +78,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
 | `POST /api/plugins/:id/take-back` | `at` | `stops`, which has to name every worker that is at work there |
 | `POST /api/accounts/:id/take-back` | `at` | `stops`, the same |
+| `POST /api/kinds` | | `folder` |
+| `POST /api/kinds/:kind/take-out` | `shown` `uses` | |
 | `POST /api/kinds/:kind/agree` | `shown` | |
 | `POST /api/kinds/:kind/take-back` | `at` | |
 | `POST /api/kinds/:kind/people` | | `person` `name` `choose` |

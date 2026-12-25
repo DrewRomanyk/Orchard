@@ -27,6 +27,7 @@ pub mod go_back;
 mod held_room;
 mod incoming;
 mod kinds;
+mod kinds_copied;
 mod lead;
 mod lists;
 mod merges;

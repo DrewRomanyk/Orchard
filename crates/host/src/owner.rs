@@ -104,6 +104,13 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
         show!("/api/inbox", inbox),
         show!("/api/kinds", kinds),
+        change(
+            "/api/kinds",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.bring_kind(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/kinds/{kind}/take-out", take_out_kind),
         tap!("/api/kinds/{kind}/agree", agree_to_kind),
         tap!("/api/kinds/{kind}/take-back", take_back_kind),
         tap!("/api/kinds/{kind}/people", choose_person),

@@ -27,6 +27,7 @@ export const artifacts = "/api/artifacts";
 export const artifact = (id: T.Id) => `${artifacts}/${segment(id)}`;
 export const link = (id: T.Id) => `/api/links/${segment(id)}`;
 export const action = (id: T.Id) => `/api/actions/${segment(id)}`;
+export const kinds = "/api/kinds";
 export const kind = (id: T.Id) => `/api/kinds/${segment(id)}`;
 
 export const read = {
@@ -90,7 +91,7 @@ export const read = {
   /** What pausing it, or going on, would be about now. */
   pausing: (id: T.Id) => `${project(id)}/pause` as Read<T.Pausing>,
   leadNotes: (id: T.Id) => `${project(id)}/lead/notes` as Read<T.Changes>,
-  kinds: "/api/kinds" as Read<T.Kinds>,
+  kinds: kinds as Read<T.Kinds>,
   /** Of all tasks. */
   artifacts: artifacts as Read<T.ArtifactSummary[]>,
   /** Asks the kinds about a pasted text, which can take a minute. */

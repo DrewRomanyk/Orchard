@@ -117,6 +117,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/plugins/:id/at-work          RunsNow[]   On any of its accounts: who ends with the next one
  * POST   /api/plugins/:id/take-back TakeBackYes → Plugin   With all of its accounts. Orchard still runs it to end those
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
+ * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
+ * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
  * POST   /api/kinds/:kind/agree AgreeToKind → Kinds   Orchard may run its program from now on
  * POST   /api/kinds/:kind/take-back TakeBackKind → Kinds   It never runs again before the next yes. Its artifacts stay as they were read last
  * POST   /api/kinds/:kind/people ChoosePerson → Kinds   What this person writes goes to agents without a tap, or not any more

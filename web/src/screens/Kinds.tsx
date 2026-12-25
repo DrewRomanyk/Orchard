@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { AgreeToKind, Kind, Kinds, TakeBackKind } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
+import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Title, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -9,6 +10,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { KindIcon, Trust } from "./Artifact.tsx";
+import { BringIn, CopyAgain, LeaveNewer, TakeOut } from "./KindFolder.tsx";
 
 // Sorts of artifacts, each from one folder with a program. Its program runs with the owner's rights, so the owner reads
 // what it is and says yes to exactly these files.
@@ -27,12 +29,13 @@ export function KindsPage() {
                 <p><Inert text={one.why} /></p>
               </section>
             ))}
-            {missing.length > 0 && <p className="note"><b>Not here any more: <Inert text={list(missing)} />.</b> Its artifacts stay as Orchard read them last. Put its folder back to read them again.</p>}
+            {missing.length > 0 && <p className="note"><b>Not here any more: <Inert text={list(missing)} />.</b> Its artifacts stay as Orchard read them last. Bring its folder in again to read them again.</p>}
             {[...attached].sort((a, b) => rank(a) - rank(b)).map((one) => <One key={one.id} kind={one} />)}
             {attached.length === 0 && <p className="text-muted-foreground">There is none yet.</p>}
-            <section aria-labelledby="add-kind" className="grid gap-1 border-t border-border pt-4">
-              <h2 id="add-kind" className="text-base font-semibold">Add one</h2>
-              <p>Put its folder into <Mono text={folder} /> and load this page again. It then stands here and waits for your yes.</p>
+            <section aria-labelledby="add-kind" className="grid gap-3 border-t border-border pt-4">
+              <h2 id="add-kind" tabIndex={-1} className="text-base font-semibold">Add one</h2>
+              <BringIn />
+              <p className="text-sm text-muted-foreground">A folder in <Mono text={folder} /> is found too. That one is no copy, so each change of its files stops it until you agree again.</p>
             </section>
           </>
         )}
@@ -46,8 +49,10 @@ const rank = ({ agreedAt, yesAt, changed }: Kind) => (agreedAt !== undefined ? 2
 
 const Mono = ({ text }: { text: string }) => <span className="font-mono text-sm wrap-anywhere"><Inert text={text} /></span>;
 
+const PANEL = "It brings a panel of its own. The panel can decide nothing here. In Safari a panel that is made for it could pass on what it shows.";
+
 function One({ kind }: { kind: Kind }) {
-  const { id, title, version, icon, description, agreedAt, yesAt, changed, why, own, people, everyone } = kind;
+  const { id, title, version, icon, description, agreedAt, yesAt, changed, why, own, people, everyone, copiedFrom, newer } = kind;
   const again = agreedAt === undefined && changed.length > 0;
   return (
     // A new one waits for the owner's interest, and only one that worked before holds something up.
@@ -66,12 +71,12 @@ function One({ kind }: { kind: Kind }) {
             <div className="grid gap-1">
               <p className="font-semibold">Its files are not what you agreed to:</p>
               <ul className="grid list-disc gap-1 pl-5">{changed.map((one) => <li key={one}><Mono text={one} /></li>)}</ul>
-              <p>Its program does not run, and your rules for its actions rest until you agree again.</p>
+              <p>Its program does not run until you agree again. Your rules for its actions rest until you save each of them again.</p>
             </div>
           )}
           <What kind={kind} />
           <p className="font-semibold">Its program runs with your rights on this computer, also when it only looks. Orchard cannot see what it really does.</p>
-          {kind.hasPanel && <p>It brings a panel of its own. The panel can decide nothing here. In Safari a panel that is made for it could pass on what it shows.</p>}
+          {kind.hasPanel && <p>{PANEL}</p>}
           <Agree key={yesAt} kind={kind} />
         </>
       ) : (
@@ -90,7 +95,34 @@ function One({ kind }: { kind: Kind }) {
           <More title="Take back your yes">{() => <Back kind={kind} at={yesAt ?? agreedAt} />}</More>
         </>
       )}
+      {newer && <Newer id={id} newer={newer} />}
+      {copiedFrom !== undefined && (
+        <>
+          <p className="text-sm text-muted-foreground">Copied from <Mono text={copiedFrom} /></p>
+          <CopyAgain from={copiedFrom} />
+          <More title="Take it out of Orchard">{() => <TakeOut kind={kind} />}</More>
+        </>
+      )}
     </article>
+  );
+}
+
+/** The copy of an update. It has the whole card of its own, because the yes is to all of it. */
+function Newer({ id, newer }: { id: string; newer: Kind }) {
+  const { title, version, changed, hasPanel } = newer;
+  return (
+    <section aria-label={`An update of ${plain(title)}`} className="grid gap-3 rounded-md border border-input p-3">
+      <p><b>An update waits: <Inert text={version} />.</b> Until you agree to it, the one that you have goes on.</p>
+      <div className="grid gap-1">
+        <p className="font-semibold">These files are other ones:</p>
+        <ul className="grid list-disc gap-1 pl-5">{changed.map((one) => <li key={one}><Mono text={one} /></li>)}</ul>
+      </div>
+      <What kind={newer} />
+      {hasPanel && <p>{PANEL}</p>}
+      <p>After your yes, your rules for its actions rest until you save each of them again.</p>
+      <Agree key={newer.shown} kind={newer} update />
+      <LeaveNewer id={id} title={title} newer={newer} />
+    </section>
   );
 }
 
@@ -107,13 +139,13 @@ function What({ kind: { folder, command, reaches, token, finds, actions } }: { k
   );
 }
 
-function Agree({ kind }: { kind: Kind }) {
+function Agree({ kind, update = false }: { kind: Kind; update?: boolean }) {
   const { id, title, shown: files, command, reaches, folder, token } = kind;
   const change = useChange();
   const shown = useShown({ files, about: { command, reaches, folder, token } }, { files: "its files", about: "what it runs or reaches" });
   return (
     <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Kinds, AgreeToKind>(`${paths.kind(id)}/agree`, { shown: was.files }, { say: `Orchard may run “${title}” now`, shows: paths.read.kinds, focus: `kind-${id}` })}>
-      <span>Let Orchard run “<Inert text={title} />”</span>
+      {update ? <span>Let Orchard run the update</span> : <span>Let Orchard run “<Inert text={title} />”</span>}
     </Act>
   );
 }

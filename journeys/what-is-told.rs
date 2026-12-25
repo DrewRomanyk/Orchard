@@ -1566,6 +1566,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
         "phaseIds" => json!("p99"),
+        "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
@@ -1901,6 +1902,26 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let at = switch::shown(&orchard)["yesAt"].clone();
     let path = format!("{}/take-back", switch::KIND);
     taps.tap("POST /api/kinds/:kind/take-back", &path, &json!({"at": at}));
+
+    // Orchard replaces only its own copies, so this one has another name.
+    let mine = outside.place.path("mine");
+    fs::create_dir(&mine).unwrap();
+    for file in ["kind.json", "main.mjs"] {
+        let text = fs::read_to_string(outside.kind(file)).unwrap();
+        fs::write(
+            mine.join(file),
+            text.replace("example/switch-file", "kim/switch"),
+        )
+        .unwrap();
+    }
+    let all = taps.tap("POST /api/kinds", "/api/kinds", &json!({ "folder": mine }));
+    let mut all = all["attached"].as_array().unwrap().iter();
+    let kind = all.find(|kind| kind["id"] == "kim/switch").unwrap();
+    taps.tap(
+        "POST /api/kinds/:kind/take-out",
+        "/api/kinds/kim%2Fswitch/take-out",
+        &json!({"shown": kind["shown"], "uses": []}),
+    );
     *left = taps.left;
     orchard.stop();
 }

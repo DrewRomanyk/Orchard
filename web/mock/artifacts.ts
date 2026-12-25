@@ -26,7 +26,7 @@ const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.jso
 function own(name: string): T.Kind {
   const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions, command, token, moments = [], name: id } = manifest(name);
   return {
-    id, version, title, description, reaches, own: true, folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: true, changed: [], people: [], everyone: false,
+    id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: true, changed: [], people: [], everyone: false,
     agreedAt: at(6000), yesAt: at(6000), moments, finds: finds.map(({ says, example }) => ({ says, example })), entries, ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
@@ -38,7 +38,7 @@ function kinds(): T.Kind[] {
   return [own("pull-request"), own("flag-file"), {
     id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
-    shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
+    shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, uses: [], moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
     actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, startsWith: "column" }] }],
   }];
@@ -135,6 +135,8 @@ type Refuse = (error: T.Refusal["error"], message: string) => Error;
 export class Artifacts {
   kinds = kinds();
   refused: T.Refused[] = [];
+  /** What the owner can name to bring in, by its path. */
+  readonly folders = new Map<string, T.Kind>();
   /** Empty, so that the story of the tests is about its tasks. */
   readonly all = new Map<string, Kept>();
   /** By project. */
@@ -343,8 +345,31 @@ export class Artifacts {
 
   change([kind, id = "", part, more]: string[], body: never, project?: string): unknown {
     if (kind === "kinds") {
+      if (!id) {
+        const { folder } = body as T.BringKind;
+        const copy = this.folders.get(folder);
+        if (!copy) throw this.#refuse("invalid", `Nothing was copied. ${folder}/kind.json is missing.`);
+        const there = this.kinds.find((each) => each.id === copy.id);
+        const next = { ...copy, copiedFrom: folder };
+        if (there?.agreedAt === undefined) this.kinds = [...this.kinds.filter((each) => each !== there), next];
+        else if (there.shown === next.shown) delete there.newer;
+        else there.newer = next;
+        this.#tell({ tasks: [], projects: [], artifacts: [] });
+        return this.allKinds();
+      }
+      if (part === "take-out") {
+        const { shown, uses } = body as T.TakeOutKind;
+        const there = this.allKinds().attached.find((each) => each.id === id);
+        if (there?.newer?.shown === shown) delete this.kind(id).newer;
+        else if (there && (there.shown !== shown || there.uses.map((use) => use.id).join() !== uses.join())) throw this.#refuse("outdated", "Its files or what uses it have changed since.");
+        else this.kinds = this.kinds.filter((each) => each.id !== id);
+        this.#tell({ tasks: [], projects: [], artifacts: [] });
+        return this.allKinds();
+      }
       const one = this.kind(id);
-      if (part === "agree") {
+      if (part === "agree" && one.newer?.shown === (body as T.AgreeToKind).shown) {
+        this.kinds = this.kinds.map((each) => (each === one ? { ...one.newer!, agreedAt: at(0), yesAt: at(0), changed: [] } : each));
+      } else if (part === "agree") {
         if (one.shown !== (body as T.AgreeToKind).shown) throw this.#refuse("outdated", "Its files changed since the page showed them.");
         Object.assign(one, { agreedAt: at(0), yesAt: at(0), changed: [] });
       } else if (part === "take-back") {
@@ -431,5 +456,11 @@ export class Artifacts {
     return this.shown(id);
   }
 
-  allKinds = (): T.Kinds => ({ refused: this.refused, missing: [], attached: this.kinds, folder: "/Users/you/.orchard/kinds" });
+  /** Only one that can be taken out says what uses it. */
+  #uses = (kind: T.Kind): T.KindUse[] => (kind.copiedFrom === undefined ? [] : [
+    ...[...this.all.values()].filter((one) => one.kindId === kind.id && one.links.length).map(({ id, title }) => ({ id, says: title, artifactId: id })),
+    ...[...this.#rules.values()].flat().filter((rule) => rule.kindId === kind.id && rule.who !== "owner").map(({ number, says }) => ({ id: `rule ${number}`, says })),
+  ]);
+
+  allKinds = (): T.Kinds => ({ refused: this.refused, missing: [], attached: this.kinds.map((kind) => ({ ...kind, uses: this.#uses(kind) })), folder: "/Users/you/.orchard/kinds" });
 }

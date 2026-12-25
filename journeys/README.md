@@ -16,6 +16,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Connect the repository I mean, and test a result on my own computer | [`right-repository`](right-repository.rs) |
 | Review what somebody else changed | [`review-a-pull-request`](review-a-pull-request.rs) |
 | Link something outside, act on it with one tap, and let its news start an agent | [`act-on-an-artifact`](act-on-an-artifact.rs), with the example kind |
+| Bring in a kind of artifact by its folder, update it and take it out again | [`bring-in-a-kind`](bring-in-a-kind.rs), with the example kind |
 | Let something happen outside without a tap, because the owner allowed it beforehand | [`act-without-asking`](act-without-asking.rs), with the example kind |
 | Ask a conversation of mine what needs me, and let it write down a new task | [`connected-tool`](connected-tool.rs) |
 | Ask an agent something without a project | [`start-a-thread`](start-a-thread.rs) |
