@@ -91,10 +91,10 @@ impl Store {
     ) -> Result<Tapped<(String, Handed)>> {
         let (space, says) = (tap.space, says.trim());
         let sent = ("start-thread", says, order.account, order.asks);
-        // Not the commit, because the same tap again can find a newer one.
+        // What the owner confirmed. When the same tap comes again, the folder itself can be gone.
         let what = match reads {
             None => json(&sent),
-            Some(FolderRead { folder, .. }) => json(&(sent, &folder.path, &folder.git)),
+            Some(FolderRead { folder, at }) => json(&(sent, &folder.git, &at.commit)),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {

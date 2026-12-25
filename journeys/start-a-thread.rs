@@ -413,7 +413,9 @@ fn a_thread_reads_the_last_commit_of_a_folder_and_says_which() {
     let before = place.untouched_part();
     let orchard = Orchard::start(&place);
     orchard.allow_spending();
-    let thread = orchard.tap("/api/threads", &with_folder(&place));
+    let mut start = with_folder(&place);
+    start["requestId"] = json!("one-start");
+    let thread = orchard.tap("/api/threads", &start);
     let first = place.git(&["rev-parse", "own-work"]).trim().to_owned();
     // What the page shows before the start.
     let folder = place.repo().to_string_lossy().replace('/', "%2F");
@@ -465,6 +467,12 @@ fn a_thread_reads_the_last_commit_of_a_folder_and_says_which() {
         commits,
         [&Value::Null, &json!(first), &Value::Null, &json!(second)]
     );
+
+    // The same tap again, as after a lost answer, finds that thread. It needs no folder for that.
+    fs::rename(place.repo(), place.path("moved")).unwrap();
+    let again = orchard.tap("/api/threads", &start);
+    assert_eq!(again["id"], thread["id"]);
+    fs::rename(place.path("moved"), place.repo()).unwrap();
     assert_eq!(orchard.get("/api/projects"), json!([]));
     assert!(orchard.stop().success());
 }
