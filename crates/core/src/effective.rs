@@ -65,6 +65,17 @@ pub struct Effective {
     pub rests: Option<String>,
 }
 
+/// Where somebody wants to know what an action is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// Nowhere in particular, such as in the settings, or the kind has no places.
+    Everywhere,
+    /// As the kind says it, such as `github.com/acme/site`.
+    At(&'a str),
+    /// The kind has places, and nobody knows this one for sure.
+    Unknown,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     Kind,
@@ -158,7 +169,7 @@ impl PartState {
 }
 
 /// The only way to an action of a kind.
-pub fn effective(kind: &[Action]) -> Vec<Effective> {
+pub fn effective(kind: &[Action], _place: Place<'_>) -> Vec<Effective> {
     kind.iter().map(of_kind).collect()
 }
 
@@ -240,7 +251,7 @@ mod tests {
             name: "close".into(),
             ..merge.clone()
         };
-        let all = effective(&[merge.clone(), close]);
+        let all = effective(&[merge.clone(), close], Place::Everywhere);
         let names: Vec<_> = all.iter().map(|one| (&*one.name, &*one.runs)).collect();
         assert_eq!(names, [("merge", "merge"), ("close", "close")]);
         let one = &all[0];

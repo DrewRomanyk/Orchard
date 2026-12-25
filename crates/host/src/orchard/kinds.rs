@@ -10,7 +10,7 @@ use std::{
 
 use orchard_core::{
     artifact::{Condition as OfCore, How as HowOfCore, Test, Type, Value},
-    effective::{Effective, effective},
+    effective::{Effective, Place, effective},
 };
 use orchard_packs::{self as packs, Invalid, json_of};
 use orchard_store::{ArtifactView, KindYes, OfEvent, OfKind};
@@ -90,20 +90,24 @@ impl Known {
 
     /// What anybody can do at this artifact.
     pub fn actions_at(&self, _there: &ArtifactView) -> Vec<Effective> {
-        self.actions_everywhere()
+        self.actions_in(Place::Everywhere)
     }
 
     pub fn action_at(&self, there: &ArtifactView, name: &str) -> Option<Effective> {
         named(self.actions_at(there), name)
     }
 
-    /// The same where no artifact is meant, such as for a rule of a project.
-    pub fn actions_everywhere(&self) -> Vec<Effective> {
-        effective(&self.kind.actions)
+    /// The same where there is no artifact, such as for a rule of a project, or before one is created.
+    pub fn actions_in(&self, place: Place<'_>) -> Vec<Effective> {
+        effective(&self.kind.actions, place)
+    }
+
+    pub fn action_in(&self, place: Place<'_>, name: &str) -> Option<Effective> {
+        named(self.actions_in(place), name)
     }
 
     pub fn action_everywhere(&self, name: &str) -> Option<Effective> {
-        named(self.actions_everywhere(), name)
+        self.action_in(Place::Everywhere, name)
     }
 
     pub fn of_kind(&self) -> OfKind {
@@ -431,7 +435,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
             })
             .collect(),
         events: events.collect(),
-        actions: actions(known, known.actions_everywhere()),
+        actions: actions(known, known.actions_in(Place::Everywhere)),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
         has_panel: known.panel.is_some(),
         changed: known.changed(),
