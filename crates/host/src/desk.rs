@@ -55,6 +55,34 @@ desk! {
         inbox() -> Inbox;
         /// The file of the panel at this address, as `PanelAt` has it. It is not closed yet.
         panel(address: &str) -> String;
+        /// Sorts of artifacts, each from one folder. This runs nothing.
+        kinds() -> Kinds;
+        /// From then on Orchard may run its program, as long as its files are those on screen.
+        agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
+        take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;
+        /// Whether what this person writes goes to agents without a tap.
+        choose_person(owner: &str, kind: &str, choose: ChoosePerson) -> Kinds;
+        /// The one that changed last comes first.
+        artifacts() -> Vec<ArtifactSummary>;
+        /// Asks the programs of the kinds that may know this text. It keeps nothing.
+        find_artifact(text: &str) -> Found;
+        artifact(artifact: &str) -> Artifact;
+        /// Links it to a task and reads it for the first time.
+        link_artifact(owner: &str, new: LinkArtifact) -> Artifact;
+        see_news(owner: &str, artifact: &str, see: SeeNews) -> Artifact;
+        /// Reads it now, and answers once that is kept.
+        look_again(owner: &str, artifact: &str, look: LookAgain) -> Artifact;
+        /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
+        /// on if nobody waits for that.
+        act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;
+        decline_action(owner: &str, action: &str, no: DeclineAction) -> ArtifactAction;
+        /// Whether one happened of which nobody knows it.
+        settle_action(owner: &str, action: &str, said: SettleAction) -> ArtifactAction;
+        /// What the task wants to hear of it. It also confirms a link of an agent.
+        change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
+        unlink(owner: &str, link: &str, un: Unlink) -> Artifact;
+        /// Held news goes to the next agent, or to nobody.
+        handle_news(owner: &str, link: &str, handle: HandleNews) -> Artifact;
         projects() -> Vec<Project>;
         /// The repository a folder belongs to, for the owner to see before they connect it.
         repository(folder: &str) -> Repository;

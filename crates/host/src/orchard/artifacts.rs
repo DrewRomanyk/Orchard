@@ -1,0 +1,732 @@
+//! Looks at things outside through the programs of their kinds, and shows what came of it. Orchard
+//! looks by itself while a task needs it, and at once when the page or an agent asks.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    env,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use orchard_core::artifact::{Type, Value, shown};
+use orchard_packs::{Ask, Find, Kind as OfPacks, MOST_ASKED, Seen, Tone as ToneOfKind};
+use orchard_store::{
+    self as store, About, ArtifactNewsView, ArtifactView, EntryView, LinkView, LinkedBy, NewLink,
+    NewsWaitView, ToLook,
+};
+use tokio::sync::OwnedMutexGuard;
+
+use super::{
+    Orchard, Reply, SPACE, blocking,
+    kinds::{AllKinds, Known, field_type, how, how_of, scalar},
+    lock, nothing_here,
+    owner::{Did, did, fits, needs_words, tap},
+    runs::now,
+    show::moment,
+};
+use crate::types::*;
+
+const LONGEST_ID: usize = 500;
+const LONGEST_NAME: usize = 1_000;
+const LONGEST_ROLE: usize = 300;
+
+/// What the Host itself knows about its looks. All of it may be forgotten.
+#[derive(Default)]
+pub(super) struct Looks {
+    /// One look or action at one artifact at a time.
+    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The kinds that are asked by themselves right now.
+    busy: Mutex<BTreeSet<String>>,
+    /// Why a kind could read nothing the last time.
+    why: Mutex<BTreeMap<String, String>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Looks {
+    pub fn why(&self, kind: &str) -> Option<String> {
+        lock(&self.why).get(kind).cloned()
+    }
+
+    /// Ends every program of a kind that runs.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub async fn turn(&self, artifact: &str) -> OwnedMutexGuard<()> {
+        let turn = {
+            let mut turns = lock(&self.turns);
+            turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+            turns.entry(artifact.into()).or_default().clone()
+        };
+        turn.lock_owned().await
+    }
+}
+
+/// What a kind's program finds in its environment, and nothing else.
+fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
+    let own = |name: &str| env::var(name).ok().map(|value| (name.to_owned(), value));
+    let mut all = vec![("PATH".to_owned(), path.to_owned())];
+    all.extend(["HOME", "TMPDIR", "LANG"].into_iter().filter_map(own));
+    all.extend(token.map(|token| ("ORCHARD_TOKEN".into(), token.into())));
+    all
+}
+
+impl Orchard {
+    /// Runs one question of a kind, with a token of its own if it wants one.
+    pub(super) async fn ask_kind<T: Send + 'static>(
+        &self,
+        kind: &Arc<OfPacks>,
+        ask: impl FnOnce(&OfPacks, Ask<'_>) -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let token = match &kind.token {
+            None => None,
+            Some(command) => {
+                let token = self.tokens.fresh(command).await;
+                Some(token.map_err(|why| format!("It got no token. {why}"))?)
+            }
+        };
+        let env = environment(&self.options.path, token.as_ref().map(|one| one.text()));
+        let (kind, stop) = (kind.clone(), self.artifacts.stop.clone());
+        let asked = blocking(move || {
+            let (env, stop) = (&*env, &*stop);
+            ask(&kind, Ask { env, stop })
+        });
+        asked.await.map_err(|refusal| refusal.message)
+    }
+
+    /// Looks at these at once and keeps what came of it. All are of this kind, and at most as many as
+    /// one question can be about.
+    async fn look_at(&self, known: &Known, mut all: Vec<ToLook>) -> Reply<()> {
+        // In one order, so that two looks never wait for each other.
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut turns = Vec::new();
+        for one in &all {
+            turns.push(self.artifacts.turn(&one.id).await);
+        }
+        let mut begun = Vec::new();
+        for one in all {
+            if let Some(look) = self.store.begin_look(SPACE, &one.id, now()).await? {
+                begun.push((one, look));
+            }
+        }
+        let theirs: Vec<_> = begun.iter().map(|(one, _)| one.theirs.clone()).collect();
+        let asked = self.ask_kind(&known.kind, move |kind, ask| {
+            let together = kind.look(ask, &theirs);
+            let Err(problem) = together else {
+                return (together.unwrap_or_default(), None);
+            };
+            let why = problem.why.to_string();
+            let failed = |why: &str| Seen::Unknown(why.into(), None);
+            if let [one] = &*theirs {
+                return ([(one.clone(), failed(&why))].into(), Some(why));
+            }
+            // One of them can be the reason, and the others are fine.
+            let mut each = BTreeMap::new();
+            let mut last = None;
+            for one in &theirs {
+                let alone = if ask.stop.load(Ordering::Relaxed) {
+                    Err(why.clone())
+                } else {
+                    let alone = kind.look(ask, std::slice::from_ref(one));
+                    alone.map_err(|problem| problem.why.to_string())
+                };
+                match alone {
+                    Ok(seen) => each.extend(seen),
+                    Err(why) => {
+                        each.insert(one.clone(), failed(&why));
+                        last = Some(why);
+                    }
+                }
+            }
+            let all_failed = each.values().all(|seen| matches!(seen, Seen::Unknown(..)));
+            (each, last.filter(|_| all_failed))
+        });
+        let (mut seen, why) = match asked.await {
+            Ok(asked) => asked,
+            Err(why) => (BTreeMap::new(), Some(why)),
+        };
+        let why = why.map(|why| self.tokens.hide(&why));
+        match &why {
+            Some(why) => lock(&self.artifacts.why).insert(known.kind.name.clone(), why.clone()),
+            None => lock(&self.artifacts.why).remove(&known.kind.name),
+        };
+        // Whoever stops Orchard says nothing about what is outside.
+        if self.is_closing() {
+            return Ok(());
+        }
+        let of_kind = known.of_kind();
+        for (one, look) in begun {
+            let missing = || {
+                let why = why.clone();
+                Seen::Unknown(why.unwrap_or_else(|| "Nobody looked at it.".into()), None)
+            };
+            let said = seen.remove(&one.theirs).unwrap_or_else(missing);
+            let said = match &said {
+                Seen::Reading(look) => store::Seen::Reading(look),
+                Seen::Unknown(why, until) => {
+                    let until = until.as_deref().and_then(moment_of);
+                    store::Seen::Unknown(why, until)
+                }
+                Seen::Gone(why) => store::Seen::Gone(why),
+            };
+            let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
+            kept.await?;
+        }
+        drop(turns);
+        self.changed();
+        Ok(())
+    }
+
+    /// Looks at one now, and answers once that is kept.
+    pub(super) async fn look_now(&self, all: &AllKinds, id: &str) -> Reply<()> {
+        let there = self.store.artifact(SPACE, id).await?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let known = all.usable(&there.kind)?;
+        if let Some(until) = there.not_before.filter(|until| *until > now()) {
+            let why = format!(
+                "Its source asked to be left alone until {}. {}",
+                moment(until),
+                there.why.unwrap_or_default()
+            );
+            return Err(Refusal::new(Problem::Blocked, why.trim_end()));
+        }
+        let one = ToLook {
+            id: there.id,
+            kind: there.kind,
+            theirs: there.theirs,
+            asked_at: there.asked_at,
+            not_before: there.not_before,
+        };
+        self.look_at(known, vec![one]).await
+    }
+
+    /// Looks at everything that is due, and ends the waits that are over.
+    pub(super) async fn look_outside(&self) -> Reply<()> {
+        let linked = self.store.to_look(SPACE).await?;
+        let waits = self.store.news_waits(SPACE, None).await?;
+        if linked.is_empty() && waits.iter().all(|wait| wait.ended.is_some()) {
+            return Ok(());
+        }
+        let all = self.all_kinds().await?;
+        let now = now();
+        let usable = all.worth_waiting_for();
+        if !self.store.end_waits(SPACE, &usable, now).await?.is_empty() {
+            self.changed();
+        }
+        let mut due: BTreeMap<String, Vec<ToLook>> = BTreeMap::new();
+        for one in linked {
+            let known = all.named(&one.kind).filter(|known| known.may_run());
+            let is_due = known.is_some_and(|known| {
+                let every = i64::try_from(known.kind.every.as_millis()).unwrap_or(i64::MAX);
+                one.asked_at
+                    .is_none_or(|at| at.saturating_add(every) <= now)
+                    && one.not_before.is_none_or(|until| until <= now)
+            });
+            if is_due {
+                due.entry(one.kind.clone()).or_default().push(one);
+            }
+        }
+        // Side by side, so that one slow source holds up no other.
+        for known in all.known {
+            let name = known.kind.name.clone();
+            let Some(due) = due.remove(&name) else {
+                continue;
+            };
+            if !lock(&self.artifacts.busy).insert(name.clone()) {
+                continue;
+            }
+            self.spawn(|orchard| async move {
+                for some in due.chunks(MOST_ASKED) {
+                    if orchard.is_closing() {
+                        break;
+                    }
+                    if let Err(refusal) = orchard.look_at(&known, some.to_vec()).await {
+                        eprintln!("A look at {name} was not kept: {}", refusal.message);
+                    }
+                }
+                lock(&orchard.artifacts.busy).remove(&name);
+            });
+        }
+        Ok(())
+    }
+
+    /// Asks every kind that may know this text. The others are said with their reason.
+    pub(super) async fn find(&self, all: &AllKinds, text: &str) -> Reply<Found> {
+        let text = text.trim();
+        if text.is_empty() || text.len() > LONGEST_NAME || text.contains('\n') {
+            let why = "Paste one address or path, with at most 1000 characters.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let mut found = Found {
+            found: vec![],
+            problems: vec![],
+        };
+        for known in all.known.iter().filter(|known| known.kind.may_know(text)) {
+            if let Some(why) = known.why_not() {
+                found.problems.push(why);
+                continue;
+            }
+            let asked = text.to_owned();
+            let said = self.ask_kind(&known.kind, move |kind, ask| kind.find(ask, &asked));
+            let failed = |why: &str| {
+                let why = self.tokens.hide(why);
+                format!("{} could not find it. {why}", known.kind.title)
+            };
+            match said.await {
+                Ok(Ok(Find::Found(named))) => {
+                    let there = self.store.artifacts(SPACE).await?.into_iter();
+                    let mut there =
+                        there.filter(|one| one.kind == known.kind.name && one.theirs == named.id);
+                    let artifact_id = there.next().map(|one| one.id);
+                    drop(there);
+                    found.found.push(FoundArtifact {
+                        kind_id: known.kind.name.clone(),
+                        theirs: named.id,
+                        title: named.title,
+                        link: named.link,
+                        artifact_id,
+                    });
+                }
+                Ok(Ok(Find::NotMine)) => {}
+                Ok(Ok(Find::Failed(why))) => found.problems.push(failed(&why)),
+                Ok(Err(problem)) => found.problems.push(failed(&problem.why.to_string())),
+                Err(why) => found.problems.push(failed(&why)),
+            }
+        }
+        Ok(found)
+    }
+
+    pub(super) async fn link(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
+        let all = self.all_kinds().await?;
+        let known = all.usable(&new.kind_id)?;
+        let wants = wants(known, &new.wants)?;
+        fits_role(&new.role)?;
+        if new.theirs.trim().is_empty() || new.theirs.len() > LONGEST_ID {
+            return Err(nothing_here("artifact"));
+        }
+        let link = NewLink {
+            kind: &new.kind_id,
+            theirs: &new.theirs,
+            // Its first reading says what it is called.
+            title: &new.theirs,
+            link: None,
+            task: &new.task_id,
+            about: About {
+                role: new.role.trim(),
+                wants: &wants,
+                phase: new.phase_id.as_deref(),
+            },
+        };
+        let linked = self
+            .store
+            .link_artifact(tap(owner, &new.request_id), link, now());
+        let artifact = match did(linked.await?)? {
+            Did::Now(ids) => ids.artifact,
+            Did::Before(link) => self.artifact_of(&link).await?,
+        };
+        self.changed();
+        self.read_first(&all, &artifact).await?;
+        self.show_artifact(&all, &artifact).await
+    }
+
+    /// Reads one that nobody read yet. If that fails, the artifact itself says why.
+    pub(super) async fn read_first(&self, all: &AllKinds, artifact: &str) -> Reply<()> {
+        let there = self.store.artifact(SPACE, artifact).await?;
+        let is_new = there.is_some_and(|there| there.artifact.reading == 0);
+        match is_new {
+            true => self.look_now(all, artifact).await,
+            false => Ok(()),
+        }
+    }
+
+    async fn artifact_of(&self, link: &str) -> Reply<String> {
+        let all = self.store.artifacts(SPACE).await?;
+        let mut all = all.into_iter();
+        let found = all.find(|one| one.links.iter().any(|there| there.id == link));
+        Ok(found.ok_or_else(|| nothing_here("link"))?.id)
+    }
+
+    pub(super) async fn set_link(
+        &self,
+        owner: &str,
+        link: &str,
+        new: ChangeLink,
+    ) -> Reply<Artifact> {
+        let artifact = self.artifact_of(link).await?;
+        let all = self.all_kinds().await?;
+        let there = self.store.artifact(SPACE, &artifact).await?;
+        let kind = there.map(|there| there.artifact.kind).unwrap_or_default();
+        let known = all.named(&kind).ok_or_else(|| nothing_here("kind"))?;
+        let wants = wants(known, &new.wants)?;
+        fits_role(&new.role)?;
+        let about = About {
+            role: new.role.trim(),
+            wants: &wants,
+            phase: new.phase_id.as_deref(),
+        };
+        let tap = tap(owner, &new.request_id);
+        did((self.store.change_link(tap, link, new.number, about)).await?)?;
+        self.changed();
+        self.show_artifact(&all, &artifact).await
+    }
+
+    pub(super) async fn end_link(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
+        let tap = tap(owner, &un.request_id);
+        let artifact = match did(self.store.unlink(tap, link, un.number, now()).await?)? {
+            Did::Now(ids) => ids.artifact,
+            Did::Before(link) => self.store.artifact_of_link(SPACE, &link).await?,
+        };
+        self.changed();
+        self.show_artifact(&self.all_kinds().await?, &artifact)
+            .await
+    }
+
+    pub(super) async fn handle(
+        &self,
+        owner: &str,
+        link: &str,
+        handle: HandleNews,
+    ) -> Reply<Artifact> {
+        let artifact = self.artifact_of(link).await?;
+        let tap = tap(owner, &handle.request_id);
+        did((self.store.handle_news(tap, link, &handle.news, handle.send)).await?)?;
+        self.changed();
+        self.show_artifact(&self.all_kinds().await?, &artifact)
+            .await
+    }
+
+    pub(super) async fn show_artifacts(&self) -> Reply<Vec<ArtifactSummary>> {
+        let all = self.all_kinds().await?;
+        let there = self.store.artifacts(SPACE).await?;
+        Ok(there.iter().map(|one| summary(&all, one)).collect())
+    }
+
+    pub(super) async fn show_artifact(&self, all: &AllKinds, id: &str) -> Reply<Artifact> {
+        let whole = self.store.artifact(SPACE, id).await?;
+        let whole = whole.ok_or_else(|| nothing_here("artifact"))?;
+        let known = all.named(&whole.artifact.kind);
+        let version = &whole.artifact.version;
+        Ok(Artifact {
+            summary: summary(all, &whole.artifact),
+            entries: (whole.entries.iter())
+                .map(|one| entry(known, version, one))
+                .collect(),
+            more: whole.artifact.more,
+            news: (whole.news.iter())
+                .map(|one| news(known, version, one))
+                .collect(),
+            actions: self.actions_here(id).await?,
+            rules: vec![],
+            data: whole.artifact.data.clone(),
+            panel: known.and_then(|known| self.panel_at(known)),
+            began_again_at: whole.artifact.began_again.map(moment),
+        })
+    }
+
+    /// What is linked to a task, and what its phases wait for.
+    pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+        let id = &task.summary.id;
+        let linked = self.store.news_of_task(SPACE, id).await?;
+        let waits = self.store.news_waits(SPACE, Some(id)).await?;
+        if linked.is_empty() && waits.is_empty() {
+            return Ok(task);
+        }
+        let all = self.all_kinds().await?;
+        let there = self.store.artifacts(SPACE).await?;
+        let there: BTreeMap<_, _> = there.iter().map(|one| (&*one.id, one)).collect();
+        for one in linked {
+            let Some(artifact) = there.get(&*one.link.artifact) else {
+                continue;
+            };
+            let known = all.named(&artifact.kind);
+            let all_of = |all: &[ArtifactNewsView]| -> Vec<ArtifactNews> {
+                let all = all.iter();
+                all.map(|one| news(known, &artifact.version, one)).collect()
+            };
+            // Without a phase that could get it, all of it is for the owner.
+            let nobody = (task.phase_details.iter())
+                .all(|phase| matches!(phase.status, PhaseStatus::Done | PhaseStatus::LeftOut));
+            let (mut held, mut waiting) = (all_of(&one.held), all_of(&one.waiting));
+            if nobody {
+                held.append(&mut waiting);
+                held.sort_by_key(|news| news.id);
+            }
+            task.artifacts.push(TaskArtifact {
+                link_id: one.link.id.clone(),
+                artifact: summary(&all, artifact),
+                held,
+                waiting,
+                asks_again: one.asks_again,
+            });
+        }
+        if waits.is_empty() {
+            return Ok(task);
+        }
+        let ready = self.store.to_continue(SPACE).await?;
+        let titles = |id: &str| {
+            there
+                .get(id)
+                .map_or_else(|| id.into(), |one| one.title.clone())
+        };
+        for wait in waits {
+            let phase = task.phase_details.iter_mut();
+            let Some(phase) = phase.into_iter().find(|phase| phase.id == wait.phase) else {
+                continue;
+            };
+            let starts = ready.iter().any(|one| one.phase == wait.phase);
+            let stuck = lock(&self.stuck).get(&wait.phase).cloned();
+            let stuck = stuck.map(|(_, why)| why);
+            phase.waits_for = Some(shown_wait(&wait, titles, starts, stuck));
+        }
+        Ok(task)
+    }
+}
+
+/// `starts` if an agent goes on by itself in a moment, or `stuck` says why it could not.
+fn shown_wait(
+    wait: &NewsWaitView,
+    title: impl Fn(&str) -> String,
+    starts: bool,
+    stuck: Option<String>,
+) -> PhaseWait {
+    let on = wait.on.iter().map(|one| WaitsOn {
+        artifact_id: one.artifact.clone(),
+        title: title(&one.artifact),
+        events: one.events.clone(),
+    });
+    let ended = wait.ended.map(|_| {
+        let why = wait.why.clone();
+        why.unwrap_or_else(|| "What it waited for has happened.".into())
+    });
+    let needs_tap = ended
+        .as_ref()
+        .and_then(|_| match (wait.why.is_some(), starts) {
+            (false, true) => stuck,
+            (false, false) => Some(
+                "No agent starts by itself for it now. Look at the news, and continue the phase."
+                    .into(),
+            ),
+            (true, _) => Some("Continue the phase if it should go on without that.".into()),
+        });
+    PhaseWait {
+        on: on.collect(),
+        since: moment(wait.since),
+        until: moment(wait.until),
+        ends_at: wait.ends_at.map(moment),
+        ended,
+        needs_tap,
+    }
+}
+
+pub(super) fn wants(
+    known: &Known,
+    wanted: &[Wanted],
+) -> Reply<Vec<(String, orchard_core::artifact::How)>> {
+    let own = orchard_core::artifact::OWN_EVENTS;
+    for one in wanted {
+        if known.kind.event(&one.event).is_none() && !own.contains(&&*one.event) {
+            let why = format!("The kind {} has no event {}.", known.kind.title, one.event);
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+    }
+    let wanted = wanted.iter();
+    Ok(wanted
+        .map(|one| (one.event.clone(), how_of(one.how)))
+        .collect())
+}
+
+fn fits_role(role: &str) -> Reply<()> {
+    needs_words("What it is for the task", role)?;
+    fits("What it is for the task", role, LONGEST_ROLE)
+}
+
+pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
+    let known = all.named(&view.kind);
+    let state = if view.gone {
+        ArtifactState::Gone
+    } else if view.why.is_some() {
+        ArtifactState::Unknown
+    } else if view.reading == 0 {
+        ArtifactState::New
+    } else {
+        ArtifactState::Known
+    };
+    let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+    ArtifactSummary {
+        id: view.id.clone(),
+        kind_id: view.kind.clone(),
+        kind: known.map_or_else(|| view.kind.clone(), |known| known.kind.title.clone()),
+        title: view.title.clone(),
+        state,
+        reading: view.reading,
+        fields: fields(known.map(|known| &*known.kind), view),
+        links: view.links.iter().map(link).collect(),
+        asks: view.asks,
+        unseen: view.unseen,
+        icon: known.and_then(|known| known.kind.icon.clone()),
+        link: view.link.clone(),
+        version: some(&view.version),
+        acts_as: view.acts_as.clone(),
+        read_at: view.read_at.map(moment),
+        why: view.why.clone(),
+        why_since: view.why_since.map(moment),
+    }
+}
+
+/// In the order of the kind. Without it, by the names that were read last.
+fn fields(kind: Option<&OfPacks>, view: &ArtifactView) -> Vec<ArtifactField> {
+    if let Some(kind) = kind {
+        let all = kind.fields.iter().map(|one| {
+            let value = view.fields.get(&one.field.name);
+            let (tone, value_title) = match value {
+                Some(Value::Text(text)) => {
+                    let at = (one.field.name.clone(), text.clone());
+                    let tone = kind.tones.get(&at).copied().map(tone);
+                    (tone, one.value_titles.get(text).cloned())
+                }
+                _ => (None, None),
+            };
+            ArtifactField {
+                name: one.field.name.clone(),
+                title: one.title.clone(),
+                of: field_type(one.field.of),
+                value: value.map(scalar),
+                value_title,
+                tone,
+            }
+        });
+        return all.collect();
+    }
+    let all = view.fields.iter().map(|(name, value)| ArtifactField {
+        name: name.clone(),
+        title: name.clone(),
+        of: field_type(match value {
+            Value::YesNo(_) => Type::YesNo,
+            Value::Number(_) => Type::Number,
+            Value::Text(_) => Type::Text,
+        }),
+        value: Some(scalar(value)),
+        value_title: None,
+        tone: None,
+    });
+    all.collect()
+}
+
+fn tone(tone: ToneOfKind) -> Tone {
+    match tone {
+        ToneOfKind::Good => Tone::Good,
+        ToneOfKind::Warn => Tone::Warn,
+        ToneOfKind::Bad => Tone::Bad,
+    }
+}
+
+fn link(view: &LinkView) -> ArtifactLink {
+    ArtifactLink {
+        id: view.id.clone(),
+        task_id: view.task.clone(),
+        role: view.role.clone(),
+        wants: (view.wants.iter())
+            .map(|(event, of)| Wanted {
+                event: event.clone(),
+                how: how(*of),
+            })
+            .collect(),
+        by: match view.by {
+            LinkedBy::Owner => ActionBy::Owner,
+            LinkedBy::Agent => ActionBy::Agent,
+            LinkedBy::Lead => ActionBy::Lead,
+        },
+        confirmed: view.confirmed,
+        number: view.number,
+        phase_id: view.phase.clone(),
+    }
+}
+
+/// `version` is the present one of the artifact.
+fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> ArtifactEntry {
+    let sorts = known.into_iter().flat_map(|known| &known.kind.entries);
+    let mut sorts = sorts.filter(|(name, _)| *name == view.sort);
+    ArtifactEntry {
+        id: view.id.clone(),
+        sort: sorts
+            .next()
+            .map_or_else(|| view.sort.clone(), |(_, title)| title.clone()),
+        text: view.text.clone(),
+        edited: view.edited,
+        ours: view.ours,
+        by: view.by.clone(),
+        by_id: view.by_id.clone(),
+        at: view.at.clone(),
+        link: view.link.clone(),
+        older_version: view.about.clone().filter(|about| about != version),
+        place: view.place.clone(),
+        reply_to: view.reply_to.clone(),
+    }
+}
+
+pub(super) fn news(known: Option<&Known>, version: &str, view: &ArtifactNewsView) -> ArtifactNews {
+    let titles = known.and_then(|known| known.kind.titles_of_event(&view.event));
+    let said = |value: &Value| match (value, titles) {
+        (Value::Text(_), Some(titles)) => Scalar::Text(shown(value, titles)),
+        _ => scalar(value),
+    };
+    ArtifactNews {
+        id: view.id,
+        event: view.event.clone(),
+        says: view.says.clone(),
+        at: moment(view.at),
+        reading: view.reading,
+        version: (!view.version.is_empty()).then(|| view.version.clone()),
+        was: view.was.as_ref().map(said),
+        is: view.is.as_ref().map(said),
+        entry: view.entry.as_ref().map(|one| entry(known, version, one)),
+    }
+}
+
+/// The other way around than [`moment`]. `None` if there is no such day or hour.
+fn moment_of(text: &str) -> Option<i64> {
+    let part = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0..4)?, part(5..7)?, part(8..10)?);
+    let (hour, minute, second) = (part(11..13)?, part(14..16)?, part(17..19)?);
+    // Counted from a March 1, as in `moment`.
+    let from_march = (month + 9).rem_euclid(12);
+    let year = year - i64::from(month <= 2);
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let of_year = (153 * from_march + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    let at = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000;
+    // A day that is not there comes back as another one.
+    (moment(at).get(..19) == text.get(..19)).then_some(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_of_a_source_is_the_moment_that_it_names() {
+        for at in [0, 951_782_400_000, 1_709_251_199_000, 4_107_542_400_000] {
+            assert_eq!(moment_of(&moment(at)), Some(at));
+        }
+        assert_eq!(moment_of("2026-12-25T08:00:00Z"), Some(1_798_185_600_000));
+        for wrong in ["2026-02-30T00:00:00Z", "2026-12-25T25:00:00Z", "2026", ""] {
+            assert_eq!(moment_of(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_kind_finds_its_token_and_nothing_else_of_the_host() {
+        let names = |token| -> Vec<String> {
+            let all = environment("/bin", token).into_iter();
+            all.map(|(name, _)| name).collect()
+        };
+        let allowed = ["PATH", "HOME", "TMPDIR", "LANG", "ORCHARD_TOKEN"];
+        for (token, has) in [(None, false), (Some("made-up"), true)] {
+            let names = names(token);
+            assert!(names.iter().all(|name| allowed.contains(&&**name)));
+            assert_eq!(names.contains(&"ORCHARD_TOKEN".into()), has);
+        }
+    }
+}

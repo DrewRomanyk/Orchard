@@ -1,0 +1,496 @@
+//! What Orchard does to things outside. Each action is saved as running before the program of its kind
+//! starts, so after a crash everybody knows that it may have happened.
+
+use orchard_core::artifact::Values;
+use serde::{Deserialize, Serialize};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    Store,
+    artifact_links::{About, LinkedBy, NewLink, link},
+    artifacts::{values, values_json},
+    commands::{Refusal, Tap, Tapped, Touches},
+    values::{from_json, json, new_id},
+};
+
+const MOST_ACTIONS: i64 = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionState {
+    /// The owner has to answer.
+    Asks,
+    Declined,
+    /// It was not answered in time.
+    Outdated,
+    /// Its program was asked, or Orchard ended before that.
+    Running,
+    Did,
+    Refused,
+    /// Nobody knows whether it happened.
+    Unsure,
+    /// It was unsure, and it did not happen.
+    DidNot,
+}
+
+impl ActionState {
+    const ALL: [Self; 8] = [
+        Self::Asks,
+        Self::Declined,
+        Self::Outdated,
+        Self::Running,
+        Self::Did,
+        Self::Refused,
+        Self::Unsure,
+        Self::DidNot,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Asks => "asks",
+            Self::Declined => "declined",
+            Self::Outdated => "outdated",
+            Self::Running => "running",
+            Self::Did => "did",
+            Self::Refused => "refused",
+            Self::Unsure => "unsure",
+            Self::DidNot => "did_not",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionBy {
+    Owner,
+    Agent,
+    Lead,
+    Kind,
+    Rule,
+}
+
+impl ActionBy {
+    const ALL: [Self; 5] = [Self::Owner, Self::Agent, Self::Lead, Self::Kind, Self::Rule];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Agent => "agent",
+            Self::Lead => "lead",
+            Self::Kind => "kind",
+            Self::Rule => "rule",
+        }
+    }
+}
+
+/// What the owner read before the yes, in the words of the kind at that time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionWords {
+    pub title: String,
+    pub changes: String,
+    pub protects: String,
+    pub risk: Option<String>,
+    pub acts_as: Option<String>,
+    pub seen_by_others: bool,
+    pub can_be_undone: bool,
+}
+
+/// A yes to exactly this.
+#[derive(Clone, Copy, Debug)]
+pub struct NewAction<'a> {
+    pub artifact: &'a str,
+    pub action: &'a str,
+    pub input: &'a Values,
+    /// What was on screen.
+    pub version: &'a str,
+    /// The files of its kind.
+    pub digest: &'a str,
+    pub words: &'a ActionWords,
+    /// Its source can recognize a second try of the same one by this.
+    pub operation: &'a str,
+    /// The draft that it answers.
+    pub proposal: Option<&'a str>,
+    /// One that nobody knows the outcome of, and that the owner tries again all the same.
+    pub again_of: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made<'a> {
+    pub theirs: &'a str,
+    pub title: &'a str,
+    pub link: Option<&'a str>,
+}
+
+/// How an action ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionEnd<'a> {
+    pub state: ActionState,
+    pub says: &'a str,
+    /// The version of the artifact after it.
+    pub version: Option<&'a str>,
+    /// The entry that it wrote.
+    pub entry: Option<&'a str>,
+    /// Another artifact that came of it.
+    pub made: Option<Made<'a>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionView {
+    pub id: String,
+    pub artifact: String,
+    /// The title of that artifact now.
+    pub of: String,
+    pub kind: String,
+    /// The ID that its kind gave the artifact.
+    pub theirs: String,
+    pub action: String,
+    pub input: Values,
+    pub version: String,
+    pub digest: String,
+    pub operation: Option<String>,
+    pub words: ActionWords,
+    pub state: ActionState,
+    pub by: ActionBy,
+    pub task: Option<String>,
+    /// That one, or else the first that its artifact is linked to.
+    pub for_task: Option<String>,
+    pub why: Option<String>,
+    pub at: i64,
+    pub decided_by: Option<String>,
+    pub rule: Option<String>,
+    pub decided_at: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub says: Option<String>,
+    pub made: Option<String>,
+    pub again_of: Option<String>,
+}
+
+impl Store {
+    /// The owner's yes. It is saved as running, and only then its program may start. There is no
+    /// second one of the same action while nobody knows whether the first happened, unless the owner
+    /// names that one.
+    pub async fn begin_action(
+        &self,
+        tap: Tap<'_>,
+        new: NewAction<'_>,
+        now: i64,
+    ) -> Result<Tapped<String>> {
+        let input = values_json(new.input);
+        let what = json(&(
+            ("act", new.artifact, new.action, &input),
+            (new.version, new.digest, new.proposal, new.again_of),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let found: Option<(String, bool)> =
+            sqlx::query_as("SELECT version, gone FROM artifacts WHERE space=? AND id=?")
+                .bind(tap.space)
+                .bind(new.artifact)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some((version, gone)) = found else {
+            return Ok(Refusal::Missing.into());
+        };
+        if gone || version != new.version {
+            return Ok(Refusal::Outdated.into());
+        }
+        let open: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM open_actions WHERE space=? AND artifact=? AND action=?
+            AND state IN ('running','unsure')",
+        )
+        .bind(tap.space)
+        .bind(new.artifact)
+        .bind(new.action)
+        .fetch_all(&mut *tx)
+        .await?;
+        if open.iter().any(|id| new.again_of != Some(id)) {
+            return Ok(Refusal::StillUnsure.into());
+        }
+        if new.again_of.is_some() && open.is_empty() {
+            return Ok(Refusal::Outdated.into());
+        }
+        let id = match new.proposal {
+            Some(draft) => {
+                // What the owner wrote anew is the owner's.
+                let done = sqlx::query(
+                    "UPDATE artifact_actions SET state='running', by=iif(input=?1,by,'owner'),
+                    input=?1, digest=?2, words=?3, operation=?4, decided_by=?5, decided_at=?6,
+                    again_of=?7
+                    WHERE space=?8 AND id=?9 AND state='asks' AND artifact=?10 AND action=?11
+                    AND version=?12",
+                )
+                .bind(&input)
+                .bind(new.digest)
+                .bind(json(new.words))
+                .bind(new.operation)
+                .bind(tap.owner)
+                .bind(now)
+                .bind(new.again_of)
+                .bind(tap.space)
+                .bind(draft)
+                .bind(new.artifact)
+                .bind(new.action)
+                .bind(new.version)
+                .execute(&mut *tx)
+                .await?;
+                if done.rows_affected() != 1 {
+                    return Ok(Refusal::Outdated.into());
+                }
+                draft.to_owned()
+            }
+            None => {
+                let id = new_id(&mut *tx, "x").await?;
+                sqlx::query(
+                    "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
+                        words,operation,state,by,at,decided_by,decided_at,again_of)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?10,?12)",
+                )
+                .bind(tap.space)
+                .bind(&id)
+                .bind(new.artifact)
+                .bind(new.action)
+                .bind(&input)
+                .bind(new.version)
+                .bind(new.digest)
+                .bind(json(new.words))
+                .bind(new.operation)
+                .bind(now)
+                .bind(tap.owner)
+                .bind(new.again_of)
+                .execute(&mut *tx)
+                .await?;
+                id
+            }
+        };
+        tap.record(&mut tx, &what, &id, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(id))
+    }
+
+    /// Keep how it ended, with the link to what it made. `false` if it ended before, or if the owner
+    /// said meanwhile whether it happened.
+    pub async fn end_action(
+        &self,
+        space: &str,
+        id: &str,
+        end: ActionEnd<'_>,
+        now: i64,
+    ) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let done = sqlx::query(
+            "UPDATE artifact_actions SET state=?1, says=?2, after=?3, entry=?4, ended_at=?5
+            WHERE space=?6 AND id=?7 AND state IN ('running','unsure')",
+        )
+        .bind(end.state.name())
+        .bind(end.says)
+        .bind(end.version)
+        .bind(end.entry)
+        .bind(now)
+        .bind(space)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() != 1 {
+            return Ok(false);
+        }
+        if let Some(made) = end.made {
+            let artifact = keep_made(&mut tx, space, id, &made, now).await?;
+            sqlx::query("UPDATE artifact_actions SET made=? WHERE space=? AND id=?")
+                .bind(artifact)
+                .bind(space)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Those that ran when Orchard ended. From now on they are unsure.
+    pub async fn cut_off_actions(&self, space: &str, says: &str, now: i64) -> Result<usize> {
+        let done = self.change(
+            sqlx::query(
+                "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
+                WHERE space=? AND state='running'",
+            )
+            .bind(says)
+            .bind(now)
+            .bind(space),
+        );
+        Ok(usize::try_from(done.await?.rows_affected()).unwrap_or(usize::MAX))
+    }
+
+    /// The owner found out whether an unsure one happened.
+    pub async fn settle_action(
+        &self,
+        tap: Tap<'_>,
+        id: &str,
+        happened: bool,
+    ) -> Result<Tapped<String>> {
+        let to = match happened {
+            true => ActionState::Did,
+            false => ActionState::DidNot,
+        };
+        self.end_open(tap, id, ActionState::Unsure, to, None).await
+    }
+
+    /// No to a draft.
+    pub async fn decline_action(&self, tap: Tap<'_>, id: &str, now: i64) -> Result<Tapped<String>> {
+        let (asks, declined) = (ActionState::Asks, ActionState::Declined);
+        self.end_open(tap, id, asks, declined, Some(now)).await
+    }
+
+    async fn end_open(
+        &self,
+        tap: Tap<'_>,
+        id: &str,
+        from: ActionState,
+        to: ActionState,
+        decided: Option<i64>,
+    ) -> Result<Tapped<String>> {
+        let what = json(&("answer action", id, to.name()));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let done = sqlx::query(
+            "UPDATE artifact_actions SET state=?1, decided_by=iif(?2 IS NULL,decided_by,?3),
+            decided_at=coalesce(?2,decided_at) WHERE space=?4 AND id=?5 AND state=?6",
+        )
+        .bind(to.name())
+        .bind(decided)
+        .bind(tap.owner)
+        .bind(tap.space)
+        .bind(id)
+        .bind(from.name())
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() != 1 {
+            return Ok(Refusal::Outdated.into());
+        }
+        tap.record(&mut tx, &what, id, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(id.into()))
+    }
+
+    pub async fn action(&self, space: &str, id: &str) -> Result<Option<ActionView>> {
+        let found = self.actions(space, "x.id=?2", id).await?;
+        Ok(found.into_iter().next())
+    }
+
+    /// The newest one first.
+    pub async fn actions_of(&self, space: &str, artifact: &str) -> Result<Vec<ActionView>> {
+        self.actions(space, "x.artifact=?2", artifact).await
+    }
+
+    /// Those that wait for the owner, and those of which nobody knows whether they happened.
+    pub async fn open_actions(&self, space: &str) -> Result<Vec<ActionView>> {
+        let open = "x.id IN (SELECT o.id FROM open_actions o WHERE o.space=?1
+            AND o.state IN ('asks','unsure')) AND ?2=''";
+        self.actions(space, open, "").await
+    }
+
+    async fn actions(&self, space: &str, which: &str, of: &str) -> Result<Vec<ActionView>> {
+        let rows = sqlx::query(&format!(
+            "SELECT x.*, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
+                FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
+                AND l.ended IS NULL ORDER BY l.at, l.id LIMIT 1)) AS for_task
+            FROM artifact_actions x
+            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+            WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC LIMIT ?3"
+        ))
+        .bind(space)
+        .bind(of)
+        .bind(MOST_ACTIONS)
+        .fetch_all(&self.0)
+        .await?;
+        rows.iter().map(view).collect()
+    }
+}
+
+/// What came of an action belongs to the task that it was for, and otherwise to each task of the
+/// artifact.
+async fn keep_made(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: &str,
+    made: &Made<'_>,
+    now: i64,
+) -> Result<Option<String>> {
+    let (kind, words): (String, String) = sqlx::query_as(
+        "SELECT a.kind, x.words FROM artifact_actions x
+        JOIN artifacts a ON a.space=x.space AND a.id=x.artifact WHERE x.space=? AND x.id=?",
+    )
+    .bind(space)
+    .bind(action)
+    .fetch_one(&mut *tx)
+    .await?;
+    let words: ActionWords = from_json(&words)?;
+    let tasks: Vec<String> = sqlx::query_scalar(
+        "SELECT l.task FROM artifact_actions x JOIN artifact_links l
+            ON l.space=x.space AND l.artifact=x.artifact AND l.ended IS NULL
+        WHERE x.space=? AND x.id=? AND (x.task IS NULL OR x.task=l.task) ORDER BY l.at, l.id",
+    )
+    .bind(space)
+    .bind(action)
+    .fetch_all(&mut *tx)
+    .await?;
+    let role = format!("Came of “{}”", words.title);
+    for task in &tasks {
+        let new = NewLink {
+            kind: &kind,
+            theirs: made.theirs,
+            title: made.title,
+            link: made.link,
+            task,
+            about: About {
+                role: &role,
+                wants: &[],
+                phase: None,
+            },
+        };
+        link(&mut *tx, space, new, (LinkedBy::Owner, action), now).await?;
+    }
+    sqlx::query_scalar("SELECT id FROM artifacts WHERE space=? AND kind=? AND theirs=?")
+        .bind(space)
+        .bind(kind)
+        .bind(made.theirs)
+        .fetch_optional(tx)
+        .await
+}
+
+fn view(row: &SqliteRow) -> Result<ActionView> {
+    let state: &str = row.try_get("state")?;
+    let by: &str = row.try_get("by")?;
+    let other = |what: &str| sqlx::Error::Decode(format!("no action has {what}").into());
+    Ok(ActionView {
+        id: row.try_get("id")?,
+        artifact: row.try_get("artifact")?,
+        of: row.try_get("title")?,
+        kind: row.try_get("kind")?,
+        theirs: row.try_get("theirs")?,
+        action: row.try_get("action")?,
+        input: values(row.try_get("input")?)?,
+        version: row.try_get("version")?,
+        digest: row.try_get("digest")?,
+        operation: row.try_get("operation")?,
+        words: from_json(row.try_get("words")?)?,
+        state: (ActionState::ALL.into_iter())
+            .find(|one| one.name() == state)
+            .ok_or_else(|| other(state))?,
+        by: (ActionBy::ALL.into_iter())
+            .find(|one| one.name() == by)
+            .ok_or_else(|| other(by))?,
+        task: row.try_get("task")?,
+        for_task: row.try_get("for_task")?,
+        why: row.try_get("why")?,
+        at: row.try_get("at")?,
+        decided_by: row.try_get("decided_by")?,
+        rule: row.try_get("rule")?,
+        decided_at: row.try_get("decided_at")?,
+        ended_at: row.try_get("ended_at")?,
+        says: row.try_get("says")?,
+        made: row.try_get("made")?,
+        again_of: row.try_get("again_of")?,
+    })
+}

@@ -102,7 +102,7 @@ words! {
     }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
-    enum FolderKind { Bundle, Pack, Runner, }
+    enum FolderKind { Bundle, Pack, Runner, Kind, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
     /// - `open`: a phase is neither accepted nor left out.

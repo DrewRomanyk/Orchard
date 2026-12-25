@@ -1,0 +1,440 @@
+//! The kinds of artifacts: their folders, and the owner's yes to exactly the files in one. Only with it
+//! Orchard runs a program from there. See `contracts/artifact`.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use orchard_core::artifact::{Condition as OfCore, How as HowOfCore, Test, Type, Value};
+use orchard_packs::{self as packs, Invalid, json_of};
+use orchard_store::{KindYes, OfEvent, OfKind};
+use sha2::{Digest, Sha256};
+
+use super::{
+    Orchard, Reply, SPACE, blocking, nothing_here,
+    owner::{did, outdated, tap},
+    show::moment,
+};
+use crate::{secret, types::*};
+
+/// One kind as its folder is now.
+pub(super) struct Known {
+    pub kind: Arc<packs::Kind>,
+    /// All of its files as one text.
+    pub digest: String,
+    files: BTreeMap<String, String>,
+    panel: Option<Vec<u8>>,
+    own: bool,
+    pub yes: Option<KindYes>,
+}
+
+impl Known {
+    /// The owner agreed to exactly these files, so its program may run.
+    pub fn may_run(&self) -> bool {
+        let yes = self.yes.as_ref();
+        yes.is_some_and(|yes| yes.holds && yes.digest == self.digest)
+    }
+
+    /// It ran before, and stands still now until the owner has looked at its files again.
+    pub fn asks_again(&self) -> bool {
+        !self.may_run() && self.yes.as_ref().is_some_and(|yes| yes.holds)
+    }
+
+    /// Why its program does not run.
+    pub fn why_not(&self) -> Option<String> {
+        let title = &self.kind.title;
+        if self.may_run() {
+            return None;
+        }
+        Some(match self.asks_again() {
+            true => format!(
+                "The files of the kind {title} have changed. Orchard runs nothing of it before you \
+                 agree to it again in Settings."
+            ),
+            false => format!(
+                "You did not agree to the kind {title}. Orchard runs nothing of it before you do that \
+                 in Settings."
+            ),
+        })
+    }
+
+    pub fn of_kind(&self) -> OfKind {
+        let events = self.kind.events.iter().map(|one| OfEvent {
+            event: one.event.clone(),
+            says: one.says.clone(),
+            suggests: one.suggests,
+        });
+        OfKind {
+            digest: self.digest.clone(),
+            fields: self
+                .kind
+                .fields
+                .iter()
+                .map(|one| one.field.clone())
+                .collect(),
+            events: events.collect(),
+        }
+    }
+
+    /// The files that are other ones than those of the last yes.
+    fn changed(&self) -> Vec<String> {
+        let Some(yes) = &self.yes else { return vec![] };
+        let all: BTreeSet<_> = yes.files.keys().chain(self.files.keys()).collect();
+        let changed = all.into_iter();
+        changed
+            .filter(|place| yes.files.get(*place) != self.files.get(*place))
+            .cloned()
+            .collect()
+    }
+}
+
+pub(super) struct AllKinds {
+    pub known: Vec<Known>,
+    pub refused: Vec<Invalid>,
+    /// The kinds whose yes the owner did not take back, also if their folder is not there.
+    holding: BTreeSet<String>,
+}
+
+impl AllKinds {
+    pub fn named(&self, name: &str) -> Option<&Known> {
+        self.known.iter().find(|one| one.kind.name == name)
+    }
+
+    /// The one with this name, if its program may run.
+    pub fn usable(&self, name: &str) -> Reply<&Known> {
+        let known = self.named(name).ok_or_else(|| nothing_here("kind"))?;
+        match known.why_not() {
+            Some(why) => Err(Refusal::new(Problem::Blocked, why)),
+            None => Ok(known),
+        }
+    }
+
+    /// The kinds for which it is worth waiting. One whose files changed only stands still, and a
+    /// folder that somebody edits right now can be any of them.
+    pub fn worth_waiting_for(&self) -> BTreeSet<String> {
+        let there = |name: &&String| !self.refused.is_empty() || self.named(name).is_some();
+        self.holding.iter().filter(there).cloned().collect()
+    }
+}
+
+/// Each folder in here that says that it is a kind.
+fn inside(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut all: Vec<_> = entries.map(|entry| entry.path()).collect();
+    all.retain(|folder| folder.join("kind.json").exists());
+    all.sort();
+    all
+}
+
+fn read(own: &Path, attached: &Path, yeses: Vec<KindYes>) -> AllKinds {
+    let own: Vec<_> = inside(own);
+    let folders = [own.clone(), inside(attached)].concat();
+    let own: BTreeSet<_> = (own.iter())
+        .filter_map(|folder| folder.canonicalize().ok())
+        .collect();
+    let loaded = packs::load_kinds(&folders);
+    let mut refused = loaded.refused;
+    let mut yes: BTreeMap<_, _> = (yeses.into_iter())
+        .map(|yes| (yes.kind.clone(), yes))
+        .collect();
+    let holding = yes.values().filter(|yes| yes.holds);
+    let holding = holding.map(|yes| yes.kind.clone()).collect();
+    let mut known = Vec::new();
+    for kind in loaded.ready {
+        let files = match kind.files() {
+            Ok(files) => files,
+            Err(invalid) => {
+                refused.push(invalid);
+                continue;
+            }
+        };
+        let mut all = Sha256::new();
+        let mut each = BTreeMap::new();
+        for (place, content) in &files {
+            for part in [place.as_os_str().as_encoded_bytes(), content] {
+                all.update(part.len().to_le_bytes());
+                all.update(part);
+            }
+            let place = place.to_string_lossy().into_owned();
+            each.insert(place, secret::hex(&Sha256::digest(content)));
+        }
+        known.push(Known {
+            digest: secret::hex(&all.finalize()),
+            files: each,
+            panel: packs::Kind::panel(&files).map(<[u8]>::to_vec),
+            own: own.contains(kind.folder()),
+            yes: yes.remove(&kind.name),
+            kind: Arc::new(kind),
+        });
+    }
+    AllKinds {
+        known,
+        refused,
+        holding,
+    }
+}
+
+impl Orchard {
+    /// Where the owner puts a kind of somebody else.
+    fn kinds_folder(&self) -> PathBuf {
+        self.places.root().join("kinds")
+    }
+
+    pub(super) async fn all_kinds(&self) -> Reply<AllKinds> {
+        let yeses = self.store.kind_yeses(SPACE).await?;
+        let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
+        blocking(move || read(&own, &attached, yeses)).await
+    }
+
+    /// The kinds with changed files that the owner used so far.
+    pub(super) async fn standing_kinds(&self) -> Reply<Vec<String>> {
+        let there = self.store.artifacts(SPACE).await?;
+        if there.iter().all(|one| one.links.is_empty()) {
+            return Ok(vec![]);
+        }
+        let standing = self.all_kinds().await?.known.into_iter();
+        let standing = standing.filter(|known| {
+            let mut there = there.iter();
+            known.asks_again()
+                && there.any(|one| one.kind == known.kind.name && !one.links.is_empty())
+        });
+        Ok(standing.map(|known| known.kind.name.clone()).collect())
+    }
+
+    /// The panel out of the files that the owner agreed to.
+    pub(super) async fn panel_of(&self, kind: &str) -> Reply<Vec<u8>> {
+        let all = self.all_kinds().await?;
+        let panel = all.usable(kind)?.panel.clone();
+        panel.ok_or_else(|| nothing_here("panel"))
+    }
+
+    pub(super) fn panel_at(&self, known: &Known) -> Option<PanelAt> {
+        let has_one = known.may_run() && known.panel.is_some();
+        has_one.then(|| PanelAt {
+            address: self.panels.address(&known.kind.name, &known.digest),
+            version: known.digest.clone(),
+        })
+    }
+
+    pub(super) async fn show_kinds(&self) -> Reply<Kinds> {
+        let folder = self.kinds_folder();
+        let made = folder.clone();
+        blocking(move || crate::data::private_folder(&made)).await??;
+        let all = self.all_kinds().await?;
+        let linked = self.store.artifacts(SPACE).await?.into_iter();
+        let linked = linked.filter(|one| !one.links.is_empty());
+        let mut missing: Vec<_> = linked.map(|one| one.kind).collect();
+        missing.retain(|kind| all.named(kind).is_none());
+        missing.sort();
+        missing.dedup();
+        let chosen = self.store.chosen_people(SPACE).await?;
+        Ok(Kinds {
+            missing,
+            attached: (all.known.iter())
+                .map(|known| {
+                    let why = self.artifacts.why(&known.kind.name);
+                    show(known, &chosen, why)
+                })
+                .collect(),
+            refused: (all.refused.into_iter())
+                .map(|refused| Refused {
+                    what: FolderKind::Kind,
+                    folder: refused.path.display().to_string(),
+                    why: refused.why,
+                })
+                .collect(),
+            folder: folder.display().to_string(),
+        })
+    }
+
+    pub(super) async fn agree_to_files(
+        &self,
+        owner: &str,
+        kind: &str,
+        agree: AgreeToKind,
+    ) -> Reply<Kinds> {
+        let _turn = self.owner_turn.lock().await;
+        let all = self.all_kinds().await?;
+        let known = all.named(kind).ok_or_else(|| nothing_here("kind"))?;
+        let tap = tap(owner, &agree.request_id);
+        if known.digest != agree.shown && !self.store.was_made(tap).await? {
+            return Err(outdated("The files of this kind have changed since."));
+        }
+        let agreed = (self.store).agree_to_kind(tap, kind, &agree.shown, &known.files);
+        did(agreed.await?)?;
+        self.changed();
+        self.look_soon.notify_one();
+        self.show_kinds().await
+    }
+
+    pub(super) async fn take_back_files(
+        &self,
+        owner: &str,
+        kind: &str,
+        back: TakeBackKind,
+    ) -> Reply<Kinds> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &back.request_id);
+        let yeses = self.store.kind_yeses(SPACE).await?;
+        let shown = yeses.iter().find(|yes| yes.kind == kind);
+        // Zero is no moment at which anybody agreed, so the store refuses that as outdated.
+        let shown = shown.filter(|yes| moment(yes.at) == back.at);
+        let at = shown.map_or(0, |yes| yes.at);
+        did(self.store.take_back_kind(tap, kind, at).await?)?;
+        self.changed();
+        self.show_kinds().await
+    }
+
+    pub(super) async fn choose(&self, owner: &str, kind: &str, new: ChoosePerson) -> Reply<Kinds> {
+        let person = new.person.as_deref();
+        let person = person.map(|id| (id, new.name.as_deref().unwrap_or(id)));
+        let tap = tap(owner, &new.request_id);
+        did((self.store.choose_person(tap, kind, person, new.choose)).await?)?;
+        self.changed();
+        self.show_kinds().await
+    }
+}
+
+fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<String>) -> Kind {
+    let kind = &known.kind;
+    let mine = || chosen.iter().filter(|person| person.kind == kind.name);
+    let agreed = known.yes.as_ref().filter(|_| known.may_run());
+    let holds = known.yes.as_ref().filter(|yes| yes.holds);
+    let fields = kind.fields.iter().map(|one| KindField {
+        name: one.field.name.clone(),
+        title: one.title.clone(),
+        of: field_type(one.field.of),
+        closed: one.field.of.is_closed(),
+        values: one.values.clone(),
+        value_titles: one.value_titles.clone(),
+    });
+    let events = kind.events.iter().map(|one| KindEvent {
+        name: one.event.name.clone(),
+        says: one.says.clone(),
+        suggests: how(one.suggests),
+    });
+    Kind {
+        id: kind.name.clone(),
+        version: kind.version.clone(),
+        title: kind.title.clone(),
+        description: kind.description.clone(),
+        folder: kind.folder().display().to_string(),
+        own: known.own,
+        command: kind.command.join(" "),
+        reaches: kind.reaches.clone(),
+        shown: known.digest.clone(),
+        finds: (kind.finds.iter())
+            .map(|one| KindFinds {
+                says: one.says.clone(),
+                example: one.example.clone(),
+            })
+            .collect(),
+        fields: fields.collect(),
+        entries: (kind.entries.iter())
+            .map(|(name, title)| KindEntry {
+                name: name.clone(),
+                title: title.clone(),
+            })
+            .collect(),
+        events: events.collect(),
+        actions: kind.actions.iter().map(action).collect(),
+        moments: kind.moments.iter().map(|one| one.name().into()).collect(),
+        has_panel: known.panel.is_some(),
+        changed: known.changed(),
+        people: mine()
+            .filter_map(|person| {
+                Some(ChosenPerson {
+                    id: person.id.clone()?,
+                    name: person.name.clone(),
+                })
+            })
+            .collect(),
+        everyone: mine().any(|person| person.id.is_none()),
+        icon: kind.icon.clone(),
+        token: kind.token.as_ref().map(|command| command.join(" ")),
+        agreed_at: agreed.map(|yes| moment(yes.at)),
+        yes_at: holds.map(|yes| moment(yes.at)),
+        why: why.filter(|_| known.may_run()),
+    }
+}
+
+fn action(action: &packs::KindAction) -> KindAction {
+    let input = action.inputs.iter().map(|input| KindInput {
+        name: input.name.clone(),
+        title: input.title.clone(),
+        of: field_type(input.of),
+        values: input.values.clone(),
+        value_titles: input.value_titles.clone(),
+        starts_with: input.starts_with.clone(),
+        optional: input.optional,
+        at_least: input.at_least.map(|n| scalar(&Value::Number(n))),
+        at_most: input.at_most.map(|n| scalar(&Value::Number(n))),
+    });
+    KindAction {
+        name: action.name.clone(),
+        title: action.title.clone(),
+        says: action.says.clone(),
+        input: input.collect(),
+        changes: action.changes.clone(),
+        protects: action.protects.clone(),
+        suggests: action.suggests.iter().map(condition).collect(),
+        seen_by_others: action.seen_by_others,
+        can_be_undone: action.can_be_undone,
+        risk: action.risk.clone(),
+    }
+}
+
+fn condition(condition: &OfCore) -> Condition {
+    let number = |n: f64| Some(scalar(&Value::Number(n)));
+    let (is, at_least, at_most) = match &condition.test {
+        Test::Is(value) => (Some(scalar(value)), None, None),
+        Test::AtLeast(n) => (None, number(*n), None),
+        Test::AtMost(n) => (None, None, number(*n)),
+    };
+    Condition {
+        field: condition.field.clone(),
+        is,
+        at_least,
+        at_most,
+    }
+}
+
+pub(super) fn scalar(value: &Value) -> Scalar {
+    match json_of(value) {
+        serde_json::Value::Bool(yes) => Scalar::YesNo(yes),
+        serde_json::Value::Number(n) => Scalar::Number(n),
+        serde_json::Value::String(text) => Scalar::Text(text),
+        other => Scalar::Text(other.to_string()),
+    }
+}
+
+pub(super) fn field_type(of: Type) -> FieldType {
+    match of {
+        Type::Number => FieldType::Number,
+        Type::Choice => FieldType::Choice,
+        Type::Time => FieldType::Time,
+        Type::YesNo => FieldType::YesNo,
+        Type::Text => FieldType::Text,
+        Type::LongText => FieldType::LongText,
+        Type::Link => FieldType::Link,
+    }
+}
+
+pub(super) fn how(how: HowOfCore) -> How {
+    match how {
+        HowOfCore::Observe => How::Observe,
+        HowOfCore::Batch => How::Batch,
+        HowOfCore::Wake => How::Wake,
+    }
+}
+
+pub(super) fn how_of(how: How) -> HowOfCore {
+    match how {
+        How::Observe => HowOfCore::Observe,
+        How::Batch => HowOfCore::Batch,
+        How::Wake => HowOfCore::Wake,
+    }
+}

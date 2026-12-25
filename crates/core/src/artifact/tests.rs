@@ -391,9 +391,11 @@ fn percent() -> Input {
         title: "Percent".into(),
         of: Type::Number,
         values: vec![],
+        value_titles: ValueTitles::new(),
         at_least: Some(0.0),
         at_most: Some(100.0),
         optional: false,
+        starts_with: Some("percent".into()),
     }
 }
 
@@ -406,6 +408,7 @@ fn titled() -> Vec<Titled> {
         },
         title: title.into(),
         values: values.iter().map(|value| (*value).into()).collect(),
+        value_titles: ValueTitles::new(),
     };
     vec![
         one("test", "Test", Type::Choice, &["passed", "failed"]),

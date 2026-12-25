@@ -163,11 +163,6 @@ fn not_saved(progress: &Progress) -> Refusal {
             "A message in `handled` is not one you were handed. Nothing was saved. Call \
              take_messages and use its IDs.",
         ),
-        Progress::UnknownOutcome => refuse(
-            Problem::Blocked,
-            "An outside action may or may not have happened. The owner has to settle it before \
-             anything can be saved.",
-        ),
         Progress::Unread => refuse(
             Problem::Outdated,
             "A message came for you that you have not read. Nothing was proposed, and your run \
@@ -762,12 +757,9 @@ impl WorkerDesk for Orchard {
                 message.text += "\n\nThis was said about an earlier approval, so it decides \
                                  nothing now. If it still matters, ask again.";
             }
-            let line = batch
-                .digest
-                .iter()
-                .find(|line| line.ids.contains(&waiting.id));
+            let line = batch.messages.iter().find(|line| line.id == waiting.id);
             let chosen = match line.and_then(|line| Some((line, line.chosen.as_ref()?))) {
-                Some((line, chosen)) => self.offered(&line.artifact, chosen).await?,
+                Some((line, chosen)) => self.offered(&line.about, chosen).await?,
                 None => None,
             };
             messages.push(Handed { message, chosen });

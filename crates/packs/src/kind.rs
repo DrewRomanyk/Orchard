@@ -11,7 +11,7 @@ use std::{
 
 use orchard_core::artifact::{
     Condition, Entry, Event, Field, How, Input, Look, OWN_EVENTS, Reading, Signed, Test, Titled,
-    Type, VERSION, Value, Values, When, check_input,
+    Type, VERSION, Value, ValueTitles, Values, When, check_input,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -287,6 +287,8 @@ struct FieldFile {
     #[serde(default)]
     values: Vec<String>,
     #[serde(default)]
+    value_titles: ValueTitles,
+    #[serde(default)]
     per_version: bool,
     #[serde(default)]
     tones: BTreeMap<String, Tone>,
@@ -346,10 +348,13 @@ struct InputFile {
     of: TypeFile,
     #[serde(default)]
     values: Vec<String>,
+    #[serde(default)]
+    value_titles: ValueTitles,
     at_least: Option<f64>,
     at_most: Option<f64>,
     #[serde(default)]
     optional: bool,
+    starts_with: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -422,7 +427,7 @@ impl Kind {
                 "version is in each kind already, so no field can have this name".into()
             })?;
             check_line("title", &one.title, 60)?;
-            check_values(one.of, &one.values)?;
+            check_values(one.of, &one.values, &one.value_titles)?;
             ensure(!matches!(one.of, TypeFile::LongText), || {
                 "only an input can be a long_text, because a long text in a reading is an entry"
                     .into()
@@ -441,6 +446,7 @@ impl Kind {
                 },
                 title: one.title,
                 values: one.values,
+                value_titles: one.value_titles,
             });
         }
         count("entries", file.entries.len(), 0, 16)?;
@@ -515,6 +521,21 @@ impl Kind {
 
     pub fn event(&self, name: &str) -> Option<&KindEvent> {
         self.events.iter().find(|event| event.event.name == name)
+    }
+
+    /// The words for the values that an event is about.
+    pub fn titles_of_event(&self, name: &str) -> Option<&ValueTitles> {
+        let (When::Changes(field)
+        | When::Becomes(field, _)
+        | When::RisesTo(field, _)
+        | When::FallsTo(field, _)) = &self.event(name)?.event.when
+        else {
+            return None;
+        };
+        let mut fields = self.fields.iter();
+        fields
+            .find(|one| one.field.name == *field)
+            .map(|one| &one.value_titles)
     }
 
     /// Whether it wants to be asked about such a text.
@@ -1075,7 +1096,13 @@ fn check_names<'a>(field: &str, names: impl Iterator<Item = &'a String>) -> Chec
     check_list(field, &names.cloned().collect::<Vec<_>>(), usize::MAX)
 }
 
-fn check_values(of: TypeFile, values: &[String]) -> Checked {
+fn check_values(of: TypeFile, values: &[String], titles: &ValueTitles) -> Checked {
+    for (value, title) in titles {
+        ensure(values.contains(value), || {
+            "valueTitles names something that is not one of the values".into()
+        })?;
+        check_line("valueTitles", title, 60)?;
+    }
     if !matches!(of, TypeFile::Choice) {
         return ensure(values.is_empty(), || "only a choice has values".into());
     }
@@ -1172,19 +1199,28 @@ fn action(file: ActionFile, fields: &[Titled]) -> Result<KindAction, String> {
     for one in file.input {
         check_kind("input", &one.name)?;
         check_line("title", &one.title, 60)?;
-        check_values(one.of, &one.values)?;
+        check_values(one.of, &one.values, &one.value_titles)?;
         let bounds = one.at_least.or(one.at_most).is_some();
         ensure(!bounds || matches!(one.of, TypeFile::Number), || {
             "only a number has atLeast and atMost".into()
         })?;
+        if let Some(from) = &one.starts_with {
+            let from = fields.iter().find(|field| field.field.name == *from);
+            ensure(
+                from.is_some_and(|from| from.field.of == one.of.into()),
+                || "startsWith needs a field of the same type".into(),
+            )?;
+        }
         inputs.push(Input {
             name: one.name,
             title: one.title,
             of: one.of.into(),
             values: one.values,
+            value_titles: one.value_titles,
             at_least: one.at_least,
             at_most: one.at_most,
             optional: one.optional,
+            starts_with: one.starts_with,
         });
     }
     let mut suggests = vec![];

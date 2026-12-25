@@ -99,6 +99,10 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Invalid,
             "Write a note, so the next worker knows why.",
         ),
+        No::StillUnsure => (
+            Problem::Blocked,
+            "Nobody knows whether this happened before. Say so first, or try it again there.",
+        ),
         No::PhaseDone => (
             Problem::Blocked,
             "This phase is accepted. Reopen it first if something has to change.",
@@ -288,6 +292,8 @@ impl Orchard {
             Some(project) => self.head(project).await,
             None => None,
         };
+        let waits = self.store.news_waits(SPACE, None).await?;
+        let stuck = lock(&self.stuck).clone();
         Ok(Around {
             accounts: self.account_names().await?,
             head,
@@ -300,7 +306,12 @@ impl Orchard {
             last_signs: self.live.last_signs(),
             products: self.products(),
             unseen: self.live.out_of_sight(),
-            stuck: lock(&self.stuck).clone(),
+            stuck,
+            news_waits: (waits.into_iter())
+                .map(|wait| (wait.phase.clone(), wait))
+                .collect(),
+            news: self.store.news_for_owner(SPACE).await?,
+            actions: self.store.open_actions(SPACE).await?,
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),
             without: BTreeMap::new(),
@@ -393,7 +404,7 @@ impl Orchard {
         around.chosen = self.store.chosen_before(SPACE, task).await?;
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
-        Ok(show::task(&view, &around))
+        self.with_artifacts(show::task(&view, &around)).await
     }
 
     fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {
@@ -558,6 +569,85 @@ impl Orchard {
 }
 
 impl OwnerDesk for Orchard {
+    async fn kinds(&self) -> Reply<Kinds> {
+        self.show_kinds().await
+    }
+
+    async fn agree_to_kind(&self, owner: &str, kind: &str, agree: AgreeToKind) -> Reply<Kinds> {
+        self.agree_to_files(owner, kind, agree).await
+    }
+
+    async fn take_back_kind(&self, owner: &str, kind: &str, back: TakeBackKind) -> Reply<Kinds> {
+        self.take_back_files(owner, kind, back).await
+    }
+
+    async fn choose_person(&self, owner: &str, kind: &str, new: ChoosePerson) -> Reply<Kinds> {
+        self.choose(owner, kind, new).await
+    }
+
+    async fn artifacts(&self) -> Reply<Vec<ArtifactSummary>> {
+        self.show_artifacts().await
+    }
+
+    async fn find_artifact(&self, text: &str) -> Reply<Found> {
+        self.find(&self.all_kinds().await?, text).await
+    }
+
+    async fn artifact(&self, artifact: &str) -> Reply<Artifact> {
+        self.show_artifact(&self.all_kinds().await?, artifact).await
+    }
+
+    async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
+        self.link(owner, new).await
+    }
+
+    async fn see_news(&self, _owner: &str, artifact: &str, see: SeeNews) -> Reply<Artifact> {
+        if self.store.see_news(SPACE, artifact, see.newest).await? {
+            self.changed();
+        }
+        self.show_artifact(&self.all_kinds().await?, artifact).await
+    }
+
+    async fn look_again(&self, _owner: &str, artifact: &str, _look: LookAgain) -> Reply<Artifact> {
+        let all = self.all_kinds().await?;
+        self.look_now(&all, artifact).await?;
+        self.show_artifact(&all, artifact).await
+    }
+
+    async fn act(&self, owner: &str, artifact: &str, new: ActOnArtifact) -> Reply<ArtifactAction> {
+        self.act_for_owner(owner, artifact, new).await
+    }
+
+    async fn decline_action(
+        &self,
+        owner: &str,
+        id: &str,
+        no: DeclineAction,
+    ) -> Reply<ArtifactAction> {
+        self.decline(owner, id, no).await
+    }
+
+    async fn settle_action(
+        &self,
+        owner: &str,
+        id: &str,
+        said: SettleAction,
+    ) -> Reply<ArtifactAction> {
+        self.say_happened(owner, id, said).await
+    }
+
+    async fn change_link(&self, owner: &str, link: &str, new: ChangeLink) -> Reply<Artifact> {
+        self.set_link(owner, link, new).await
+    }
+
+    async fn unlink(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
+        self.end_link(owner, link, un).await
+    }
+
+    async fn handle_news(&self, owner: &str, link: &str, handle: HandleNews) -> Reply<Artifact> {
+        self.handle(owner, link, handle).await
+    }
+
     async fn panel(&self, address: &str) -> Reply<String> {
         let gone = || Refusal::new(Problem::NotFound, "This panel is not there any more.");
         let kind = self.panels.kind_at(address).ok_or_else(gone)?;
@@ -2235,12 +2325,5 @@ mod tests {
         assert!(fits("The design", &older, most_for(&longer)).is_err());
         // One sign, but two for a browser.
         assert!(fits("The title", "\u{1f600}", 1).is_err());
-    }
-}
-
-impl Orchard {
-    // TODO: comes with the store of artifacts.
-    async fn panel_of(&self, _kind: &str) -> Reply<Vec<u8>> {
-        Err(Refusal::new(Problem::NotFound, "Orchard has no kinds yet."))
     }
 }

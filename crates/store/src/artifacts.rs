@@ -89,6 +89,8 @@ pub struct ArtifactView {
     pub began_again: Option<i64>,
     /// News since the owner had it on screen.
     pub unseen: i64,
+    /// Actions that wait for the owner.
+    pub asks: i64,
     pub links: Vec<LinkView>,
 }
 
@@ -106,6 +108,8 @@ pub struct EntryView {
     pub place: Option<String>,
     pub reply_to: Option<String>,
     pub edited: bool,
+    /// An action through Orchard wrote it.
+    pub ours: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,7 +164,9 @@ impl Store {
         };
         // One without a time stands where it was first read.
         let entries = sqlx::query(
-            "SELECT * FROM artifact_entries WHERE space=? AND artifact=? AND here=1
+            "SELECT *, EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=e.space
+                AND x.artifact=e.artifact AND x.entry=e.id) AS ours
+            FROM artifact_entries e WHERE space=? AND artifact=? AND here=1
             ORDER BY coalesce(at,'') DESC, number DESC LIMIT ?",
         )
         .bind(space)
@@ -526,7 +532,22 @@ async fn tell(
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    // What Orchard wrote there for a task is no news for that task.
+    let wrote: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT task FROM artifact_actions WHERE space=? AND artifact=? AND entry=? AND ?=0",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(entry.map(|entry| &entry.id))
+    .bind(entry.is_some_and(|entry| entry.edited))
+    .fetch_optional(&mut *tx)
+    .await?;
     for link in links {
+        if let Some(task) = &wrote
+            && task.as_ref().is_none_or(|task| *task == link.task)
+        {
+            continue;
+        }
         let named = link.awaits(&one.event);
         let how = match named {
             true => How::Wake,
@@ -547,7 +568,9 @@ async fn views(
 ) -> Result<Vec<ArtifactView>> {
     let rows = sqlx::query(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
-            AND n.artifact=a.id AND n.seq>a.seen) AS unseen
+            AND n.artifact=a.id AND n.seq>a.seen) AS unseen,
+            (SELECT count(*) FROM open_actions x WHERE x.space=a.space AND x.artifact=a.id
+            AND x.state<>'running') AS asks
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
         ORDER BY a.changed_at DESC, a.id",
     )
@@ -581,6 +604,7 @@ async fn views(
             why_since: row.try_get("why_since")?,
             began_again: row.try_get("began_again")?,
             unseen: row.try_get("unseen")?,
+            asks: row.try_get("asks")?,
         })
     };
     rows.iter().map(view).collect()
@@ -590,7 +614,9 @@ async fn views(
 pub(crate) const NEWS_ROWS: &str =
     "SELECT n.seq, n.artifact, n.event, n.says, n.reading, n.version,
     n.at AS came, n.closed, n.was, n.is_now, n.entry IS NOT NULL AS has_entry,
-    e.id, e.sort, e.text, e.about, e.by_id, e.by_name, e.at, e.link, e.place, e.reply_to, n.edited
+    e.id, e.sort, e.text, e.about, e.by_id, e.by_name, e.at, e.link, e.place, e.reply_to, n.edited,
+    EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space AND x.artifact=n.artifact
+        AND x.entry=n.entry) AS ours
     FROM artifact_news n LEFT JOIN artifact_entries e
         ON e.space=n.space AND e.artifact=n.artifact AND e.id=n.entry
     WHERE n.space=?1 AND";
@@ -631,6 +657,7 @@ fn entry(row: &SqliteRow) -> Result<EntryView> {
         place: row.try_get("place")?,
         reply_to: row.try_get("reply_to")?,
         edited: row.try_get("edited")?,
+        ours: row.try_get("ours")?,
     })
 }
 
@@ -646,7 +673,7 @@ fn value_json(value: &Value) -> String {
     json(&to_json(value))
 }
 
-fn values_json(all: &Values) -> String {
+pub(crate) fn values_json(all: &Values) -> String {
     let all: BTreeMap<_, _> = all.iter().map(|(name, v)| (name, to_json(v))).collect();
     json(&all)
 }
@@ -661,7 +688,7 @@ fn value_of(value: serde_json::Value) -> Result<Value> {
     })
 }
 
-fn values(text: &str) -> Result<Values> {
+pub(crate) fn values(text: &str) -> Result<Values> {
     let all: BTreeMap<String, serde_json::Value> = from_json(text)?;
     all.into_iter()
         .map(|(name, value)| Ok((name, value_of(value)?)))

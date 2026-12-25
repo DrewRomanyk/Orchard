@@ -28,6 +28,9 @@ pub enum Refusal {
     /// What was on screen is no longer current.
     Outdated,
     NoteNeeded,
+    /// Nobody knows whether the same action happened before. The owner has to say so first, or to try
+    /// it again knowing that.
+    StillUnsure,
     /// Reopen the phase first. Nobody would read this now.
     PhaseDone,
     PhaseBlocked(Blocker),

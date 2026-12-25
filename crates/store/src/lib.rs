@@ -1,3 +1,4 @@
+mod artifact_actions;
 mod artifact_links;
 mod artifacts;
 mod beforehand;
@@ -36,9 +37,12 @@ mod who_accepts;
 mod words;
 mod workers;
 
+pub use artifact_actions::{
+    ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
+};
 pub use artifact_links::{
-    About, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView, TaskNews,
-    ToContinue, Waiting, WaitsFor,
+    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
+    TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifacts::{
     ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, Seen, ToLook, WholeArtifact,

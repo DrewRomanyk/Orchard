@@ -127,13 +127,17 @@ impl Desk {
     /// Why the wait of this phase is over.
     async fn why(&self, phase: &str) -> Result<Option<String>> {
         let task = task_of(&self.host, "home", phase).await?;
-        Ok(self.news_waits("home", &task).await?.remove(0).why)
+        Ok(self.news_waits("home", Some(&task)).await?.remove(0).why)
     }
 
     /// When the wait of this phase ends if nothing more comes.
     async fn ends_at(&self, phase: &str) -> Result<Option<i64>> {
         let task = task_of(&self.host, "home", phase).await?;
-        Ok(self.news_waits("home", &task).await?.remove(0).ends_at)
+        Ok(self
+            .news_waits("home", Some(&task))
+            .await?
+            .remove(0)
+            .ends_at)
     }
 
     async fn go_on(&self, old: &Worker) -> Result<std::result::Result<Worker, Refusal>> {

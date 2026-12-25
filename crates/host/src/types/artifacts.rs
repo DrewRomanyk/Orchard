@@ -1,5 +1,7 @@
 //! Artifacts and their kinds, as the page has them. `contracts/artifact` says what each word means.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// One value of a field, of an input or in a condition: a yes or no, a number, or a text. A choice and
@@ -165,6 +167,8 @@ sent! {
         /// It can hold no words of others. Only such a field can be in a condition.
         closed: bool,
         values: Vec<String>,
+        /// What to show for a value. One that is not here stands for itself.
+        value_titles: BTreeMap<String, String>,
     }
 
     struct KindEvent {
@@ -198,8 +202,11 @@ sent! {
         #[serde(rename = "type")]
         of: FieldType,
         values: Vec<String>,
+        value_titles: BTreeMap<String, String>,
         optional: bool,
         ;
+        /// The field whose present value the form begins with. Only what is sent counts.
+        starts_with: String,
         at_least: Scalar,
         at_most: Scalar,
     }
@@ -285,6 +292,8 @@ sent! {
         of: FieldType,
         ;
         value: Scalar,
+        /// What to show for the value, if the kind has its own words for it.
+        value_title: String,
         tone: Tone,
     }
 
@@ -323,7 +332,7 @@ sent! {
         reading: i64,
         ;
         version: String,
-        /// The values of the field, if it is about one.
+        /// The values of the field in the words of the kind, if it is about one.
         was: Scalar,
         is: Scalar,
         entry: ArtifactEntry,

@@ -385,6 +385,8 @@ export type ArtifactField = {
   title: string,
   type: FieldType,
   value?: string | number | boolean,
+  /** What to show for the value, if the kind has its own words for it. */
+  valueTitle?: string,
   tone?: Tone,
 };
 
@@ -418,7 +420,7 @@ export type ArtifactNews = {
   /** The reading that it came with. */
   reading: number,
   version?: string,
-  /** The values of the field, if it is about one. */
+  /** The values of the field in the words of the kind, if it is about one. */
   was?: string | number | boolean,
   is?: string | number | boolean,
   entry?: ArtifactEntry,
@@ -978,7 +980,7 @@ export type FinishPullRequest = {
   shown: SendingShown,
 };
 
-export type FolderKind = "bundle" | "pack" | "runner";
+export type FolderKind = "bundle" | "pack" | "runner" | "kind";
 
 /** A folder of the owner's, and the commit of it that the newest run got a copy of. */
 export type FolderRead = {
@@ -1395,6 +1397,9 @@ export type KindField = {
   /** It can hold no words of others. Only such a field can be in a condition. */
   closed: boolean,
   values: Array<string>,
+  /** What to show for a value. One that is not here stands for itself. */
+  valueTitles: {
+  [key in string]: string },
 };
 
 export type KindFinds = {
@@ -1407,7 +1412,11 @@ export type KindInput = {
   title: string,
   type: FieldType,
   values: Array<string>,
+  valueTitles: {
+  [key in string]: string },
   optional: boolean,
+  /** The field whose present value the form begins with. Only what is sent counts. */
+  startsWith?: string,
   atLeast?: string | number | boolean,
   atMost?: string | number | boolean,
 };
@@ -3863,7 +3872,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
   FinishPullRequest: { shown: "SendingShown" },
-  FolderKind: ["bundle", "pack", "runner"],
+  FolderKind: ["bundle", "pack", "runner", "kind"],
   FolderRead: { at: "ReadAt" },
   Found: { found: "FoundArtifact" },
   GoOn: { starts: "SeenStart" },

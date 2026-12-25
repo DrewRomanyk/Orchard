@@ -412,6 +412,54 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_link ON artifact_links (space, artifact, t
     WHERE ended IS NULL;
 CREATE INDEX IF NOT EXISTS links_by_task ON artifact_links (space, task);
 
+-- What Orchard does to an artifact. `input`, `version` and `digest`, which stands for the files of its
+-- kind, are what the yes was about, and `words` is how that read then. It is `running` before the
+-- program starts, so after a crash it is `unsure`. `operation` lets the source recognize it. `after`
+-- is the version that came of it, `entry` what it wrote there and `made` another artifact.
+CREATE TABLE IF NOT EXISTS artifact_actions (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    action TEXT NOT NULL,
+    input TEXT NOT NULL CHECK (json_valid(input)),
+    version TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    words TEXT NOT NULL CHECK (json_valid(words)),
+    operation TEXT UNIQUE,
+    state TEXT NOT NULL CHECK (state IN
+        ('asks', 'declined', 'outdated', 'running', 'did', 'refused', 'unsure', 'did_not')),
+    by TEXT NOT NULL CHECK (by IN ('owner', 'agent', 'lead', 'kind', 'rule')),
+    -- The run or the moment that proposed it.
+    proposed_by TEXT,
+    task TEXT,
+    why TEXT,
+    at INTEGER NOT NULL,
+    decided_by TEXT,
+    -- The words of the rule that allowed it.
+    rule TEXT,
+    decided_at INTEGER,
+    ended_at INTEGER,
+    says TEXT,
+    after TEXT,
+    entry TEXT,
+    made TEXT,
+    again_of TEXT,
+    PRIMARY KEY (space, id),
+    CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, made) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, again_of) REFERENCES artifact_actions (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
+
+-- Those that are not over. An unsure one is over once it was tried again.
+CREATE VIEW IF NOT EXISTS open_actions AS
+SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
+WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
+    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id));
+
 -- News on its way to a task. It belongs to no phase before an agent takes it. `delivery` is there
 -- while one has it, or if one dealt with it. `wakes` ends a wait. `times` is how many agents had it.
 CREATE TABLE IF NOT EXISTS link_news (
@@ -1147,6 +1195,18 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS artifacts_update AFTER UPDATE OF title, reading, kept, why, seen, not_before ON artifacts BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS actions_insert AFTER INSERT ON artifact_actions BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
+    INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
+        WHERE space = new.space AND artifact = new.artifact AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS actions_update AFTER UPDATE ON artifact_actions BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
+    INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
+        WHERE space = new.space AND artifact = new.artifact AND ended IS NULL;
 END;
 
 CREATE TRIGGER IF NOT EXISTS links_insert AFTER INSERT ON artifact_links BEGIN

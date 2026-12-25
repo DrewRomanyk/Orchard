@@ -156,6 +156,17 @@ pub struct TaskNews {
     pub asks_again: bool,
 }
 
+/// News of one artifact at one task that the owner has to look at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForOwner {
+    pub task: String,
+    pub artifact: String,
+    pub title: String,
+    pub many: i64,
+    /// When the last of it came.
+    pub newest: i64,
+}
+
 /// News that an agent got with its other messages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GivenNews {
@@ -341,6 +352,15 @@ impl Store {
         Ok(Tapped::Done(ids))
     }
 
+    /// Also of a link that has ended.
+    pub async fn artifact_of_link(&self, space: &str, link: &str) -> Result<String> {
+        sqlx::query_scalar("SELECT artifact FROM artifact_links WHERE space=? AND id=?")
+            .bind(space)
+            .bind(link)
+            .fetch_one(&self.0)
+            .await
+    }
+
     /// All that is linked to a task, with its news.
     pub async fn news_of_task(&self, space: &str, task: &str) -> Result<Vec<TaskNews>> {
         let mut tx = self.0.begin().await?;
@@ -511,13 +531,39 @@ impl Store {
         Ok(ended)
     }
 
-    /// The waits that the newest worker of each phase of a task began.
-    pub async fn news_waits(&self, space: &str, task: &str) -> Result<Vec<NewsWaitView>> {
-        waits(&mut *self.0.begin().await?, space, Some(task), false).await
+    /// The waits that the newest worker of each phase began, of one task or of all.
+    pub async fn news_waits(&self, space: &str, task: Option<&str>) -> Result<Vec<NewsWaitView>> {
+        waits(&mut *self.0.begin().await?, space, task, false).await
+    }
+
+    /// Where the owner has something to look at: words of others that nobody sent, and all news of a
+    /// task that has no phase left to get it.
+    pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
+        let rows = sqlx::query(
+            "SELECT p.task, p.artifact, a.title, count(*) AS many, max(s.at) AS newest
+            FROM link_news n JOIN link_phases p USING(space,link)
+            JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
+            JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
+            WHERE n.space=? AND (n.state='held' OR n.state='waiting' AND p.phase IS NULL)
+            GROUP BY p.link ORDER BY newest DESC",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let read = |row: &SqliteRow| {
+            Ok(ForOwner {
+                task: row.try_get("task")?,
+                artifact: row.try_get("artifact")?,
+                title: row.try_get("title")?,
+                many: row.try_get("many")?,
+                newest: row.try_get("newest")?,
+            })
+        };
+        rows.iter().map(read).collect()
     }
 
     /// The phases that may go on now without a tap. The Host continues each with
-    /// [`Store::go_on`], which looks at everything again.
+    /// [`Store::continue_awaited`], which looks at everything again.
     pub async fn to_continue(&self, space: &str) -> Result<Vec<ToContinue>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
@@ -633,6 +679,7 @@ async fn why_not(
 /// An open link, as far as a new event needs it.
 pub(crate) struct Link {
     id: String,
+    pub task: String,
     wants: BTreeMap<String, How>,
     /// The events that an agent of the task waits for.
     awaited: BTreeSet<String>,
@@ -671,6 +718,7 @@ pub(crate) async fn open_links(
         }
         all.push(Link {
             id: link.id,
+            task: link.task,
             wants: link.wants.into_iter().collect(),
             awaited,
         });
@@ -903,7 +951,7 @@ async fn has_phase(
     .await
 }
 
-async fn link(
+pub(crate) async fn link(
     tx: &mut SqliteConnection,
     space: &str,
     new: NewLink<'_>,
