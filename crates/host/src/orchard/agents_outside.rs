@@ -122,7 +122,6 @@ impl Orchard {
             reading: short.reading,
             state: short.state,
             read_at: short.read_at,
-            why: short.why,
             facts,
             linked: (linked.into_iter())
                 .map(|link| LinkedTo {
@@ -160,6 +159,7 @@ impl Orchard {
                 title: short.title,
                 link: short.link,
                 version: short.version.unwrap_or_default(),
+                why: short.why,
                 fields,
                 entries_left_out: (whole.entries.len() - entries.len()) as i64,
                 entries,
@@ -182,6 +182,7 @@ impl Orchard {
             return Ok(before);
         }
         self.look_now(&all, &read.artifact).await?;
+        self.rules_soon(&read.artifact);
         self.outside_for(&worker, &all, &read.artifact).await
     }
 
@@ -399,7 +400,8 @@ impl Orchard {
                 Role::Lead => Asker::Lead,
                 _ => Asker::Worker,
             };
-            self.act_for_agent(&all, known, &kept, asker).await?;
+            self.act_for_agent(&all, known, &kept, (&worker, asker))
+                .await?;
         }
         let kept = self.store.action(SPACE, &id).await?.ok_or_else(lost)?;
         let program_said = kept.says.clone();
@@ -420,18 +422,28 @@ impl Orchard {
             let GivenNews { id, news: view, .. } = one;
             let artifact = there.iter().find(|there| there.id == view.artifact)?;
             let shown: &ArtifactNewsView = view;
-            let news = news(all.named(&artifact.kind), &artifact.version, shown);
+            let known = all.named(&artifact.kind);
+            let field = known.and_then(|known| known.kind.field_of_event(&shown.event));
+            let news = news(known, &artifact.version, shown);
+            let ((was, is), theirs) = match field.is_some_and(|one| one.field.of.is_closed()) {
+                true => ((news.was, news.is), (None, None)),
+                false => ((None, None), (news.was, news.is)),
+            };
             Some(ChangeOutside {
                 id: super::show::message_id(*id),
                 artifact: artifact.id.clone(),
-                title: artifact.title.clone(),
                 event: news.event,
                 says: news.says,
                 reading: news.reading,
                 at: news.at,
-                was: news.was,
-                is: news.is,
-                others_wrote: news.entry.map(to_read),
+                was,
+                is,
+                others_wrote: WroteOutside {
+                    title: artifact.title.clone(),
+                    was: theirs.0,
+                    is: theirs.1,
+                    entry: news.entry.map(to_read),
+                },
                 seen_before: one.seen_before,
             })
         });
@@ -453,10 +465,10 @@ impl Orchard {
             let short = summary(&all, one);
             Some(LinkedOutside {
                 id: short.id,
-                title: short.title,
                 kind: short.kind,
                 role: link.role.clone(),
                 state: short.state,
+                said_by_others: TitleOutside { title: short.title },
             })
         });
         Ok(linked.collect())

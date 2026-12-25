@@ -20,9 +20,10 @@ use crate::{
     Checked, FORMAT, Invalid, Loaded, check_format, check_line, check_list, check_name,
     check_version, ensure,
     extension::{check_command, check_kind, command},
-    files::Folder,
+    files::{FINDER, Folder, GIT},
     is_unsafe, load_all, object_of_this_format,
     program::{Call, Log, Problem, Why, inert},
+    runner::names_left_out,
 };
 
 const FILE: &str = "kind.json";
@@ -160,6 +161,22 @@ pub struct Ask<'a> {
     /// Whether the program may still run, or why not. One question can start it several times, and
     /// this is called right before each.
     pub may_start: &'a (dyn Fn() -> Result<(), String> + Sync),
+    /// Every text of the program goes through this first, so that no secret gets any further.
+    pub hide: &'a (dyn Fn(&str) -> String + Sync),
+}
+
+fn without_secrets(line: Line, hide: &(dyn Fn(&str) -> String + Sync)) -> Line {
+    fn clean(value: Json, hide: &(dyn Fn(&str) -> String + Sync)) -> Json {
+        match value {
+            Json::String(text) => Json::String(hide(&text)),
+            Json::Array(all) => all.into_iter().map(|one| clean(one, hide)).collect(),
+            Json::Object(all) => Json::Object(without_secrets(all, hide)),
+            other => other,
+        }
+    }
+    let line = line.into_iter();
+    line.map(|(name, value)| (hide(&name), clean(value, hide)))
+        .collect()
 }
 
 /// What names one artifact.
@@ -380,6 +397,7 @@ impl Kind {
             object_of_this_format(&folder.text(FILE)?).map_err(|why| folder.invalid(FILE, why))?;
         let kind = Self::of(file, folder.clone()).map_err(|why| folder.invalid(FILE, why))?;
         kind.program()?;
+        kind.has_no_git()?;
         Ok(kind)
     }
 
@@ -397,6 +415,10 @@ impl Kind {
             .map_or(Ok(()), |icon| check_kind("icon", icon))?;
         check_line("description", &file.description, 1024)?;
         check_command(&file.command)?;
+        ensure(
+            !file.command.iter().any(|part| names_left_out(part)),
+            || format!("command may not name {GIT} or {FINDER}"),
+        )?;
         let limit = file.time_limit_seconds.unwrap_or(60);
         ensure((1..=300).contains(&limit), || {
             "timeLimitSeconds must be 1 to 300".into()
@@ -511,7 +533,21 @@ impl Kind {
 
     /// Everything in its folder, to tell whether that is still what the owner agreed to.
     pub fn files(&self) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
+        self.has_no_git()?;
         self.folder.all(FILES, BYTES)
+    }
+
+    /// What Git keeps is in no list of files, so nobody would see a change of it.
+    fn has_no_git(&self) -> Result<(), Invalid> {
+        match self.folder.holds(GIT)? {
+            false => Ok(()),
+            true => Err(self.folder.invalid(
+                "",
+                format!(
+                    "has {GIT} at its top. Copy the files of the kind into a folder without it"
+                ),
+            )),
+        }
     }
 
     /// Out of [`files`](Self::files), so it is the panel that was looked at with the rest.
@@ -530,8 +566,8 @@ impl Kind {
         self.events.iter().find(|event| event.event.name == name)
     }
 
-    /// The words for the values that an event is about.
-    pub fn titles_of_event(&self, name: &str) -> Option<&ValueTitles> {
+    /// The field that an event is about.
+    pub fn field_of_event(&self, name: &str) -> Option<&Titled> {
         let (When::Changes(field)
         | When::Becomes(field, _)
         | When::RisesTo(field, _)
@@ -539,10 +575,7 @@ impl Kind {
         else {
             return None;
         };
-        let mut fields = self.fields.iter();
-        fields
-            .find(|one| one.field.name == *field)
-            .map(|one| &one.value_titles)
+        self.fields.iter().find(|one| one.field.name == *field)
     }
 
     /// Whether it wants to be asked about such a text.
@@ -697,7 +730,7 @@ impl Kind {
                 match line.get("done") {
                     Some(Json::Bool(true)) if line.len() == 1 => done = true,
                     Some(_) => return Err("done has to stand alone and be true".into()),
-                    None => lines.push(line),
+                    None => lines.push(without_secrets(line, ask.hide)),
                 }
                 Ok(())
             })
@@ -705,7 +738,7 @@ impl Kind {
         let ran = ran.and_then(|()| {
             ensure(done, || "it never said it was done".into()).map_err(Why::Unfinished)
         });
-        let log = log.into_text();
+        let log = (ask.hide)(&log.into_text());
         match ran {
             Ok(()) => Ok(Answers { lines, log }),
             Err(why) => Err(Problem { why, log }),

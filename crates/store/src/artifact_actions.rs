@@ -369,12 +369,13 @@ impl Store {
         }
         let input = values_json(new.input);
         let open: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT id, action=? AND input=? AND version=? FROM artifact_actions
+            "SELECT id, action=? AND input=? AND version=? AND task=? FROM artifact_actions
             WHERE space=? AND artifact=? AND state='asks'",
         )
         .bind(new.action)
         .bind(&input)
         .bind(&version)
+        .bind(&task)
         .bind(space)
         .bind(new.artifact)
         .fetch_all(&mut *tx)
@@ -627,12 +628,18 @@ async fn keep_made(
         };
         link(&mut *tx, space, new, (LinkedBy::Owner, action), now).await?;
     }
-    sqlx::query_scalar("SELECT id FROM artifacts WHERE space=? AND kind=? AND theirs=?")
-        .bind(space)
-        .bind(kind)
-        .bind(made.theirs)
-        .fetch_optional(tx)
-        .await
+    // Or a rule that makes one after the other would never come to its limit.
+    sqlx::query_scalar(
+        "UPDATE artifacts SET in_a_row=max(in_a_row, (SELECT a.in_a_row FROM artifact_actions x
+            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact WHERE x.space=?1 AND x.id=?4))
+        WHERE space=?1 AND kind=?2 AND theirs=?3 RETURNING id",
+    )
+    .bind(space)
+    .bind(kind)
+    .bind(made.theirs)
+    .bind(action)
+    .fetch_optional(tx)
+    .await
 }
 
 fn view(row: &SqliteRow) -> Result<ActionView> {

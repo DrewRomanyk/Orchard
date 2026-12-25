@@ -470,12 +470,20 @@ impl Choice {
         if by_itself {
             return self.own_input(now);
         }
-        let outside = wants.iter().find(|(name, value)| {
-            let limit = self.input.get(*name);
-            !limit.is_some_and(|limit| limit.fits(value, now))
-        });
+        // One that is left out can mean more than any value that the owner allowed.
+        let limited = self
+            .input
+            .iter()
+            .filter(|(_, limit)| **limit != Limit::Open);
+        let outside = limited
+            .map(|(name, _)| name)
+            .chain(wants.keys())
+            .find(|name| {
+                let given = self.input.get(*name).zip(wants.get(*name));
+                !given.is_some_and(|(limit, value)| limit.fits(value, now))
+            });
         match outside {
-            Some((name, _)) => Err(No::Input(name.clone())),
+            Some(name) => Err(No::Input(name.clone())),
             None => Ok(wants.clone()),
         }
     }

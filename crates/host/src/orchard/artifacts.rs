@@ -101,10 +101,12 @@ impl Orchard {
         let (orchard, known, host) = (self.clone(), known.clone(), Handle::current());
         let asked = blocking(move || {
             let may_start = || host.block_on(orchard.still_agreed(&known));
+            let hide = |text: &str| orchard.tokens.hide(text);
             let ask_it = Ask {
                 env: &env,
                 stop: &stop,
                 may_start: &may_start,
+                hide: &hide,
             };
             ask(&kind, ask_it)
         });
@@ -112,15 +114,20 @@ impl Orchard {
     }
 
     /// Looks at these at once and keeps what came of it. All are of this kind, and at most as many as
-    /// one question can be about. Says how many it looked at, because a source can have asked for a
-    /// pause while this one stood in line.
-    async fn look_at(&self, known: &Arc<Known>, mut all: Vec<ToLook>) -> Reply<usize> {
+    /// one question can be about. The numbers of the looks are for those that it looked at, because a
+    /// source can have asked for a pause while this one stood in line.
+    async fn look_at(&self, known: &Arc<Known>, mut all: Vec<ToLook>) -> Reply<Vec<i64>> {
         // In one order, so that two looks never wait for each other.
         all.sort_by(|a, b| a.id.cmp(&b.id));
         let mut turns = Vec::new();
         for one in &all {
             turns.push(self.artifacts.turn(&one.id).await);
         }
+        self.look_in_turn(known, all).await
+    }
+
+    /// The same for whoever has the turn of each.
+    async fn look_in_turn(&self, known: &Arc<Known>, all: Vec<ToLook>) -> Reply<Vec<i64>> {
         let mut begun = Vec::new();
         for one in all {
             if let Some(look) = self.store.begin_look(SPACE, &one.id, now()).await? {
@@ -128,9 +135,9 @@ impl Orchard {
             }
         }
         if begun.is_empty() {
-            return Ok(0);
+            return Ok(vec![]);
         }
-        let looks = begun.len();
+        let looks: Vec<_> = begun.iter().map(|(_, look)| *look).collect();
         let theirs: Vec<_> = begun.iter().map(|(one, _)| one.theirs.clone()).collect();
         let asked = self.ask_kind(known, move |kind, ask| {
             let together = kind.look(ask, &theirs);
@@ -167,14 +174,14 @@ impl Orchard {
             Ok(asked) => asked,
             Err(why) => (BTreeMap::new(), Some(why)),
         };
-        let why = why.map(|why| self.tokens.hide(&why));
         match &why {
             Some(why) => lock(&self.artifacts.why).insert(known.kind.name.clone(), why.clone()),
             None => lock(&self.artifacts.why).remove(&known.kind.name),
         };
-        // Whoever stops Orchard says nothing about what is outside.
+        // Whoever stops Orchard says nothing about what is outside, and what is known is an old look.
         if self.is_closing() {
-            return Ok(looks);
+            let why = "Orchard is stopping, so nobody looked.";
+            return Err(Refusal::new(Problem::Blocked, why));
         }
         let of_kind = known.of_kind();
         for (one, look) in begun {
@@ -194,13 +201,24 @@ impl Orchard {
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             kept.await?;
         }
-        drop(turns);
         self.changed();
         Ok(looks)
     }
 
     /// Looks at one now, and answers once that is kept.
     pub(super) async fn look_now(&self, all: &AllKinds, id: &str) -> Reply<()> {
+        let turn = self.artifacts.turn(id).await;
+        self.look_with(&turn, all, id).await?;
+        Ok(())
+    }
+
+    /// The same for whoever goes on with the turn of this one, and which look it was.
+    pub(super) async fn look_with(
+        &self,
+        _turn: &OwnedMutexGuard<()>,
+        all: &AllKinds,
+        id: &str,
+    ) -> Reply<i64> {
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&there.kind)?;
@@ -211,17 +229,17 @@ impl Orchard {
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
-        if self.look_at(known, vec![one]).await? > 0 {
-            return Ok(());
+        if let Some(look) = self.look_in_turn(known, vec![one]).await?.pop() {
+            return Ok(look);
         }
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let why = format!(
-            "Its source asked to be left alone until {}. {}",
+            "Its source asked to be left alone until {}. Its program said: “{}”",
             moment(there.not_before.unwrap_or_else(now)),
             there.why.unwrap_or_default()
         );
-        Err(Refusal::new(Problem::Blocked, why.trim_end()))
+        Err(Refusal::new(Problem::Blocked, why))
     }
 
     /// Looks at everything that is due, and ends the waits that are over.
@@ -262,20 +280,26 @@ impl Orchard {
                 continue;
             }
             self.spawn(|orchard| async move {
-                for some in due.chunks(MOST_ASKED) {
-                    if orchard.is_closing() {
-                        break;
-                    }
-                    if let Err(refusal) = orchard.look_at(&known, some.to_vec()).await {
-                        eprintln!("A look at {name} was not kept: {}", refusal.message);
-                    }
-                    let ids: Vec<_> = some.iter().map(|one| one.id.clone()).collect();
-                    orchard.act_by_rules(&ids).await;
-                }
+                orchard.look_and_act(&known, &due).await;
                 lock(&orchard.artifacts.busy).remove(&name);
             });
         }
         Ok(())
+    }
+
+    /// Looks at these of one kind, and does what the owner's rules want by themselves then.
+    pub(super) async fn look_and_act(&self, known: &Arc<Known>, due: &[ToLook]) {
+        for some in due.chunks(MOST_ASKED) {
+            if self.is_closing() {
+                return;
+            }
+            if let Err(refusal) = self.look_at(known, some.to_vec()).await {
+                let name = &known.kind.name;
+                eprintln!("A look at {name} was not kept: {}", refusal.message);
+            }
+            let ids: Vec<_> = some.iter().map(|one| one.id.clone()).collect();
+            self.act_by_rules(&ids).await;
+        }
     }
 
     /// Asks every kind that may know this text. The others are said with their reason.
@@ -296,10 +320,7 @@ impl Orchard {
             }
             let asked = text.to_owned();
             let said = self.ask_kind(known, move |kind, ask| kind.find(ask, &asked));
-            let failed = |why: &str| {
-                let why = self.tokens.hide(why);
-                format!("{} could not find it. {why}", known.kind.title)
-            };
+            let failed = |why: &str| format!("{} could not find it. {why}", known.kind.title);
             match said.await {
                 Ok(Ok(Find::Found(named))) => {
                     let there = self.store.artifacts(SPACE).await?.into_iter();
@@ -354,7 +375,7 @@ impl Orchard {
         };
         self.changed();
         self.read_first(&all, &artifact).await?;
-        self.rules_soon(Some(&artifact));
+        self.rules_soon(&artifact);
         self.show_artifact(&all, &artifact).await
     }
 
@@ -396,7 +417,7 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         did((self.store.change_link(tap, link, new.number, about)).await?)?;
         self.changed();
-        self.rules_soon(Some(&artifact));
+        self.rules_soon(&artifact);
         self.show_artifact(&all, &artifact).await
     }
 
@@ -699,7 +720,8 @@ pub(super) fn news(
     version: &str,
     view: &ArtifactNewsView,
 ) -> ArtifactNews {
-    let titles = known.and_then(|known| known.kind.titles_of_event(&view.event));
+    let field = known.and_then(|known| known.kind.field_of_event(&view.event));
+    let titles = field.map(|field| &field.value_titles);
     let said = |value: &Value| match (value, titles) {
         (Value::Text(_), Some(titles)) => Scalar::Text(shown(value, titles)),
         _ => scalar(value),

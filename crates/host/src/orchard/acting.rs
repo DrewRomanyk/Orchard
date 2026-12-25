@@ -102,19 +102,18 @@ impl Orchard {
             input,
             operation,
         };
-        self.carry_out(known, asked, artifact, turn, true).await;
+        self.carry_out(known, asked, artifact, turn).await;
         self.show_action(&id).await
     }
 
     /// Runs one that is saved as running, and answers once it is known how it ended. It goes on if
-    /// whoever asked goes away. What the owner did can be what a rule waits for.
+    /// whoever asked goes away. What was done can be what a rule waits for.
     pub(super) async fn carry_out(
         &self,
         known: &Arc<Known>,
         asked: Asked,
         artifact: &str,
         turn: OwnedMutexGuard<()>,
-        by_owner: bool,
     ) {
         self.changed();
         let (ended, end) = oneshot::channel();
@@ -136,9 +135,7 @@ impl Orchard {
                     let _: Reply<()> = orchard.look_now(&all, id).await;
                 }
             }
-            if by_owner {
-                orchard.rules_soon(Some(&artifact));
-            }
+            orchard.rules_soon(&artifact);
             let _: Result<(), ()> = ended.send(());
         });
         let _: Result<(), _> = end.await;
@@ -177,10 +174,9 @@ impl Orchard {
             Acted::Unsure(why) => (store::ActionState::Unsure, why),
             Acted::DidNot(why) => (store::ActionState::DidNot, why),
         };
-        let says = self.tokens.hide(says);
         let mut end = ActionEnd {
             state,
-            says: &says,
+            says,
             version: None,
             entry: None,
             made: None,

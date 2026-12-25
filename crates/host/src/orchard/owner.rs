@@ -612,7 +612,7 @@ impl OwnerDesk for Orchard {
     async fn look_again(&self, _owner: &str, artifact: &str, _look: LookAgain) -> Reply<Artifact> {
         let all = self.all_kinds().await?;
         self.look_now(&all, artifact).await?;
-        self.rules_soon(Some(artifact));
+        self.rules_soon(artifact);
         self.show_artifact(&all, artifact).await
     }
 

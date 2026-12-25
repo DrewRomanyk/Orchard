@@ -21,7 +21,7 @@ switch-file/
 | Field | Meaning |
 |---|---|
 | `format`, `name`, `version`, `title`, `icon`, `description` | `name` is `<who>/<kind>`, such as `orchard/pull-request` |
-| `command` | Program and arguments, never a shell string. `./name` is a file in the folder. |
+| `command` | Program and arguments, never a shell string. `./name` is a file in the folder. No part may name `.git` or `.DS_Store`. |
 | `finds` | How the owner names one. `starts` are the beginnings of the texts that Orchard asks this kind about. |
 | `fields` | What a reading says, see [below](#fields) |
 | `entries` | Sorts of things that people write or do there, such as a comment or a review |
@@ -39,8 +39,9 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 
 - It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else.
 - Orchard compares the files with your yes before each start of the program; this is a look and no lock, so a start that is on its way can still run what changes right then, and a kind does not belong in a folder where an agent can write, such as `/tmp`.
+- Changed files are noticed everywhere in the folder, but for `.DS_Store`, which the Finder of macOS writes. A folder with `.git` at its top is no kind, so copy one out of its repository. It may lie further down in one.
 - It says nothing if it does not end well: with another exit code than 0, without `done`, after the time limit, or with more than 4 MiB. That is for the whole answer, which can be about 16 artifacts, so keep each below 256 KiB. Its whole process group ends with it.
-- What it writes to standard error is a log for the owner. Never write a token there.
+- What it writes to standard error is a log for the owner. Never write a token there. Orchard takes the tokens that it knows out of everything that the program says, but it cannot know one that the program changed or got itself.
 - Everything that it says is text of others. Orchard drops hidden characters and direction marks.
 
 | Question | It gets | It answers one of |
@@ -193,13 +194,13 @@ This is the same for each kind and each action. Orchard knows no path of its own
 **An exception** for one artifact or one task counts instead of the choice for the project, and the one for the artifact counts first.
 
 - **Conditions** can stand with each of the last three. They compare closed fields: `{"field":"checks","is":"passed"}`, `atLeast`, `atMost`. A time is no condition in format 1. `suggests` counts only once the owner saved it. `always` of the action is in each rule, stands in its sentence, and nobody can take it away. By itself needs at least one, and `always` counts.
-- **The input is part of the rule.** Each one is fixed (`is`), or within limits (`atLeast`, `atMost`), or a step from a field: `{"from":"percent","step":10,"atMost":50}`. For the Lead and the worker it can also be open, such as the text of a comment. By itself, an input is fixed or a step.
-- **Right before, Orchard looks once more** and acts for exactly that version, in the same way as after a tap. Unknown, missing or older than this look means that the condition does not hold.
+- **The input is part of the rule.** Each one is fixed (`is`), or within limits (`atLeast`, `atMost`), or a step from a field: `{"from":"percent","step":10,"atMost":50}`. For the Lead and the worker it can also be open, such as the text of a comment. An optional one with a limit has to be there, because only the kind knows what it means without it. By itself, an input is fixed or a step.
+- **Right before, Orchard looks once more** and acts for exactly that version, in the same way as after a tap. No other action through Orchard comes in between. It also looks at once after the owner saved a rule of this kind, if the source allows it. Unknown, missing or older than this look means that the condition does not hold.
 - **A rule rests on the fields that it names,** in its conditions and its steps. By itself it acts again only after one of them had another value, and what its own action changed does not count. So a new version alone never sets it off, such as somebody's change to another switch in the same file. What the owner did with a tap counts here as if the rule had done it. A `perVersion` field is about its version, so a test that passed for the next version is another value.
 - **By itself it happens at most once for each version of an artifact,** whatever came of it, also if Orchard died in between. To go on in steps, the rule says after how many hours, such as one step a day. That limit holds for an agent too.
 - **It counts only for artifacts that the owner linked, or that came of an action in the task.** If an agent linked one, the owner has to confirm the link first. Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it.
 - **Only the owner sets, changes or ends a rule,** on Orchard's page. If a file of the kind changes, its rules rest until the owner says yes to them again. A paused project fires none. One tap ends all rules of a project.
-- **After ten actions in a row at one artifact without a tap of the owner,** rules allow nothing there until the owner did something there: a tap, an answer to a draft or about an unsure action, or another rule for it. So two programs cannot answer each other for ever.
+- **After ten actions in a row at one artifact without a tap of the owner,** rules allow nothing there until the owner did something there: a tap, an answer to a draft or about an unsure action, or another rule for it. What came of an action goes on with its count. So two programs cannot answer each other for ever.
 - **What is over ends the right:**
 
   | | By itself | The Lead, the worker |
@@ -208,7 +209,7 @@ This is the same for each kind and each action. Orchard knows no path of its own
   | The task was dropped, or its initiative is complete | ends | ends |
   | The artifact is not linked to the task any more | ends | ends |
 
-  If the owner takes that back, the right is there again.
+  If the owner takes that back, the right is there again. The right of the Lead and the worker also ends with their run, even in the middle of a look.
 - **Each action keeps who or which rule allowed it,** with the words of the rule at that time.
 
 **This holds for what goes through Orchard.** An agent that has a sign-in of its own outside can act past it. The page says so where the owner chooses.

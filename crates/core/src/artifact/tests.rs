@@ -259,6 +259,35 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
     );
 }
 
+/// What it means to leave one out is up to the kind, so it can be more than the owner allowed.
+#[test]
+fn an_input_with_a_limit_has_to_be_there() {
+    let optional = Input {
+        optional: true,
+        ..percent()
+    };
+    assert_eq!(check_input(&[optional], &Values::new()), Ok(()));
+    let within = Limit::Within {
+        at_least: None,
+        at_most: Some(5.0),
+    };
+    for (limit, may) in [
+        (Limit::Is(number(5.0)), false),
+        (within, false),
+        (Limit::Open, true),
+    ] {
+        let rule = Choice {
+            conditions: vec![],
+            input: [("percent".into(), limit)].into(),
+            ..steps(Who::Worker, None)
+        };
+        let nothing = Values::new();
+        let said = rule.allows(Asker::Worker, &nothing, &nothing, GOOD);
+        let no = Err(No::Input("percent".into()));
+        assert_eq!(said, if may { Ok(nothing) } else { no });
+    }
+}
+
 #[test]
 fn steps_wait_for_their_hours_and_then_go_on_from_what_they_made() {
     let now = of([("test", word("passed")), ("percent", number(20.0))]);

@@ -7,7 +7,10 @@ use orchard_core::artifact::{
     Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Reach, Standing, Test, Value, Values, Who,
     check_choice, check_input, condition_says, says,
 };
-use orchard_store::{self as store, Allowed, ByRule, NewRule, RulePlace, RuleView, ToActFor};
+use orchard_store::{
+    self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
+};
+use tokio::sync::OwnedMutexGuard;
 
 use super::{
     Orchard, Reply, SPACE,
@@ -115,7 +118,9 @@ impl Orchard {
         };
         did(self.store.set_rule(tap, project, rule, now()).await?)?;
         self.changed();
-        self.rules_soon(None);
+        if new.who == Some(WhoMay::ByItself) {
+            self.look_for_rules(new.kind_id, project);
+        }
         self.show_rules(project).await
     }
 
@@ -173,19 +178,40 @@ impl Orchard {
         Ok(all)
     }
 
-    /// Something changed that can let a rule act, at this artifact or at any.
-    pub(super) fn rules_soon(&self, artifact: Option<&str>) {
-        let artifact = artifact.map(str::to_owned);
+    /// What a new rule waits for can be there already, and the last look may be from before.
+    fn look_for_rules(&self, kind: String, project: &str) {
+        let project = project.to_owned();
         self.spawn(|orchard| async move {
-            let ids = match artifact {
-                Some(id) => vec![id],
-                None => match orchard.store.artifacts(SPACE).await {
-                    Ok(all) => all.into_iter().map(|one| one.id).collect(),
-                    Err(error) => return eprintln!("Nobody looked for what may act: {error}"),
-                },
-            };
-            orchard.act_by_rules(&ids).await;
+            if let Err(refusal) = orchard.look_for_rules_of(&kind, &project).await {
+                eprintln!("Nobody looked for what may act: {}", refusal.message);
+            }
         });
+    }
+
+    async fn look_for_rules_of(&self, kind: &str, project: &str) -> Reply<()> {
+        let all = self.all_kinds().await?;
+        let Some(known) = all.named(kind).filter(|known| known.may_run()) else {
+            return Ok(());
+        };
+        let of_kind = known.of_kind();
+        let mut due = self.store.to_look(SPACE, now()).await?;
+        due.retain(|one| one.kind == kind);
+        let mut covered = vec![];
+        for one in due {
+            let here = self.store.rules_here(SPACE, &one.id, &of_kind, now());
+            let mut here = here.await?.into_iter().map(|here| here.rule);
+            if here.any(|rule| rule.project == project && rule.choice.who == Who::ByItself) {
+                covered.push(one);
+            }
+        }
+        self.look_and_act(known, &covered).await;
+        Ok(())
+    }
+
+    /// Something changed at this artifact that can let a rule act.
+    pub(super) fn rules_soon(&self, artifact: &str) {
+        let artifact = artifact.to_owned();
+        self.spawn(|orchard| async move { orchard.act_by_rules(&[artifact]).await });
     }
 
     /// Does what the owner's rules want by themselves at these. The last reading only says where it is
@@ -221,7 +247,9 @@ impl Orchard {
             if may.is_err() {
                 continue;
             }
-            self.look_now(&all, id).await?;
+            // Whatever changes it through Orchard comes before this look, or after the action.
+            let turn = self.artifacts.turn(id).await;
+            let look = self.look_with(&turn, &all, id).await?;
             fault::point("looked for a rule");
             let wanted = ToActFor {
                 artifact: id,
@@ -229,7 +257,7 @@ impl Orchard {
                 task: &one.task,
                 draft: None,
             };
-            self.act_as_allowed(known, wanted).await?;
+            self.act_as_allowed(known, wanted, look, turn).await?;
         }
         Ok(())
     }
@@ -240,7 +268,7 @@ impl Orchard {
         all: &AllKinds,
         known: &Arc<Known>,
         draft: &store::ActionView,
-        asker: Asker,
+        (worker, asker): (&store::Worker, Asker),
     ) -> Reply<()> {
         let Some(task) = draft.task.as_deref() else {
             return Ok(());
@@ -262,24 +290,34 @@ impl Orchard {
             return Ok(());
         }
         // If nobody can look now, the owner decides.
-        if self.look_now(all, &draft.artifact).await.is_err() {
+        let turn = self.artifacts.turn(&draft.artifact).await;
+        let Ok(look) = self.look_with(&turn, all, &draft.artifact).await else {
             return Ok(());
-        }
+        };
         fault::point("looked for a rule");
         let wanted = ToActFor {
             artifact: &draft.artifact,
             action: &draft.action,
             task,
-            draft: Some((&draft.id, asker)),
+            draft: Some(Draft {
+                id: &draft.id,
+                asker,
+                worker,
+            }),
         };
-        self.act_as_allowed(known, wanted).await
+        self.act_as_allowed(known, wanted, look, turn).await
     }
 
-    async fn act_as_allowed(&self, known: &Arc<Known>, what: ToActFor<'_>) -> Reply<()> {
+    async fn act_as_allowed(
+        &self,
+        known: &Arc<Known>,
+        what: ToActFor<'_>,
+        look: i64,
+        turn: OwnedMutexGuard<()>,
+    ) -> Reply<()> {
         let Some(action) = known.kind.action(what.action) else {
             return Ok(());
         };
-        let turn = self.artifacts.turn(what.artifact).await;
         let there = self.store.artifact(SPACE, what.artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let operation = operation();
@@ -290,6 +328,7 @@ impl Orchard {
         let of_kind = known.of_kind();
         let wanted = ByRule {
             what,
+            look,
             kind: &of_kind,
             operation: &operation,
             words: &said,
@@ -307,8 +346,7 @@ impl Orchard {
             input,
             operation,
         };
-        self.carry_out(known, asked, what.artifact, turn, false)
-            .await;
+        self.carry_out(known, asked, what.artifact, turn).await;
         Ok(())
     }
 }

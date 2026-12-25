@@ -309,6 +309,7 @@ impl<'a> Play<'a> {
                 env: &env,
                 stop: &stop,
                 may_start: &|| Ok(()),
+                hide: &|text| text.into(),
             },
             &ask,
         );

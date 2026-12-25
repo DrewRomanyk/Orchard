@@ -39,7 +39,9 @@ mod who_accepts;
 mod words;
 mod workers;
 
-pub use action_rules::{Allowed, ByRule, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor};
+pub use action_rules::{
+    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor,
+};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     Wanted, WantedAction,

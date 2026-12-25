@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -124,6 +125,7 @@ fn asked<T>(ask: impl FnOnce(Ask<'_>) -> T) -> T {
         env: &env,
         stop: &AtomicBool::new(false),
         may_start: &|| Ok(()),
+        hide: &|text| text.into(),
     })
 }
 
@@ -187,6 +189,7 @@ fn only_a_program_that_never_started_did_surely_nothing() {
         env: &nowhere,
         stop: &AtomicBool::new(false),
         may_start: &|| Ok(()),
+        hide: &|text| text.into(),
     };
     assert!(matches!(kind.act(ask, &act).0, Acted::Refused(_)));
     fs::write(
@@ -310,4 +313,65 @@ fn requests_to_the_outside_are_the_recorded_ones() {
         differs.contains(r#"did not send POST https://api.example.com/items with {"a":2}."#),
         "{differs}"
     );
+}
+
+/// Nobody would see it change, so nothing may run from there.
+#[test]
+fn a_kind_has_nothing_that_its_files_do_not_show() {
+    let folder = example();
+    for hidden in ["./.git/main.mjs", "./.DS_Store", "./.Git/main.mjs"] {
+        change(&folder, "kind.json", |kind| {
+            kind["command"] = json!(["node", hidden])
+        });
+        let why = Kind::load(folder.path()).unwrap_err().to_string();
+        assert!(why.contains("command may not name"), "{why}");
+    }
+    let folder = example();
+    let kind = Kind::load(folder.path()).unwrap();
+    let before = kind.files().unwrap();
+    // Somebody opened the folder in the Finder.
+    fs::write(folder.path().join(".DS_Store"), "one").unwrap();
+    assert_eq!(kind.files().unwrap(), before);
+    // In a worktree it is a file.
+    fs::write(folder.path().join(".git"), "gitdir: elsewhere").unwrap();
+    let why = kind.files().unwrap_err().to_string();
+    assert!(why.contains("has .git at its top"), "{why}");
+    assert!(Kind::load(folder.path()).is_err());
+}
+
+#[test]
+fn no_text_of_a_program_gets_through_with_a_secret_in_it() {
+    let folder = example();
+    let program = r#"
+        const secret = "made-up-secret";
+        const says = (one) => console.log(JSON.stringify(one));
+        console.error("It sent " + secret);
+        says({ id: "a", unknown: "The server refused " + secret });
+        says({ id: "b", reading: { title: secret, version: "1", fields: { owner: secret },
+            entries: [{ id: "1", type: "remark", text: "Look: " + secret }], data: { [secret]: [secret] } } });
+        says({ done: true });
+    "#;
+    fs::write(folder.path().join("main.mjs"), program).unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let ids = ["a", "b"].map(Into::into);
+    let seen = |hide: &(dyn Fn(&str) -> String + Sync)| {
+        asked(|ask| format!("{:?}", kind.look(Ask { hide, ..ask }, &ids).unwrap()))
+    };
+    assert_eq!(
+        seen(&|text| text.into()).matches("made-up-secret").count(),
+        6
+    );
+    let hidden = seen(&|text| text.replace("made-up-secret", "(a token)"));
+    assert_eq!(hidden.matches("(a token)").count(), 6, "{hidden}");
+    let input = BTreeMap::new();
+    let act = Act {
+        artifact: "a",
+        version: "v",
+        action: "set_percent",
+        input: &input,
+        operation: "op-1",
+    };
+    let hide = |text: &str| text.replace("made-up-secret", "(a token)");
+    let (_, log) = asked(|ask| kind.act(Ask { hide: &hide, ..ask }, &act));
+    assert_eq!(log.trim(), "It sent (a token)");
 }

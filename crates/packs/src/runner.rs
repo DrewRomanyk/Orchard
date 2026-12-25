@@ -116,8 +116,8 @@ impl RunnerPlugin {
     }
 }
 
-/// Whether it could name something that [`RunnerPlugin::files`] leaves out, wherever that stands.
-fn names_left_out(part: &str) -> bool {
+/// Whether it could name something that [`Folder::all`] leaves out, wherever that stands.
+pub(crate) fn names_left_out(part: &str) -> bool {
     let part = part.to_ascii_lowercase();
     [GIT, FINDER]
         .iter()

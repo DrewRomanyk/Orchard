@@ -101,7 +101,7 @@ impl Orchard {
         let proposed = match said {
             Ok(proposed) => proposed,
             Err(why) => {
-                let (name, why) = (&known.kind.name, self.tokens.hide(&why));
+                let name = &known.kind.name;
                 eprintln!("{name} gave no answer about {}: {why}", named.name());
                 self.store.moment_failed(SPACE, one.number, now()).await?;
                 return Ok(());

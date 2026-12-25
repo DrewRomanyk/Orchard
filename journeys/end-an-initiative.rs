@@ -1307,6 +1307,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.propose_action(&lead, wanted, 4).await?;
     check("propose_action", said == Wanted::Refused(NO)).await?;
     let by_itself = ByRule {
+        look: 1,
         what: ToActFor {
             artifact: &letter.artifact,
             action: "send",

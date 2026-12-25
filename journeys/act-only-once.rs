@@ -13,9 +13,9 @@ use orchard_core::artifact::{
     Asker, Choice, Condition, IN_A_ROW, Limit, No, Test, Value, Values, Who,
 };
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, Completing, Ending, LeadStarted,
-    LinkIds, NewAction, NewRule, NotNow, OfKind, Refusal, RulePlace, Seen, Tapped, ToActFor,
-    Wanted, WantedAction, Worker,
+    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, Completing, Draft, Ending,
+    LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal, RulePlace,
+    Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -171,8 +171,21 @@ impl Post {
     }
 
     /// Without a draft it happens by itself.
-    async fn by_rule(&self, draft: Option<(&str, Asker)>, now: i64) -> Result<Allowed> {
+    async fn by_rule(&self, draft: Option<Draft<'_>>, now: i64) -> Result<Allowed> {
+        let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?");
+        let look = look.bind(&self.ids.artifact);
+        let look = look.fetch_one(&self.desk.raw).await?;
+        self.by_rule_after(look, draft, now).await
+    }
+
+    async fn by_rule_after(
+        &self,
+        look: i64,
+        draft: Option<Draft<'_>>,
+        now: i64,
+    ) -> Result<Allowed> {
         let wanted = ByRule {
+            look,
             what: ToActFor {
                 artifact: &self.ids.artifact,
                 action: SEND,
@@ -198,6 +211,14 @@ impl Post {
             LeadStarted::New(lead) => Ok(lead.worker),
             other => panic!("no Lead: {other:?}"),
         }
+    }
+}
+
+fn of<'a>(id: &'a str, worker: &'a Worker) -> Draft<'a> {
+    Draft {
+        id,
+        asker: Asker::Worker,
+        worker,
     }
 }
 
@@ -245,7 +266,7 @@ async fn a_rule_and_a_tap_do_it_once() -> Result<()> {
     let (draft, screen) = (post.wants(&worker).await?, post.reading().await?);
     let tapped = done(post.taps(screen, None).await?);
     post.ends(&tapped, ActionState::Did).await?;
-    let ask = Some((&*draft, Asker::Worker));
+    let ask = Some(of(&draft, &worker));
     let no = Allowed::No(NotNow::DoneMeanwhile);
     assert_eq!(post.by_rule(ask, 1).await?, no);
     let done_meanwhile = Tapped::Refused(Refusal::DoneMeanwhile);
@@ -258,7 +279,7 @@ async fn a_rule_and_a_tap_do_it_once() -> Result<()> {
 
     let screen = post.reading().await?;
     let draft = post.wants(&worker).await?;
-    let ruled = began(post.by_rule(Some((&draft, Asker::Worker)), 1).await?);
+    let ruled = began(post.by_rule(Some(of(&draft, &worker)), 1).await?);
     post.ends(&ruled, ActionState::Did).await?;
     assert_eq!(post.taps(screen, None).await?, done_meanwhile);
     Ok(())
@@ -282,6 +303,86 @@ async fn what_the_owner_did_does_not_happen_by_itself_once_more() -> Result<()> 
     post.see(&unsigned).await?;
     post.see(&signed(4)).await?;
     began(post.by_rule(None, 1).await?);
+    Ok(())
+}
+
+/// Another action or another look came between, so nobody knows whether it is still right.
+#[tokio::test]
+async fn only_the_look_that_was_made_for_it_counts() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let store = &post.desk.store;
+    let look = store.begin_look("home", &post.ids.artifact, 1).await?;
+    let not_looked = Allowed::No(NotNow::NotLooked);
+    let look = look.unwrap();
+    assert_eq!(post.by_rule_after(look, None, 1).await?, not_looked);
+    let letter = signed(1).look();
+    let seen = Seen::Reading(&letter);
+    let kept = store.keep_look("home", &post.ids.artifact, look, &post.kind, seen, 1);
+    kept.await?;
+    post.see(&signed(1)).await?;
+    assert_eq!(post.by_rule_after(look, None, 1).await?, not_looked);
+    began(post.by_rule_after(look + 1, None, 1).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_right_of_a_worker_ends_with_its_run() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::Worker).await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    post.desk.store.fence(&worker).await?;
+    let said = post.by_rule(Some(of(&draft, &worker)), 1).await?;
+    assert_eq!(said, Allowed::No(NotNow::Fenced));
+    Ok(())
+}
+
+/// The owner answers for a task, and a rule can be for one only.
+#[tokio::test]
+async fn the_same_wish_of_two_tasks_is_two_drafts() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let other = post.desk.ready("Write to the miller").await?;
+    let same = link(store, "home", outside::letter("one", &other)).await?;
+    assert_eq!(same.artifact, post.ids.artifact);
+    let one = done(post.desk.start(&post.task, 0).await?).worker;
+    let two = done(post.desk.start(&other, 0).await?).worker;
+    let first = post.wants(&one).await?;
+    assert_eq!(post.wants(&one).await?, first);
+    let second = post.wants(&two).await?;
+    assert_ne!(second, first);
+    let task = store.action("home", &second).await?.unwrap().task;
+    assert_eq!(task, Some(other));
+    Ok(())
+}
+
+/// Each makes the next one, so no single letter ever has ten.
+#[tokio::test]
+async fn what_came_of_an_action_goes_on_with_its_count() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    for n in 0..IN_A_ROW {
+        let id = began(post.by_rule(None, 1).await?);
+        let theirs = format!("next {n}");
+        let end = ActionEnd {
+            state: ActionState::Did,
+            says: "",
+            version: None,
+            entry: None,
+            made: Some(MadeArtifact {
+                theirs: &theirs,
+                title: "The next one",
+                link: None,
+            }),
+        };
+        assert!(post.desk.store.end_action("home", &id, end, 1).await?);
+        let made = post.desk.store.action("home", &id).await?.unwrap().made;
+        post.ids.artifact = made.unwrap();
+        post.see(&signed(1)).await?;
+    }
+    let too_often = Allowed::No(NotNow::Rule(No::TooOften));
+    assert_eq!(post.by_rule(None, 1).await?, too_often);
     Ok(())
 }
 
@@ -309,7 +410,7 @@ async fn a_right_that_was_taken_away_does_not_come_back_with_an_old_tap() -> Res
     let again = store.set_rule(named(&given), project, new, 3).await?;
     assert_eq!(again, Tapped::Repeat(project.clone()));
     assert_eq!(store.rules("home", project).await?, []);
-    let ask = Some((&*draft, Asker::Worker));
+    let ask = Some(of(&draft, &worker));
     let not_theirs = Allowed::No(NotNow::Rule(No::NotTheirs));
     assert_eq!(post.by_rule(ask, 4).await?, not_theirs);
     Ok(())
@@ -357,7 +458,7 @@ async fn the_next_worker_repeats_nothing_that_nobody_is_sure_about() -> Result<(
     post.let_act(Who::Worker).await?;
     let first = done(desk.start(&post.task, 0).await?).worker;
     let draft = post.wants(&first).await?;
-    let ran = began(post.by_rule(Some((&draft, Asker::Worker)), 1).await?);
+    let ran = began(post.by_rule(Some(of(&draft, &first)), 1).await?);
     store.fence(&first).await?;
     let ended = store.end_run(&first, Ending::Stopped, "", None);
     ended.await?;
@@ -365,7 +466,7 @@ async fn the_next_worker_repeats_nothing_that_nobody_is_sure_about() -> Result<(
     assert_eq!(store.cut_off_actions("home", "It ended.", 2).await?, 1);
     let next = done(desk.start(&post.task, 0).await?).worker;
     let again = post.wants(&next).await?;
-    let ask = Some((&*again, Asker::Worker));
+    let ask = Some(of(&again, &next));
     assert_eq!(post.by_rule(ask, 3).await?, Allowed::No(NotNow::Unsure));
     done(store.settle_action(tap(), &ran, false).await?);
     began(post.by_rule(ask, 4).await?);
@@ -406,7 +507,7 @@ async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()
             // Two of them at one time.
             now -= n % 2;
             let draft = post.wants(&worker).await?;
-            last = began(post.by_rule(Some((&draft, Asker::Worker)), now).await?);
+            last = began(post.by_rule(Some(of(&draft, &worker)), now).await?);
             let settles = how == "settle" && n == IN_A_ROW;
             let end = if settles {
                 ActionState::Unsure
@@ -419,7 +520,7 @@ async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()
             done(store.settle_action(tap(), &last, true).await?);
         } else {
             let more = post.wants(&worker).await?;
-            let ask = Some((&*more, Asker::Worker));
+            let ask = Some(of(&more, &worker));
             assert_eq!(post.by_rule(ask, now).await?, too_often, "{how}");
             match how {
                 "tap" => {
@@ -481,8 +582,11 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
             done(moved.await?);
             let handed = done(desk.start(task, 0).await?);
             let draft = match who {
-                Who::Lead => Some((post.wants(&lead).await?, Asker::Lead)),
-                Who::Worker => Some((post.wants(&handed.worker).await?, Asker::Worker)),
+                Who::Lead => Some((post.wants(&lead).await?, Asker::Lead, &lead)),
+                Who::Worker => {
+                    let worker = &handed.worker;
+                    Some((post.wants(worker).await?, Asker::Worker, worker))
+                }
                 _ => None,
             };
             match end {
@@ -514,13 +618,19 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 let complete = desk.store.complete(tap(), &initiative, complete);
                 done(complete.await?);
             }
-            let ask = draft.as_ref().map(|(draft, asker)| (&**draft, *asker));
+            let ask = draft.as_ref().map(|(id, asker, worker)| Draft {
+                id,
+                asker: *asker,
+                worker,
+            });
             let rules = desk
                 .store
                 .rules_here("home", &post.ids.artifact, &post.kind, 1);
             let here: BTreeSet<_> = rules.await?.into_iter().map(|one| one.task).collect();
             let no = match who {
                 Who::ByItself => by_itself.clone(),
+                // Each of these ends its run before, and its right with it.
+                Who::Worker if end != End::Unlinked => Some(NotNow::Fenced),
                 _ => Some(by_agents.clone()),
             };
             let is_there = no.is_none();
@@ -691,7 +801,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
             }
             _ => {
                 let wants = post.wants(&worker).await?;
-                let ask = Some((&*wants, Asker::Worker));
+                let ask = Some(of(&wants, &worker));
                 let first = cut_short(pauses, post.by_rule(ask, 1)).await.transpose()?;
                 reached.crashed += usize::from(first.is_none());
                 let ran = store.action("home", &wants).await?.unwrap().state;

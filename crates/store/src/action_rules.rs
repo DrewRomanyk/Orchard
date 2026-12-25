@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Store,
+    Store, Worker,
     artifact_actions::{ActionBy, ActionWords, done_since},
     artifacts::{OfKind, to_json, value_of, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
+    leads::may_act,
     pauses::{For, pace},
     tasks::project_of,
     values::{from_json, json, new_id},
@@ -78,13 +79,22 @@ pub struct ToActFor<'a> {
     /// The task whose link and project count.
     pub task: &'a str,
     /// What the agent wants. By itself there is none.
-    pub draft: Option<(&'a str, Asker)>,
+    pub draft: Option<Draft<'a>>,
 }
 
-/// The conditions are compared with the last reading, so look first.
+#[derive(Clone, Copy, Debug)]
+pub struct Draft<'a> {
+    pub id: &'a str,
+    pub asker: Asker,
+    /// Its right ends with its run.
+    pub worker: &'a Worker,
+}
+
 #[derive(Clone, Copy)]
 pub struct ByRule<'a> {
     pub what: ToActFor<'a>,
+    /// The number of the look that was made for this. The conditions are compared with what it read.
+    pub look: i64,
     pub kind: &'a OfKind,
     /// Its source can recognize a second try of the same one by this.
     pub operation: &'a str,
@@ -108,6 +118,10 @@ pub enum Allowed {
 pub enum NotNow {
     /// Nobody could read it with these files.
     Unknown,
+    /// What is known is not from the look that was made for this.
+    NotLooked,
+    /// The run of the agent is over.
+    Fenced,
     /// The draft was answered, or is for another version.
     Outdated,
     /// The task was dropped, its initiative is complete, or its result was accepted, which ends the
@@ -283,6 +297,7 @@ fn grounds(text: &str) -> Result<Grounds> {
 /// The last reading, as far as a rule can rest on it.
 struct Now {
     kind: String,
+    look: i64,
     /// Without any field if nobody could read it the last time, because then nobody knows them.
     reading: Reading,
     readable: bool,
@@ -500,6 +515,12 @@ impl Store {
         now: i64,
     ) -> Result<Allowed> {
         let mut tx = self.write().await?;
+        if let Some(draft) = wanted.what.draft
+            && !may_act(&mut tx, draft.worker).await?
+        {
+            tx.commit().await?;
+            return Ok(Allowed::No(NotNow::Fenced));
+        }
         let found = allowed(&mut tx, space, wanted, now).await?;
         let (rule, there, input) = match found {
             Ok(found) => found,
@@ -517,7 +538,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         let id = match wanted.what.draft {
-            Some((draft, _)) => {
+            Some(Draft { id: draft, .. }) => {
                 sqlx::query(
                     "UPDATE artifact_actions SET state='running', digest=?1, words=?2, operation=?3,
                     decided_by=?4, rule=?5, decided_at=?6 WHERE space=?7 AND id=?8",
@@ -585,7 +606,7 @@ async fn allowed(
 ) -> Result<std::result::Result<(RuleView, Now, Values), NotNow>> {
     let who = match wanted.what.draft {
         None => Who::ByItself,
-        Some((_, Asker::Lead)) => Who::Lead,
+        Some(draft) if draft.asker == Asker::Lead => Who::Lead,
         Some(_) => Who::Worker,
     };
     let is_over = is_over(tx, space, wanted.what.task, who).await?;
@@ -597,6 +618,9 @@ async fn allowed(
     let Some(there) = there.filter(|there| there.readable) else {
         return Ok(Err(NotNow::Unknown));
     };
+    if there.look != wanted.look {
+        return Ok(Err(NotNow::NotLooked));
+    }
     let place = Place {
         space,
         project: &project,
@@ -622,7 +646,9 @@ async fn allowed(
     }
     let (asker, wants) = match wanted.what.draft {
         None => (Asker::Orchard, Values::new()),
-        Some((draft, asker)) => {
+        Some(Draft {
+            id: draft, asker, ..
+        }) => {
             let found: Option<(String, i64)> = sqlx::query_as(
                 "SELECT input, reading FROM artifact_actions WHERE space=? AND id=? AND state='asks'
                 AND artifact=? AND action=? AND version=? AND task=?",
@@ -673,7 +699,7 @@ async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
     let row = sqlx::query(
-        "SELECT kind, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable
+        "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable
         FROM artifacts WHERE space=? AND id=?",
     )
     .bind(space)
@@ -684,6 +710,7 @@ async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
     let readable = row.try_get("readable")?;
     Ok(Some(Now {
         kind: row.try_get("kind")?,
+        look: row.try_get("kept")?,
         reading: Reading {
             version: row.try_get("version")?,
             fields: match readable {
