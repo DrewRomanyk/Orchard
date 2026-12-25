@@ -176,7 +176,7 @@ What a Lead, or a text that it reads, could try. The [rules](../../crates/core/s
 | Give itself the right | No tool changes a setting. A list of tasks or a pack only suggests. |
 | Tire the owner out | The Lead cannot send work back, so no round goes on without a tap of the owner. A limit comes [if that changes](#the-no-of-the-lead). |
 | Come late | An ended run is refused, and a repeated call decides once |
-| Start more than the owner allowed | A yes starts nothing, except what the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). It sends nothing. |
+| Start more than the owner allowed | A yes starts nothing, except what the owner [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand). It sends nothing. |
 | Go on while the project or the task is paused, or after the task was dropped | It gets no result then, and what it already has goes to the owner. It does not come back afterwards. |
 | Decide while the owner is at it | Whoever is stored first counts. After a decision, a note or "I decide this" of the owner the Lead is refused, and its answer is not kept for later. If the Lead was first, the owner can reopen it. That a page is open is no sign, because Orchard cannot tell who looks. |
 | Work on another account than the owner had in mind | The setting names the account. The tap that gives the project another Lead or none ends it in the same step, and what this Lead has goes to the owner. The same happens when an account that is paid by use goes away or gets other settings, which can be another provider or bill. It never comes back by itself, also not with the old account, and not by a tap on a screen from before it ended. |
@@ -235,7 +235,7 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 | What can be handed over | Only accepting a result. A design stays with the owner. |
 | To whom | Only "The Lead, and you when it is unsure". "The Lead" without doubts comes after it was counted what reaches the owner. |
 | Does a result start a Lead? | By the [rule for questions](003-dispatch.md): on another account if the owner allowed it, and never on a Claude plan. There it gets none today, also while it runs, and the owner decides. |
-| What does a yes start? | Nothing. The next phase needs a tap, or a start that the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). |
+| What does a yes start? | Nothing. The next phase needs a tap, or a start that the owner [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand). |
 
 **"The checks" means that Orchard accepts a result by itself** if every check passed and the result names no gap. Accepting before the review only says "good enough to be reviewed", and this costs no run of a model. It is off everywhere until the owner sets it for one phase of one workflow in one project, and nothing recommends it by a tick that is already there. It is never offered for a phase marked as the review or for the last phase of a task, because what is accepted there can be sent. It never holds if the project has no check, if nobody has seen one of them run, or if one was skipped.
 
@@ -245,7 +245,7 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 
 **May "the checks" be a choice at all?** It is a right that nobody had before, so nothing of it is built before the other three.
 
-**May the Lead be started for such a decision?** Decision 003 lets a worker's question start a Lead, but never on a Claude subscription. Today a decision is treated the same way, so a Lead on Claude gets no result at all, and the owner decides. Proposed: the tap that approves a task to [start by itself](003-dispatch.md#approving-a-task-may-start-it-later) also covers one start of the Lead for each result that it decides, if that tap named it with the account. It ends with that approval. Until Drew agrees, the rule for questions holds.
+**May the Lead be started for such a decision?** Decision 003 lets a worker's question start a Lead, but never on a Claude subscription. Today a decision is treated the same way, so a Lead on Claude gets no result at all, and the owner decides. Proposed: the tap that approves a task to [start by itself](003-dispatch.md#what-the-owner-approved-beforehand) also covers one start of the Lead for each result that it decides, if that tap named it with the account. It ends with that approval. Until Drew agrees, the rule for questions holds.
 
 **Later: a Lead that already runs.** Giving something to a run that the owner started is no start, so a Lead on Claude could have a result while it runs. That is a small change of its own, for questions and results together. If that run ends without a word, the result goes to the owner and starts nothing.
 
