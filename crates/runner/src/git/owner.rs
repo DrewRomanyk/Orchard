@@ -287,12 +287,14 @@ fn packed(git: &Path, reference: &str) -> Option<Commit> {
     if !fs::symlink_metadata(&all).ok()?.is_file() {
         return None;
     }
-    let lines = BufReader::new(fs::File::open(all).ok()?).lines();
+    // Git keeps names in any encoding, so another branch can have one that is no text.
+    let lines = BufReader::new(fs::File::open(all).ok()?).split(b'\n');
     let mut lines = lines.map_while(io::Result::ok);
-    lines.find_map(|line| {
-        let (commit, name) = line.split_once(' ')?;
-        (name == reference).then(|| Commit::parse(commit).ok())?
-    })
+    let commit = lines.find_map(|line| {
+        let commit = line.strip_suffix(reference.as_bytes())?;
+        commit.strip_suffix(b" ").map(<[u8]>::to_vec)
+    })?;
+    Commit::parse(str::from_utf8(&commit).ok()?).ok()
 }
 
 /// The rules of `git check-ref-format`.
@@ -426,6 +428,18 @@ impl Project {
         self.beside(&owner, |window| {
             let at = read_reference(Git::at(window), &reference)?;
             Ok(at.as_ref() == Some(commit))
+        })
+    }
+
+    /// Whether this commit is in the owner's repository, on any branch or on none. Reads only.
+    pub fn is_there<'a>(&self, owner: impl Into<Chosen<'a>>, commit: &Commit) -> Result<bool> {
+        let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
+        self.beside(&owner, |window| {
+            let commit = format!("{}^{{commit}}", commit.as_str());
+            let found = Git::at(window)
+                .args(["cat-file", "-e", &commit])
+                .output(b"")?;
+            Ok(found.status.success())
         })
     }
 

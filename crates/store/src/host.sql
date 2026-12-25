@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS kept (
 
 -- Runs that a plugin looks after. One without a row is Orchard's own. `run` is the name that every
 -- call to the plugin carries. `go_at` is written before the plugin is told to go, so from then on
--- its agent may run. `after` is how far its lines are in the log.
+-- its agent may run. `after` is how far its lines are in the log. `room` is there if a closed room of
+-- it was about to begin, and names the start of the computer in which that was.
 CREATE TABLE IF NOT EXISTS plugin_runs (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -151,6 +152,7 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
     run TEXT NOT NULL UNIQUE CHECK (run <> ''),
     go_at TEXT,
     after TEXT CHECK (after <> ''),
+    room TEXT CHECK (room <> ''),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
@@ -254,7 +256,7 @@ FROM plugin_accounts a LEFT JOIN accepted_risks r ON r.space = a.space AND r.acc
 
 -- What each run was on. `let_go` is the only answer to whether an agent of it can have run.
 CREATE VIEW IF NOT EXISTS ran_on AS
-SELECT r.space, r.phase, r.generation, p.plugin, p.run, p.after,
+SELECT r.space, r.phase, r.generation, p.plugin, p.run, p.after, p.room,
     r.process_group IS NOT NULL OR p.go_at IS NOT NULL AS let_go
 FROM runs r LEFT JOIN plugin_runs p USING (space, phase, generation);
 

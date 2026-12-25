@@ -24,17 +24,42 @@ pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
 /// Before the path of the record, for a guard that lets a room see when it is gone.
 pub(crate) const HOLDS: &str = "holds";
+/// And for a room with a process list of its own, in which only what runs there counts. See
+/// [`limited`].
+pub(crate) const COUNTS_APART: &str = "counts-apart";
 
-/// `args` is the path that [`crate::Waiting::start`] was given. Waits for one line on stdin that
+/// What the words before the path of the record say.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Around {
+    pub holds: bool,
+    pub counts_apart: bool,
+}
+
+impl Around {
+    fn from(words: &[String]) -> Option<Self> {
+        let mut around = Self::default();
+        for word in words {
+            match word.as_str() {
+                HOLDS => around.holds = true,
+                COUNTS_APART => around.counts_apart = true,
+                _ => return None,
+            }
+        }
+        Some(around)
+    }
+}
+
+/// `args` ends with the path that [`crate::Waiting::start`] was given. Waits for one line on stdin that
 /// says what to start. Without it, nothing starts.
 /// When stdin ends later, the Host is gone, and so everything is stopped. The guard also outlives
 /// what the agent left running, because a group without its guard belongs to nobody that the next
 /// Host could recognize.
 pub fn main(args: &[String]) -> ExitCode {
-    let done = match args {
-        [record] => guard(Path::new(record), false),
-        [word, record] if word == HOLDS => guard(Path::new(record), true),
-        _ => Err(io::Error::other("it needs the path of its record")),
+    let known = args.split_last();
+    let known = known.and_then(|(record, words)| Some((record, Around::from(words)?)));
+    let done = match known {
+        Some((record, around)) => guard(Path::new(record), around),
+        None => Err(io::Error::other("it needs the path of its record")),
     };
     match done {
         Ok(code) => code,
@@ -45,7 +70,7 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-fn guard(record: &Path, holds: bool) -> io::Result<ExitCode> {
+fn guard(record: &Path, around: Around) -> io::Result<ExitCode> {
     // Away from the terminal that the Host was started in. An agent could type a command into that
     // one, and it would run as the owner.
     rustix::process::setsid()?;
@@ -64,10 +89,10 @@ fn guard(record: &Path, holds: bool) -> io::Result<ExitCode> {
     }
     let launch: Launch = serde_json::from_slice(&line)?;
     #[cfg(target_os = "linux")]
-    return crate::below::run(&launch, stdin, record, holds);
+    return crate::below::run(&launch, stdin, record, around);
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (record, holds);
+        let _ = (record, around);
         crate::by_group::run(&launch, stdin)
     }
 }
@@ -100,12 +125,13 @@ pub(crate) fn agent_ended(record: &Path) -> Option<u8> {
     }
 }
 
-pub(crate) fn command(launch: &Launch) -> io::Result<Command> {
+/// `counts_apart` as for [`limited`].
+pub(crate) fn command(launch: &Launch, counts_apart: bool) -> io::Result<Command> {
     let input = match &launch.stdin {
         Some(path) => File::open(path)?.into(),
         None => Stdio::null(),
     };
-    let mut command = limited(&launch.program, &launch.args)?;
+    let mut command = limited(&launch.program, &launch.args, counts_apart)?;
     command
         .env_clear()
         .envs(launch.env.iter().map(|(k, v)| (k, v)))

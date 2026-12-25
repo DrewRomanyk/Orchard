@@ -3161,7 +3161,7 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     let build = &team.phases[0];
     let worker = team.start(build).await?;
     let (one, two) = (&team.one, &team.two);
-    assert!(!one.record_go(&worker).await?, "nobody would get it");
+    assert!(!one.record_go(&worker, None).await?, "nobody would get it");
     assert!(one.record_plugin(&worker, "t3", "run-1").await?);
     assert!(two.record_plugin(&worker, "t3", "run-1").await?, "a repeat");
     for (plugin, run) in [("t3", "run-2"), ("other", "run-1")] {
@@ -3178,6 +3178,7 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
         run: "run-1".into(),
         let_go: false,
         after: None,
+        room: None,
     };
     let loose = async || -> Result<Option<Loose>> {
         let all = two.repair("home").await?.workers;
@@ -3232,9 +3233,11 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     run.after = Some("5".into());
     assert_eq!(loose().await?.unwrap().plugin, Some(run));
 
-    assert!(one.record_go(&worker).await?);
-    assert!(!two.record_go(&worker).await?, "it is told once");
-    assert!(loose().await?.unwrap().plugin.unwrap().let_go);
+    assert!(one.record_go(&worker, Some("this start")).await?);
+    assert!(!two.record_go(&worker, None).await?, "it is told once");
+    let went = loose().await?.unwrap().plugin.unwrap();
+    assert!(went.let_go);
+    assert_eq!(went.room.as_deref(), Some("this start"));
     done(one.stop(tap(), build, 1).await?);
     one.end_run(&worker, Ending::Stopped, "", None).await?;
     let blocked = |why| refused(Refusal::Handoff(why));
@@ -3334,7 +3337,7 @@ async fn no_lead_follows_one_of_a_plugin_before_its_edits_are_kept() -> Result<(
     team_question(&team, "A?").await?;
     let lead = team.lead().await?;
     assert!(team.one.record_plugin(&lead, "t3", "run-1").await?);
-    assert!(team.one.record_go(&lead).await?);
+    assert!(team.one.record_go(&lead, None).await?);
     team_question(&team, "B?").await?;
     team.one.finish_lead(&lead, saving(0, "notes")).await?;
     team.one.confirm_stopped(&lead).await?;
@@ -3353,7 +3356,7 @@ async fn no_lead_starts_itself_after_an_end_that_nobody_proved() -> Result<()> {
     team_question(&team, "A?").await?;
     let lead = team.lead().await?;
     assert!(team.one.record_plugin(&lead, "t3", "run-1").await?);
-    assert!(team.one.record_go(&lead).await?);
+    assert!(team.one.record_go(&lead, None).await?);
     team_question(&team, "B?").await?;
     team.one.finish_lead(&lead, saving(0, "notes")).await?;
     let at = "2026-12-23T10:00:00.000Z";
@@ -3372,7 +3375,10 @@ async fn a_plugin_that_was_never_told_to_go_ran_nothing() -> Result<()> {
     let worker = team.start(build).await?;
     assert!(team.one.record_plugin(&worker, "t3", "run-1").await?);
     done(team.one.stop(tap(), build, 1).await?);
-    assert!(!team.one.record_go(&worker).await?, "it was stopped before");
+    assert!(
+        !team.one.record_go(&worker, None).await?,
+        "it was stopped before"
+    );
     let again = team.one.record_plugin(&worker, "t3", "run-1").await?;
     assert!(!again, "ask it nothing more");
     team.one.end_run(&worker, Ending::Stopped, "", None).await?;

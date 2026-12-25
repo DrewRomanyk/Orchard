@@ -33,7 +33,14 @@
       ],
       "kind": "accepted",
       "leadSaid": "It does what Scope says. I read all six files.",
-      "note": "Again, please."
+      "note": "Again, please.",
+      "reviews": [
+        {
+          "resultId": "r-0",
+          "word": "clear"
+        }
+      ],
+      "setting": 2
     },
     "gaps": [
       "Windows"
@@ -61,7 +68,14 @@
         }
       ],
       "kind": "sent_back",
-      "note": "Again, please."
+      "note": "Again, please.",
+      "reviews": [
+        {
+          "resultId": "r-0",
+          "word": "clear"
+        }
+      ],
+      "setting": 2
     },
     "findings": [
       {

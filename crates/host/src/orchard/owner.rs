@@ -29,7 +29,9 @@ use super::{
     merges::Attempt,
     newer::Together,
     nothing_here, places, plans,
-    projects::{check_how_to_try, check_new, real_folder, repository_of, same_repository},
+    projects::{
+        check_how_to_try, check_new, is_without_git, real_folder, repository_of, same_repository,
+    },
     runner,
     runs::Why,
     show::{self, Around, Copied},
@@ -701,7 +703,13 @@ impl OwnerDesk for Orchard {
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
         let folder = folder.to_owned();
-        let look = move || repository_of(&real_folder(&folder)?);
+        let look = move || {
+            let real = real_folder(&folder).map_err(|why| match is_without_git(&folder) {
+                true => Refusal::new(Problem::NotFound, why.message),
+                false => why,
+            })?;
+            repository_of(&real)
+        };
         let found = blocking(look).await??;
         Ok(Repository {
             git: found.git.to_string_lossy().into_owned(),

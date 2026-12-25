@@ -74,7 +74,7 @@ pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
-pub use threads::{Finds, Folder, FolderRead, ReadAt, ThreadView};
+pub use threads::{Finds, Folder, FolderRead, NewFolder, ReadAt, ThreadView};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
@@ -146,6 +146,9 @@ const OFFERED: i64 = 27;
 
 /// The version that brought reviews of pull requests.
 const REVIEWS: i64 = 28;
+
+/// The version that says which runs had a closed room.
+const ROOMS: i64 = 34;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -434,6 +437,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "repair",
             "TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> '')",
         ),
+        ("plugin_runs", "room", "TEXT CHECK (room <> '')"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -448,6 +452,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if version < REVIEWS {
         // Since then the start of the work can move, and a review starts at its own commit.
         tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
+    }
+    if version < ROOMS {
+        tx.execute("DROP VIEW IF EXISTS ran_on").await?;
     }
     rebuild::phases(&mut tx).await?;
     // The view says whether it is the old one, because data can have this number from another build.

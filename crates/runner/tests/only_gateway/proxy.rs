@@ -230,7 +230,6 @@ fn what_cannot_go_through_a_proxy_starts_nothing() {
         ),
         ("0x7f000001:4000", 3128, "in its usual form"),
         (GATEWAY, HOST, "is Orchard itself"),
-        (GATEWAY, 80, "below 1024"),
     ] {
         let by = route(port, Reach::ThisComputer);
         let said = OnlyGateway::never(server, &by, HOST).unwrap();
@@ -238,4 +237,7 @@ fn what_cannot_go_through_a_proxy_starts_nothing() {
         let error = stage.start_by(server, by, "print(1)").err().unwrap();
         assert!(error.to_string().contains(why), "{error}");
     }
+    // No program in the room needs this number, because Orchard connects from outside.
+    let low = route(80, Reach::ThisComputer);
+    assert_eq!(OnlyGateway::never(GATEWAY, &low, HOST), None);
 }

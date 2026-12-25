@@ -84,6 +84,8 @@ impl OnlyGateway {
             door: door.clone(),
             ports: local(&servers, Some(&tools)),
             reads: launch.stdin.is_some(),
+            // It sees the process list of the computer, so nothing could be counted apart.
+            processes: None,
         });
         let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
         args.push(text(&program)?);
