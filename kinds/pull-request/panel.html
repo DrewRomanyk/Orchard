@@ -55,6 +55,10 @@ svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width:
   main { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px 28px; }
   #top, #note { grid-column: 1 / -1; }
 }
+/* A long folder gives way, and the name of the file stays. */
+.path { display: flex; min-width: 0; }
+.path > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path > :last-child { flex: 0 0 auto; max-width: 100%; }
 </style>
 <main><p id="note" class="quiet">Reading…</p></main>
 <script>
@@ -169,7 +173,7 @@ function checks({ data }) {
   if (!all.length) return undefined;
   const good = all.filter(({ state }) => state === "passed" || state === "skipped");
   const line = (each, i) => h("li", { class: "check" }, mark(each.state),
-    h("span", { class: "name" }, out(`check-${each.workflow}-${each.name}-${i}`, each.name, each.link), h("span", { class: each.state === "passed" ? "sr quiet" : each.state === "failed" ? "bad" : "quiet" }, WORDS[each.state]), each.required && each.state !== "passed" && h("span", { class: "quiet" }, "required")),
+    h("span", { class: "name" }, out(`check-${each.workflow}-${each.name}-${i}`, each.name, each.link), h("span", { class: each.state === "passed" ? "sr quiet" : each.state === "failed" ? "bad" : "quiet" }, `${WORDS[each.state]}${each.required && each.state !== "passed" ? ", and has to pass" : ""}`)),
     h("span", { class: "quiet count" }, took(each)));
   const rest = all.filter((each) => !good.includes(each));
   return h("section", {}, h("h2", {}, rest.length ? `Checks: ${good.length} of ${all.length} passed` : `All ${all.length} checks passed`),
@@ -218,7 +222,7 @@ function files({ fields, data }) {
       bar.firstChild.style.width = `${(added / most) * 100}%`;
       bar.lastChild.style.width = `${(removed / most) * 100}%`;
       const at = path.lastIndexOf("/") + 1;
-      return h("li", {}, h("span", { class: "mono" }, h("span", { class: "quiet" }, path.slice(0, at)), path.slice(at)), h("span", { class: "quiet count" }, `+${added} −${removed}`), bar);
+      return h("li", {}, h("span", { class: "mono path", title: path }, h("span", { class: "quiet" }, path.slice(0, at)), h("span", {}, path.slice(at))), h("span", { class: "quiet count" }, `+${added} −${removed}`), bar);
     })), data.files.length < fields.files && h("p", { class: "quiet" }, `The first ${data.files.length} are here.`)));
 }
 

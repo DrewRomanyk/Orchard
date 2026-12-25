@@ -39,7 +39,7 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  const draft = page.getByRole("region", { name: "The worker wants to: Answer a conversation" });
+  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
   await expect(draft).toContainText("A long name now wraps");
   await draft.getByRole("button", { name: "Change or send…" }).click();
   const ask = question(page);
@@ -48,16 +48,16 @@ test("the owner changes what an agent prepared, and sends exactly that", async (
   await ask.getByLabel("Text, in Markdown").fill("It wraps now.");
   await ask.evaluate((el) => Promise.all(el.getAnimations().map((one) => one.finished)));
   await audit(page);
-  await ask.getByRole("button", { name: "Answer a conversation" }).click();
+  await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
   await expect(ask).toBeHidden();
   await expect(draft).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/act", body: { action: "answer", proposal: "act-draft", input: expect.arrayContaining([{ name: "text", value: "It wraps now." }, { name: "comment", value: "line-501" }]) } });
-  await expect(page.locator("section", { has: page.locator("#happened") })).toContainText("Answer a conversation");
+  await expect(page.locator("section", { has: page.locator("#happened") })).toContainText("Answer a comment on a line");
 });
 
 test("a draft that nobody wants is dismissed, and nothing is sent", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  const draft = page.getByRole("region", { name: "The worker wants to: Answer a conversation" });
+  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
   await draft.getByRole("button", { name: "Dismiss" }).click();
   await expect(draft).toBeHidden();
   expect(orchard.sent().map(({ path }) => path).filter((path) => path.includes("/act"))).toEqual(["/api/actions/act-draft/decline"]);
