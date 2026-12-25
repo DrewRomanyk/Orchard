@@ -1153,9 +1153,18 @@ fn unfit(account: &contract::Account) -> Option<String> {
     Some(why.into())
 }
 
+/// What the owner agreed to have around the agent, if it needs that.
+pub(super) fn confirmed_room(known: &PluginAccount) -> Option<rooms::Facts> {
+    Facts::read(&known.shown)?.room
+}
+
+fn waits_for_rooms(account: &contract::Account) -> bool {
+    rooms::needs_one(account) && !super::fault::opens_rooms()
+}
+
 /// The owner can confirm it all the same.
 fn not_yet(account: &contract::Account) -> Option<String> {
-    rooms::needs_one(account).then(|| rooms::NOT_YET.into())
+    waits_for_rooms(account).then(|| rooms::NOT_YET.into())
 }
 
 fn not_ready(plugin: &str, account: &contract::Account) -> Option<String> {
@@ -1175,7 +1184,7 @@ fn not_ready(plugin: &str, account: &contract::Account) -> Option<String> {
 /// What the owner should know before they confirm it, in Orchard's words.
 fn notes(account: &contract::Account) -> Vec<String> {
     let mut notes = vec![];
-    if rooms::needs_one(account) {
+    if waits_for_rooms(account) {
         notes.push(
             "Orchard cannot start an agent in a closed room yet. You can confirm it already.",
         );

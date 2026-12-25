@@ -138,8 +138,15 @@ impl NotYet {
     }
 
     /// What the plugin said comes last, so nobody takes it for Orchard's own words. `nobody` says
-    /// what does not start meanwhile.
-    fn words(&self, plugin: &str, nobody: &str) -> String {
+    /// what does not start meanwhile, and `had_room` that its closed room has ended before.
+    fn words(&self, plugin: &str, nobody: &str, had_room: bool) -> String {
+        let cannot = match had_room {
+            true => {
+                "cannot tell whether anything of this run is left outside its closed room, which \
+                 has ended"
+            }
+            false => "cannot stop this agent, which may still be working",
+        };
         let (what, why) = match self {
             Self::NotAttached => {
                 return format!(
@@ -151,14 +158,14 @@ impl NotYet {
             Self::NotStarted(why) if why == NOT_AGREED => {
                 return format!(
                     "The plugin {plugin} has changed, so it waits for your agreement on the \
-                     Accounts page. Before that Orchard does not run it and cannot stop this \
-                     agent, which may still be working. {nobody} meanwhile."
+                     Accounts page. Before that Orchard does not run it and {cannot}. {nobody} \
+                     meanwhile."
                 );
             }
             Self::NotStarted(why) => {
                 return format!(
-                    "Orchard could not start the plugin {plugin}, so it cannot stop this agent, \
-                     which may still be working. {nobody} meanwhile. {}",
+                    "Orchard could not start the plugin {plugin}, so it {cannot}. {nobody} \
+                     meanwhile. {}",
                     super::sentence(&said(why))
                 );
             }
@@ -401,7 +408,7 @@ impl Orchard {
                 return Ok(());
             }
             if reasons.is_news(left.kind()) {
-                let line = left.words(&run.plugin, nobody);
+                let line = left.words(&run.plugin, nobody, run.room.is_some());
                 self.write_down(worker, &[(LogKind::Problem, &line)]).await;
             }
             tokio::select! {
@@ -532,7 +539,7 @@ impl Orchard {
     }
 }
 
-fn closed() -> Refusal {
+pub(super) fn closed() -> Refusal {
     Refusal::new(Problem::Failed, "Orchard was closed before that.")
 }
 

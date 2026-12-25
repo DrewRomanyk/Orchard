@@ -19,6 +19,7 @@ mod fault;
 mod first;
 mod fits;
 mod follow;
+mod held_room;
 mod incoming;
 mod lead;
 mod lists;
@@ -68,7 +69,7 @@ pub use previews::PREVIEW_PORTS;
 pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
-    Feed, HostKey, RoomTools,
+    Feed, Host, HostKey, RoomTools,
     by_use::{All, BY_USE, Is, Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
@@ -181,6 +182,8 @@ struct Outside {
     feed: Arc<Feed>,
     /// For runs whose own network leads only here and to their gateway.
     tools: RoomTools,
+    /// For runs in a closed room.
+    room_tools: RoomTools,
 }
 
 impl Deref for Orchard {
@@ -357,23 +360,18 @@ impl Orchard {
     }
 
     /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
-    pub async fn begin(
-        &self,
-        port: u16,
-        key: HostKey,
-        feed: Arc<Feed>,
-        tools: RoomTools,
-    ) -> Reply<()> {
+    pub async fn begin(&self, host: &Host<Self>, key: HostKey) -> Reply<()> {
         let outside = Outside {
-            port,
+            port: host.port(),
             key,
-            feed,
-            tools,
+            feed: host.feed(),
+            tools: host.tools_of_own_runs(),
+            room_tools: host.room_tools(),
         };
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }
-        self.tools.listens_at(port);
+        self.tools.listens_at(host.port());
         self.tell_readers().await?;
         self.store.end_old_drafts().await?;
         let cursor = self.store.changes(SPACE, None).await?.cursor;

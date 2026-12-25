@@ -22,7 +22,7 @@ use crate::{
 };
 
 pub(crate) fn run(launch: &Launch, mut stdin: impl Read + Send + 'static) -> io::Result<ExitCode> {
-    let mut child = spawned(&mut command(launch)?, launch)?;
+    let mut child = spawned(&mut command(launch, false)?, launch)?;
 
     let stopping = Arc::new(Mutex::new(false));
     let ended = Arc::new(AtomicBool::new(false));

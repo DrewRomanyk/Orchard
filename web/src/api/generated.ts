@@ -477,6 +477,10 @@ export type Decided = {
    * for a decision from before Orchard kept this.
    */
   checks?: Array<CheckThen>,
+  /** The number of the project's setting that counted for the phase, also if the owner decided. */
+  setting?: number,
+  /** What the reviews of exactly this commit had said by then, oldest first. Absent as `checks`. */
+  reviews?: Array<ReviewThen>,
 };
 
 export type DeclineProposal = {
@@ -1884,6 +1888,11 @@ export type ReviewText = {
   parts: Array<string>,
   /** That a model wrote it. */
   end: string,
+};
+
+export type ReviewThen = {
+  resultId: string,
+  word: ReviewWord,
 };
 
 /**

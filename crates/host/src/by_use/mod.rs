@@ -312,7 +312,8 @@ impl ByUse {
     fn holds(&self, token: &Token) -> bool {
         let headers = self.headers.iter().flat_map(|(name, value)| [name, value]);
         let all = self.command.iter().chain(&self.models).chain(headers);
-        let mut all = all.chain(&self.address).chain([&self.name]);
+        let proxy = self.proxy.iter().map(|proxy| &proxy.server);
+        let mut all = all.chain(&self.address).chain(proxy).chain([&self.name]);
         all.any(|word| word.contains(token.text()))
     }
 }
@@ -809,6 +810,20 @@ mod tests {
             let why = with(change);
             assert!(why.contains(says), "{says}: {why}");
         }
+    }
+
+    #[test]
+    fn a_token_is_found_in_the_name_of_the_proxy_too() {
+        let account = ByUse {
+            place: None,
+            proxy: Some(Proxy {
+                server: "made-up.example:3128".into(),
+                place: Reach::Outside,
+            }),
+            ..account()
+        };
+        assert!(account.holds(&Token::made_up("made-up")));
+        assert!(!account.holds(&Token::made_up("another")));
     }
 
     #[test]

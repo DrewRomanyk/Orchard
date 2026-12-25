@@ -15,9 +15,10 @@ use crate::{
     adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
     contract::{NoAnswer, RoomPlan, is_not_home, stays_out},
     error::{Error, Result, failed, refused},
-    group::{Recorded, Seen, Stopped},
-    guard::{HOLDS, stop_guarded},
+    group::{Recorded, Seen, Stopped, this_start},
+    guard::{COUNTS_APART, HOLDS, stop_guarded},
     in_room::{Inside, environment},
+    limits::InRoom,
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
@@ -77,7 +78,8 @@ pub struct Needs<'a> {
     pub scratch: &'a Path,
     /// What the plugin prepared as the home folder of the program.
     pub home: &'a Path,
-    /// What this run may read besides: its tools, and the file with its token.
+    /// What this run may read besides: its tools, and the folder with its token. The folders around a
+    /// single file are not the owner's own in there. See [`RunFolder::write_token_for_room`].
     pub readable: &'a [PathBuf],
     /// For each server of the plan, where the owner confirmed that it is.
     pub reach: &'a BTreeMap<String, Reach>,
@@ -155,6 +157,7 @@ impl AgentRoom {
             door: DOOR.into(),
             ports: local(&servers, Some(&needs.tools)),
             reads: false,
+            processes: Some(InRoom::now()?),
         });
         let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
         args.push(text(&program)?);
@@ -175,7 +178,7 @@ impl AgentRoom {
         // Before the note, because this can be refused only for now.
         let files = WayOut::files(&servers, Some(&needs.tools))?;
         let mut guard = guard.clone();
-        guard.args.push(HOLDS.into());
+        guard.args.extend([HOLDS, COUNTS_APART].map(String::from));
         let waiting = Waiting::start(&guard, &run.guard_record())?;
         // If not, dropping the guard ends it. It has started nothing.
         if !Note::create(run, Some(waiting.recorded().clone()))? {
@@ -214,11 +217,20 @@ fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {
 
 /// Ends the room of this run, whoever started it, and says what is left. If there never was one,
 /// none can start any more. An error means that nobody knows, and then nobody may take its place.
+/// The run's token is written before, so without it and without a note something was removed.
+/// `since` is what [`this_start`] said right before the room was about to begin. A room from another
+/// start of the computer has ended, whatever became of the notes about it.
 /// It asks nothing in the room to end: a guard without its Host has done that, and only the Host that
 /// started it can say so earlier. After `grace` it ends what is left.
 /// `known` is what an earlier try returned.
-pub fn end_room(run: &RunFolder, known: &[Seen], grace: Duration) -> Result<Stopped> {
+pub fn end_room(run: &RunFolder, since: &str, known: &[Seen], grace: Duration) -> Result<Stopped> {
+    if this_start()? != since {
+        return Ok(Stopped::left(vec![]));
+    }
     let mut note = Note::read(run)?;
+    if note.is_none() && !run.has_token_for_room()? {
+        return failed("Somebody removed files of this run, so nobody knows whether it had a room");
+    }
     if note.is_none() && !Note::create(run, None)? {
         // A start was faster.
         note = Note::read(run)?;
@@ -253,7 +265,7 @@ impl Reader for Said {
     fn end(&mut self, exit: Exit) -> Ending {
         match exit.code {
             Some(0) => Ending::Finished,
-            _ => Ending::unexplained(exit, &self.last),
+            _ => Ending::with_last_line(exit, &self.last),
         }
     }
 }

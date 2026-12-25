@@ -916,7 +916,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
             r.aside_files IS NOT NULL AS edits_kept, o.plugin, o.run, o.after,
-            o.let_go
+            o.room, o.let_go
             FROM workers w JOIN runs r USING(space,phase,generation)
             JOIN ran_on o USING(space,phase,generation)
             WHERE space=? AND state<>'replaced' AND (state='active' OR stopped=0
@@ -932,6 +932,7 @@ impl Store {
             let plugin: Option<String> = row.try_get("plugin")?;
             let run: Option<String> = row.try_get("run")?;
             let after: Option<String> = row.try_get("after")?;
+            let room: Option<String> = row.try_get("room")?;
             let let_go = row.try_get("let_go")?;
             Ok(Loose {
                 worker: Worker {
@@ -950,6 +951,7 @@ impl Store {
                     run,
                     let_go,
                     after,
+                    room,
                 }),
                 edits_kept: row.try_get("edits_kept")?,
             })
