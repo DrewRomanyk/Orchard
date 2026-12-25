@@ -48,7 +48,9 @@ function Text({ of, review, draft, leave }: { of: ReviewText; review: Review; dr
   const [said, copy] = useCopy(() => box.current?.select());
   const theirs = review.whose === "others_copy";
   const proposed = [of.start, ...(theirs ? [] : of.parts), of.end].join("\n\n");
-  const [text = proposed, write] = useDraft<string>(draft);
+  const [text = proposed, keep] = useDraft<string>(draft);
+  const write = (next: string) => keep(next === proposed ? undefined : next);
+  const has = (part: string) => `\n\n${text}\n\n`.includes(`\n\n${part}\n\n`);
   const add = (part: string) => write(text.endsWith(of.end) ? `${text.slice(0, -of.end.length)}${part}\n\n${of.end}` : `${text}\n\n${part}`);
   const problem = tooLong("The text", text, LONGEST);
   const hidden = seen(text) !== text;
@@ -62,8 +64,8 @@ function Text({ of, review, draft, leave }: { of: ReviewText; review: Review; dr
             {of.parts.map((part, i) => (
               <li key={i} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
                 <Said by={`Part ${i + 1} of ${of.parts.length}`}><Doc text={part} top={5} /></Said>
-                <Button variant="outline" size="sm" className="justify-self-start" aria-disabled={text.includes(part)} onClick={() => { if (!text.includes(part)) add(part); }}>
-                  {text.includes(part) ? `Part ${i + 1} is in the text` : `Add part ${i + 1}`}
+                <Button variant="outline" size="sm" className="justify-self-start" aria-disabled={has(part)} onClick={() => { if (!has(part)) add(part); }}>
+                  {has(part) ? `Part ${i + 1} is in the text` : `Add part ${i + 1}`}
                 </Button>
               </li>
             ))}

@@ -882,7 +882,7 @@ export class Mock {
       start: `**Review of commit ${review.version.slice(0, 7)}.** ${says}`,
       parts: [
         result.summary,
-        ...(result.findings ?? []).map((one) => `**${names[one.weight]}** ${place(one) ?? ""}\n${one.text}\n\nEvidence: ${one.evidence}`),
+        ...(result.findings ?? []).map((one) => `**${names[one.weight]}** ${place(one) ?? ""}\n\n${one.text}\n\nEvidence:\n${one.evidence}`),
         ...(result.gaps.length ? [`**Not checked**\n\n${result.gaps.map((gap) => `- ${gap}`).join("\n")}`] : []),
       ],
       end: "A model wrote this review with Orchard. I read it before I sent it.",

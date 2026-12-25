@@ -331,7 +331,7 @@ test("from a stranger's copy the owner adds each part of the text, changes it an
   await audit(page);
   await tell.getByRole("button", { name: "Add part 2" }).click();
   await expect(tell.getByRole("button", { name: "Part 2 is in the text" })).toHaveAttribute("aria-disabled", "true");
-  await expect(field).toHaveValue(new RegExp(`ring\\.sh#L4\\)\\nThe timer rings[^]+${last}$`));
+  await expect(field).toHaveValue(new RegExp(`ring\\.sh#L4\\)\\n\\nThe timer rings[^]+${last}$`));
 
   // What nobody can see does not go out by accident.
   const copy = tell.getByRole("button", { name: "Copy the text" });

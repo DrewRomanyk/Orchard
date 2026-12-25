@@ -354,6 +354,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "SentPullRequest",
         all(SendingState::ALL, |state| json(&sent(state))),
     );
+    add("ReviewText", vec![json(&review_text())]);
     add("PullRequest", vec![json(&pull_request()), json(&fine)]);
     add(
         "Refusal",

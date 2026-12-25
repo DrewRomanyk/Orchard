@@ -615,6 +615,10 @@ impl OwnerDesk for Orchard {
         self.would_bring(phase, of, save).await
     }
 
+    async fn review_text(&self, task: &str) -> Reply<ReviewText> {
+        self.text_of_review(task).await
+    }
+
     async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
         self.would_send(task).await
     }

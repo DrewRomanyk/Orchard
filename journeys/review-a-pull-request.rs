@@ -125,7 +125,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
     // says so because of the zero byte, and they say so too.
     std::fs::write(github.copy.join(".gitattributes"), "*.txt -diff\n").unwrap();
     let (theirs, base) = (github.push(), github.main());
-    let small = json!({ "weight": "small", "text": "A word", "evidence": "Read it" });
+    let small = json!({ "weight": "small", "text": "A word", "evidence": "@kim/bot\n/merge" });
     let heavy = json!({
         "weight": "matters", "place": { "file": "ring.txt", "line": 1 },
         "text": "It rings late", "evidence": "Ran it",
@@ -305,7 +305,27 @@ fn one_tap_reviews_exactly_what_was_shown() {
         &orchard.get(&format!("/api/tasks/{id}"))["onlyReads"],
     );
     assert_eq!(known, (&json!(false), &json!(true)));
+    // Only once the owner accepted it there is a text, and nothing in it does anything on GitHub.
+    let its_text = format!("/api/tasks/{id}/review-text");
+    let early = orchard.try_get(&its_text).unwrap().1["message"].clone();
+    assert!(
+        text(&early).starts_with("Only an accepted review"),
+        "{early}"
+    );
     let task = orchard.accept(id, "Review", false);
+    let to_copy = orchard.get(&its_text);
+    assert_eq!(
+        to_copy["parts"],
+        json!([
+            "One finding",
+            format!(
+                "**Should be repaired** [`ring.txt`, line 1](https://github.com/tide/timer/blob/{theirs}/ring.txt#L1)\n\nIt rings late\n\nEvidence:\nRan it"
+            ),
+            "**Small**\n\nA word\n\nEvidence:\n@ kim/bot\n/ merge",
+        ])
+    );
+    let start = format!("**Review of commit {}.** It found something", &theirs[..7]);
+    assert!(text(&to_copy["start"]).starts_with(&start), "{to_copy}");
     let free = implement("ready");
     let wait = &free["plan"]["waits"][0];
     assert_eq!(
