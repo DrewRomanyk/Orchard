@@ -13,7 +13,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 - "Everybody can read this," for a public repository.
 - "Sending may start programs on GitHub with the secrets of this repository, before anybody merges." It names changed files below `.github/workflows`.
 - Which checks failed or were missing at Accept, and which files can be run from now on.
-- Which files do not fit together with the newest base branch. That is a remark and refuses nothing. It is git's own answer without the project's attributes, so it can differ. If git cannot tell in five seconds, the page says that nobody knows.
+- Which files do not fit together with the newest base branch. That is a remark and refuses nothing. It is git's own answer without the project's attributes, so it can name a conflict that the project would not have, and miss one that it would. If git cannot tell in five seconds, the page says that nobody knows.
 
 **One commit, with the files that were accepted.** Its parent is the commit that the task started from, and author and committer are the one that the owner's git says. **No text of an agent goes into it that the owner did not see in a field of their own.** GitHub does not read a commit as Markdown: `Fixes #12` closes the issue, and `[skip ci]` turns the project's checks off. The agent's saves stay in Orchard.
 

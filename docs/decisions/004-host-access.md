@@ -22,7 +22,7 @@ What is left:
 - One visit behind such a script can see a code that is opened then. Whoever opens a link and does not land in Orchard should restart it.
 - A stranger at Orchard's name can end the sign-in in that browser, or set so many cookies that Orchard refuses every request. Then the owner clears the cookies of `orchard.localhost`.
 - A page can look like Orchard. Only the address tells them apart.
-- **Whoever can write into `private` can sign in.** That program could already read the Host's key and change the database. Commands of a check cannot, and neither can those of the agent tools, as far as [that was tried](../../crates/runner/README.md#what-each-tools-sandbox-stops). The tools themselves, and everything that an account with full access runs, are outside of that sandbox. No real tool starts while the data is in a temporary folder.
+- **Whoever can write into `private` can sign in.** That program could already read the Host's key and change the database. Commands of a check cannot, and neither can those of the agent tools, as far as [that was tried](../../crates/runner/README.md#what-each-tools-sandbox-stops). For Claude Code that was only read and, on Linux, tried without the tool itself. Antigravity's sandbox on Linux was not tried. The tools themselves, and everything that an account with full access runs, are outside of that sandbox. No real tool starts while the data is in a temporary folder.
 
 ## A window to look through
 
