@@ -1244,8 +1244,10 @@ sent! {
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-        /// for it. This is when the owner wrote the oldest of them.
+        /// for it. This is when the owner wrote the oldest of them. Absent while it is away.
         waits: String,
+        /// When the owner put it away. The next message in it brings it back.
+        away: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
     }
@@ -2727,6 +2729,14 @@ received! {
     struct SeeThread {
         request_id: RequestId,
         /// The last message that was on screen. What came after it stays unread.
+        newest: i64,
+    }
+
+    /// The owner puts a thread away, or takes it back. It starts, stops and deletes nothing.
+    struct PutAway {
+        request_id: RequestId,
+        away: bool,
+        /// `Thread.newest` on screen. A later message brings a thread back by itself.
         newest: i64,
     }
 

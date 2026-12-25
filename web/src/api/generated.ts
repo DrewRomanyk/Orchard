@@ -1782,6 +1782,14 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
+/** The owner puts a thread away, or takes it back. It starts, stops and deletes nothing. */
+export type PutAway = {
+  requestId: string,
+  away: boolean,
+  /** `Thread.newest` on screen. A later message brings a thread back by itself. */
+  newest: number,
+};
+
 export type ReadAt = {
   /** The one that the folder stood on when the run started. */
   branch: string,
@@ -2768,9 +2776,11 @@ export type Thread = {
   /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-   * for it. This is when the owner wrote the oldest of them.
+   * for it. This is when the owner wrote the oldest of them. Absent while it is away.
    */
   waits?: string,
+  /** When the owner put it away. The next message in it brings it back. */
+  away?: string,
   /** The folder that it reads for good. Absent if it reads none. */
   reads?: FolderRead,
 };

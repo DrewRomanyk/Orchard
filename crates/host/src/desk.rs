@@ -182,6 +182,7 @@ desk! {
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
+        put_away(owner: &str, thread: &str, put: PutAway) -> Thread;
         let_draft(owner: &str, reader: &str, set: LetDraft) -> Vec<Reader>;
         opened_draft(owner: &str, draft: &str, opened: OpenedDraft) -> Vec<Draft>;
         throw_away_draft(owner: &str, draft: &str, throw: ThrowAwayDraft) -> Vec<Draft>;

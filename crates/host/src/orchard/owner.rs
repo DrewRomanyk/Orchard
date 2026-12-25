@@ -1811,6 +1811,10 @@ impl OwnerDesk for Orchard {
         self.see_there(thread, see.newest).await
     }
 
+    async fn put_away(&self, owner: &str, thread: &str, put: PutAway) -> Reply<Thread> {
+        self.put_there(owner, thread, put).await
+    }
+
     async fn readers(&self) -> Reply<Vec<Reader>> {
         self.show_readers().await
     }

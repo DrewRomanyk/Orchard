@@ -991,6 +991,7 @@ const STILL: &[(&str, &str)] = &[
     ("start_thread", "about a thread, which has no task"),
     ("write_in_thread", "about a thread, which has no task"),
     ("see_thread", "about a thread, which has no task"),
+    ("put_away", "about a thread, which has no task"),
     ("let_draft", "about a connected tool"),
     ("leave_draft", "a text for the owner, and no task"),
     ("opened_draft", "a text for the owner, and no task"),

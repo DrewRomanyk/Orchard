@@ -144,7 +144,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = 37;
+const VERSION: i64 = 38;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

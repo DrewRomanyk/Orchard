@@ -218,6 +218,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/threads/{id}/messages", write_in_thread),
         tap!("/api/threads/{id}/stop", stop_thread),
         tap!("/api/threads/{id}/seen", see_thread),
+        tap!("/api/threads/{id}/away", put_away),
         change(
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {

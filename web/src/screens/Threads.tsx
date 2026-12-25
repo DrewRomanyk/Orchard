@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, SeeThread, StartThread, Stop, Thread, ThreadMessage } from "../api/types.ts";
+import type { Account, PutAway, SeeThread, StartThread, Stop, Thread, ThreadMessage } from "../api/types.ts";
 import { buttonVariants } from "../components/button.tsx";
 import { Plus } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -38,24 +38,33 @@ export function ThreadsPage() {
       </div>
       <Wait of={useRead(paths.read.threads)} what="the threads">
         {(threads) => threads.length === 0 ? <p>None yet. In a thread you think something over with an agent, before it is a task.</p> : (
-          <ul className="list-none divide-y divide-border border-y border-border">
-            {threads.map((one) => (
-              <li key={one.id}>
-                <a href={href(["threads", one.id])} className="flex min-h-11 flex-wrap items-center gap-x-2.5 px-1 py-2 text-foreground no-underline hover:bg-hover">
-                  <span className="flex min-w-0 grow basis-40 items-center gap-2.5">
-                    <ThreadGlyph thread={one} />
-                    <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
-                  </span>
-                  <span className="ml-auto shrink-0 text-right text-sm text-muted-foreground">{threadWord(one) !== undefined && <span className="max-sm:sr-only">{threadWord(one)}, </span>}<When at={one.at} /></span>
-                </a>
-              </li>
-            ))}
-          </ul>
+          <>
+            {threads.some(isHere) ? <List threads={threads.filter(isHere)} /> : <p>You put all of them away.</p>}
+            {!threads.every(isHere) && <More title={`Put away (${threads.filter((one) => !isHere(one)).length})`}>{() => <List threads={threads.filter((one) => !isHere(one))} />}</More>}
+          </>
         )}
       </Wait>
     </div>
   );
 }
+
+const isHere = ({ away }: Thread) => away === undefined;
+
+const List = ({ threads }: { threads: Thread[] }) => (
+  <ul className="w-full list-none divide-y divide-border border-y border-border">
+    {threads.map((one) => (
+      <li key={one.id}>
+        <a href={href(["threads", one.id])} className="flex min-h-11 flex-wrap items-center gap-x-2.5 px-1 py-2 text-foreground no-underline hover:bg-hover">
+          <span className="flex min-w-0 grow basis-40 items-center gap-2.5">
+            <ThreadGlyph thread={one} />
+            <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
+          </span>
+          <span className="ml-auto shrink-0 text-right text-sm text-muted-foreground">{threadWord(one) !== undefined && <span className="max-sm:sr-only">{threadWord(one)}, </span>}<When at={one.at} /></span>
+        </a>
+      </li>
+    ))}
+  </ul>
+);
 
 /** What the owner began to write, on which account it shall start and what it may read. */
 interface Draft { text: string; account?: string | undefined; folder?: string }
@@ -182,7 +191,25 @@ function Now({ thread, accounts }: { thread: Thread; accounts: Account[] | undef
       {reads && <Reads reads={reads} />}
       <Became thread={thread} />
       {status === "working" && <StopIt key={run.generation} id={id} generation={run.generation} />}
+      {status !== "working" && <Away thread={thread} />}
       <More title="The log of its runs">{() => <Log path={paths.read.threadLog(id)} run={run} />}</More>
+    </>
+  );
+}
+
+/** Not while an agent is at work: its answer would only bring the thread back. */
+function Away({ thread: { id, newest, away } }: { thread: Thread }) {
+  const change = useChange();
+  const shown = useShown({ tap: { newest, away: away === undefined } }, {
+    // Only the owner puts it away or takes it back, so that is no news to them, and an answer at the end of the page asks for
+    // no word up here: this starts nothing, and one tap undoes it. But a message that brings the thread back turns the button around.
+    tap: (was, now) => (!was.away && now.away && was.newest !== now.newest ? "the thread, which has a new message and is back" : undefined),
+  });
+  return (
+    <>
+      {away !== undefined && <p>You put this thread away at <When at={away} />. It asks for nothing, and the next message brings it back.</p>}
+      <Act look="plain" change={change} shown={shown} onAct={(was) =>
+        void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, was.tap, { say: was.tap.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: "title" })}>{away === undefined ? "Put away" : "Take it back"}</Act>
     </>
   );
 }
