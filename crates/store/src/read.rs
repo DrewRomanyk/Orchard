@@ -217,6 +217,8 @@ pub struct Offer {
     pub because: String,
     /// What the Lead wrote when it handed it up.
     pub note: String,
+    /// What it would ask the worker to change. The owner has not sent it.
+    pub repair: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1355,6 +1357,7 @@ impl ResultView {
                     with_lead: row.try_get("with_lead")?,
                     because: row.try_get("offer_because")?,
                     note: row.try_get("offer_note")?,
+                    repair: row.try_get("offer_repair")?,
                 }),
                 false => None,
             },
@@ -1451,7 +1454,8 @@ async fn phase_summaries(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
-        coalesce(o.lead_note,'') AS offer_note, o.result IS NOT NULL AND o.owner_because IS NULL
+        coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
+        o.result IS NOT NULL AND o.owner_because IS NULL
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
                 WHERE q.space=r.space AND q.result=r.id) AS with_lead
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase

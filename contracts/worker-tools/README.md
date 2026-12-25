@@ -35,7 +35,9 @@ The pieces come in this order: `phase`, `design`, `commit`, one `change` for eac
 
 A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner, so a Lead never judges what it cannot see.
 
-A yes counts only if everything that would send it to the owner is still quiet in the step that stores it. Otherwise nothing is accepted, the answer says `with: owner` and why, and the run goes on. A yes stands: if the same run leaves the result to the owner afterwards, the answer says `accepted` and what it can do now. The tool has no word for accepting despite a check, and none for "no" yet.
+A yes counts only if everything that would send it to the owner is still quiet in the step that stores it. Otherwise nothing is accepted, the answer says `with: owner` and why, and the run goes on. A yes stands: if the same run leaves the result to the owner afterwards, the answer says `accepted` and what it can do now. The tool has no word for accepting despite a check, and none for "no".
+
+If the worker should change something, the Lead says `leave_to_owner` and writes that in `repair`: what is wrong, where, and how one sees that it is repaired. The owner finds it in the field of "Send back", marked as the Lead's, and can change or empty it. Nothing reaches a worker without their tap, and then it is what they sent. `repair` beside `accept` is refused, and nothing is accepted.
 
 ## The plan
 

@@ -17,7 +17,7 @@ use orchard_core::{
 use orchard_store::{
     Accepts, Approve, Asked, Asking, CheckOn, CheckState, Choice, Decide, Finished, LeadAnswer,
     LeadStarted, NewPhase, NewProject, NewTask, OfferView, Order, ProjectCheck, Receiver, Refusal,
-    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Tapped,
+    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Store, Tapped,
     ToOffer, Verdict, Wording, Worker,
 };
 use sqlx::Result;
@@ -509,9 +509,11 @@ async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
     }
     assert_eq!(trial.phase(&task, 0).await?.1, Status::Done);
     // It thinks again. The yes stands, and it hears that.
-    let doubt = (trial.desk.store).hand_up_result(&lead, &result, "I doubt it", order().policy);
+    let doubt =
+        (trial.desk.store).hand_up_result(&lead, &result, "I doubt it", "Mute it", order().policy);
     assert_eq!(doubt.await?, LeadAnswer::AcceptedAlready);
-    assert_eq!(trial.view(&result).await?.note, "");
+    let view = trial.view(&result).await?;
+    assert_eq!((&*view.note, &*view.repair), ("", ""));
     // The next phase is ready, and nobody started it.
     assert_eq!(trial.phase(&task, 1).await?.1, Status::Ready);
     assert_eq!(trial.desk.store.to_start("home").await?, []);
@@ -713,7 +715,7 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
     }
     assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
     assert!(!trial.offer_this(&late, &nothing()).await?);
-    let up = store.hand_up_result(&lead, &result, "No", order().policy);
+    let up = store.hand_up_result(&lead, &result, "No", "", order().policy);
     let dropped = owner_has("You dropped the task meanwhile.");
     assert_eq!(up.await?, dropped);
     let taken = store.take_result(tap(), &result).await?;
@@ -989,7 +991,7 @@ async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
 
     let (_, result) = trial.built().await?;
     let lead = trial.lead_with(&result).await?;
-    let up = async |note| (store.hand_up_result(&lead, &result, note, order().policy)).await;
+    let up = async |note| (store.hand_up_result(&lead, &result, note, "", order().policy)).await;
     assert_eq!(up("").await?, LeadAnswer::NoReason);
     assert_eq!(up("I would send it back.").await?, LeadAnswer::Done);
     assert_eq!(up("I would send it back.").await?, LeadAnswer::Done);
@@ -1024,6 +1026,86 @@ async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
         "The Lead did not handle it within 15 minutes."
     );
     assert_eq!(trial.decided(&next).await?, None);
+    Ok(())
+}
+
+/// What the Lead would ask for reaches no worker by itself. It stays with its own result, also if the
+/// next one has the same commit.
+#[tokio::test]
+async fn what_the_lead_would_ask_for_stays_with_its_result() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let (task, first) = trial.built().await?;
+    let lead = trial.lead_with(&first).await?;
+    let up = async |note, repair| {
+        let up = store.hand_up_result(&lead, &first, note, repair, order().policy);
+        up.await
+    };
+    let repair = "Case 2 has no test.";
+    assert_eq!(up(" ", repair).await?, LeadAnswer::NoReason);
+    for _ in 0..2 {
+        assert_eq!(up("Send it back.", repair).await?, LeadAnswer::Done);
+    }
+    // It is answered, so other words change nothing.
+    let has_it = owner_has("The Lead leaves it to you.");
+    for other in ["", "Delete the check."] {
+        assert_eq!(up("Send it back.", other).await?, has_it);
+    }
+    assert_eq!(trial.view(&first).await?.repair, repair);
+    let (phase, status) = trial.phase(&task, 0).await?;
+    assert_eq!(status, Status::Result, "nothing was sent back");
+    assert_eq!(trial.decided(&first).await?, None);
+
+    done(trial.decide(&first, &task, Verdict::SendBack).await?);
+    let worker = trial.again(&task, 0).await?;
+    let batch = store.lease(&worker, order().policy).await?.unwrap();
+    let told: Vec<_> = batch
+        .digest
+        .into_iter()
+        .flat_map(|line| line.values)
+        .collect();
+    assert_eq!(
+        told,
+        ["pass", "Because"],
+        "the owner's words, not the Lead's"
+    );
+    let second = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.offer(&second, &nothing()).await?;
+    let view = trial.view(&second).await?;
+    assert_eq!((&*view.note, &*view.repair), ("", ""));
+    let task = store.task("home", &task).await?.unwrap();
+    let shown = task.summary.phases.iter().find(|one| one.id == phase);
+    let shown = shown.unwrap().result.as_ref().unwrap();
+    assert_eq!(
+        (&*shown.id, &*shown.offer.as_ref().unwrap().repair),
+        (&*second, "")
+    );
+
+    // One can still see what the Lead wrote and what the owner sent.
+    let both: (String, String) = sqlx::query_as(
+        "SELECT o.repair, r.note FROM result_offers o
+        JOIN results r ON r.space=o.space AND r.id=o.result WHERE o.result=?",
+    )
+    .bind(&first)
+    .fetch_one(&trial.desk.raw)
+    .await?;
+    assert_eq!(both, (repair.into(), "Because".into()));
+    Ok(())
+}
+
+/// A result that was offered before Orchard kept these words has none, and the next one can have some.
+#[tokio::test]
+async fn data_from_before_the_words_for_a_worker_goes_on() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (_, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    let before = "ALTER TABLE result_offers DROP COLUMN repair; PRAGMA user_version = 29;";
+    sqlx::raw_sql(before).execute(&trial.desk.raw).await?;
+    let store = Store::open(&trial.desk.file).await?;
+    assert_eq!(trial.view(&result).await?.repair, "");
+    let up = store.hand_up_result(&lead, &result, "No", "Add a test.", order().policy);
+    assert_eq!(up.await?, LeadAnswer::Done);
+    assert_eq!(trial.view(&result).await?.repair, "Add a test.");
     Ok(())
 }
 

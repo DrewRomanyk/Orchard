@@ -786,7 +786,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             },
             because: some(&offer.because),
             note: some(&offer.note),
-            repair: None,
+            repair: some(&offer.repair),
         }),
         test_it: None,
         review: result.review.map(|word| Reviewed {

@@ -1043,13 +1043,25 @@ impl WorkerDesk for Orchard {
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let policy = self.policy(&self.account_of(&worker).await?);
         let (id, reason) = (&answer.result_id, &answer.reason);
+        let repair = answer.repair.as_deref().unwrap_or_default();
         let accepts = answer.answer == LeadWord::Accept;
+        if accepts && !repair.trim().is_empty() {
+            let why = "You accept this result and also name something to repair, so nothing was \
+                       accepted. Say leave_to_owner if the worker should change something. If \
+                       not, accept it without `repair`.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
         if accepts && let Some(why) = self.has_not_read(&worker, id).await? {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let said = match accepts {
             true => (self.store.accept_as_lead(&worker, id, reason, policy)).await?,
-            false => (self.store.hand_up_result(&worker, id, reason, policy)).await?,
+            false => {
+                (self
+                    .store
+                    .hand_up_result(&worker, id, reason, repair, policy))
+                .await?
+            }
         };
         let mut accepted = accepts;
         let because = match said {

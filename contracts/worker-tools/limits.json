@@ -61,6 +61,7 @@
     {"schema": "worker-tools/read_result.schema.json", "field": "part", "kind": "number", "least": 1, "most": 9007199254740991},
     {"schema": "worker-tools/answer_result.schema.json", "field": "resultId", "kind": "ref", "most": 128},
     {"schema": "worker-tools/answer_result.schema.json", "field": "reason", "kind": "text", "most": 1200},
+    {"schema": "worker-tools/answer_result.schema.json", "field": "repair", "kind": "text", "most": 1200},
     {"schema": "worker-tools/reply_to_owner.schema.json", "field": "answers", "kind": "number", "least": 1, "most": 9007199254740991},
     {"schema": "worker-tools/reply_to_owner.schema.json", "field": "text", "kind": "text", "most": 4000}
   ]

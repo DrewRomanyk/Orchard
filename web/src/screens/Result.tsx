@@ -163,14 +163,14 @@ function WithLead({ result, phase, task }: { result: PhaseResult; phase: Phase; 
   );
 }
 
-/** Why a result that the Lead could have accepted waits for the owner. The Lead's words are only its own. */
-function WhyYours({ offer }: { offer: PhaseResult["offer"] }) {
+/** Why a result that the Lead could have accepted waits for the owner. The Lead's words are only its own. While `returning`, those for the worker stand in the field. */
+function WhyYours({ offer, returning }: { offer: PhaseResult["offer"]; returning: boolean }) {
   if (!offer?.because) return null;
   return (
     <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>Why you have this, and not the Lead:</b> <Inert text={offer.because} /></p>
       {offer.note && <Said by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
-      {offer.repair && <Said by="What the Lead would ask the worker to change"><Doc text={offer.repair} top={5} /></Said>}
+      {offer.repair && !returning && <Said by="What the Lead would ask the worker to change"><Doc text={offer.repair} top={5} /></Said>}
     </div>
   );
 }
@@ -227,21 +227,22 @@ const PART = "grid grid-cols-[minmax(0,1fr)] gap-3";
 
 function Decide(props: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
   const id = useId();
+  const [returning, setReturning] = useState<string>();
+  const back = returning === props.result.id;
   return (
     <section aria-labelledby={id} className={`${PART} border-t border-border pt-3`}>
       <h5 id={id} className="font-semibold">Accept it or send it back</h5>
-      <WhyYours offer={props.result.offer} />
-      <Decision {...props} />
+      <WhyYours offer={props.result.offer} returning={back} />
+      <Decision {...props} back={back} onBack={(now) => setReturning(now ? props.result.id : undefined)} />
     </section>
   );
 }
 
-function Decision({ result, phase, view, checks }: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
+function Decision({ result, phase, view, checks, back, onBack }: Parameters<typeof Decide>[0] & { back: boolean; onBack: (now: boolean) => void }) {
   const { task } = view;
   const commands = commandsOf(view);
   const key = `back ${phase.id}`;
   const [words, set] = useWords(key, result.id);
-  const [returning, setReturning] = useState<string>();
   // The Lead's words are for this result only, so they are no draft. What the owner makes of them is one.
   const repair = result.offer?.repair ?? "";
   const [changed, setChanged] = useState<string>();
@@ -263,7 +264,6 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   });
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
   const [despite, setDespite] = useConfirmed(shown);
-  const back = returning === result.id;
   const problem = doubt(checks);
   const commit = short(result.commit);
   // An older pull request may still be on the page, so it is the next step only if no phase is.
@@ -280,7 +280,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     send(was, { decision: "accept", ...more, ...(own && { note: own }) }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
   const leave = () => {
     setDespite(false);
-    setReturning(undefined);
+    onBack(false);
     focusOn(`r-${phase.id}`);
   };
   if (back) {
@@ -334,7 +334,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         }}>
           Accept commit {commit}{problem ? "…" : ""}
         </Act>
-        <Button variant="outline" onClick={() => { setReturning(result.id); focusOn(`d-${phase.id}`); }}>Send back…</Button>
+        <Button variant="outline" onClick={() => { onBack(true); focusOn(`d-${phase.id}`); }}>Send back…</Button>
       </div>
       <p className="text-sm text-muted-foreground">
         {phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository.</>}{" "}

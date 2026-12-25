@@ -178,7 +178,7 @@ The owner chooses the command of a check. What it runs lies in the repository, s
 
 ### The "no" of the Lead
 
-**Chosen on 2026-12-24 by the project lead, not built yet: the Lead writes the words, and the owner sends them.** No worker [starts again by itself](003-dispatch.md#what-the-owner-approved-beforehand), so each repair has a tap of the owner anyway. The owner taps "Send back" and then "Continue", because deciding and starting stay two things. A "no" of the Lead itself would save the first of the two, for the price of a right, a limit and a new kind of message.
+**Chosen on 2026-12-24 by the project lead, and built: the Lead writes the words, and the owner sends them.** No worker [starts again by itself](003-dispatch.md#what-the-owner-approved-beforehand), so each repair has a tap of the owner anyway. The owner taps "Send back" and then "Continue", because deciding and starting stay two things. A "no" of the Lead itself would save the first of the two, for the price of a right, a limit and a new kind of message.
 
 - When the Lead leaves a result to the owner, it can add what is wrong, where, and how one sees that it is repaired.
 - The result comes to the owner as today. "Send back" has these words in its field already, marked as the Lead's. The owner can change or empty them, and nothing is sent without their tap.
