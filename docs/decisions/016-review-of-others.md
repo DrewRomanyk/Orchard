@@ -62,6 +62,52 @@ A workflow with one phase that only reads. It starts at the commit of the pull r
 - **Nobody tries it as the project's program.** A result that waits can be opened in the browser, but not that of a review: that would run a stranger's program beside the owner's.
 - **What remains.** A comment in the code or the title can still talk a reviewer into something. An instruction file can also point to another file, by a link or by its name, and the pull request can change that one. The link has to lead to the old content too. For a name in the text there is no such way. So a review stays an opinion, and decides nothing.
 
+## Sending it back
+
+Proposed on 2026-12-24, and nothing of it is built. It speaks to others in the owner's name, and [a review that was sent cannot be deleted](https://docs.github.com/en/rest/pulls/reviews).
+
+**Only the owner's tap sends it, and only after they accepted the review.** One that nobody sent asks for nothing. The text and each finding have a field of their own, to change or leave out. The tap sends back all that was on screen, also who can read the repository, both commits (the reviewed and the newest one) and the owner's name at GitHub. If one of these changed, it is refused.
+
+**It is a comment, never "approve" or "request changes".** Even a comment can start programs of the project, and bots can obey words in it with the owner's rights. The page says so. The text of a `clear` review says that it is no approval.
+
+**For exactly the commit that was reviewed.** A finding stands at its line if that is in the change, and otherwise in the text, which names the commit. The page says before the tap if there is a newer one. If the reviewed one is gone from the pull request, all findings go into the text. If it is closed, merged or locked, the page only offers the text to copy.
+
+**Once.** A pull request can be found again by its branch, but a review has nothing like that. So Orchard first makes a draft, which gets an ID, and then sends that ID. It writes down the tap before, and each step after it.
+
+| What happens | What Orchard does |
+|---|---|
+| The answer about the draft is lost | Looks for a draft of the owner with exactly this commit, text and places, and goes on with it. If there is none, nobody knows for ten minutes. Then a tap may make another, because a draft that is left over was never sent. |
+| The answer about the sending is lost | Asks for this ID, which is a draft or sent. The same ID cannot arrive twice. |
+| The draft is not the same any more, or the owner has another one there | Sends nothing, says so and leaves both alone |
+| Orchard is stopped in between, or GitHub refuses a step | It stands under "Needs you" with how far it came. "Finish" goes on, after the same questions as the first tap. "Take the draft away" removes only this ID, and only as long as it is a draft. |
+
+**What must not get out.** Orchard cleans what it proposes. What the owner wrote it never changes: it refuses it, or names it beside the button.
+
+| | In the proposal | In the owner's own words |
+|---|---|---|
+| Signs that nobody can see, sign-ins that Orchard knows | Taken out | Refused, with the place |
+| Folders of the owner | A path in the project stays, any other becomes "a folder on my computer" | Named |
+| `@name`, also in backticks | Broken apart | "This calls @name" |
+| `#12`, `other/project#12` and addresses at GitHub, which can leave a line over there | Broken apart | Named |
+| A line that begins with `/`, a block that somebody could take in with one tap (`suggestion`), HTML, pictures | Shown as plain text | Named |
+| Names of accounts, `m19` and the like | Orchard adds none. What the reviewer wrote is named, not changed: such a name can be a usual word. | Named |
+
+No list knows every bot and every secret. Some tools also read the owner's personal rules, and a stranger's text can ask for them. So the real border is that the owner reads it.
+
+**From a stranger's copy, no finding is chosen beforehand.** The owner adds each one, and there is no "add all". Above them stands: "A model wrote this after reading what X wrote. It can say what X wanted it to say." For a branch in the project's own place all are chosen, with the same sentence. Orchard does not mark the author's own words, because all others would then look safe.
+
+**The last line** is "A model wrote this review with Orchard. I read it before I sent it." The owner can take it out.
+
+**Questions for Drew**
+
+| | Until then |
+|---|---|
+| Does each review say that a model wrote it, in these words, and may you take that out? | Yes to both |
+| May Orchard also send to a pull request from a stranger's copy? | Yes, with each finding added by hand |
+| Will you try it once by hand, in a private repository of your own? GitHub does not document that only you see a draft, that you can have one at a time, and what a line outside of the change does. No test of ours may ask it. | It is built against the stand-in, and the button stays away until you tried it |
+
+**In this order:** the list of findings (step 3 below), because today Orchard cannot read the place of a finding. The text and its cleaning. The draft and the sending, with GitHub's stand-in. The page.
+
 ## Choices for Drew to confirm
 
 The project lead made them.
@@ -81,7 +127,7 @@ A pack that has such a workflow itself. Its format allows the word of a review o
 
 ## Left out
 
-Sending anything back to GitHub, which is step 3 of the issue. Comments and checks from there. Other repositories, and other kinds than pull requests. Reviews that start by themselves. A disk without hard links: there the look ends with the system's own error.
+Approving or refusing a pull request at GitHub. Changing or answering a comment that was sent, and a second review of the same task. Comments and checks from there. Other repositories, and other kinds than pull requests. Reviews that start by themselves. A disk without hard links: there the look ends with the system's own error.
 
 ## Steps
 
@@ -89,3 +135,4 @@ Sending anything back to GitHub, which is step 3 of the issue. Comments and chec
 2. The task that starts from its commit, the workflow, the files from before, and the tap. Then its page.
 3. The list of findings, once the word of decision 012 is there.
 4. The line about a newer commit.
+5. [Sending it back](#sending-it-back), if the design is accepted.
