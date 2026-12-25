@@ -58,7 +58,7 @@ pub(crate) fn both_ways<F: Fn(&TcpStream) -> bool + Send + 'static>(
         count
     })?;
     let mut is_gone = false;
-    let (got, _) = pass(server, one, |bytes| {
+    let (got, is_all) = pass(server, one, |bytes| {
         if !is_gone && let Err(why) = (&**one).write_all(bytes) {
             // The upload can still be on its way, so the rest of the answer goes nowhere.
             is_gone = true;
@@ -69,6 +69,9 @@ pub(crate) fn both_ways<F: Fn(&TcpStream) -> bool + Send + 'static>(
         }
         Ok(())
     });
+    if !is_all {
+        let _ = one.shutdown(Shutdown::Both);
+    }
     if let Some(limit) = last_words
         && sent.recv_timeout(limit) == Err(RecvTimeoutError::Timeout)
     {
@@ -384,6 +387,22 @@ pub(crate) mod tests {
         let mut all = Vec::new();
         (&server).read_to_end(&mut all).unwrap();
         assert_eq!(all.len(), UPLOAD);
+    }
+
+    #[test]
+    fn whoever_waits_for_an_answer_hears_that_the_server_broke_off() {
+        for is_sent in [false, true] {
+            let (client, passes, mut server) = upload(program(), false);
+            if is_sent {
+                client.shutdown(Shutdown::Write).unwrap();
+            }
+            server.read_exact(&mut [0; UPLOAD]).unwrap();
+            set_socket_linger(&server, Some(Duration::ZERO)).unwrap();
+            drop(server);
+            client.set_read_timeout(Some(SHORT)).unwrap();
+            assert_eq!((&client).read(&mut [0]).unwrap(), 0);
+            assert_eq!(ended(passes), (UPLOAD as u64, 0));
+        }
     }
 
     #[test]
