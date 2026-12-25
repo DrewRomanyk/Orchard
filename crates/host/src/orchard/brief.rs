@@ -5,7 +5,7 @@ use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
-    AccountView, Named, PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, Worker,
+    AccountView, FolderRead, Named, PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, Worker,
 };
 
 use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, show};

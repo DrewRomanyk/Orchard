@@ -1002,6 +1002,18 @@ pub fn thread(status: LeadStatus) -> Thread {
         needs_review: stopped,
         unread: !stopped,
         run: run(),
+        // One that stopped reads none.
+        reads: (!stopped).then(|| FolderRead {
+            folder: s("/Users/drew/bells"),
+            at: read_at(),
+        }),
+    }
+}
+
+fn read_at() -> ReadAt {
+    ReadAt {
+        branch: s("main"),
+        commit: s("a41f09c2be70a41f09c2be70a41f09c2be70a41f"),
     }
 }
 
@@ -1018,6 +1030,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         at: s(AT),
         text: s("Why is the export slow?"),
         state,
+        read: state.is_none().then(read_at),
     }
 }
 

@@ -358,3 +358,156 @@ fn a_start_says_why_it_cannot_be() {
     assert_eq!(orchard.get("/api/threads"), json!([]));
     assert_eq!(orchard.try_get("/api/threads/h1").unwrap().0, 404);
 }
+
+/// The files that the only run at work can read, by their names.
+fn readable(place: &Place) -> Vec<(String, String)> {
+    let runs = fs::read_dir(place.data().join("readable")).unwrap();
+    let folders: Vec<_> = runs.map(|run| run.unwrap().path()).collect();
+    let [folder] = &folders[..] else {
+        panic!("not one run: {folders:?}")
+    };
+    let files = fs::read_dir(folder)
+        .unwrap()
+        .map(|file| file.unwrap().path());
+    let mut files: Vec<_> = files
+        .map(|file| {
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read_to_string(file).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+const READS: &str = r#"
+call get_brief {}
+call take_messages {}
+hang
+
+== run 2
+call take_messages {}
+call reply_to_owner {"answers": 1, "text": "Bells."}
+call finish {"note": "Said it"}
+finish
+
+== run 3
+call take_messages {}
+call reply_to_owner {"answers": 3, "text": "Bells and more."}
+call finish {"note": "Said it"}
+finish
+"#;
+
+fn with_folder(place: &Place) -> Value {
+    json!({
+        "text": "What is this?", "accountId": STAND_IN, "signedIn": STAND_IN,
+        "folder": place.repo(), "git": place.repo().join(".git"),
+    })
+}
+
+/// It gets a copy of the last commit where the folder stands, and each later run a new one.
+#[test]
+fn a_thread_reads_the_last_commit_of_a_folder_and_says_which() {
+    let place = Place::new();
+    place.script("thread", READS);
+    let before = place.untouched_part();
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = orchard.tap("/api/threads", &with_folder(&place));
+    let first = place.git(&["rev-parse", "own-work"]).trim().to_owned();
+    let read = json!({ "branch": "own-work", "commit": first });
+    assert_eq!(
+        thread["reads"],
+        json!({ "folder": place.repo(), "at": read })
+    );
+    until_taken(&orchard, &thread);
+    let committed = [
+        (".gitignore", "build/\n"),
+        ("README.md", "Bells\n"),
+        ("todo.sh", "! grep -r TODO --include='*.txt' .\n"),
+    ];
+    let committed = committed.map(|(name, text)| (name.to_owned(), text.to_owned()));
+    assert_eq!(readable(&place), committed, "nothing that has no commit");
+    let run = run_of(&place, 1);
+    let brief = call(&place, &run, "get_brief", &json!({})).unwrap();
+    let files = text(&brief["projectFiles"]);
+    assert!(files.contains("/readable/"), "{files}");
+    let purpose = text(&brief["purpose"]);
+    for part in ["“repo”", &first, "own-work", "without a commit is missing"] {
+        assert!(purpose.contains(part), "{part}: {purpose}");
+    }
+    let whole = place.repo();
+    assert!(!purpose.contains(whole.to_str().unwrap()), "{purpose}");
+    orchard.tap(&at(&thread, "/stop"), &json!({ "generation": 1 }));
+    let stopped = until(&orchard, &thread, "stopped");
+    orchard.tap(&at(&thread, "/messages"), &write(&stopped, None));
+    let done = until(&orchard, &thread, "idle");
+    place.assert_untouched(&before);
+
+    // The owner commits, and the next run reads that. The first answer still names the older commit.
+    place.git(&["commit", "--quiet", "--no-verify", "--message=More"]);
+    let second = place.git(&["rev-parse", "own-work"]).trim().to_owned();
+    let more = write(&done, Some("And now?"));
+    let now = orchard.tap(&at(&thread, "/messages"), &more);
+    assert_eq!(now["reads"]["at"]["commit"], second);
+    until(&orchard, &thread, "idle");
+    let talk = orchard.get(&at(&thread, "/messages"));
+    let commits = talk.as_array().unwrap().iter();
+    let commits: Vec<_> = commits.map(|one| &one["read"]["commit"]).collect();
+    assert_eq!(
+        commits,
+        [&Value::Null, &json!(first), &Value::Null, &json!(second)]
+    );
+    assert_eq!(orchard.get("/api/projects"), json!([]));
+    assert!(orchard.stop().success());
+}
+
+/// The words of the owner stay unsent, and no run answers as if it had read the folder.
+#[test]
+fn a_folder_that_cannot_be_read_starts_nothing() {
+    let place = Place::new();
+    place.script(
+        "thread",
+        "call take_messages {}\ncall reply_to_owner {\"answers\": 1, \"text\": \"Bells.\"}\n\
+         call finish {\"note\": \"Said it\"}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let with = |field: &str, value: Value| {
+        let mut body = with_folder(&place);
+        body[field] = value;
+        orchard.refused("/api/threads", &body)
+    };
+    let plain = place.path("plain");
+    fs::create_dir(&plain).unwrap();
+    let (status, why) = with("folder", json!(plain));
+    assert!(status == 400 && why.contains("not the top folder of a git repository"), "{why}");
+    assert_eq!(with("folder", json!(place.path("nothing"))).0, 400);
+    assert_eq!(with("git", Value::Null).0, 400, "nobody confirmed where it leads");
+    let (status, why) = with("git", json!(plain.join(".git")));
+    assert!(status == 409 && why.contains("belongs to the repository"), "{why}");
+    git(&plain, &["init", "--quiet", "--initial-branch=main"]);
+    let mut empty = with_folder(&place);
+    empty["folder"] = json!(plain);
+    empty["git"] = json!(plain.join(".git"));
+    let (status, why) = orchard.refused("/api/threads", &empty);
+    assert!(status < 500 && why.contains("main"), "no commit yet: {status} {why}");
+    assert_eq!(orchard.get("/api/threads"), json!([]));
+
+    let thread = orchard.tap("/api/threads", &with_folder(&place));
+    let done = until(&orchard, &thread, "idle");
+    let refused = || orchard.refused(&at(&thread, "/messages"), &write(&done, Some("And now?"))).1;
+    let head = place.git(&["rev-parse", "HEAD"]);
+    place.git(&["checkout", "--quiet", "--detach"]);
+    let why = refused();
+    assert!(why.contains("stands on no branch"), "{head}: {why}");
+    fs::rename(place.repo(), place.path("moved")).unwrap();
+    let why = refused();
+    assert!(why.contains("is not there"), "{why}");
+    // Another repository in its place is not the one that the owner chose.
+    fs::rename(&plain, place.repo()).unwrap();
+    fs::remove_dir_all(place.repo().join(".git")).unwrap();
+    fs::write(place.repo().join(".git"), format!("gitdir: {}\n", place.path("moved/.git").display())).unwrap();
+    let why = refused();
+    assert!(why.contains("belongs to the repository"), "{why}");
+    assert_eq!(orchard.get(&at(&thread, ""))["newest"], done["newest"]);
+}
