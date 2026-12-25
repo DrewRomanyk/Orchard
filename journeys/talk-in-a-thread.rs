@@ -525,8 +525,15 @@ async fn a_thread_reads_one_folder_and_each_answer_keeps_its_commit() -> Result<
         begun.await
     };
     let (id, handed) = done(start(&bells("one")).await?);
-    // The same tap again, after the owner committed: still that thread, and still what its run got.
-    assert_eq!(start(&bells("two")).await?, Tapped::Repeat(id.clone()));
+    // The same tap again, when nobody can look at the folder: still that thread, as it began.
+    let mut again = bells("one");
+    again.folder.path = "/gone".into();
+    again.at.branch.clear();
+    assert_eq!(start(&again).await?, Tapped::Repeat(id.clone()));
+    assert_eq!(
+        start(&bells("two")).await?,
+        Tapped::Refused(Refusal::Conflict)
+    );
     assert_eq!(desk.thread(&id).await?.reads, Some(bells("one")));
     let standing = store.standing(&handed.worker).await?.unwrap();
     assert_eq!(standing.reads, Some(bells("one")));

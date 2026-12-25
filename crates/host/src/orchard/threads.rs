@@ -80,10 +80,12 @@ impl Orchard {
         fits("The message", start.text.trim(), LONGEST_MESSAGE)?;
         let tap = tap(owner, &start.request_id);
         let asks = asks::asked(start.asks.as_ref());
-        let mut reads = None;
+        let mut reads = asked_to_read(&start)?;
         if !self.store.was_made(tap).await? {
             self.may_begin(&start.account_id, &asks).await?;
-            reads = self.folder_to_read(&start).await?;
+            if let Some(asked) = reads {
+                reads = Some(self.folder_to_read(asked).await?);
+            }
         }
         let _turn = self.owner_turn.lock().await;
         let (account, base) = if self.store.was_made(tap).await? {
@@ -187,29 +189,19 @@ impl Orchard {
 
     /// The folder that a new thread reads, by the same rules as one of a project, and the commit that
     /// the owner saw. That is what the first run gets.
-    async fn folder_to_read(&self, start: &StartThread) -> Reply<Option<store::FolderRead>> {
-        let (folder, git, commit) = match (&start.folder, &start.git, &start.commit) {
-            (None, None, None) => return Ok(None),
-            (Some(folder), Some(git), Some(commit)) => (folder, git, commit),
-            _ => {
-                let why = "A thread that reads a folder needs `folder`, `git` and `commit`.";
-                return Err(Refusal::new(Problem::Invalid, why));
-            }
-        };
-        let real = real_folder(folder)?;
+    async fn folder_to_read(&self, asked: store::FolderRead) -> Reply<store::FolderRead> {
+        let mut folder = asked.folder;
+        let real = real_folder(&folder.path)?;
         self.not_in_a_demo(&real)?;
-        same_repository(&real, git).await?;
-        let folder = store::Folder {
-            path: real.to_string_lossy().into_owned(),
-            git: git.clone(),
-        };
+        same_repository(&real, &folder.git).await?;
+        folder.path = real.to_string_lossy().into_owned();
         let at = self.read_folder(&folder).await?;
-        if at.commit != *commit {
+        if at.commit != asked.at.commit {
             return Err(outdated(
                 "This folder has another last commit now than the one the page showed.",
             ));
         }
-        Ok(Some(store::FolderRead { folder, at }))
+        Ok(store::FolderRead { folder, at })
     }
 
     /// The commit that every run in a thread begins with.
@@ -316,6 +308,28 @@ fn message(view: TalkView) -> ThreadMessage {
         state: told.state,
         read,
     }
+}
+
+/// The folder as the page sent it. Nothing looked at it yet, so its branch is not known.
+fn asked_to_read(start: &StartThread) -> Reply<Option<store::FolderRead>> {
+    let (folder, git, commit) = match (&start.folder, &start.git, &start.commit) {
+        (None, None, None) => return Ok(None),
+        (Some(folder), Some(git), Some(commit)) => (folder, git, commit),
+        _ => {
+            let why = "A thread that reads a folder needs `folder`, `git` and `commit`.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+    };
+    Ok(Some(store::FolderRead {
+        folder: store::Folder {
+            path: folder.clone(),
+            git: git.clone(),
+        },
+        at: store::ReadAt {
+            branch: String::new(),
+            commit: commit.clone(),
+        },
+    }))
 }
 
 #[test]
