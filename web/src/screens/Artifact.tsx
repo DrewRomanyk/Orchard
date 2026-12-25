@@ -7,6 +7,7 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { Again, Build, Chart, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
+import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { allowedBy, howWord, valueSaid } from "../ui/kinds.ts";
 import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
@@ -19,7 +20,7 @@ import { Note, takesNotes } from "./Note.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
-const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, chart: Chart, metric: Chart };
+const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, chart: Chart, metric: Chart };
 
 export function KindIcon({ icon, large = false }: { icon: string | undefined; large?: boolean }) {
   const One = (icon !== undefined && Object.hasOwn(ICONS, icon) ? ICONS[icon] : undefined) ?? Thing;
@@ -55,7 +56,7 @@ export function ArtifactPage({ taskId, id }: { taskId: string; id: string }) {
   const task = useRead(paths.read.task(taskId));
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-3 pb-16 font-sans text-base sm:px-6">
-      <p><a href={href(["tasks", taskId])} className="inline-flex min-h-8 items-center font-semibold text-primary touch:min-h-touch">← {task.value ? <Inert text={task.value.title} /> : "Back to the task"}</a></p>
+      <p><a href={href(["tasks", taskId])} className="inline-flex min-h-8 items-center font-semibold text-primary touch:min-h-touch"><span className="whitespace-pre">← </span>{task.value ? <Inert text={task.value.title} /> : "Back to the task"}</a></p>
       <WaitPage of={task} name="task">{(now) => <ArtifactView id={id} task={now} page />}</WaitPage>
     </div>
   );
@@ -85,6 +86,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const asks: Asks = {
     look: lookAgain,
     open: (url) => { if (busy) return false; open(url); return true; },
+    named: (name) => kind?.actions.find((one) => one.name === name)?.title,
     suggest: (name, input, proposal, answered) => {
       const action = kind?.actions.find((one) => one.name === name);
       if (!action || !kind) return "This kind has no such action.";
@@ -104,7 +106,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const beginTask = () => {
     const key = `new-task ${task.projectId}`;
     // What the owner began to write there stays.
-    if (host.draft(key) === undefined) host.setDraft(key, { title: "", outcome: `About “${title}”${artifact.link ? `, ${artifact.link}` : ""}:\n` });
+    if (host.draft(key) === undefined) host.setDraft(key, { title: "", outcome: `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n` });
     go(href(["projects", task.projectId, "new"]));
   };
   const Heading = page ? Title : null;
@@ -133,19 +135,17 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {drafts.map((one) => <Draft key={one.id} draft={one} artifact={artifact} action={of(one.action)} ask={ask} />)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} />}
 
-      <dl className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-px overflow-clip rounded-lg border border-border bg-border" aria-label="How it is now">
-        {fields.map((field) => (
-          <div key={field.name} className="grid content-start gap-0.5 bg-background px-3 py-2">
-            <dt className="truncate text-xs text-muted-foreground"><Inert text={field.title} /></dt>
-            <dd className="grid font-semibold"><FieldValue field={field} /></dd>
-          </div>
-        ))}
-        {/* An empty rest of the last row would show the line color. */}
-        <div aria-hidden="true" className="col-end-[-1] hidden bg-background" />
-      </dl>
+      <Fields of={fields} />
 
       {kind && artifact.panel && <Panel artifact={artifact} kind={kind} asks={asks} />}
 
+      <Happened artifact={artifact} newest={newest} of={of} />
+      {artifact.entries.length > 0 && (
+        <More title={<>What people wrote there <span className="font-normal text-muted-foreground">({artifact.entries.length}{artifact.more && " of more"})</span></>}>{() => (
+          <ul className="grid w-full list-none gap-3">{artifact.entries.map((one) => <li key={one.id}><Entry entry={one} open={open} /></li>)}</ul>
+        )}</More>
+      )}
+      {here?.confirmed && kind && <Wants link={here} kind={kind} artifact={artifact} task={task} />}
       {kind && kind.actions.length > 0 && (
         <Part name="What you can do">
           <ul className="grid list-none divide-y divide-border border-y border-border">
@@ -168,19 +168,32 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         {notes && <More title={<>Leave a note for the worker of <Inert text={notes.name} /></>}>{() => <Note phase={notes} task={task} />}</More>}
         <Button variant="link" className="px-0" onClick={beginTask}>Begin another task about this</Button>
       </div>
-
-      <Happened artifact={artifact} newest={newest} of={of} />
-      {artifact.entries.length > 0 && (
-        <More title={<>What people wrote there <span className="font-normal text-muted-foreground">({artifact.entries.length}{artifact.more && " of more"})</span></>}>{() => (
-          <ul className="grid w-full list-none gap-3">{artifact.entries.map((one) => <li key={one.id}><Entry entry={one} open={open} /></li>)}</ul>
-        )}</More>
-      )}
-      {here?.confirmed && kind && <Wants link={here} kind={kind} artifact={artifact} task={task} />}
       {here && <More title="Take it off this task">{() => <Leave link={here} artifact={artifact} task={task} />}</More>}
 
       {kind && <AskToAct artifact={artifact} kind={kind} question={question} close={() => ask(undefined)} />}
       {kind && <ChooseWhoMay about={choosing && { artifact, kind, action: choosing, projectId: task.projectId, taskId: task.id }} close={() => choose(undefined)} />}
       <OpenLink url={link} close={() => open(undefined)} />
+    </div>
+  );
+}
+
+/** So many fields are in sight. A kind puts what matters first. */
+const FACTS = 6;
+
+/** What Orchard knows, in its own hand. A panel can add to it and never hide it. */
+function Fields({ of }: { of: ArtifactField[] }) {
+  const [all, setAll] = useState(of.length <= FACTS + 2);
+  return (
+    <div className="grid justify-items-start gap-1">
+      <dl className="grid w-full grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] overflow-clip rounded-lg border border-border" aria-label="How it is now">
+        {(all ? of : of.slice(0, FACTS)).map((field) => (
+          <div key={field.name} className="-mr-px -mb-px grid content-start gap-0.5 border-r border-b border-border px-3 py-2">
+            <dt className="text-xs font-normal text-muted-foreground"><Inert text={field.title} /></dt>
+            <dd className="grid font-semibold"><FieldValue field={field} /></dd>
+          </div>
+        ))}
+      </dl>
+      {of.length > FACTS + 2 && <Button variant="link" className="px-0" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${of.length}`}</Button>}
     </div>
   );
 }
@@ -261,7 +274,7 @@ export function Entry({ entry: { by, byId, text, at, sort, link, edited, ours, o
 const changed = ({ was, is }: ArtifactNews) => (was === undefined || is === undefined ? undefined : `${valueSaid(undefined, was)} → ${valueSaid(undefined, is)}`);
 
 type Line = { key: string; at: string; news?: ArtifactNews; action?: ArtifactAction };
-const AT_FIRST = 6;
+const AT_FIRST = 4;
 
 /** What happened outside and what Orchard did there, with whose yes it was. */
 function Happened({ artifact, newest, of }: { artifact: Artifact; newest: number; of: (name: string) => KindAction | undefined }) {
@@ -290,7 +303,7 @@ function Happened({ artifact, newest, of }: { artifact: Artifact; newest: number
           ))}
         </ol>
       )}
-      {lines.length > most && <Button variant="outline" className="justify-self-start" onClick={() => setMost(most + 20)}>Show {Math.min(20, lines.length - most)} more</Button>}
+      {lines.length > most && <Button variant="outline" className="justify-self-start" onClick={() => setMost(most + 20)}>Show {Math.min(20, lines.length - most)} earlier</Button>}
     </section>
   );
 }
@@ -365,7 +378,7 @@ function Wants({ link, kind, artifact, task }: { link: ArtifactLink; kind: Kind;
   if (!kind.events.length) return null;
   return (
     <Part name="What the task hears">
-      <p>{waitsNow(task, artifact.id) ?? (wakes.length ? <>An agent that waits goes on when: <Inert text={list(wakes.map((one) => one.toLowerCase()))} />.</> : "Nothing of it wakes an agent.")} {phase && <>It goes only to <Inert text={phase.name} />.</>}</p>
+      <p>{waitsNow(task, artifact.id) ?? (wakes.length ? <>An agent that waits goes on with <Inert text={list([...wakes.slice(0, 3).map((one) => `“${one}”`), ...(wakes.length > 3 ? [`${wakes.length - 3} more`] : [])])} />.</> : "Nothing of it wakes an agent.")} {phase && <>It goes only to <Inert text={phase.name} />.</>}</p>
       <More title="Choose for each">{() => (
         <>
           <ul className="grid w-full list-none divide-y divide-border">

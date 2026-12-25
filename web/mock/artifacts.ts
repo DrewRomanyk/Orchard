@@ -9,123 +9,124 @@ import { asPanel } from "./panel.ts";
 const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const file = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 const PULL = "orchard/pull-request";
-const FLAG = "orchard/feature-flag";
+const FLAG = "orchard/flag-file";
 const HERE = "https://github.example/orchard/orchard/pull/482";
 
-function kinds(): T.Kind[] {
-  return [
-    {
-      id: PULL, title: "Pull request", icon: "pull-request", version: "1.0.0", description: "The checks, reviews and comments of a pull request at GitHub.", own: true,
-      folder: "/Users/you/orchard/kinds/pull-request", command: "node ./main.mjs", token: "gh auth token", reaches: ["Reads and writes pull requests at api.github.com, as the account that gh is signed in with."],
-      shown: "k-pull-1", hasPanel: true, changed: [], people: [], everyone: false, agreedAt: at(6000), yesAt: at(6000), moments: ["result_accepted"],
-      finds: [{ says: "The address of a pull request", example: "https://github.com/you/project/pull/12" }],
-      fields: [
-        { name: "state", title: "State", type: "choice", closed: true, values: ["open", "draft", "merged", "closed"] }, { name: "checks", title: "Checks", type: "choice", closed: true, values: ["running", "passed", "failed"] },
-        { name: "approvals", title: "Approvals", type: "number", closed: true, values: [] }, { name: "open_comments", title: "Open comments", type: "number", closed: true, values: [] },
-        { name: "conflicts", title: "Conflicts", type: "yes_no", closed: true, values: [] }, { name: "base", title: "Goes into", type: "text", closed: false, values: [] },
-      ],
-      entries: [{ name: "comment", title: "Comment" }, { name: "review", title: "Review" }],
-      events: [
-        { name: "check_failed", says: "A check failed", suggests: "wake" }, { name: "checks_passed", says: "All checks passed", suggests: "batch" }, { name: "pushed", says: "There is a new commit", suggests: "observe" },
-        { name: "review_written", says: "Somebody reviewed it", suggests: "wake" }, { name: "comment_written", says: "Somebody commented", suggests: "wake" }, { name: "merged", says: "It was merged", suggests: "observe" },
-      ],
-      actions: [
-        {
-          name: "comment", title: "Comment", says: "Writes a comment, or an answer to one.", changes: "Your comment stands below the pull request.", protects: "Nothing. A comment can be written at any time.", seenByOthers: true, canBeUndone: true, suggests: [],
-          risk: "Whoever follows the pull request may get a mail at once, also if you delete the comment.",
-          input: [{ name: "text", title: "Comment", type: "text", values: [], optional: false }, { name: "answers", title: "Answers the comment", type: "text", values: [], optional: true }],
-        },
-        {
-          name: "merge", title: "Merge", says: "Puts the pull request into its base branch.", changes: "The changes are in the base branch, and the pull request is closed.", protects: "GitHub merges exactly the commit that you looked at, or refuses.", seenByOthers: true, canBeUndone: false,
-          suggests: [{ field: "checks", is: "passed" }, { field: "approvals", atLeast: 1 }, { field: "open_comments", atMost: 0 }, { field: "conflicts", is: false }],
-          input: [{ name: "method", title: "How", type: "choice", values: ["squash", "merge", "rebase"], optional: false }, { name: "delete_branch", title: "Delete its branch afterwards", type: "yes_no", values: [], optional: true }],
-        },
-        { name: "rerun", title: "Run the failed checks again", says: "Asks GitHub to run them once more.", changes: "The failed checks run again.", protects: "They run for the commit that you looked at.", seenByOthers: true, canBeUndone: true, suggests: [], input: [] },
-      ],
-    },
-    {
-      id: FLAG, title: "Feature flag", icon: "switch", version: "1.0.0", description: "One flag that stands in a JSON file on this computer.", own: true,
-      folder: "/Users/you/orchard/kinds/feature-flag", command: "node ./main.mjs", reaches: ["Reads and writes the files that you name, and nothing else. No network."],
-      shown: "k-flag-1", hasPanel: true, changed: [], people: [], everyone: false, agreedAt: at(6000), yesAt: at(6000), moments: [],
-      finds: [{ says: "The full path of its file", example: "/Users/you/shop/new-menu.flag.json" }],
-      fields: [
-        { name: "state", title: "State", type: "choice", closed: true, values: ["on", "off"] }, { name: "percent", title: "People who get it", type: "number", closed: true, values: [] },
-        { name: "test", title: "Test", type: "choice", closed: true, values: ["running", "passed", "failed"] }, { name: "errors", title: "Errors in 1,000 calls", type: "number", closed: true, values: [] },
-      ],
-      entries: [], events: [{ name: "changed", says: "The flag was changed", suggests: "batch" }, { name: "test_failed", says: "The test failed", suggests: "wake" }],
-      actions: [{
-        name: "set_percent", title: "Change how many people get it", says: "Writes the new number into the file.", changes: "{percent} % of the people get it.", protects: "The flag still says what it said when you looked.", seenByOthers: true, canBeUndone: true,
-        suggests: [{ field: "test", is: "passed" }, { field: "errors", atMost: 5 }], input: [{ name: "percent", title: "Percent", type: "number", values: [], optional: false, atLeast: 0, atMost: 100 }],
-      }],
-    },
-    {
-      id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
-      folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
-      shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
-      fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"] }], entries: [], events: [],
-      actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], optional: false }] }],
-    },
-  ];
+/** What stands in the `kind.json` of a kind, as far as the mock reads it. */
+interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "description" | "reaches" | "finds"> {
+  name: string; command: string[]; token?: string[]; moments?: string[];
+  fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; tones?: Record<string, T.Tone> })[];
+  entries?: T.KindEntry[];
+  events: T.KindEvent[];
+  actions: (Omit<T.KindAction, "input" | "suggests"> & { input: (Omit<T.KindInput, "values" | "optional"> & { values?: string[]; optional?: boolean })[]; suggests?: T.Condition[] })[];
 }
+const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.json`)) as Manifest;
+
+/** One of the kinds that come with Orchard, from its own file. */
+function own(name: string): T.Kind {
+  const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions, command, token, moments = [], name: id } = manifest(name);
+  return {
+    id, version, title, description, reaches, own: true, folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: true, changed: [], people: [], everyone: false,
+    agreedAt: at(6000), yesAt: at(6000), moments, finds: finds.map(({ says, example }) => ({ says, example })), entries, ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
+    fields: fields.map(({ name: field, title: called, type, values = [] }) => ({ name: field, title: called, type, values, closed: type !== "text" && type !== "link" })),
+    events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
+    actions: actions.map(({ input, suggests = [], ...rest }) => ({ ...rest, suggests, input: input.map(({ values = [], optional = false, ...one }) => ({ ...one, values, optional })) })),
+  };
+}
+
+function kinds(): T.Kind[] {
+  return [own("pull-request"), own("flag-file"), {
+    id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
+    folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
+    shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
+    fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"] }], entries: [], events: [],
+    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], optional: false }] }],
+  }];
+}
+
+const TONES = Object.fromEntries(["pull-request", "flag-file"].map((name) => [manifest(name).name, Object.fromEntries(manifest(name).fields.map((field) => [field.name, field.tones ?? {}]))]));
+
+/** The fields of a reading, in the order and with the words of its kind. */
+const reading = (kindId: string, values: Record<string, string | number | boolean | undefined>): T.ArtifactField[] =>
+  kinds().find(({ id }) => id === kindId)!.fields.map(({ name, title, type }) => {
+    const value = values[name];
+    const tone = TONES[kindId]?.[name]?.[String(value)];
+    return { name, title, type, ...(value !== undefined && { value }), ...(tone && { tone }) };
+  });
 
 type Kept = Omit<T.Artifact, "rules" | "panel" | "asks" | "unseen"> & { seen: number };
 
 const entry = (id: string, sort: string, by: string, minutes: number, text: string, more: Partial<T.ArtifactEntry> = {}): T.ArtifactEntry =>
-  ({ id, sort, by, byId: by, at: at(minutes), text, edited: false, ours: false, link: `${HERE}#${id}`, ...more });
+  ({ id, sort, by, byId: `github.com/${by.length * 17}`, at: at(minutes), text, edited: false, ours: false, link: `${HERE}#${id}`, ...more });
+
+const VERSION = "9f31c2e7ab04d6c1f7e0b2a95d3c8841aa6f0e27";
+const OLDER = "41c0aa2f9d10b7e3c85a6f21d09e4b37cc18f562";
 
 function pullRequest(): Kept {
-  const long = entry("c1", "Comment", "mira", 40, "Does this still fit with a <b>very</b> long account name? It ran over the button for me at 360 px.");
-  const nit = entry("c2", "Comment", "jonas", 31, "Nit: the name says plan, but this holds the account.");
-  const review = entry("r1", "Review", "mira", 38, "Reads well now. Two small things inline.");
+  const long = entry("line-501", "Comment on a line", "mira", 40, "web/src/screens/Limit.tsx:48\nDoes this still fit with a <b>very</b> long account name? It ran over the button for me at 360 px.");
+  const nit = entry("line-502", "Comment on a line", "jonas", 31, "crates/host/src/data.rs:112\nThe name says plan, but this holds the account.");
+  const review = entry("review-77", "Review", "mira", 38, "Approved\nReads well now. Two small things inline.");
+  const comment = manifest("pull-request").actions.find(({ name }) => name === "answer")!;
+  const text = "Good catch. A long name now wraps, and a test holds it at 360 px. See 9f31c2e.";
   return {
-    id: "art-pull", kindId: PULL, kind: "Pull request", icon: "pull-request", title: "Show who pays before every start", link: HERE, state: "known", reading: 14, readAt: at(1), version: "9f31c2e7ab04", actsAs: "drew", seen: 3,
-    fields: [
-      { name: "state", title: "State", type: "choice", value: "open" }, { name: "checks", title: "Checks", type: "choice", value: "running" }, { name: "approvals", title: "Approvals", type: "number", value: 1, tone: "good" },
-      { name: "open_comments", title: "Open comments", type: "number", value: 2, tone: "warn" }, { name: "conflicts", title: "Conflicts", type: "yes_no", value: false }, { name: "base", title: "Goes into", type: "text", value: "main" },
-    ],
-    links: [{ id: "link-pull", taskId: "t-pays", role: "The pull request of this task", wants: [{ event: "check_failed", how: "wake" }, { event: "comment_written", how: "wake" }, { event: "pushed", how: "observe" }], by: "owner", confirmed: true, number: 1 }],
-    entries: [nit, review, long, entry("c3", "Comment", "mira", 190, "Could this be a constant?", { olderVersion: "41c0aa2f9d10" })], more: false,
+    id: "art-pull", kindId: PULL, kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3,
+    fields: reading(PULL, {
+      state: "open", draft: false, checks: "waiting", merge: "blocked", review: "approved", approvals: 1, older_approvals: 0, changes_requested: 0, reviews_awaited: 1, open_conversations: 2, conflicts: false, behind: 0, stacked: false,
+      in_queue: false, auto_merge: false, from_fork: false, files: 6, added: 214, removed: 38, number: 482, repository: "orchard/orchard", base: "main", head: "orchard/show-who-pays", author: "drew", labels: "page", merge_methods: "squash, merge",
+    }),
+    links: [{ id: "link-pull", taskId: "t-pays", role: "The pull request of this task", wants: [{ event: "checks_failed", how: "wake" }, { event: "line_comment_written", how: "wake" }, { event: "new_commits", how: "observe" }], by: "owner", confirmed: true, number: 1 }],
+    entries: [nit, review, long, entry("line-490", "Comment on a line", "mira", 190, "web/src/screens/Limit.tsx:20\nCould this be a constant?", { olderVersion: OLDER })], more: false,
     news: [
-      { id: 5, event: "comment_written", says: "Somebody commented", at: at(31), reading: 14, entry: nit },
-      { id: 4, event: "review_written", says: "Somebody reviewed it", at: at(38), reading: 13, entry: review },
-      { id: 3, event: "pushed", says: "There is a new commit", at: at(55), reading: 11, version: "9f31c2e7ab04" },
-      { id: 2, event: "check_failed", says: "A check failed", at: at(180), reading: 8, version: "41c0aa2f9d10", was: "running", is: "failed" },
+      { id: 5, event: "line_comment_written", says: "Somebody wrote about a line", at: at(31), reading: 14, entry: nit },
+      { id: 4, event: "review_written", says: "Somebody reviewed it, or a review was dismissed", at: at(38), reading: 13, entry: review },
+      { id: 3, event: "new_commits", says: "It has other commits", at: at(55), reading: 11, version: VERSION },
+      { id: 2, event: "checks_failed", says: "A check failed", at: at(180), reading: 8, version: OLDER, was: "waiting", is: "failed" },
     ],
     actions: [{
-      id: "act-draft", artifactId: "art-pull", artifact: "Show who pays before every start", action: "comment", title: "Comment", state: "asks", by: "agent", taskId: "t-pays", at: at(12), version: "9f31c2e7ab04",
-      input: [{ name: "text", value: "Good catch. A long name now wraps, and a test holds it at 360 px. See 9f31c2e." }, { name: "answers", value: "c1" }],
-      changes: "Your comment stands below the pull request.", protects: "Nothing. A comment can be written at any time.", risk: "Whoever follows the pull request may get a mail at once, also if you delete the comment.", seenByOthers: true, canBeUndone: true, actsAs: "drew",
+      id: "act-draft", artifactId: "art-pull", artifact: "Show who pays before every start", action: "answer", title: comment.title, state: "asks", by: "agent", taskId: "t-pays", at: at(12), version: VERSION,
+      input: [{ name: "comment", value: "line-501" }, { name: "text", value: text }],
+      changes: comment.changes, protects: comment.protects, ...(comment.risk && { risk: comment.risk }), seenByOthers: true, canBeUndone: false, actsAs: "drew",
       why: "mira asked whether a long account name still fits. The change is in the last commit.",
     }],
     data: JSON.stringify({
-      number: 482, repository: "orchard/orchard", branch: "orchard/show-who-pays", author: "drew", added: 214, removed: 38, files: 6, commits: 4,
-      checks: [{ name: "Unit tests", state: "passed", seconds: 74 }, { name: "Lint", state: "passed", seconds: 18 }, { name: "Types", state: "passed", seconds: 22 }, { name: "Browser tests", state: "running", seconds: 131 }],
-      threads: [
-        { id: "c1", path: "web/src/screens/Limit.tsx", line: 48, resolved: false }, { id: "c2", path: "crates/host/src/data.rs", line: 112, resolved: false }, { id: "c3", path: "web/src/screens/Limit.tsx", line: 20, resolved: true },
+      checks: [
+        { name: "Unit tests", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
+        { name: "Types", workflow: "CI", state: "passed", required: false, says: "success", link: `${HERE}/checks?run=3`, started: at(56), finished: at(55.6) }, { name: "Browser tests", workflow: "CI", state: "running", required: true, says: "pending", link: `${HERE}/checks?run=4`, started: at(4), finished: null },
       ],
+      files: [["web/src/screens/Limit.tsx", 92, 21], ["web/tests/browser/limit.spec.ts", 61, 0], ["crates/host/src/data.rs", 34, 9], ["crates/host/src/types/account.rs", 18, 4], ["web/src/ui/words.ts", 7, 4], ["web/AGENTS.md", 2, 0]].map(([path, added, removed]) => ({ path, change: "modified", added, removed })),
+      reviews: [{ id: "review-77", by: "mira", state: "approved", may_approve: true, current: true, at: at(38), link: `${HERE}#review-77` }],
+      awaited: [{ name: "jonas", code_owner: true }],
+      conversations: [
+        { file: "web/src/screens/Limit.tsx", line: 48, resolved: false, outdated: false, comments: ["line-501"] }, { file: "crates/host/src/data.rs", line: 112, resolved: false, outdated: false, comments: ["line-502"] },
+        { file: "web/src/screens/Limit.tsx", line: null, resolved: true, outdated: true, comments: ["line-490"] },
+      ],
+      chain: [{ number: 482, title: "Show who pays before every start", link: HERE, head: "orchard/show-who-pays", base: "main", draft: false, here: true }], queue: null,
     }),
   };
 }
 
-const errors = [3, 2, 3, 2, 2, 1, 2, 2, 1, 2, 2, 2];
+/** What the program of the flag reads out of its file. */
+const shares = (percent: number) => ({
+  variants: { new: true, classic: false }, shares: [["new", percent], ["classic", 100 - percent]],
+  targeting: { fractional: [{ var: "targetingKey" }, ["new", percent], ["classic", 100 - percent]] },
+});
+const flagFields = (state: string, percent: number) => reading(FLAG, { state, default_variant: "classic", targeting: "fractional", variant: "new", percent });
+
 function flag(): Kept {
+  const { title, protects, changes } = manifest("flag-file").actions.find(({ name }) => name === "advance")!;
   return {
-    id: "art-flag", kindId: FLAG, kind: "Feature flag", icon: "switch", title: "pays.shown", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9,
-    fields: [
-      { name: "state", title: "State", type: "choice", value: "on", tone: "good" }, { name: "percent", title: "People who get it", type: "number", value: 10 },
-      { name: "test", title: "Test", type: "choice", value: "running" }, { name: "errors", title: "Errors in 1,000 calls", type: "number", value: 2 },
-    ],
-    links: [{ id: "link-flag", taskId: "t-pays", role: "Turns it on for people", wants: [{ event: "test_failed", how: "wake" }], by: "owner", confirmed: true, number: 1 }],
-    entries: [], more: false, news: [{ id: 9, event: "changed", says: "The flag was changed", at: at(130), reading: 7, version: "v7" }],
+    id: "art-flag", kindId: FLAG, kind: manifest("flag-file").title, icon: "flag", title: "who-pays", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9,
+    fields: flagFields("on", 15), data: JSON.stringify(shares(15)),
+    links: [{ id: "link-flag", taskId: "t-pays", role: "Turns it on for people", wants: [{ event: "full", how: "wake" }], by: "owner", confirmed: true, number: 1 }],
+    entries: [], more: false, news: [{ id: 9, event: "split_changed", says: "The share for the first variant changed", at: at(130), reading: 7, version: "v7", was: 5, is: 15 }],
     actions: [{
-      id: "act-flag", artifactId: "art-flag", artifact: "pays.shown", action: "set_percent", title: "Change how many people get it", state: "did", by: "owner", taskId: "t-pays", at: at(131), decidedAt: at(131), decidedBy: "drew", endedAt: at(130), version: "v6",
-      input: [{ name: "percent", value: 10 }], changes: "10 % of the people get it.", protects: "", seenByOthers: true, canBeUndone: true, says: "10 % of the people get it now.",
+      id: "act-flag", artifactId: "art-flag", artifact: "who-pays", action: "advance", title, state: "did", by: "owner", taskId: "t-pays", at: at(131), decidedAt: at(131), decidedBy: "drew", endedAt: at(130), version: "v6",
+      input: [{ name: "variant", value: "new" }, { name: "percent", value: 15 }], changes, protects, seenByOthers: true, canBeUndone: false, says: "The file has the requested setting.",
     }],
-    data: JSON.stringify({ says: "Shows who pays above every button that starts an agent.", steps: [{ percent: 0, at: at(2880) }, { percent: 1, at: at(1500) }, { percent: 5, at: at(400) }, { percent: 10, at: at(130) }], errors }),
   };
 }
 
-const PANELS: Record<string, string> = { [PULL]: "../../kinds/pull-request/panel.html", [FLAG]: "flag-panel.html" };
+const PANELS: Record<string, string> = { [PULL]: "../../kinds/pull-request/panel.html", [FLAG]: "../../kinds/flag-file/panel.html" };
 
 type Refuse = (error: T.Refusal["error"], message: string) => Error;
 
@@ -244,7 +245,7 @@ export class Artifacts {
 
   find(text: string): T.Found {
     const pull = /^https:\/\/[\w.-]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(text.trim());
-    const named = /^\/.*?([\w.-]+)\.flag\.json$/.exec(text.trim());
+    const named = /^\/[^#]+\.json#(.+)$/.exec(text.trim());
     if (/^https:\/\/tracker\.example\.com\//.test(text.trim())) return { found: [], problems: ["“Ticket” may know this. It waits for your yes in Settings, under Kinds."] };
     const [kindId, theirs, title] = pull ? [PULL, `${pull[1]}#${pull[2]}`, `${pull[1]} #${pull[2]}`] : named ? [FLAG, text.trim(), named[1]!] : [];
     if (kindId === undefined) return { found: [], problems: [] };
@@ -256,7 +257,7 @@ export class Artifacts {
   link(body: T.LinkArtifact): string {
     const there = [...this.all.values()].find((one) => one.kindId === body.kindId && (one.id === `art ${body.theirs}` || one.link?.replace("/pull/", "#").endsWith(`/${body.theirs}`)));
     const base = body.kindId === PULL ? pullRequest() : flag();
-    const one: Kept = there ?? { ...base, id: `art ${body.theirs}`, title: body.kindId === PULL ? body.theirs : base.title, news: [], actions: [], entries: [], links: [], seen: 0 };
+    const one: Kept = there ?? { ...base, id: `art ${body.theirs}`, title: body.kindId === PULL ? body.theirs : body.theirs.split("#").at(-1)!, news: [], actions: [], entries: [], links: [], seen: 0 };
     if (one.links.some(({ taskId }) => taskId === body.taskId)) throw this.#refuse("blocked", "It is linked to this task already.");
     one.links.push({ id: `link-${randomUUID()}`, taskId: body.taskId, role: body.role, wants: body.wants, by: "owner", confirmed: true, number: 1, ...(body.phaseId !== undefined && { phaseId: body.phaseId }) });
     this.all.set(one.id, one);
@@ -271,7 +272,7 @@ export class Artifacts {
     one.fields = one.fields.map(({ tone, ...field }) => {
       const value = fields[field.name];
       if (value === undefined) return { ...field, ...(tone && { tone }) };
-      const next = value === "passed" || value === "merged" ? "good" as const : value === "failed" ? "bad" as const : undefined;
+      const next = TONES[one.kindId]?.[field.name]?.[String(value)];
       return { ...field, value, ...(next && { tone: next }) };
     });
     if (more.entry) one.entries.unshift(more.entry);
@@ -309,20 +310,24 @@ export class Artifacts {
       ...(by === "owner" && { decidedBy: this.owner }), seenByOthers: action.seenByOthers, canBeUndone: action.canBeUndone, ...(one.actsAs && { actsAs: one.actsAs }), ...(action.risk && { risk: action.risk }), says, ...(one.links[0] && { taskId: one.links[0].taskId }), ...more,
     };
     if (state === "did") {
-      const set = (fields: Record<string, string | number>) => { one.fields = one.fields.map((field) => (fields[field.name] === undefined ? field : { ...field, value: fields[field.name]!, ...(field.name === "state" && { tone: "good" as const }) })); };
-      if (name === "set_percent") {
-        const percent = Number(get("percent"));
-        const data = JSON.parse(one.data) as { steps: object[] };
-        set({ percent, state: percent ? "on" : "off" });
-        one.data = JSON.stringify({ ...data, steps: [...data.steps, { percent, at: at(0) }] });
-        one.version = `v${Number((one.version ?? "v0").slice(1)) + 1}`;
-        done.says = `${percent} % of the people get it now.`;
+      const now = (name: string) => one.fields.find((each) => each.name === name)?.value;
+      if (one.kindId === FLAG) {
+        const percent = name === "set_share" || name === "advance" ? get("variant") === "new" ? Number(get("percent")) : 100 - Number(get("percent")) : Number(now("percent"));
+        one.fields = flagFields(String(get("state") ?? now("state")), percent);
+        one.data = JSON.stringify(shares(percent));
+        one.version = `v${Number(one.version!.slice(1)) + 1}`;
+        done.says = "The file has the requested setting.";
       } else if (name === "merge") {
-        set({ state: "merged" });
+        one.fields = one.fields.map((field) => (field.name === "state" ? { ...field, value: "merged", tone: "good" as const } : field));
         done.says = `Merged ${one.version?.slice(0, 7)} into main.`;
-      } else if (name === "comment") {
-        one.entries.unshift(entry(`c${randomUUID().slice(0, 6)}`, "Comment", "drew", 0, String(get("text")), { ours: true }));
-        done.says = "The comment stands below the pull request.";
+      } else if (name === "comment" || name === "answer") {
+        const id = `line-${randomUUID().slice(0, 6)}`;
+        const about = one.entries.find((each) => each.id === get("comment"))?.text.split("\n")[0];
+        one.entries.unshift(entry(id, name === "answer" ? "Comment on a line" : "Comment", "drew", 0, `${about ? `${about}\n` : ""}${String(get("text"))}`, { ours: true }));
+        const data = JSON.parse(one.data) as { conversations: { comments: string[] }[] };
+        data.conversations.find(({ comments }) => comments.includes(String(get("comment"))))?.comments.push(id);
+        one.data = JSON.stringify(data);
+        done.says = "It stands there now.";
       } else done.says ||= action.changes;
       one.reading += 1;
     }

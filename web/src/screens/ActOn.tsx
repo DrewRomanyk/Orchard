@@ -61,7 +61,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
     { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
   );
   const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
-  const early = useEarly(from === "panel");
+  const early = useEarly(answered !== undefined);
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
     <>
@@ -127,7 +127,8 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
   input.map(({ name, value }) => {
     const field = of?.input.find((one) => one.name === name);
     const entry = typeof value === "string" ? artifact.entries.find((one) => one.id === value) : undefined;
-    return `${field?.title ?? name}: ${entry ? `${entry.by ?? "somebody"}, “${entry.text}”` : valueSaid(field?.type, value)}`;
+    // Nobody can read an ID, so what it stands for is here.
+    return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? name}: ${valueSaid(field?.type, value)}`;
   }).join(" · ");
 
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */

@@ -212,7 +212,7 @@ Both sides use `postMessage` with JSON-RPC 2.0. The words are a part of [MCP App
 | `ui/notifications/initialized` | It is ready. Orchard sends the artifact |
 | `orchard/suggest` with `{"action":"set_percent","input":{"percent":25}}` | Orchard opens **its own** question outside of the frame, with this input filled in. The answer comes once the owner decided |
 | `orchard/look` | Orchard looks again, once in ten seconds at most |
-| `ui/open-link` with `{"url":"https://…"}` | Orchard asks whether to open it. The address has to stand in the artifact: its `link`, a field of the type `link` or the `link` of an entry |
+| `ui/open-link` with `{"url":"https://…"}` | Orchard asks whether to open it. The address has to stand in the artifact: as a `link`, or as a whole text anywhere in `data` |
 | `ui/notifications/size-changed` with `{"height":420}` | How high it wants to be. Orchard follows once, before it shows the panel, up to a limit. After that nothing around the frame moves because of it, and a longer panel scrolls |
 | `ping` | An empty answer |
 

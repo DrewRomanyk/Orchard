@@ -1,155 +1,215 @@
 <!doctype html>
 <html lang="en">
+<!-- contracts/artifact says what a panel can do and what not. -->
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Flag rollout</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feature flag</title>
 <style>
-:root { color-scheme:light; --ink:#182820; --muted:#52655c; --paper:#f4f7f3; --card:white; --line:#d3dfd6; --accent:#126044; --on:#fff }
-:root[data-theme=dark] { color-scheme:dark; --ink:#edf6f0; --muted:#afc5bb; --paper:#101b18; --card:#182722; --line:#385147; --accent:#8ae3b9; --on:#0a3024 }
-* { box-sizing:border-box }
-body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.5 system-ui,sans-serif; overflow-wrap:anywhere; accent-color:var(--accent) }
-main { max-width:46rem; margin:auto; padding:clamp(12px,4vw,26px) }
-header, .row, .bucket { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px }
-header>div,.bucket>div { flex:1; min-width:8rem }
-h1,h2,p { margin:0 }
-h1 { font-size:1.5rem; letter-spacing:-.03em }
-h2,small { font-size:.76rem; font-weight:700; text-transform:uppercase; letter-spacing:.09em; color:var(--muted) }
-section { margin:14px 0; padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--card) }
-button,select { max-width:100%; font:inherit; font-weight:600; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:9px 13px; min-height:44px; border-radius:10px }
-button { cursor:pointer }
-button:hover:enabled { border-color:var(--accent) }
-button:disabled { opacity:.55; cursor:default }
-:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
-.primary { color:var(--on); background:var(--accent); border-color:transparent }
-#summary,#history,#status,code { color:var(--muted); margin-top:8px }
-.bucket { padding:12px 0; border-bottom:1px solid var(--line) }
-.bucket:last-child { border:0; padding-bottom:0 }
-code { display:block; white-space:pre-wrap; font-size:.85rem; max-height:9rem; overflow:auto }
-output { font-size:2rem; font-weight:650; color:var(--accent); font-variant-numeric:tabular-nums }
-input { width:100%; min-height:44px; margin:12px 0; cursor:pointer }
-#editor { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
-#status { min-height:1.5em }
-</style>
-<main>
-<header><div><small id="state">Flagd</small><h1 id="title">Waiting for a reading</h1></div>
-<button id="refresh">Refresh</button><button id="toggle" hidden></button></header>
-<section id="config" hidden>
-<h2 id="mode"></h2><p id="summary"></p>
-<details id="details"><summary>See the rule in the file</summary><code id="rule" tabindex="0"></code></details>
-<div id="editor" hidden>
-<div class="row"><label for="variant">Share that gets</label><select id="variant"></select></div>
-<div class="row"><label for="share">Proposed share</label><output id="value" for="share"></output></div>
-<input type="range" id="share" min="0" max="100" step="any">
-<div class="row"><span>Other variants share the rest</span><button class="primary" id="apply">Ask to set share</button></div>
-</div>
-</section>
-<section><h2>Variants</h2><div id="buckets"></div></section>
-<h2>Changes while open</h2><p id="history" aria-live="polite">Waiting for a reading</p>
-<p id="status" role="status">Orchard will ask before making any change.</p>
-</main>
-<script>
-const el = id => document.getElementById(id)
-const host = (() => {
-  let serial = 0
-  const send = message => parent.postMessage(message, '*')
-  const look = () => send({look:true})
-  window.addEventListener('message', ({source,data}) => {
-    if (source !== parent || !data) return
-    if (['dark','light'].includes(data.theme)) document.documentElement.dataset.theme = data.theme
-    if (data.artifact) render(data.artifact)
-    if (data.answer && data.answer.id === String(serial)) {
-      el('status').textContent = [data.answer.state,data.answer.says].filter(Boolean).join(' · ')
-      if (data.answer.state === 'did') look()
-    }
-  })
-  new ResizeObserver(([entry]) => send({height:Math.min(2000,Math.ceil(entry.contentRect.height))}))
-    .observe(document.body)
-  return {
-    ready: () => send({ready:true}), look,
-    ask(action,input) {
-      send({ask:{id:String(++serial),action,input}})
-      el('status').textContent = 'Waiting for Orchard’s question…'
-    }
-  }
-})()
+/* The colors, fonts and corners come from Orchard. The values here are for a look at the file without it. */
+:root { color-scheme: light; --color-background-primary: #fff; --color-background-secondary: #f3f4f3; --color-text-primary: #1b1f1d; --color-text-secondary: #5d6661; --color-border-primary: #e2e6e3; --color-border-secondary: #c5ccc8; --border-radius-sm: 6px; --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; --bad: #b3261e; }
+:root[data-theme="dark"] { color-scheme: dark; --bad: #ff8f85; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--color-background-primary); color: var(--color-text-primary); font: 14px/1.5 var(--font-sans); overflow-wrap: anywhere; }
+main { display: grid; gap: 20px; padding: 14px 16px 20px; }
+section { display: grid; gap: 8px; min-width: 0; align-content: start; }
+h2 { font-size: 14px; font-weight: 600; }
+ul, ol { list-style: none; padding: 0; }
+.quiet { color: var(--color-text-secondary); }
+.bad { color: var(--bad); }
+.mono { font: 12.5px/1.5 var(--font-mono); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lines > li { border-top: 1px solid var(--color-border-primary); }
+.lines > li:last-child { border-bottom: 1px solid var(--color-border-primary); }
+button { font: inherit; font-weight: 600; min-height: 32px; padding: 4px 11px; border: 1px solid var(--color-border-secondary); border-radius: var(--border-radius-sm); background: none; color: inherit; cursor: pointer; }
+button:hover { background: var(--color-background-secondary); }
+button:disabled { opacity: .5; cursor: default; }
+button.link { min-height: 24px; padding: 0; border: 0; font-weight: 400; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+button.link:hover { background: none; text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--color-ring-primary, currentColor); outline-offset: 2px; }
+summary { min-height: 28px; cursor: pointer; font-weight: 600; }
+#note:empty { display: none; }
+@media (pointer: coarse) { button, summary { min-height: 44px; } button.link { min-height: 32px; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-let current
-const percent = n => Number(n.toFixed(6)) + '%'
-const selected = () => current.data.shares.find(([key]) => key === el('variant').value)[1]
-function preview() {
-  const n = el('share').valueAsNumber
-  el('share').setAttribute('aria-label','Share that gets '+el('variant').value)
-  el('value').textContent = percent(n)
-  el('share').setAttribute('aria-valuetext',percent(n))
-  el('apply').disabled = n === selected()
+.state { font-size: 17px; line-height: 1.35; font-weight: 600; }
+.between { justify-content: space-between; }
+.between > :first-child { flex: 1; min-width: 12rem; }
+.shares { display: flex; gap: 2px; height: 28px; border-radius: var(--border-radius-sm); overflow: hidden; background: var(--color-background-secondary); }
+.shares i { min-width: 0; background: var(--color-text-primary); transition: width 120ms; }
+.shares i:nth-child(2) { opacity: .42; }
+.shares i:nth-child(3) { opacity: .24; }
+.shares i:nth-child(n + 4) { opacity: .13; }
+.off .shares { opacity: .45; }
+.names { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.names b, output { font-variant-numeric: tabular-nums; }
+.key { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; background: var(--color-text-primary); }
+li:nth-child(2) > .key { opacity: .42; }
+li:nth-child(3) > .key { opacity: .24; }
+li:nth-child(n + 4) > .key { opacity: .13; }
+.change { gap: 10px; padding: 12px; border: 1px solid var(--color-border-primary); border-radius: var(--border-radius-sm); }
+output { font-size: 22px; line-height: 1.2; font-weight: 600; }
+input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--color-text-primary); cursor: pointer; }
+select { font: inherit; min-height: 32px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--color-border-secondary); border-radius: var(--border-radius-sm); background: var(--color-background-primary); color: inherit; }
+.variant { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 7px 0; }
+pre { max-height: 12rem; overflow: auto; padding: 8px 10px; border-radius: var(--border-radius-sm); background: var(--color-background-secondary); white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { .shares i { transition: none; } }
+@media (pointer: coarse) { select, input[type="range"] { min-height: 44px; } }
+</style>
+<main><p id="note" class="quiet">Reading…</p></main>
+<script>
+// Everything between this panel and Orchard. The words are those of MCP Apps, see contracts/artifact.
+const orchard = (() => {
+  const waits = new Map();
+  let last = 0;
+  const say = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const ask = (method, params = {}) => new Promise((yes, no) => {
+    waits.set(++last, { yes, no });
+    say({ id: last, method, params });
+  });
+  const dress = ({ theme, styles }) => {
+    document.documentElement.dataset.theme = theme;
+    for (const [name, value] of Object.entries(styles?.variables ?? {})) document.documentElement.style.setProperty(name, value);
+  };
+  const hears = {
+    "ui/notifications/tool-result": ({ structuredContent }) => show(structuredContent),
+    "ui/notifications/host-context-changed": dress,
+  };
+  addEventListener("message", ({ source, data }) => {
+    if (source !== parent || data?.jsonrpc !== "2.0") return;
+    const wait = waits.get(data.id);
+    waits.delete(data.id);
+    if (wait) data.error ? wait.no(new Error(data.error.message)) : wait.yes(data.result);
+    else hears[data.method]?.(data.params);
+  });
+  ask("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: document.title, version: "1.0.0" }, appCapabilities: {} }).then(({ hostContext }) => {
+    dress(hostContext);
+    say({ method: "ui/notifications/initialized" });
+  });
+  return {
+    /** Orchard then asks the owner. Nothing has happened before its answer says "did". */
+    suggest: (action, input = {}, draft) => ask("orchard/suggest", { action, input, ...(draft && { draft }) }).then(
+      ({ state, says }) => note(says || { did: "It is done.", refused: "It was refused.", unsure: "Nobody knows whether it happened.", declined: "" }[state]),
+      ({ message }) => note(message),
+    ),
+    open: (url) => ask("ui/open-link", { url }).catch(({ message }) => note(message)),
+    look: () => ask("orchard/look").catch(({ message }) => note(message)),
+    /** How high it wants to be. Only the first word before Orchard shows the panel counts. */
+    size: (height) => say({ method: "ui/notifications/size-changed", params: { height: Math.ceil(height) } }),
+  };
+})();
+
+/** Makes an element. Text is only ever text, because the file can hold anything. */
+const h = (name, set = {}, ...inside) => {
+  const { class: classes, ...rest } = set;
+  const one = Object.assign(document.createElement(name), rest);
+  if (classes) one.className = classes;
+  one.append(...inside.flat().filter((each) => each !== undefined && each !== false && each !== ""));
+  return one;
+};
+const button = (key, text, tap, set = {}) => h("button", { type: "button", id: key, onclick: tap, ...set }, text);
+const note = (text) => { document.getElementById("note").textContent = text; };
+const percent = (n) => `${Number(n.toFixed(2))} %`;
+
+/** What the owner is trying out here. It goes when the file says something else. */
+let trial;
+/** What changed while the panel is open. Orchard has the whole list. */
+const changes = [];
+
+/** The shares if one variant gets this much. The others divide the rest as they do now. */
+function divided(shares, variant, share) {
+  const others = shares.reduce((sum, [name, n]) => sum + (name === variant ? 0 : n), 0);
+  return shares.map(([name, n]) => [name, name === variant ? share : others ? ((100 - share) * n) / others : (100 - share) / (shares.length - 1)]);
 }
-function choose() {
-  el('share').value = selected()
-  preview()
+
+function whoGetsWhat({ fields: { state, targeting, default_variant: usual }, data: { shares } }) {
+  if (state === "off") return "Off. Everybody gets what the app does without the flag.";
+  if (targeting === "more_complex") return "On. A rule decides who gets what.";
+  if (!shares.length) return usual === undefined ? "On, but no variant is the default." : `On. Everybody gets “${usual}”.`;
+  const all = shares.find(([, n]) => n === 100);
+  return all ? `On. Everybody gets “${all[0]}”.` : `On. ${shares.slice(0, 2).map(([name, n]) => `${percent(n)} get “${name}”`).join(", ")}${shares.length > 2 ? " …" : "."}`;
 }
-function render(next) {
-  if (current?.version === next.version) return
-  const {fields:f,data:d} = next
-  const previous = current
-  current = next
-  const changes = []
-  if (previous) {
-    for (const [key,label] of [['state','Switch'],['default_variant','Default'],['targeting','Rule']]) {
-      const old = previous.fields[key]
-      if (old !== f[key]) changes.push(label+' '+(old ?? 'app default')+' → '+(f[key] ?? 'app default'))
-    }
-    if (JSON.stringify(previous.data.shares) !== JSON.stringify(d.shares)) {
-      const summary = shares => shares.map(([key,n]) => key+' '+percent(n)).join(', ') || 'no split'
-      changes.push(summary(previous.data.shares)+' → '+summary(d.shares))
-    }
-    if (JSON.stringify(previous.data.variants) !== JSON.stringify(d.variants)) changes.push('Variant values changed')
-    if (!changes.length && JSON.stringify(previous.data.targeting) !== JSON.stringify(d.targeting)) changes.push('Rule changed')
+
+const bar = (shares) => {
+  const one = h("div", { class: "shares", role: "img", ariaLabel: shares.map(([name, n]) => `${name} ${percent(n)}`).join(", ") }, shares.map(() => h("i")));
+  shares.forEach(([, n], i) => { one.children[i].style.width = `${n}%`; });
+  return one;
+};
+const names = (shares) => h("ul", { class: "names" }, shares.map(([name, n]) => h("li", {}, h("span", { class: "key" }), `${name} `, h("b", {}, percent(n)))));
+
+function rollout(artifact) {
+  const { shares } = artifact.data;
+  if (!shares.length) return undefined;
+  trial ??= { variant: shares[0][0], share: shares[0][1] };
+  const own = shares.find(([name]) => name === trial.variant)[1];
+  const seen = h("div", { class: "seen" });
+  const value = h("output", { htmlFor: "share" });
+  const ask = button("ask", "", () => orchard.suggest("set_share", { variant: trial.variant, percent: trial.share }));
+  const slider = h("input", { type: "range", id: "share", min: 0, max: 100, step: 1, value: trial.share, oninput: () => move(slider.valueAsNumber) });
+  slider.setAttribute("aria-label", `Share of ${trial.variant}`);
+  function move(share) {
+    trial.share = share;
+    slider.value = share;
+    slider.setAttribute("aria-valuetext", percent(share));
+    value.textContent = percent(share);
+    ask.textContent = share === own ? "Move it to change who gets it" : `Suggest ${percent(share)}…`;
+    ask.disabled = share === own;
+    const next = divided(shares, trial.variant, share);
+    seen.replaceChildren(bar(next), names(next));
   }
-  el('history').textContent = changes.join(' · ') || (previous ? 'File changed elsewhere or was reformatted' : 'No changes yet')
-  el('title').textContent = next.title
-  el('state').textContent = 'Flag · '+f.state
-  el('toggle').hidden = el('config').hidden = false
-  const state = f.state === 'on' ? 'off' : 'on'
-  el('toggle').textContent = 'Ask to turn '+state
-  el('toggle').onclick = () => host.ask('switch',{state})
-  el('mode').textContent = {fractional:'Who gets what',static:'One choice for everyone',more_complex:'More complex'}[f.targeting]
-  const fallback = f.default_variant == null ? 'the app’s default' : '“'+f.default_variant+'”'
-  el('summary').textContent = f.state === 'off' ? 'Off. Everyone gets the app’s default. Settings below are inactive.'
-    : f.targeting === 'static' ? 'Everyone gets '+fallback+'.'
-    : (d.shares.length ? d.shares.map(([name,n]) => 'About '+percent(n)+' get “'+name+'”. ').join('') : 'The rule is too complex to describe with one percentage. ')+'If the rule makes no choice, people get '+fallback+'.'
-  el('details').hidden = f.targeting === 'static'
-  el('rule').textContent = JSON.stringify(d.targeting,null,2)
-  el('editor').hidden = d.shares.length < 2
-  if (d.shares.length >= 2) {
-    el('variant').replaceChildren(...d.shares.map(([key]) => new Option(key,key)))
-    choose()
-  }
-  const weights = new Map(d.shares)
-  el('buckets').replaceChildren()
-  for (const [key,value] of Object.entries(d.variants)) {
-    const row = document.createElement('div')
-    row.className = 'bucket'
-    const label = document.createElement('div')
-    label.textContent = key+(weights.has(key) ? ' · '+percent(weights.get(key)) : '')
-    const code = document.createElement('code')
-    code.textContent = JSON.stringify(value)
-    label.append(code)
-    const button = document.createElement('button')
-    button.disabled = key === f.default_variant
-    button.textContent = button.disabled ? 'Default' : 'Ask to use as default'
-    button.setAttribute('aria-label',button.textContent+' · '+key)
-    button.onclick = () => host.ask('set_default',{variant:key})
-    row.append(label,button)
-    el('buckets').append(row)
-  }
+  move(trial.share);
+  return h("section", { class: artifact.fields.state === "off" ? "off" : "" }, seen,
+    shares.length > 1 && h("section", { class: "change" },
+      h("div", { class: "row between" },
+        h("label", {}, "Give ", h("select", { id: "variant", onchange: ({ target }) => { trial = { variant: target.value, share: shares.find(([name]) => name === target.value)[1] }; draw(artifact); } },
+          shares.map(([name]) => h("option", { value: name, selected: name === trial.variant }, name))), " to"),
+        value),
+      slider,
+      h("div", { class: "row" }, ask, [10, 25, 50, 100].filter((n) => n > own).map((n) => button(`to-${n}`, percent(n), () => move(n), { class: "link" })), button("back", "As it is", () => move(own), { class: "link" })),
+      shares.length > 2 && h("p", { class: "quiet" }, "The others keep their proportions.")));
 }
-el('refresh').onclick = host.look
-el('variant').onchange = choose
-el('share').oninput = () => {
-  el('share').value = Math.round(el('share').valueAsNumber * 100) / 100
-  preview()
+
+function variants({ fields: { default_variant: usual }, data }) {
+  return h("section", {}, h("h2", {}, "Variants"), h("ul", { class: "lines" }, Object.entries(data.variants).map(([name, value]) =>
+    h("li", { class: "variant" },
+      h("div", {}, h("b", {}, name), h("p", { class: "mono quiet" }, JSON.stringify(value))),
+      name === usual ? h("span", { class: "quiet" }, "Default") : button(`default-${name}`, "Make default…", () => orchard.suggest("set_default", { variant: name }), { ariaLabel: `Make ${name} the default…` })))));
 }
-el('apply').onclick = () => host.ask('set_share',{variant:el('variant').value,percent:el('share').valueAsNumber})
-host.ready()
+
+const WATCHED = [["state", "Switch"], ["default_variant", "Default"], ["percent", "Share"]];
+let before;
+function show(artifact) {
+  if (before && before.version !== artifact.version) {
+    const is = artifact.data;
+    const said = WATCHED.filter(([key]) => before.fields[key] !== artifact.fields[key]).map(([key, title]) => `${title}: ${before.fields[key] ?? "none"} → ${artifact.fields[key] ?? "none"}`);
+    if (is) changes.unshift(said.join(", ") || "Something else in the file changed");
+    trial = undefined;
+  }
+  if (before && JSON.stringify(before) === JSON.stringify(artifact)) return;
+  before = artifact;
+  draw(artifact);
+  orchard.size(document.querySelector("main").scrollHeight);
+}
+
+function draw(artifact) {
+  const { state, fields, data } = artifact;
+  const main = document.querySelector("main");
+  const focus = document.activeElement?.id;
+  const open = document.getElementById("rule")?.open ?? false;
+  if (!data) main.replaceChildren(h("p", { class: "quiet" }, "Orchard has not read it yet."));
+  else {
+    const next = fields.state === "on" ? "off" : "on";
+    const all = data.shares.find(([, n]) => n === 100);
+    main.replaceChildren(...[
+      state !== "known" && h("p", { class: "quiet" }, "This can be old. Orchard cannot read it now."),
+      h("section", {}, h("div", { class: "row between" }, h("p", { class: "state" }, whoGetsWhat(artifact)), button("switch", `Turn it ${next}…`, () => orchard.suggest("switch", { state: next })))),
+      rollout(artifact),
+      fields.state === "on" && all && h("div", { class: "row between" }, h("p", {}, `Everybody gets “${all[0]}”, so the rule is not needed any more.`), button("finish", "Remove the rule…", () => orchard.suggest("finish_rollout", { variant: all[0] }))),
+      variants(artifact),
+      fields.targeting !== "static" && h("details", { id: "rule", open }, h("summary", {}, "The rule in the file"), h("pre", { class: "mono", tabIndex: 0 }, JSON.stringify(data.targeting, null, 2))),
+      changes.length > 0 && h("section", {}, h("h2", {}, "Changed while this is open"), h("ul", {}, changes.slice(0, 5).map((each) => h("li", { class: "quiet" }, each)))),
+    ].filter(Boolean));
+  }
+  main.append(h("p", { id: "note", role: "status", class: "quiet" }));
+  if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+}
 </script>
-</html>

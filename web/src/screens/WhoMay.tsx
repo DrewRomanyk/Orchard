@@ -83,7 +83,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const set = (next: Partial<Choosing>) => keep({ ...chosen, ...next });
   const pick = (who: WhoMay) => set({
     who, conditions: who === "owner" ? [] : chosen.conditions.length ? chosen.conditions : action.suggests,
-    input: who === "by_itself" ? startInput(kind, action, chosen.input) : chosen.input.filter((one) => one.is === undefined && one.from === undefined), everyHours: who === "by_itself" ? chosen.everyHours : undefined,
+    input: who === "by_itself" ? startInput(kind, action, artifact, chosen.input) : chosen.input.filter((one) => one.is === undefined && one.from === undefined), everyHours: who === "by_itself" ? chosen.everyHours : undefined,
   });
   const own = rules.find((rule) => rule.kindId === kind.id && rule.action === action.name && (chosen.scope === "one" ? rule.artifactId === artifact.id : chosen.scope === "task" ? rule.taskId === taskId : rule.taskId === undefined && rule.artifactId === undefined));
   const change = useChange();
@@ -120,11 +120,14 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
 }
 
 /** By itself, each input is fixed or a step. What the kind suggests is a start, and the owner sees it. */
-function startInput(kind: Kind, action: KindAction, before: InputLimit[]): InputLimit[] {
+function startInput(kind: Kind, action: KindAction, { fields }: Artifact, before: InputLimit[]): InputLimit[] {
   return action.input.flatMap((one): InputLimit[] => {
     const kept = before.find(({ name, is, from }) => name === one.name && (is !== undefined || from !== undefined));
     if (kept) return [kept];
     if (one.type === "number" && kind.fields.some(({ name, type }) => name === one.name && type === "number")) return [{ name: one.name, from: one.name, step: 10, ...(one.atMost !== undefined && { atMost: one.atMost }) }];
+    // Often a text names what stands in the artifact, such as the branch that it goes into.
+    const now = one.type === "text" ? fields.find(({ name, type }) => name === one.name && type === "text")?.value : undefined;
+    if (now !== undefined) return [{ name: one.name, is: now }];
     if (one.type === "choice" && !one.optional) return [{ name: one.name, is: one.values[0]! }];
     return one.type === "yes_no" ? [{ name: one.name, is: false }] : [];
   });

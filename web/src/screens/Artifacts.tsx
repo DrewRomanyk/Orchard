@@ -48,7 +48,7 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
           <span className="sr-only"><Inert text={kind} />.</span>
           {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
             {state === "unknown" && <span>Cannot be read now</span>}
-            {fields.filter(({ value }) => value !== undefined).slice(0, 3).map((field) => <span key={field.name} className="inline-flex min-w-0 gap-1"><Inert text={field.title} />: <span className="min-w-0 text-foreground"><FieldValue field={field} /></span></span>)}
+            {fields.filter(({ value }) => value !== undefined && value !== false).slice(0, 3).map((field) => <span key={field.name} className="inline-flex min-w-0 gap-1"><span><Inert text={field.title} />:</span> <span className="min-w-0 text-foreground"><FieldValue field={field} /></span></span>)}
           </>)}
         </p>
       </div>

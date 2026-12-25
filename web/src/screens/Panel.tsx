@@ -13,6 +13,8 @@ export type Answered = { state: "did" | "refused" | "unsure" | "declined"; says:
 export interface Asks {
   suggest: (action: string, input: InputValue[], proposal: string | undefined, answered: (how: Answered) => void) => string | undefined;
   open: (url: string) => boolean;
+  /** The title of an action of this kind. */
+  named: (action: string) => string | undefined;
   look: () => void;
 }
 
@@ -46,12 +48,12 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
   const [tries, again] = useState(0);
   if (!panel) return null;
   return (
-    <section aria-label={`Panel by ${kind.id}`} tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] overflow-clip rounded-lg border border-input">
+    <section aria-label={`Panel by ${kind.id}`} className="grid grid-cols-[minmax(0,1fr)] overflow-clip rounded-lg border border-input">
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-border bg-muted py-0.5 pr-1 pl-3 text-xs text-muted-foreground">
         <p className="min-w-0 flex-1 py-1">Panel by <b className="font-semibold text-foreground"><Inert text={kind.id} /></b>. It cannot decide anything.</p>
         {!closed && <span className="flex">
           <Button variant="ghost" size="sm" aria-pressed={large} onClick={() => setLarge(!large)}>{large ? "Smaller" : "Larger"}</Button>
-          <Button variant="ghost" size="sm" onClick={() => close("closed")}>Close the panel</Button>
+          <Button variant="ghost" size="sm" aria-label="Close the panel" onClick={() => close("closed")}>Close</Button>
         </span>}
       </div>
       {closed ? (
@@ -68,6 +70,10 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
 const isField = (one: Element | null): one is HTMLElement =>
   one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);
 
+/** What the panel asked for while nobody could say whether the owner tapped in it. */
+interface Wish { what: string; look: () => void; no: () => void }
+const BUSY = "Orchard is asking something already.";
+
 function Frame({ which, name, artifact, asks, large, close }: { which: string; name: string; artifact: Artifact; asks: Asks; large: boolean; close: (why: Why) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   // Another address for the same file is no reason to begin again.
@@ -77,7 +83,10 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
   const now = useRef({ artifact, asks, ready: false });
   useLayoutEffect(() => { Object.assign(now.current, { artifact, asks }); });
 
-  const tap = useTap(frame);
+  const tap = useTap();
+  const [wish, setWish] = useState<Wish>();
+  const offered = useRef<Wish>(undefined);
+  const offer = useCallback((next: Wish | undefined) => { offered.current = next; setWish(next); }, []);
 
   const send = useCallback((message: object) => frame.current?.contentWindow?.postMessage(message, "*"), []);
   const box = () => ({ width: frame.current?.clientWidth ?? 0, height: frame.current?.clientHeight ?? 0 });
@@ -96,6 +105,12 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
     let looked = 0;
     let settled = false;
     let settles: ReturnType<typeof setTimeout> | undefined;
+    // Without a tap in it, a panel could put one question after the other before the owner. So then it only says what it wants.
+    const want = (what: string, id: string | number, look: () => void) => {
+      if (offered.current) return send(refuse(id, BUSY));
+      if (tap.inside()) return look();
+      offer({ what, look, no: () => send(answer(id, { state: "declined", says: "" })) });
+    };
     const settle = (): void => { settled = true; setReady(true); };
     const listen = ({ source, data }: MessageEvent) => {
       if (!frame.current || source !== frame.current.contentWindow) return;
@@ -123,27 +138,25 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
           ask.look();
           return send(answer(asked.id));
         case "link": {
-          if (!knowsLink(of, asked.url) || !tap.fresh()) return send(refuse(asked.id, "Orchard only opens an address that stands in the artifact, and only after a tap in the panel."));
-          tap.use();
-          tap.over();
-          return send(ask.open(asked.url) ? answer(asked.id) : refuse(asked.id, "Orchard is asking something already."));
+          const { id, url } = asked;
+          if (!knowsLink(of, url)) return send(refuse(id, "Orchard only opens an address that stands in the artifact."));
+          return want("open an address", id, () => { if (ask.open(url)) send(answer(id)); else send(refuse(id, BUSY)); });
         }
         case "suggest": {
-          const { id } = asked;
-          if (!tap.fresh()) return send(refuse(id, "Only after a tap in the panel."));
-          tap.use();
-          const no = ask.suggest(asked.action, asked.input, asked.proposal, (how) => {
-            tap.over();
-            send(answer(id, how));
+          const { id, action, input: values, proposal } = asked;
+          const title = ask.named(action);
+          if (title === undefined) return send(refuse(id, "This kind has no such action."));
+          return want(`“${title}”`, id, () => {
+            const no = ask.suggest(action, values, proposal, (how) => send(answer(id, how)));
+            if (no !== undefined) send(refuse(id, no));
           });
-          return no === undefined ? undefined : send(refuse(id, no));
         }
         case "nothing": return asked.id === undefined ? undefined : send(refuse(asked.id, asked.why, asked.code));
       }
     };
     addEventListener("message", listen);
     return () => { removeEventListener("message", listen); clearTimeout(settles); };
-  }, [send, close, tap]);
+  }, [send, close, tap, offer]);
 
   // Everything it shows can be old now.
   const { reading, version, readAt, state, data, entries, actions } = artifact;
@@ -170,47 +183,41 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
         ref={frame} src={address} title={name} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" onLoad={() => { now.current.ready = false; loaded((n) => n + 1); }}
         className={cn("block size-full border-0 bg-transparent transition-opacity duration-150", !ready && "opacity-0")}
       />
+      {wish && (
+        <div role="status" className="absolute inset-x-0 top-0 z-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-popover px-3 py-2 shadow-sm">
+          <p className="min-w-0 flex-1">The panel wants to <Inert text={wish.what} />.</p>
+          <span className="flex gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => { offer(undefined); wish.look(); }}>Look at it…</Button>
+            <Button variant="ghost" size="sm" onClick={() => { offer(undefined); wish.no(); }}>No</Button>
+          </span>
+        </div>
+      )}
       <div ref={shield} hidden className="absolute inset-0" data-slot="shield" />
       {!ready && <p className="absolute inset-0 grid place-content-center text-muted-foreground" aria-busy="true">Opening the panel…</p>}
     </div>
   );
 }
 
-/** The browsers count a tap for five seconds at most. */
-const COUNTS = 5000;
+/** No browser counts a tap for longer than this, with a little to spare. */
+const COUNTS = 5200;
 
 /**
- * Whether the owner tapped in the panel a moment ago. The browser only says that they tapped somewhere on the page, and a
- * panel can take the keyboard after a tap that was meant for something else. So the keyboard has to have gone into the frame
- * since their last tap outside of it, and with the mouse on it or with the Tab key. A touch screen has no such trace, so there
- * the last tap outside has to be over. Each tap is good for one question, and no other one comes right after an answer.
+ * Whether the owner surely tapped in the panel a moment ago. The browser only says that they tapped somewhere on the page,
+ * and a panel can take the keyboard by itself. But if the last tap outside of it is over, one that still counts was inside.
  */
-function useTap(frame: RefObject<HTMLIFrameElement | null>) {
+function useTap() {
   const [tap] = useState(() => {
-    const now = { inside: false, outside: -Infinity, tabbed: false, answered: false };
-    const over = () => performance.now() - now.outside > COUNTS;
-    const came = () => now.tabbed || (matchMedia("(hover: hover)").matches ? frame.current?.matches(":hover") === true : over());
-    return {
-      now,
-      fresh: () => now.inside && document.activeElement === frame.current && (navigator.userActivation?.isActive ?? false) && came() && (!now.answered || now.tabbed || over()),
-      // The question gives the keyboard back to where it was. That must not look like a tap in the panel.
-      use: () => { now.inside = now.answered = false; frame.current?.closest("section")?.focus({ preventScroll: true }); },
-      over: () => { now.answered = true; },
-    };
+    let outside = performance.now();
+    return { outside: () => { outside = performance.now(); }, inside: () => (navigator.userActivation?.isActive ?? false) && performance.now() - outside > COUNTS };
   });
   useEffect(() => {
-    const { now } = tap;
-    const outside = (e: Event) => Object.assign(now, { inside: false, outside: performance.now(), tabbed: e instanceof KeyboardEvent && e.key === "Tab" });
-    const left = () => { now.inside = document.activeElement === frame.current; };
-    addEventListener("blur", left);
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", outside, true);
+    document.addEventListener("pointerdown", tap.outside, true);
+    document.addEventListener("keydown", tap.outside, true);
     return () => {
-      removeEventListener("blur", left);
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("keydown", outside, true);
+      document.removeEventListener("pointerdown", tap.outside, true);
+      document.removeEventListener("keydown", tap.outside, true);
     };
-  }, [tap, frame]);
+  }, [tap]);
   return tap;
 }
 
