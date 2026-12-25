@@ -99,4 +99,10 @@ fn run_alone(test: &str, with: impl FnOnce(&Path) -> Command) {
     // A wrong name would pass too, with no test at all.
     let passed = output.status.success() && said.contains("test result: ok. 1 passed");
     assert!(passed, "{said}\n{why}");
+    // Or nobody would hear of it. The name of the test can stand before it in the same line.
+    for line in said.lines().chain(why.lines()) {
+        if let Some(at) = line.find("Not tried: ") {
+            println!("{}", &line[at..]);
+        }
+    }
 }

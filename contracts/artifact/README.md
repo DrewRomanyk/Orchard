@@ -208,21 +208,63 @@ The program can answer with `proposals`: an action, its input and why. Each is a
 
 ## The panel
 
-`panel.html` is one file with its own markup, styles and scripts, 1 MB at most. Orchard shows it in a closed frame: an origin of its own, no network, no access to the page, its sign-in, other artifacts or other frames. Without a panel Orchard draws the fields and entries.
+`panel.html` is one file with its own markup, styles and scripts, 1 MB at most. Orchard shows it in a closed frame: an origin of its own, no network, no access to the page, its sign-in, other artifacts or other frames. Without a panel Orchard draws the fields and entries. The fields always stand beside it, so a panel can add to them but never hide them.
 
-Both sides use `postMessage`. The panel sends [one of these](panel.schema.json):
+**A panel cannot approve.** No message of it means yes, and nothing that it draws counts for anything. It names no artifact, because Orchard knows whose panel it is. It cannot see who may trigger an action, and it cannot set it. The frame always says whose panel it is.
 
-| Message | Effect |
+### What it can say
+
+Both sides use `postMessage` with JSON-RPC 2.0. The words are a part of [MCP Apps 2026-01-26](https://github.com/modelcontextprotocol/ext-apps), so a panel can use its library, and two are Orchard’s own. A panel sends [one of these](panel.schema.json), and anything else is refused:
+
+| Method | Effect |
 |---|---|
-| `{"ready":true}` | Orchard sends the artifact and the theme |
-| `{"ask":{"id":"1","action":"set_percent","input":{"percent":25}}}` | Orchard opens **its own** question outside of the frame. `id` is the panel's, for the answer. |
-| `{"look":true}` | Orchard looks again |
-| `{"height":420}` | The frame grows, up to a limit |
-| `{"open":"https://…"}` | Orchard asks whether to open this link |
+| `ui/initialize` | The first word. The answer has `hostContext`, with `theme` (`light` or `dark`) and `styles.variables`, the colors, fonts and corners of Orchard under the names of MCP Apps |
+| `ui/notifications/initialized` | It is ready. Orchard sends the artifact |
+| `orchard/suggest` with `{"action":"set_percent","input":{"percent":25}}` | Orchard opens **its own** question outside of the frame, with this input filled in. The answer comes once the owner decided |
+| `orchard/look` | Orchard looks again, once in ten seconds at most |
+| `ui/open-link` with `{"url":"https://…"}` | Orchard asks whether to open it. The address has to stand in the artifact: as a `link`, or as a whole text anywhere in `data` |
+| `ui/notifications/size-changed` with `{"height":420}` | How high it wants to be. Orchard follows once, before it shows the panel, up to a limit. After that nothing around the frame moves because of it, and a longer panel scrolls |
+| `ping` | An empty answer |
 
-It hears `{"artifact":{…}}` after each look, with `title`, `link`, `version`, `fields`, `entries` and `data`, `{"theme":"dark"}` or `light`, and `{"answer":{"id":"1","state":"did","says":"…"}}`. `state` is `did`, `refused`, `unsure`, `declined` or `outdated`.
+`orchard/suggest` and `ui/open-link` only work right after a tap or a key in the panel. A suggestion can name a `draft` that waits for the owner, and Orchard then opens that one. Its answer is `{"state":"did","says":"…"}`. `state` is `did`, `refused`, `unsure` or `declined`. If Orchard did not open its question at all, the answer is an error with a sentence.
 
-**A panel cannot approve.** No message of it means yes, and nothing that it draws counts for anything. It names no artifact, because Orchard knows whose panel it is. If the version changes while the question is open, the question is out of date. The frame always says whose panel it is.
+### What it hears
+
+| Method | When |
+|---|---|
+| `ui/notifications/tool-input` | Once, before the first artifact. It is empty |
+| `ui/notifications/tool-result` | First, and after each look. `params.structuredContent` is the artifact |
+| `ui/notifications/host-context-changed` | The theme or the size changed |
+
+The artifact:
+
+```json
+{
+  "title": "new-menu", "link": "https://…", "version": "v7", "state": "known", "readAt": "2026-12-25T09:30:00Z",
+  "fields": { "percent": 10 },
+  "entries": [{ "id": "c1", "sort": "Comment", "text": "…", "by": "Kim", "at": "…", "link": "https://…", "place": "src/menu.ts:12", "replyTo": "c0", "edited": false, "ours": false }],
+  "news": [{ "event": "changed", "says": "The switch was changed", "at": "…", "version": "v7", "was": 5, "is": 10 }],
+  "drafts": [{ "id": "…", "action": "set_percent", "input": { "percent": 25 }, "why": "…" }],
+  "data": {}
+}
+```
+
+`state` is `new`, `known`, `unknown` or `gone`. With `unknown` everything else is from `readAt`, so a panel should not show it as new. A field without a value is absent. `data` is what the program gave, and `null` without it. `news` are the newest 20 [events](#events) that Orchard made, the newest first. With an entry, `entry` is its ID. It may be closed and opened at any time, so what the owner types in it can be lost.
+
+### How to write one
+
+- **Scripts stand in `<script>` elements of the file.** Orchard allows exactly those. `onclick="…"`, `eval`, scripts added later and modules from elsewhere do not run. Pictures and fonts are `data:` addresses.
+- **Text of others is data.** Use `textContent`, never `innerHTML`.
+- **Orchard’s green and amber are not among the colors.** They mean “Orchard” and “needs you”, so a panel uses its own or none.
+- **It works with the keyboard, at 320 pixels and in both themes.** The owner may be on a phone.
+- **It says its first word within six seconds.** Otherwise, and if it sends more than 60 messages in a second, takes the keyboard while the owner types elsewhere or hangs the page, Orchard closes it and does not open it by itself again. A message has 64 KB at most.
+- **Before the owner’s tap nothing has happened.** So its buttons say “Suggest” or end with “…”, and never “Done”.
+
+[The panel for pull requests](../../kinds/pull-request/panel.html) is a whole one to begin with.
+
+### What the frame cannot close
+
+Tests try every way out that we know, in Chrome and in Safari’s engine ([the list](../../web/tests/panel/trial.ts)). In Chrome nothing got out. **In Safari a panel that is made for it can still send what it shows to somebody else**: over WebRTC from a frame inside its frame, or by opening a connection to a name it chose. It can also take the page back in its history. It can reach nothing but its own artifact there either, and it can do nothing in Orchard. Its program could send the same anyway, because it runs with the owner’s rights. So the page says it where the owner agrees to a kind.
 
 ## Who decides
 

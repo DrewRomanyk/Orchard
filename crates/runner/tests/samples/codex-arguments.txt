@@ -19,10 +19,6 @@ web_search="disabled"
 --config
 allow_login_shell=false
 --config
-check_for_update_on_startup=false
---config
-analytics.enabled=false
---config
 history.persistence="none"
 --config
 skills.bundled.enabled=false
@@ -32,6 +28,10 @@ skills.include_instructions=false
 default_permissions="orchard"
 --config
 features.code_mode={direct_only_tool_namespaces=["mcp__orchard"]}
+--config
+check_for_update_on_startup=false
+--config
+analytics.enabled=false
 --config
 shell_environment_policy={inherit="core",set={GIT_CONFIG_GLOBAL="/dev/null",GIT_CONFIG_NOSYSTEM="1",OPENSSL_CONF="/dev/null"}}
 --config

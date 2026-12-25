@@ -558,6 +558,13 @@ impl Orchard {
 }
 
 impl OwnerDesk for Orchard {
+    async fn panel(&self, address: &str) -> Reply<String> {
+        let gone = || Refusal::new(Problem::NotFound, "This panel is not there any more.");
+        let kind = self.panels.kind_at(address).ok_or_else(gone)?;
+        let file = self.panel_of(&kind).await?;
+        String::from_utf8(file).map_err(|_| gone())
+    }
+
     async fn inbox(&self) -> Reply<Inbox> {
         Ok(self.needs().await?.1)
     }
@@ -725,6 +732,63 @@ impl OwnerDesk for Orchard {
         }
         let (orchard, account) = (self.clone(), account.to_owned());
         blocking(move || orchard.tools.models(&account)).await
+    }
+
+    async fn what_is_left(&self, account: &str) -> Reply<WhatIsLeft> {
+        self.account(account).await?;
+        let unknown = |why: &str| WhatIsLeft {
+            limits: vec![],
+            more: false,
+            reading: false,
+            read_at: None,
+            why: Some(why.into()),
+        };
+        if self.of_plugin(account).is_some() {
+            let why = "Its plugin does not tell Orchard what is left.";
+            return Ok(unknown(why));
+        }
+        let now = self.store.now().await?;
+        let known = match self.tools.left(account) {
+            Ok(known) => known,
+            Err(why) => return Ok(unknown(&why)),
+        };
+        if let Some(begins) = known.begins {
+            self.begin_to_read_left(account, begins, now);
+        }
+        let mut shown = WhatIsLeft {
+            limits: vec![],
+            more: false,
+            reading: known.is_reading,
+            read_at: None,
+            why: None,
+        };
+        let Some(read) = known.last else {
+            return Ok(shown);
+        };
+        shown.read_at = Some(read.at);
+        match read.found {
+            Err(why) => {
+                shown.why = Some(super::sentence(&why.text));
+                // It never says this, so there was no reading.
+                shown.read_at = shown.read_at.filter(|_| why.passing);
+            }
+            Ok(found) => {
+                shown.more = found.more;
+                for one in found.limits {
+                    let resets = match one.resets {
+                        Some(at) => self.store.moment(at).await?,
+                        None => None,
+                    };
+                    shown.limits.push(LeftOf {
+                        name: one.name,
+                        left: one.left,
+                        of: one.of,
+                        resets,
+                    });
+                }
+            }
+        }
+        Ok(shown)
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
@@ -1950,6 +2014,8 @@ impl OwnerDesk for Orchard {
                 self.ask_in_time(account).await;
                 let (orchard, id) = (self.clone(), account.to_owned());
                 blocking(move || orchard.tools.owner_asked(&id)).await?;
+                // What was left is not known any more, and the store cannot tell that.
+                self.everything_changed();
                 self.maybe_free.notify_one();
                 self.tools.answered_since(account, called)
             }
@@ -2169,5 +2235,12 @@ mod tests {
         assert!(fits("The design", &older, most_for(&longer)).is_err());
         // One sign, but two for a browser.
         assert!(fits("The title", "\u{1f600}", 1).is_err());
+    }
+}
+
+impl Orchard {
+    // TODO: comes with the store of artifacts.
+    async fn panel_of(&self, _kind: &str) -> Reply<Vec<u8>> {
+        Err(Refusal::new(Problem::NotFound, "Orchard has no kinds yet."))
     }
 }

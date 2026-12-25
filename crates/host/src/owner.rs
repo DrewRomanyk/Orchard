@@ -17,9 +17,10 @@ use tokio::{
 
 use crate::{
     Feed,
-    desk::{LogPart, OwnerDesk},
+    desk::{LogPart, OwnerDesk, Reply},
     door::Visitor,
     guard::{Sent, cookie_name},
+    panel,
     server::{Access, App, Route},
     types::*,
 };
@@ -85,12 +86,17 @@ struct Folder {
     folder: String,
 }
 
+async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Reply<Response> {
+    Ok(panel::closed(&app.desk.panel(&address).await?))
+}
+
 pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
     vec![
         Route::new(Access::Anyone, Method::GET, "/api/session", who),
         Route::new(Access::Anyone, Method::POST, "/api/session", sign_in),
         Route::new(Access::Owner, Method::DELETE, "/api/session", sign_out),
         read("/api/events", events),
+        Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
         show!("/api/inbox", inbox),
         show!("/api/projects", projects),
         show!("/api/projects/{id}/tasks", project_tasks, id),
@@ -132,6 +138,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/drafts", drafts),
         show!("/api/accounts", accounts),
         show!("/api/accounts/{id}/models", models, id),
+        show!("/api/accounts/{id}/left", what_is_left, id),
         show!("/api/accounts/{id}/at-work", at_work_on_account, id),
         show!("/api/packs", packs),
         read(

@@ -13,6 +13,7 @@ export const phaseWord: Record<PhaseStatus, string> = {
   result: "Result ready",
   done: "Done",
   left_out: "Left out by you",
+  waits: "Waits for news",
 };
 
 /** Nothing more happens in it, unless the owner goes back. */
@@ -51,6 +52,8 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   done: "Done",
   branch: "Not in your repository",
   pull_request: "Pull request not finished",
+  action: "Something to send",
+  news: "News to read",
   dropped: "Dropped",
 };
 
@@ -81,6 +84,7 @@ export const phaseTone: Record<PhaseStatus, "act" | "live" | "wait" | "done"> = 
   result: "act",
   done: "done",
   left_out: "wait",
+  waits: "wait",
 };
 
 export const checkWord: Record<Check["state"], string> = {
@@ -123,6 +127,7 @@ export const messageWord: Record<Message["kind"], string> = {
   check: "Check result",
   design: "Design change",
   question: "A worker’s question",
+  artifact: "News of an artifact",
 };
 
 export const requestWord: Record<HelpRequest["kind"], string> = {

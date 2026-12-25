@@ -1,0 +1,92 @@
+{
+  "why": "A link finds the same pull request, also after its repository was renamed, and no strange host gets a token",
+  "steps": [
+    {
+      "ask": { "question": "find", "text": "https://github.com/cafe/shop/pull/12" },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "owner": "cafe", "name": "shop", "number": 12 } },
+          "status": 200,
+          "body": {
+            "data": { "repository": { "pullRequest": { "id": "PR_kwDOAAAB2s4AAAAM", "title": "New menu", "url": "https://github.com/cafe/shop/pull/12" } } }
+          }
+        }
+      ],
+      "answers": [{ "found": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "title": "New menu", "link": "https://github.com/cafe/shop/pull/12" } }]
+    },
+    {
+      "ask": { "question": "find", "text": "github.com/kitchen/old-name/pull/12/files#diff-1" },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "owner": "kitchen", "name": "old-name", "number": 12 } },
+          "status": 200,
+          "body": {
+            "data": { "repository": { "pullRequest": { "id": "PR_kwDOAAAB2s4AAAAM", "title": "New menu", "url": "https://github.com/cafe/shop/pull/12" } } }
+          }
+        }
+      ],
+      "answers": [{ "found": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "title": "New menu", "link": "https://github.com/cafe/shop/pull/12" } }]
+    },
+    {
+      "ask": { "question": "find", "text": "https://git.cafe.example/kitchen/menu/pull/3" },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://git.cafe.example/api/graphql",
+          "sends": { "variables": { "owner": "kitchen", "name": "menu", "number": 3 } },
+          "status": 200,
+          "body": { "data": { "repository": { "pullRequest": { "id": "PR_kwAD", "title": "Soup", "url": "https://git.cafe.example/kitchen/menu/pull/3" } } } }
+        }
+      ],
+      "answers": [{ "found": { "id": "git.cafe.example/PR_kwAD", "title": "Soup", "link": "https://git.cafe.example/kitchen/menu/pull/3" } }]
+    },
+    {
+      "ask": { "question": "find", "text": "https://github.com.strange.example/cafe/shop/pull/12" },
+      "answers": [
+        {
+          "not_mine": "This program finds no sign-in for github.com.strange.example. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname github.com.strange.example --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    },
+    {
+      "ask": { "question": "find", "text": "https://github.com/cafe/shop/issues/12" },
+      "answers": [{ "not_mine": "This is no link to a pull request." }]
+    },
+    {
+      "ask": { "question": "find", "text": "https://github.com/cafe/shop/pull/99" },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "owner": "cafe", "name": "shop", "number": 99 } },
+          "status": 200,
+          "body": {
+            "data": { "repository": { "pullRequest": null } },
+            "errors": [{ "type": "NOT_FOUND", "path": ["repository", "pullRequest"], "message": "Could not resolve to a PullRequest with the number of 99." }]
+          }
+        }
+      ],
+      "answers": [{ "failed": "The repository has no such pull request." }]
+    },
+    {
+      "ask": { "question": "find", "text": "https://github.com/cafe/secret/pull/1" },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "owner": "cafe", "name": "secret", "number": 1 } },
+          "status": 200,
+          "body": {
+            "data": { "repository": null },
+            "errors": [{ "type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository with the name 'cafe/secret'." }]
+          }
+        }
+      ],
+      "answers": [{ "failed": "GitHub does not show it. It was deleted, or this account may not see it." }]
+    }
+  ]
+}

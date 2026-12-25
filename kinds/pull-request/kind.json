@@ -1,0 +1,180 @@
+{
+  "format": 1,
+  "name": "orchard/pull-request",
+  "version": "1.0.0",
+  "title": "Pull request",
+  "icon": "pull_request",
+  "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",
+  "command": ["node", "./main.mjs"],
+  "timeLimitSeconds": 180,
+  "every": 60,
+  "token": ["gh", "auth", "token"],
+  "finds": [
+    { "says": "Its link on github.com", "example": "https://github.com/cafe/shop/pull/12", "starts": ["https://github.com/", "github.com/"] },
+    { "says": "Its link on a GitHub of your company, if gh is signed in there and keeps that sign-in in a file", "example": "https://git.cafe.example/kitchen/menu/pull/12", "starts": ["https://"] }
+  ],
+  "fields": [
+    { "name": "state", "title": "State", "type": "choice", "values": ["open", "merged", "closed"], "tones": {"merged": "good"} },
+    { "name": "draft", "title": "Still a draft", "type": "yes_no" },
+    { "name": "checks", "title": "Automatic checks", "type": "choice", "values": ["none", "waiting", "passed", "failed"], "perVersion": true, "tones": {"waiting": "warn", "passed": "good", "failed": "bad"} },
+    { "name": "merge", "title": "Can it be merged", "type": "choice", "values": ["ready", "ready_without_all_checks", "not_allowed_yet", "needs_update", "conflicts", "draft"], "perVersion": true, "tones": {"ready": "good", "ready_without_all_checks": "warn", "not_allowed_yet": "warn", "needs_update": "warn", "conflicts": "bad"} },
+    { "name": "review", "title": "Are the reviews enough", "type": "choice", "values": ["not_needed", "needed", "approved", "changes_requested"], "tones": {"needed": "warn", "approved": "good", "changes_requested": "bad"} },
+    { "name": "approvals", "title": "Approvals of what it is now", "type": "number", "perVersion": true },
+    { "name": "older_approvals", "title": "Approvals of an earlier state", "type": "number" },
+    { "name": "changes_requested", "title": "People who want changes first", "type": "number" },
+    { "name": "reviews_awaited", "title": "Reviews still to come", "type": "number" },
+    { "name": "open_conversations", "title": "Open conversations", "type": "number" },
+    { "name": "conflicts", "title": "Conflicts with its target branch", "type": "yes_no", "perVersion": true },
+    { "name": "behind", "title": "Commits of the target branch that it lacks", "type": "number" },
+    { "name": "stacked", "title": "Builds on another open pull request", "type": "yes_no" },
+    { "name": "in_queue", "title": "Waits in line to be merged", "type": "yes_no" },
+    { "name": "auto_merge", "title": "GitHub will merge it by itself", "type": "yes_no" },
+    { "name": "from_fork", "title": "Comes from somebody's copy of the repository", "type": "yes_no" },
+    { "name": "files", "title": "Changed files", "type": "number" },
+    { "name": "added", "title": "Added lines", "type": "number" },
+    { "name": "removed", "title": "Removed lines", "type": "number" },
+    { "name": "number", "title": "Number", "type": "number" },
+    { "name": "repository", "title": "Repository", "type": "text" },
+    { "name": "base", "title": "Target branch", "type": "text" },
+    { "name": "head", "title": "Its own branch", "type": "text" },
+    { "name": "author", "title": "Author", "type": "text" },
+    { "name": "labels", "title": "Labels", "type": "text" },
+    { "name": "merge_methods", "title": "Allowed ways to merge", "type": "text" }
+  ],
+  "entries": [
+    { "name": "description", "title": "Description" },
+    { "name": "comment", "title": "Comment" },
+    { "name": "review", "title": "Review" },
+    { "name": "line_comment", "title": "Comment on a line" }
+  ],
+  "events": [
+    { "name": "merged", "says": "It was merged", "when": { "field": "state", "becomes": "merged" }, "suggests": "wake" },
+    { "name": "closed", "says": "It was closed, and nothing was merged", "when": { "field": "state", "becomes": "closed" }, "suggests": "wake" },
+    { "name": "reopened", "says": "It was opened again", "when": { "field": "state", "becomes": "open" }, "suggests": "batch" },
+    { "name": "checks_failed", "says": "An automatic check failed", "when": { "field": "checks", "becomes": "failed" }, "suggests": "wake" },
+    { "name": "checks_passed", "says": "All automatic checks passed", "when": { "field": "checks", "becomes": "passed" }, "suggests": "wake" },
+    { "name": "changes_wanted", "says": "A reviewer wants changes first", "when": { "field": "changes_requested", "risesTo": 1 }, "suggests": "wake" },
+    { "name": "approved", "says": "A reviewer approved it as it is now", "when": { "field": "approvals", "risesTo": 1 }, "suggests": "wake" },
+    { "name": "conflicts_found", "says": "It has conflicts with its target branch", "when": { "field": "conflicts", "becomes": true }, "suggests": "wake" },
+    { "name": "left_queue", "says": "It does not wait in line any more", "when": { "field": "in_queue", "becomes": false }, "suggests": "wake" },
+    { "name": "comment_written", "says": "Somebody wrote a comment", "when": { "entry": "comment" }, "suggests": "wake" },
+    { "name": "review_written", "says": "Somebody reviewed it, or a review was taken back", "when": { "entry": "review" }, "suggests": "wake" },
+    { "name": "line_comment_written", "says": "Somebody wrote about a line of a file", "when": { "entry": "line_comment" }, "suggests": "wake" },
+    { "name": "new_commits", "says": "Its content changed", "when": { "field": "version", "changes": true }, "suggests": "batch" },
+    { "name": "ready_for_review", "says": "It is no draft any more", "when": { "field": "draft", "becomes": false }, "suggests": "batch" },
+    { "name": "ready_to_merge", "says": "Nothing stands in the way of a merge now", "when": { "field": "merge", "becomes": "ready" }, "suggests": "batch" },
+    { "name": "reviews_enough", "says": "It has all the approvals that it needs", "when": { "field": "review", "becomes": "approved" }, "suggests": "batch" },
+    { "name": "all_resolved", "says": "No conversation is open any more", "when": { "field": "open_conversations", "fallsTo": 0 }, "suggests": "batch" },
+    { "name": "base_changed", "says": "It has another target branch", "when": { "field": "base", "changes": true }, "suggests": "batch" },
+    { "name": "description_edited", "says": "Its description was edited", "when": { "entry": "description" }, "suggests": "batch" },
+    { "name": "fell_behind", "says": "Its target branch got newer commits", "when": { "field": "behind", "risesTo": 1 }, "suggests": "observe" },
+    { "name": "labels_changed", "says": "Its labels changed", "when": { "field": "labels", "changes": true }, "suggests": "observe" },
+    { "name": "queued", "says": "It waits in line to be merged", "when": { "field": "in_queue", "becomes": true }, "suggests": "observe" },
+    { "name": "auto_merge_on", "says": "GitHub will merge it by itself", "when": { "field": "auto_merge", "becomes": true }, "suggests": "observe" }
+  ],
+  "actions": [
+    {
+      "name": "comment",
+      "title": "Write a comment",
+      "says": "Adds a comment that everybody there can read.",
+      "input": [
+        { "name": "text", "title": "Text", "type": "long_text" }
+      ],
+      "changes": "This comment stands there: {text}",
+      "protects": "The program checks right before that its content is what you saw.",
+      "risk": "If it changes in the same second, your comment is written all the same, and mails about it cannot be taken back.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": true
+    },
+    {
+      "name": "answer",
+      "title": "Answer a comment on a line",
+      "says": "Adds an answer below a comment on a line of a file, and leaves the conversation open.",
+      "input": [
+        { "name": "comment", "title": "ID of the comment, such as line-501", "type": "text" },
+        { "name": "text", "title": "Text", "type": "long_text" }
+      ],
+      "changes": "This answer stands below the comment {comment}: {text}",
+      "protects": "The program checks right before that its content is what you saw.",
+      "risk": "If somebody answers or changes it in the same second, your answer is written all the same, and mails about it cannot be taken back.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": true
+    },
+    {
+      "name": "ask_review",
+      "title": "Ask for a review",
+      "says": "Asks one person or one team to look at it, also if they did before.",
+      "input": [
+        { "name": "who", "title": "Account such as kim, or team such as cafe/kitchen", "type": "text" }
+      ],
+      "changes": "{who} is asked for a review.",
+      "protects": "The program checks right before that its content is what you saw.",
+      "risk": "If it changes in the same second, the review is about the new content, and mails about it cannot be taken back.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": true
+    },
+    {
+      "name": "merge",
+      "title": "Merge",
+      "says": "Takes its changes into the target branch, or puts it in line if the repository merges one after another.",
+      "input": [
+        { "name": "method", "title": "As one commit (squash), all (merge) or in a row (rebase)", "type": "choice", "values": ["squash", "merge", "rebase"] },
+        { "name": "base", "title": "Target branch", "type": "text" }
+      ],
+      "changes": "Its changes are in {base}, merged by {method}, or it waits in line for {base}.",
+      "protects": "GitHub merges exactly the content that you saw, or nothing.",
+      "risk": "If a check, an approval or the target branch changes in the same second, it can be merged all the same, above all by an administrator's account.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": false,
+      "suggests": [
+        { "field": "state", "is": "open" },
+        { "field": "draft", "is": false },
+        { "field": "merge", "is": "ready" },
+        { "field": "checks", "is": "passed" },
+        { "field": "approvals", "atLeast": 1 },
+        { "field": "changes_requested", "atMost": 0 },
+        { "field": "open_conversations", "atMost": 0 },
+        { "field": "stacked", "is": false }
+      ]
+    },
+    {
+      "name": "close",
+      "title": "Close without a merge",
+      "says": "Closes it and keeps its branch, so it can be opened again.",
+      "input": [],
+      "changes": "It is closed, and nothing was merged.",
+      "protects": "The program checks right before that its content is what you saw.",
+      "risk": "If it changes in the same second, it is closed all the same, and mails about it cannot be taken back.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": true
+    },
+    {
+      "name": "make_ready",
+      "title": "Make ready for review",
+      "says": "Says that it is no draft any more, and then GitHub can ask reviewers by itself.",
+      "input": [],
+      "changes": "It is ready for review.",
+      "protects": "The program checks right before that its content is what you saw.",
+      "risk": "If it changes in the same second, the new content is ready for review, and mails about it cannot be taken back.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": true,
+      "suggests": [
+        { "field": "checks", "is": "passed" }
+      ]
+    }
+  ],
+  "moments": ["result_accepted"],
+  "reaches": [
+    "Reads pull requests on github.com, and on each other GitHub that you link one from.",
+    "Changes a pull request there only for an action that was allowed.",
+    "Asks gh for the sign-in of another GitHub than github.com, and sends each sign-in only to its own GitHub.",
+    "If gh keeps that sign-in in the keyring of the computer, the program may not reach it. Then sign in with: gh auth login --hostname <its name> --insecure-storage",
+    "Writes no file."
+  ]
+}

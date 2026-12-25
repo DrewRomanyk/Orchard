@@ -1,0 +1,4 @@
+#!/bin/sh
+# Signed in at one server only. It must never be asked for anything else.
+[ "$*" = "auth token --hostname=git.cafe.example" ] && echo of-the-cafe && exit 0
+exit 1

@@ -7,6 +7,7 @@ import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { Artifacts } from "./artifacts.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, type World } from "./story.ts";
 
@@ -78,6 +79,10 @@ export class Mock {
     ]],
   ]);
   askedForModels = 0;
+  /** What the tool of an account says about its limits, just now unless there is a time. The others do not say it. */
+  readonly left = new Map<string, Partial<T.WhatIsLeft>>([
+    ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
+  ]);
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Tells no page that something changed. A page that has the news before it knows of the lost answer goes on without a word. */
@@ -117,6 +122,7 @@ export class Mock {
   /** The result that the owner tries. */
   readonly previews = new Previews();
   readonly threads: Threads;
+  readonly artifacts: Artifacts;
 
   readonly #live: boolean;
   /** How each check ends the next time it runs. */
@@ -149,6 +155,7 @@ export class Mock {
     this.#live = options.live ?? false;
     this.world = options.world ?? story();
     this.threads = new Threads(this.world.threads, this.world.owner);
+    this.artifacts = new Artifacts((error, message) => new Refused(error, message), ({ tasks, projects, artifacts }) => this.changed(tasks, projects, [], artifacts), (task) => this.world.tasks.find((one) => one.id === task)?.projectId ?? "");
   }
 
   task(id: string): T.Task {
@@ -184,12 +191,12 @@ export class Mock {
   }
 
   /** Tells every open page to load again. */
-  changed(tasks: string[] = [], projects: string[] = [], threads: string[] = []): void {
+  changed(tasks: string[] = [], projects: string[] = [], threads: string[] = [], artifacts: string[] = []): void {
     this.#settle();
     if (this.previews.settle((id) => this.world.tasks.find((t) => t.id === id))) this.#later(1, () => this.previewIs("ended", { why: DECIDED }));
     this.#cursor++;
     if (this.loseNews) return;
-    const data: T.Changed = { tasks, projects, threads };
+    const data: T.Changed = { tasks, projects, threads, artifacts };
     for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
@@ -481,6 +488,10 @@ export class Mock {
         add({ section: "settled", kind: "done", detail: task.leftOut ? `It is accepted${withoutOf(task.phaseDetails)}.` : "Every phase is accepted.", at: task.updatedAt });
       }
     }
+    for (const one of this.artifacts.inbox()) {
+      const task = this.task(one.taskId);
+      items.push({ id: `${one.kind} ${one.actionId ?? `${one.artifactId} ${one.taskId}`}`, project: this.project(task.projectId).name, ...one });
+    }
     for (const item of items) {
       // Half of a pull request is outside of this computer already.
       if (item.section === "needs_you" && item.kind !== "pull_request" && this.#held(this.task(item.taskId))) item.section = "paused";
@@ -512,6 +523,7 @@ export class Mock {
     return {
       items, asks, leads, proposals, drafts, plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
       threads: this.threads.waiting(),
+      kinds: this.artifacts.kinds.filter(({ id, changed }) => changed.length > 0 && [...this.artifacts.all.values()].some((one) => one.kindId === id)).map(({ id }) => id),
       paused: [...waiting.values()].sort((a, b) => a.projectId.localeCompare(b.projectId)),
     };
   }
@@ -691,6 +703,13 @@ export class Mock {
     return models ? { models, ...(cutBy !== undefined && { cutBy }) } : { models: [], why: `${name} does not say which models it has.` };
   }
 
+  #left(id: string): T.WhatIsLeft {
+    const said = this.left.get(id);
+    const none = { limits: [], more: false, reading: false };
+    if (!said) return { ...none, why: "This tool does not say what is left while no run asks." };
+    return { ...none, ...!said.reading && { readAt: new Date().toISOString() }, ...said };
+  }
+
   /** Answers one request under /api. */
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!this.up) return void req.socket.destroy();
@@ -743,7 +762,7 @@ export class Mock {
     const cursor = req.headers["last-event-id"];
     this.cursors.push(typeof cursor === "string" ? cursor : undefined);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", date: this.#date() });
-    res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[],"threads":[]}\n\n` : ": hello\n\n");
+    res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[],"threads":[],"artifacts":[]}\n\n` : ": hello\n\n");
     this.#streams.add(res);
     const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
     res.on("close", () => {
@@ -764,6 +783,7 @@ export class Mock {
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
+    if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
     if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
     if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
     if (kind === "accounts") return w.accounts;
@@ -792,11 +812,14 @@ export class Mock {
       if (part === "pull-request") return this.#incoming(id, query.get("link") ?? "");
       if (part === "proposals") return this.proposals(id);
       if (part === "accepts") return this.#accepts(id);
+      if (part === "rules") return this.artifacts.rules(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies T.Changes;
     }
+    if (kind === "kinds") return this.artifacts.allKinds();
+    if (kind === "artifacts") return !id ? this.artifacts.list() : id === "find" ? this.artifacts.find(query.get("text") ?? "") : this.artifacts.shown(id);
     if (kind === "tasks") {
       if (!id) return this.#summaries(w.tasks);
       const task = this.task(id);
@@ -836,6 +859,9 @@ export class Mock {
   /** Makes one change and answers with the new state. A repeat only answers. */
   #change(path: string[], body: never, repeat: string | undefined): unknown {
     const [kind, id = "", part, more] = path;
+    if (kind === "artifacts" && !id) return this.artifacts.shown(repeat ?? this.artifacts.link(body));
+    if (kind === "kinds" || kind === "links" || kind === "actions" || kind === "artifacts") return repeat && kind === "artifacts" ? this.artifacts.shown(id) : repeat && kind === "kinds" ? this.artifacts.allKinds() : this.artifacts.change(path, body);
+    if (kind === "projects" && part === "rules") return repeat ? this.artifacts.rules(id) : this.artifacts.change(path, body, id);
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
     if (kind === "projects" && part === "reviews") return repeat ? this.#full(this.task(repeat)) : this.#newReview(id, body);
@@ -2264,7 +2290,7 @@ export class Mock {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
-    return { ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+    return { ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task) };
   }
 
   #template(is: (flow: T.Workflow) => boolean): string {

@@ -207,6 +207,9 @@ const WRITTEN: &str = "line";
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "atLeast atMost is step value was";
 
+/// The runner holds it as one byte.
+const SMALL: &str = "left";
+
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
 #[test]
@@ -228,7 +231,7 @@ fn no_number_loses_digits_in_the_page() {
         .collect();
     let outside = OUTSIDE.split_whitespace();
     let known = (COUNTED.split_whitespace())
-        .chain([WRITTEN])
+        .chain([WRITTEN, SMALL])
         .chain(outside)
         .collect();
     assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");

@@ -10,6 +10,7 @@ const ANSWERS: Record<string, string> = {
   "/api/repository": "Repository",
   "/api/accounts": "Account",
   "/api/accounts/*/models": "Models",
+  "/api/accounts/*/left": "WhatIsLeft",
   "/api/accounts/*/at-work": "RunsNow",
   "/api/plugins": "Plugins",
   "/api/plugins/*/at-work": "RunsNow",
@@ -42,6 +43,11 @@ const ANSWERS: Record<string, string> = {
   "/api/projects/*/proposals": "Proposal",
   "/api/projects/*/pause": "Pausing",
   "/api/projects/*/lead/notes": "Changes",
+  "/api/kinds": "Kinds",
+  "/api/artifacts": "ArtifactSummary",
+  "/api/artifacts/find": "Found",
+  "/api/artifacts/*": "Artifact",
+  "/api/projects/*/rules": "Rules",
 };
 
 /** An address that stands there as it is comes before one with a star, so no ID can be taken for a word. */

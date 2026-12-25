@@ -1,4 +1,5 @@
 {
+  "artifacts": [],
   "id": "t-aside",
   "projectId": "prj-orchard",
   "title": "Keep unfinished edits when a worker stops",

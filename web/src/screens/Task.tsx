@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Note as NoteBody, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
+import type { Account, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { SidePanel } from "../components/icons.tsx";
@@ -12,16 +12,19 @@ import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
 import { accountName, count, isFinished, isRunning, list, modelWord, phaseTone, runWord, short } from "../ui/words.ts";
+import { ArtifactPage, PhaseWaits } from "./Artifact.tsx";
+import { ArtifactsPart, BesideArtifact } from "./Artifacts.tsx";
 import { Belongs } from "./Belongs.tsx";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
-import { approved, designChanged, isHeld, LEFT_OUT, leftOut, undecided, worker, workerChanged } from "./facts.ts";
+import { approved, designChanged, isHeld, LEFT_OUT, leftOut } from "./facts.ts";
 import { Merged } from "./Merged.tsx";
 import { begins, stepOf } from "./Next.tsx";
+import { Note, takesNotes } from "./Note.tsx";
 import { PausedTask } from "./Pause.tsx";
-import { Outdates, Question } from "./Question.tsx";
+import { Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
 import { LeftOutPart } from "./LeftOut.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
@@ -50,6 +53,9 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const loaded = useRead(paths.read.task(id));
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
+  const artifact = params.get("artifact");
+  // Without room beside the task it is a page of its own, at the same address.
+  if (!useWide(BESIDE) && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (
@@ -58,6 +64,9 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
     </WaitPage>
   );
 }
+
+/** There is room for something beside the task. */
+const BESIDE = "(min-width: 67.5rem)";
 
 /** The phase to open when the address names none: the first one that has not finished. */
 function likely(task: Task): Phase | undefined {
@@ -80,12 +89,14 @@ const named = (value: string | null) => (value !== null && Object.hasOwn(SHOWS, 
 function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
-  const wide = useWide("(min-width: 67.5rem)");
+  const wide = useWide(BESIDE);
   const phase = task.phaseDetails.find((p) => p.id === params.get("phase")) ?? likely(task);
   const second = named(params.get("beside"));
   // Without room beside the task, what stood there is a tab like the others.
   const tab = named(params.get("show")) ?? (wide ? undefined : second);
-  const beside = wide && second !== tab ? second : undefined;
+  const artifact = params.get("artifact") ?? undefined;
+  const beside = wide && !artifact && second !== tab ? second : undefined;
+  const aside = beside !== undefined || artifact !== undefined;
   const opener = useRef<HTMLElement | null>(null);
   const reading = useRef<Reading>(undefined);
 
@@ -93,6 +104,9 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     const all: Params = { ...Object.fromEntries(params), ...next };
     const open = [all.show, all.beside];
     if (all.beside === all.show) delete all.beside;
+    // One thing stands beside the task.
+    if (next.beside) delete all.artifact;
+    if (all.artifact) delete all.beside;
     // Which revision and which files only counts as long as they are shown.
     if (!open.includes("design")) delete all.rev;
     if (!open.includes("changes")) delete all.of;
@@ -114,8 +128,13 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     go(address({ beside: what, ...fresh[what], ...more }), { replace: true });
     focusOn("beside");
   };
+  const openArtifact = (one: string) => {
+    opener.current = document.activeElement as HTMLElement | null;
+    go(address({ artifact: one }), wide ? { replace: aside } : { opened: true });
+    if (wide) focusOn("beside");
+  };
   const close = () => {
-    go(address({ beside: undefined }), { replace: true });
+    go(address({ beside: undefined, artifact: undefined }), { replace: true });
     if (opener.current?.checkVisibility()) opener.current.focus({ preventScroll: true });
     else focusOn("open-beside");
   };
@@ -124,11 +143,11 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     // Back returns to the link that opened the tab. Whoever chose the overview in the row stays there.
     // On a window that became wider, the tab only moved beside the task.
     const lost = document.activeElement === document.body;
-    if (last.current && !tab && !beside && (lost || opener.current) && !document.activeElement?.matches("[role=tab][aria-selected=true]")) {
+    if (last.current && !tab && !aside && (lost || opener.current) && !document.activeElement?.matches("[role=tab][aria-selected=true]")) {
       (opener.current?.checkVisibility() ? opener.current : document.getElementById("overview"))?.focus({ preventScroll: true });
     }
     last.current = tab;
-  }, [tab, beside]);
+  }, [tab, aside]);
 
   const view: TaskView = {
     task, project, projectUnread, accounts, show,
@@ -145,7 +164,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const needsApproval = !dropped && (!publication || edit !== undefined);
 
   return (
-    <div className={`grid min-h-dvh bg-background ${beside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div className={`grid min-h-dvh bg-background ${aside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="task grid min-w-0 font-sans grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 sm:px-6">
         <Head task={task} project={project} accounts={accounts} />
         <Phases task={task} chosen={phase?.id} choose={(id) => go(address({ phase: id, question: undefined, correct: undefined, of: undefined }), { replace: true })} />
@@ -156,13 +175,13 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
         }}>
           <div className="flex min-h-9.5 items-end gap-2 border-b border-border font-sans">
             <TaskTabs chosen={tab} />
-            {wide && !beside && (
+            {wide && !aside && (
               <Button id="open-beside" variant="ghost" size="icon" className="mb-0.5" aria-label="Open something beside the task"
                 onClick={() => show(([usual(phase), "design", "changes"] as const).find((one) => one !== tab)!)}><SidePanel /></Button>
             )}
           </div>
           {/* It stays while another tab is open, so that nothing the owner chose or wrote in it is lost. */}
-          <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !beside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
+          <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !aside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
             {dropped && <Dropped task={task} />}
             {task.review && <Reviews of={task.review} />}
@@ -176,6 +195,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             )}
             {held && <WaitsFor task={task} first />}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            {phase && !dropped && <PhaseWaits phase={phase} />}
+            <ArtifactsPart task={task} chosen={artifact} open={openArtifact} to={(one) => address({ artifact: one })} />
             <LeftOutPart task={task} />
             <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />
             <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
@@ -200,6 +221,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
           {tab && <TabsContent key={tab} value={tab}><Shown id="shown" reading={reading} view={view} phase={phase} show={tab} revision={revision} of={of} /></TabsContent>}
         </Tabs>
       </div>
+      {artifact && <BesideArtifact task={task} id={artifact} close={close} />}
       {beside && (
         <Beside show={beside} about={phase?.id} without={tab} choose={(next) => go(address({ beside: next, ...fresh[next] }), { replace: true })} close={close}>
           <Shown id="beside" reading={reading} view={view} phase={phase} show={beside} revision={revision} of={of} />
@@ -260,7 +282,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
       <More title={phase.run ? "What the worker was told" : "What the worker will be told"}>{() => (
         <p><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."} <b>Done when:</b> <Inert text={phase.proof} /></p>
       )}</More>
-      {!dropped && ["working", "stopped", "continue", "result"].includes(phase.status) && <More title="Leave a note for the worker">{() => <Note phase={phase} task={task} />}</More>}
+      {takesNotes(phase, task) && <More title="Leave a note for the worker">{() => <Note phase={phase} task={task} />}</More>}
       {!dropped && phase.status === "done" && phase.result && <More title="Reopen this phase">{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</More>}
       {older.length > 0 && (
         <More title={count(older.length, "earlier question")}>{() => (
@@ -281,32 +303,6 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
         )}</More>
       )}
     </div>
-  );
-}
-
-function Note({ phase, task }: { phase: Phase; task: Task }) {
-  const design = approved(task);
-  const outdates = undecided(phase);
-  const receiver = worker(phase);
-  const key = `note ${phase.id}`;
-  const [words, set] = useWords(key, `${design?.number}`);
-  const change = useChange(`phase ${phase.id}`, true);
-  const shown = useShown(design && { design, receiver, outdates }, { design: designChanged, receiver: workerChanged, outdates: "the result that waits for you" });
-  if (!design) return null;
-  return (
-    <>
-      <OldWords words={words} set={set} />
-      <Field label="Note" hint={receiver.working ? "The worker gets it the next time it looks for messages." : "The next worker gets it. This starts nothing."}>
-        {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
-      </Field>
-      {outdates && <Outdates />}
-      <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
-        void change.send<Task, NoteBody>(paths.phase(phase.id) + "/notes", {
-          text: words.text.trim(), publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}),
-        }, {
-          say: "Note left for the worker", shows: paths.read.task(task.id), sent: key,
-        })}>Leave this note</Act>
-    </>
   );
 }
 

@@ -101,6 +101,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
+ * GET    /api/accounts/:id/left            WhatIsLeft  What is left of its limits. Asks its tool at most once a minute, which takes some seconds.
  * GET    /api/accounts/:id/at-work         RunsNow[]   On an account of a plugin: who ends with the next one
  * POST   /api/accounts/:id/take-back TakeBackYes → Account   Nothing starts on it before the owner confirms it again
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer

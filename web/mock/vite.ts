@@ -9,7 +9,10 @@ export function mock(): Plugin {
     configureServer(server) {
       const host = new Mock({ live: true });
       host.proposes();
+      host.artifacts.fill();
       server.middlewares.use((req, res, next) => {
+        const panel = req.url?.startsWith("/panels/") ? host.artifacts.panel(req.url) : undefined;
+        if (panel) return void res.writeHead(200, panel.headers).end(panel.body);
         if (!req.url?.startsWith("/api")) return next();
         host.handle(req, res).catch(next);
       });
