@@ -1,0 +1,104 @@
+//! What an override may say, against the kind for pull requests.
+#![cfg(unix)]
+
+use std::{fs, path::Path};
+
+use orchard_core::effective::{Place, effective};
+use orchard_packs::{Kind, NoFit, parse_override, read_override, rests};
+use serde_json::{Value, json};
+
+fn read(path: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::read_to_string(root.join(path)).unwrap()
+}
+
+fn pull_request() -> Kind {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    Kind::load(&root.join("kinds/pull-request")).unwrap()
+}
+
+fn refused(text: &str) -> Vec<NoFit> {
+    read_override(&pull_request(), text).unwrap_err()
+}
+
+const WHOLE: &str = r#"{
+  "format": 1,
+  "kind": "orchard/pull-request",
+  "defaults": { "actions": {
+    "run_ci": { "title": "Run CI", "does": "comment", "with": { "text": "/ci run" } },
+    "merge": { "does": "comment", "with": { "text": "/merge" },
+      "who": { "may": "worker", "conditions": [{ "field": "approvals", "atLeast": 1 }], "everyHours": 2 } },
+    "close": { "hide": true }
+  } },
+  "places": { "github.com/acme/handbook": { "actions": { "merge": { "does": "merge" } } } }
+}"#;
+
+#[test]
+fn a_whole_override_fits() {
+    let kind = pull_request();
+    let over = read_override(&kind, WHOLE).unwrap();
+    let names = |place| -> Vec<(String, String)> {
+        let all = effective(&kind.actions, &kind.fields, Some(&over), place);
+        all.into_iter().map(|one| (one.name, one.runs)).collect()
+    };
+    let has = |all: &[(String, String)], name: &str, runs: &str| {
+        all.contains(&(name.to_owned(), runs.to_owned()))
+    };
+    let everywhere = names(Place::Everywhere);
+    assert!(has(&everywhere, "merge", "comment") && has(&everywhere, "run_ci", "comment"));
+    assert!(!everywhere.iter().any(|(name, _)| name == "close"));
+    assert!(has(
+        &names(Place::At("github.com/Acme/Handbook")),
+        "merge",
+        "merge"
+    ));
+}
+
+#[test]
+fn an_override_that_is_refused_names_the_line_and_the_reason() {
+    let all: Vec<Value> =
+        serde_json::from_str(&read("contracts/artifact/overrides/refused.json")).unwrap();
+    assert!(all.len() > 20);
+    for one in all {
+        let mut text = json!({"format": 1, "kind": "orchard/pull-request", "defaults": {"actions": {"close": {"hide": true}}}});
+        for (key, value) in one["change"].as_object().unwrap() {
+            text[key] = value.clone();
+        }
+        let wrong = refused(&text.to_string());
+        let at = one["at"].as_str().unwrap();
+        assert!(wrong[0].at.starts_with(at), "{one}: {wrong:?}");
+        assert!(!wrong[0].why.is_empty());
+    }
+    let line = refused(&WHOLE.replace("\"/merge\"", "7"));
+    assert_eq!(line[0].at, "Line 6, defaults, actions, merge");
+    assert_eq!(line[0].why, "`text` cannot be this value.");
+    let unknown = refused(&WHOLE.replace("\"hide\"", "\"always\""));
+    assert!(
+        unknown[0].at == "Line 8" && unknown[0].why.contains("always"),
+        "{unknown:?}"
+    );
+    let twice = refused(&WHOLE.replace("\"close\"", "\"run_ci\""));
+    assert_eq!(twice[0].at, "Line 8, defaults, actions, run_ci");
+    let list = refused(&WHOLE.replace("{ \"hide\": true }", "[true]"));
+    assert_eq!(list[0].at, "Line 8");
+    let large = refused(&format!("{WHOLE}{}", " ".repeat(64 * 1024)));
+    assert!(large[0].why.contains("64 KiB"));
+    // It works once its other parts are built.
+    assert!(
+        refused(&read("contracts/artifact/overrides/acme.json"))[0]
+            .why
+            .contains("later")
+    );
+}
+
+#[test]
+fn what_the_kind_lost_rests_and_the_text_stays_readable() {
+    let mut kind = pull_request();
+    kind.actions.retain(|one| one.name != "comment");
+    let over = parse_override(&kind, WHOLE).unwrap();
+    let all = rests(&kind, &over);
+    let at: Vec<_> = all.iter().map(|one| one.at.join(".")).collect();
+    assert_eq!(at, ["defaults.actions.merge", "defaults.actions.run_ci"]);
+    kind.place = None;
+    assert_eq!(rests(&kind, &over).last().unwrap().at, ["places"]);
+}

@@ -42,7 +42,7 @@ The sign-in then stands in a file of `gh` that each program of this account can 
 - **An artifact is never `gone`.** GitHub answers the same for a deleted repository and for one that this account may not see.
 - **An entry stands where its comment was written.** The line where it is now is in `data`.
 - **An answer in a conversation has no `about`,** because it is about today, also if the conversation began at an older commit.
-- **A comment has the invisible mark `<!-- orchard:operation -->` before it.** Only it proves after a lost answer that the comment was written.
+- **A comment has the invisible mark `<!-- orchard:operation -->` after it,** because a bot can want its command first. Only it proves after a lost answer that the comment was written. Until version 1.1.0 it stood before the comment, so both places are known.
 - **A merge never passes a rule.** GitHub lets an administrator do it through the API without a word, so the program refuses as long as GitHub says that something blocks it.
 - **GitHub refuses the pull requests of its own "stacks" here.** Its other way to merge takes everything below along, and nobody said yes to that.
 - **After an accepted result the kind proposes a merge** only if `merge` is `ready` and the newest commit is the accepted one. It proposes the way that this account used last.
