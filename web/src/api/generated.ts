@@ -948,8 +948,8 @@ export type Lead = {
   /** A worker's question may start it. Always false on a Claude plan. */
   startsItself: boolean,
   status: LeadStatus,
-  /** Questions it may still take before the owner acts on the project. */
-  left: number,
+  /** Questions and results that it got since the owner last did something in the project. */
+  had: number,
   /** Asking it needs the owner to say they looked at what its last run did. */
   needsReview: boolean,
   /** Questions it has not settled yet. Its next run gets them. */

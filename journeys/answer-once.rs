@@ -2755,7 +2755,7 @@ async fn paid_by_use_needs_a_yes_for_the_account_and_one_in_the_project() -> Res
 }
 
 #[tokio::test]
-async fn a_lead_gets_ten_questions_until_the_owner_does_something_there() -> Result<()> {
+async fn a_lead_gets_every_question_and_the_owner_sees_how_many() -> Result<()> {
     let team = Team::open().await?;
     team.set_lead(&team.project, Some("codex")).await?;
     let mut workers = Vec::new();
@@ -2763,46 +2763,32 @@ async fn a_lead_gets_ten_questions_until_the_owner_does_something_there() -> Res
         let task = team.new_task(&team.project).await?;
         workers.push(team.start(&team.phases_of(&task).await?[0]).await?);
     }
-    let left = async || {
+    let had = async || {
         let lead = team.two.projects("home").await?.remove(0).lead.unwrap();
-        Ok::<_, sqlx::Error>(lead.left)
+        Ok::<_, sqlx::Error>(lead.had)
     };
-    let mut ten = Vec::new();
-    for n in 0..10 {
-        assert_eq!(left().await?, 10 - n);
-        let id = team
-            .ask_as(&workers.pop().unwrap(), 0, &asking("?"))
-            .await?;
+    let last = workers.pop().unwrap();
+    let mut asked = Vec::new();
+    for (n, worker) in workers.iter().enumerate() {
+        assert_eq!(had().await?, i64::try_from(n).unwrap());
+        let id = team.ask_as(worker, 0, &asking("?")).await?;
         assert_eq!(team.with(&id).await?, WITH_LEAD, "{n}");
-        ten.push(id);
+        asked.push(id);
     }
-    let eleventh = team
-        .ask_as(&workers.pop().unwrap(), 0, &asking("?"))
-        .await?;
-    assert_eq!(team.with(&eleventh).await?, skipped(Skip::TooMany));
-    // The ten it has can still start it, but starting it does not allow more.
     team.lead().await?;
-    for id in &ten {
-        assert_eq!(team.with(id).await?, WITH_LEAD, "and it may read them");
-    }
     let elsewhere = team.new_project("Other", &[]).await?;
     team.new_task(&elsewhere).await?;
-    assert_eq!(left().await?, 0, "another project is not this one");
-    let twelfth = team
-        .ask_as(&workers.pop().unwrap(), 0, &asking("?"))
-        .await?;
-    assert_eq!(team.with(&twelfth).await?, skipped(Skip::TooMany));
-    let question = team.question(&eleventh).await?;
+    assert_eq!(had().await?, 12, "another project is not this one");
+    let question = team.question(&asked[0]).await?;
     done(
         team.one
             .answer_now(tap(), choice(&question, Some(0), ""), None)
             .await?,
     );
-    assert_eq!(left().await?, 10);
-    let next = team
-        .ask_as(&workers.pop().unwrap(), 0, &asking("?"))
-        .await?;
+    assert_eq!(had().await?, 0);
+    let next = team.ask_as(&last, 0, &asking("?")).await?;
     assert_eq!(team.with(&next).await?, WITH_LEAD);
+    assert_eq!(had().await?, 1);
     Ok(())
 }
 
