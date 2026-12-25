@@ -6,6 +6,7 @@
 //! [`finish`] names what may belong to the run without touching it.
 
 use std::{
+    collections::HashMap,
     fs,
     io::{self, BufRead, Stdin, Write},
     os::fd::AsFd,
@@ -335,7 +336,10 @@ pub(crate) fn finish(
     let mut stopped = stop(meanwhile)?;
     // The list is not read in one moment, so a program that goes on in another one can be missed.
     for _ in 0..LOOKS {
-        let Ok(table) = Table::read() else {
+        let mut groups = HashMap::new();
+        let Ok(table) = Table::read_after(|id| {
+            groups.insert(id, groups_of(Path::new(&format!("/proc/{id}"))));
+        }) else {
             stopped.confirmed = false;
             break;
         };
@@ -343,7 +347,9 @@ pub(crate) fn finish(
             break;
         }
         let mut may = strangers(&table, &recorded.started, &record.above);
-        may.retain(|id| !stopped.left.contains(id) && !is_elsewhere(&record, *id));
+        may.retain(|id| {
+            !stopped.left.contains(id) && !is_elsewhere(&record, groups[id].as_deref())
+        });
         stopped.left.extend(may);
         stopped.confirmed &= stopped.left.is_empty() && !table.is_incomplete();
         if !stopped.confirmed {
@@ -364,15 +370,14 @@ fn namespace() -> Option<String> {
     link.into_os_string().into_string().ok()
 }
 
-/// Whether a process is in a control group in which the guard never was. A desktop gives each program
-/// that the owner opens one of its own. If nobody can tell, it is not elsewhere.
+/// Whether a process with this list is in a control group in which the guard never was. A desktop gives
+/// each program that the owner opens one of its own. If nobody can tell, it is not elsewhere.
 ///
 /// Known limit: a program can move itself to another one that the owner may write to. Or somebody
 /// moves the guard and what is below it, and ends the guard before its next look.
-fn is_elsewhere(record: &Record, id: u32) -> bool {
-    let its = groups_of(Path::new(&format!("/proc/{id}")));
+fn is_elsewhere(record: &Record, its: Option<&str>) -> bool {
     match (&record.control_groups, namespace(), its) {
-        (Some(groups), Some(namespace), Some(its)) => groups.are_not(&namespace, &its),
+        (Some(groups), Some(namespace), Some(its)) => groups.are_not(&namespace, its),
         _ => false,
     }
 }
@@ -425,7 +430,8 @@ mod tests {
                 control_groups,
                 agent: None,
             };
-            is_elsewhere(&record, id)
+            let its = groups_of(Path::new(&format!("/proc/{id}")));
+            is_elsewhere(&record, its.as_deref())
         };
         let here = ControlGroups::read().unwrap();
         let list = &here.lists[0];
