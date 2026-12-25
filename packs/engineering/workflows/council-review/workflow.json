@@ -1,11 +1,11 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "Council review",
   "description": "Several independent reviews of one important decision or change, then one answer. Not for routine work. Changes no files.",
   "phases": [
     {
       "name": "Check the evidence",
-      "purpose": "Prepare the exact thing under review. Write down its full commit and any design revision, the decision to be made and who makes it, the acceptance cases, and one example that would prove the proposal wrong. Run the cheap checks first and record their real output, including failures and anything that could not run. If a required check already fails, say the review should wait for a repair, unless that failure is the question. Give no opinion on the proposal, because the reviewers must not inherit one.",
+      "purpose": "Prepare the exact thing under review. Write down its full commit and any design revision, the decision to be made and who makes it, the acceptance cases, and one example that would prove the proposal wrong. Run the checks and record their real output, including failures and anything that could not run. If a required check already fails, say the review should wait for a repair, unless that failure is the question. Give no opinion on the proposal, because the reviewers must not inherit one.",
       "readOnly": true,
       "skills": ["verify"],
       "proof": "One commit or revision that every reviewer will use, the decision in one sentence, the output of each check, and a list of missing evidence."

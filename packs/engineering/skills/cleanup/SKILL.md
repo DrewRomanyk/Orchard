@@ -1,10 +1,12 @@
 ---
 name: cleanup
-description: "Use when retiring a feature flag, obsolete compatibility path or dead implementation after verifying remaining readers and recovery needs. Skip active ramp decisions."
+description: "Use when asked what a codebase no longer needs, or when retiring a feature flag, old path, dead code or stale text. Skip active ramp decisions."
 ---
 
-Prove which path survives and which clients, data, jobs or external callers still depend on the old behavior. Check the support window, current telemetry and rollback plan. Full exposure alone does not establish safe deletion. If uncertain, return the missing evidence and a recheck condition in the task. Keep issue updates as drafts unless posting is authorized.
+**Find first and change nothing.** List candidates by gain against risk, each with its size and evidence. Look for remaining readers: clients, data, jobs, outside callers and plans that wait for it. Full exposure or a lack of callers is no proof alone. If unsure, name the missing evidence and when to look again.
 
-When authorized, remove obsolete code and its stale fixtures together. Replay the surviving path and compatibility cases. Keep remote configuration available until deployed readers no longer need it. Separate code removal from irreversible external deletion. Require distinct authority for each effect.
+**Remove what is approved,** with all that serves only it. Each change gets a fresh thread, a short brief and at most about 100,000 tokens of context. Keep tests of surviving behavior, and settings that deployed readers use. Posting and deleting outside data each need their own authority.
 
-Give `verify` the oldest supported reader and surviving path. Return to `rollout` if the winning path or observation window is uncertain.
+**Shortened text loses gaps first.** A fresh reader compares old and new for a lost limit, a changed meaning, a gap that reads as closed and a trial that reads as more than it was.
+
+Give `verify` the surviving path and oldest supported reader. Return to `rollout` if the winner is uncertain.

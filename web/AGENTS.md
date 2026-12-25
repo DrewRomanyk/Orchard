@@ -1,53 +1,46 @@
 # Web client
 
-The page people use. It shows what the Host says and asks the Host to change things. It has no authority. After the session ends it keeps only what the owner chose in the settings. Its half of the sign-in is in [`key.ts`](src/api/key.ts) and goes along with every request.
+The page shows what the Host says and asks the Host to change things. It has no authority.
 
-## Nested Context
+Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up story and prints the code, with every component at `/components/`. `node scripts/check.mjs` runs types, unit tests and the build. `pnpm test:browser` runs against the mock, `pnpm test:host` against the real Host. `pnpm test:panel` tries every way out of a panel's frame, in Chrome and in Safari's engine.
 
-_None yet._
+## The Host's words
 
-## Commands
+- Types come from [`types.rs`](../crates/host/src/types.rs). Change them there and run `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`. Never edit `generated.ts` or `fixtures/host`.
+- Only [`host.ts`](src/api/host.ts) talks to the Host. Read with `useRead`, change with `useChange`, and never show success before the answer. Do not take something as missing before the read that names it is here.
+- A state that the page does not know counts as no answer ([`known.ts`](src/api/known.ts)). A new read needs its line there.
+- Only the Host's inbox says that something needs the owner. Never work that out from other facts.
 
-Run these in `web`, each after `mise exec --`.
+## A tap means what was on screen
 
-| Command | Does |
-|---|---|
-| `pnpm install --frozen-lockfile` | Installs the pinned packages |
-| `pnpm dev:mock` | Opens the page on a made-up story, without a Host. The terminal shows the code. Every component in every state is at `/components/`. |
-| `pnpm dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
-| `node scripts/check.mjs` | The types, the unit tests and the build. `pnpm typecheck`, `pnpm test` and `pnpm build` do one each. |
-| `pnpm test:browser` | Builds, then runs every journey and every component at desktop and phone size against the mock |
-| `pnpm test:panel` | Tries every way out of the closed frame of a panel in Chrome and in Safari's engine, and walks the page around a panel in that one too. The first time it loads that engine into `node_modules` |
-| `pnpm test:host` | Builds everything, then walks the main path against the real Host with a stand-in agent |
+- Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`.
+- When the answer to a tap was lost, nobody knows whether it happened. The page says so, looks first, and never sends it again by itself.
+- What can start an agent also rests on the project's pause: `pauseFor` and `pauseChanged` in [`facts.ts`](src/screens/facts.ts). What a pause holds is never amber.
+- `Act` takes no tap for half a second after the page moved it. In browser tests `click` taps again, as a person would, and `page.mouse` does not.
+- Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again.
+- Put a `Place` beside anything that can be refused.
 
-## Rules
+## Text and looks
 
-- [`types.ts`](src/api/types.ts) is the contract with the Host. It lists the routes. The types come from [the Host's](../crates/host/src/types.rs): change them there, then run `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`, which writes [`generated.ts`](src/api/generated.ts). A Host test fails while the two differ.
-- [`host.ts`](src/api/host.ts) is the only place that talks to the Host or holds what it said. Read with `useRead`, change with `useChange`. Never show success before the answer. A page that rests on several reads gives them to `Wait` as one with `together`, so one that is late or refused never leaves it blank. The frame and the lists of work share `useWork`. Do not take something as missing before the read that names it is here.
-- Every decision goes through `useShown` and `Act` ([`shown.ts`](src/ui/shown.ts), [`parts.tsx`](src/ui/parts.tsx)). Give `useShown` all facts on screen the decision rests on, and send only what `onAct` hands you. If one of them changes, the button stays off until the owner says they read the change. Where several buttons have the same name, `about` names the heading that each belongs to. A confirmation uses `useConfirmed`, so it ends with the state it was given for. A change that the owner waited for and that takes nothing from what they read counts for nothing: a check that only went on or passed, and the first answer of a tool that Orchard was still asking. The function that names a change then says nothing. After a change of the owner's own, a page that opens can for a moment show what was there before. `useShown` takes nothing of that as read, and its buttons wait until everything was loaded again.
-- `Act` takes no tap for half a second after the page moved it by itself ([`moved.ts`](src/ui/moved.ts)): the tap was aimed at what stood there. It says that nothing was sent. In browser tests a `click` then taps again as a person would. `page.mouse` does not.
-- A tap that can start an agent rests on the pause of its project. Put `pauseFor` among its facts and name a change with `pauseChanged` ([`facts.ts`](src/screens/facts.ts)), and send what `onAct` hands you. A task that a pause holds back is never amber: `isHeld` says so for a card, and the Host's inbox for everything else.
-- Text the owner types goes in `useWords`, with what it is about. If that changes, their words stay as an old draft and are never sent by themselves.
-- Every update of Orchard ends the sessions. So a page that was there before the next sign-in loads itself again, and never goes on with its old script. It keeps what the owner is writing, in memory only, and waits with loading as long as there is something. So text that the owner types belongs in `useDraft` or `useWords`, never in a `useState`.
-- An answer with a word for a state that the page does not know counts as none ([`known.ts`](src/api/known.ts)). The screen then says that the page is out of date, and no button can rest on it. The words come from the Host's types with everything else in `generated.ts`. A new read gets its line in `known.ts`, and a unit test says so if it is missing.
-- The owner writes with a Lead and with the agent of a thread by the same rules, so both use [`Talk.tsx`](src/screens/Talk.tsx): the messages, the field, what they confirm before a tap starts something, and a tap whose answer was lost. An open page tells the Host once which message of a thread was on screen, and a hidden tab never.
-- Build a form with [`form.tsx`](src/ui/form.tsx): it locks the fields while they are sent, says when a changed text arrived without an answer, and never loses a half-typed day.
-- Put a `Place` beside anything that can be refused. The refusal appears there and takes the focus.
-- Draw every text Orchard did not write with `Inert`, or `Doc` for a design. Use `plain` where only a string fits. Never set HTML, and never turn such text into a link. Frame a worker's or the Lead's words with `Said`, or `Quote` inside a sentence. They are never a card's title.
-- Ask for changes by one exact commit or set-aside ref, and check that the answer names the same one.
-- [`frame`](src/frame) is what stands around every page: the sidebar, on small screens in a drawer. [`state.ts`](src/frame/state.ts) says in one word what a task is at. Only the Host's inbox says that something needs the owner; never work that out from other facts. [`find.ts`](src/frame/find.ts) is what the search looks at: add a page without a row in the sidebar there. Whatever takes over the whole screen makes `[data-frame]` inert.
-- What the owner chose for the look and the notifications is in [`settings.ts`](src/ui/settings.ts), the only place that keeps anything in the browser. The Host has no place for it yet. [`look.ts`](src/ui/look.ts) lists the looks there are. The build also makes a small script of it, which `index.html` runs before anything is drawn, so the wrong look never flashes. It imports nothing for that reason. Write a time with `When` or `useClock`, so 12 or 24 hours counts everywhere; a unit test looks for other ways.
-- [`window.ts`](src/ui/window.ts) writes what the browser shows outside the page: the title, and on the icon of the installed app how many things need the owner. [`sw.js`](public/sw.js) is the service worker. It says in a sentence that the Host is away, and opens the place of a notification that the owner tapped. It must never keep a page or an answer: the Host's own page always comes first, and so a later version can always change or remove the worker.
-- [`notices.ts`](src/ui/notices.ts) says what a notification reads, and [`teller.ts`](src/ui/teller.ts) when one comes and goes. They follow the Host's inbox and the initiatives that ask whether they are complete. What waits when the page opens is not new, so nothing about it is kept. A session that ends by itself leaves one that asks for the next sign-in, because silence would look as if nothing waits. For the same reason one says that Orchard has not answered for three minutes, and goes when it does. Their tests turn off the system's own notifications, which every Chrome on a computer shares.
-- The panel of a kind is a stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the contract](../contracts/artifact/README.md#the-panel)). It only asks, and every question it leads to is the page's own. Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at. What the page hears is in [`panel.ts`](src/ui/panel.ts), without the screen. The policy of the frame is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs the trial in both browsers: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
-- Besides the settings, only [`stuck.ts`](src/ui/stuck.ts) keeps something in the browser: which panel was open when the page ended. In Safari a panel that never ends takes the page with it.
-- Words for states live in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication". Say worker, approval and revision.
-- The Host serves the page with a strict content policy. No inline styles or scripts, no `style` props, and nothing from another address.
-- [`routes.tsx`](src/routes.tsx) lists every address and what it opens. An address is a promise, so never take one away; `routes.spec.ts` opens them all. They live after the `#`, because the Host serves one page. What is chosen or open inside a page stands in its query, so Back and a bookmark find it. [`route.ts`](src/ui/route.ts) is our own small router: it reads the address, takes out a one-time code, and brings the owner back to the row they left. In a task, `show` is the tab of the page and `beside` is what stands next to it on a wide screen, or without room a tab as well; both draw [`Shown`](src/screens/Shown.tsx), and never the same thing twice. Changes, checks and the log have the phase as their key, because how far one was read says nothing about another. The overview stays mounted behind the other tabs, so what the owner chose or wrote there is kept. Write a link as `href([...])`, change the page with `go`, and never call `history.pushState` elsewhere. We tried TanStack Router and took it out: its history, scrolling and hash addresses needed as much code of ours beside it.
-- New parts of the page use [`components`](src/components), copied from shadcn/ui on Base UI and fitted to Orchard. Add one only when something uses it, and show it with all its states in [`components/main.tsx`](components/main.tsx). A build never contains that page. Leave out `lucide-react`, `cmdk` and `tw-animate-css`, which shadcn/ui would add: we have our own icons, `CommandDialog` and transitions.
-- Colors, type, corners and shadows come from [`theme.css`](src/theme.css), and nothing else exists as a class. Green is Orchard and what one can do, amber only means that something needs the owner, blue is being worked on. A card that waits for the owner has an amber edge ([`cardVariants`](src/components/card.tsx)), and what one can do in it stays green. Each color holds its light and its dark value, so no component needs `dark:`. `data-scheme` on `<html>` chooses one. `data-theme` chooses a theme, which has its own list of surfaces, lines and what one can do. Colors that mean something are the same in each, and `theme.test.ts` compares every contrast with Orchard's own. `touch:` is for fingers and small screens.
-- [`styles.css`](src/styles.css) is the look of the present screens. It lies in a layer below the classes of the components, so both can stand on one page. Delete its rules together with the screens they are for.
-- [`mock`](mock) runs in a server, never in the page. [`fixtures`](src/api/fixtures) are sample answers that only tests and the type check read. Name each after its type, such as `task-stopped.json`. The Host's contract test writes the ones in `fixtures/host`; never edit those. A unit test opens no port, because a check of Orchard runs it in a sandbox that allows none.
-- Packages need a permissive license. A test checks every package that is installed. This is why Vite stays on 7 (Vite 8 brings in `lightningcss`, MPL-2.0), why [`tailwind.ts`](scripts/tailwind.ts) stands in for Tailwind's own plugin, which brings it in too, and why the accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.
-- A package may run a script during the installation only if [`pnpm-workspace.yaml`](pnpm-workspace.yaml) allows it. None does now. The installation fails on a new one until somebody decides.
-- [`offline.mjs`](scripts/offline.mjs) installs in a sandbox, for workers and checks. Try it there after an update of pnpm: `ORCHARD_CHECK="node web/scripts/check.mjs"` with the [self check](../docs/first-tasks/README.md#orchards-own-checks-inside-orchard).
+- Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title.
+- The Host serves a strict content policy: no inline styles or scripts, no `style` props, nothing from another address.
+- Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner, blue is being worked on. A theme changes no color with a meaning. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
+- Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
+- An address is a promise. Never take one away from [`routes.tsx`](src/routes.tsx). Change the page only with `href` and `go`.
+- [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.
+- [`sw.js`](public/sw.js) must never keep a page or an answer, or a later version could not replace it.
+
+## The panel of a kind
+
+A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the contract](../contracts/artifact/README.md#the-panel)). It only asks. Every question it leads to is the page's own.
+
+- Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
+- The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides the settings, nothing else is kept in the browser.
+
+## Packages
+
+- A test wants a permissive license for every installed package. So Vite stays on 7, because 8 brings in `lightningcss` (MPL-2.0), and [`tailwind.ts`](scripts/tailwind.ts) stands in for Tailwind's plugin for the same reason. The accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.
+- Components are copied from shadcn/ui on Base UI. Leave out `lucide-react`, `cmdk` and `tw-animate-css`. We tried TanStack Router and took it out, because it needed as much code of ours beside it.
+- No package may run a script during the installation unless `pnpm-workspace.yaml` allows it.
+- A unit test opens no port, because a check of Orchard runs it in a sandbox that allows none. After an update of pnpm, try [`offline.mjs`](scripts/offline.mjs) with the [self check](../docs/first-tasks/README.md#orchards-own-checks-inside-orchard) and `ORCHARD_CHECK="node web/scripts/check.mjs"`.
