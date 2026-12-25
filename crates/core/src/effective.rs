@@ -594,26 +594,36 @@ fn text<'a>(input: &Input, value: &'a Value) -> Option<&'a String> {
     }
 }
 
-/// How each fixed text begins with which something stands in for an action through `runs` here, also a
-/// hidden one. An agent that writes the same itself would go around the owner's choice for that one.
+/// What a line of a text has to begin with to be an order that stands in for an action here, also for a
+/// hidden one. An agent that writes the same itself would go around the owner's choice for that one. It
+/// can do that with each action that others listen to, not only with the one that the stand-in runs.
 pub fn orders(kind: &[Action], over: &Override, place: Place<'_>, runs: &str) -> Vec<String> {
     let mut stacks = vec![over.layers(place)];
     if place == Place::Unknown {
         let all = over.places.keys();
         stacks.extend(all.map(|place| over.layers(Place::At(place))));
     }
+    let heard = |name: &str| kind.iter().any(|one| one.name == name && one.can_ask);
     let mut orders = Vec::new();
     for layers in stacks {
-        for one in kind.iter().filter(|one| one.name != runs) {
+        for one in kind {
             let said = Said::of(&one.name, &layers);
-            if said.does != runs {
+            if said.does == one.name || said.does != runs && !(heard(said.does) && heard(runs)) {
                 continue;
             }
-            for value in said.with.values() {
+            for value in said.with.values().chain(said.starts.values()) {
                 if let Value::Text(text) = value {
-                    let before = text.split(VERSION).next().unwrap_or_default();
-                    let first = before.trim().lines().next().unwrap_or_default();
-                    orders.push(first.trim().to_lowercase());
+                    let before = |line: String| {
+                        let before = line.split(VERSION).next().unwrap_or_default().trim();
+                        before[before.find('@').unwrap_or(0)..].to_owned()
+                    };
+                    let mut lines: Vec<_> = lines(text).map(before).collect();
+                    lines.retain(|line| !line.is_empty());
+                    // Nothing to recognize it by, so every text could be it.
+                    if lines.is_empty() {
+                        lines.push(String::new());
+                    }
+                    orders.append(&mut lines);
                 }
             }
         }
@@ -621,15 +631,31 @@ pub fn orders(kind: &[Action], over: &Override, place: Place<'_>, runs: &str) ->
     orders
 }
 
-/// Whether a line of it begins like one of these.
+/// Whether a line of it is like one of these. Bots hear a mention anywhere in a line.
 pub fn gives_order(orders: &[String], given: &Values) -> bool {
-    let mut texts = given.values().filter_map(|value| match value {
-        Value::Text(text) => Some(text.to_lowercase()),
-        _ => None,
-    });
-    texts.any(|text| {
-        let mut lines = text.split(['\n', '\r']).map(str::trim_start);
-        lines.any(|line| orders.iter().any(|order| line.starts_with(&**order)))
+    let is = |line: &str, order: &String| match order.starts_with('@') {
+        true => line.contains(&**order),
+        false => line.starts_with(&**order),
+    };
+    given.values().any(|value| match value {
+        Value::Text(text) => lines(text).any(|line| orders.iter().any(|order| is(&line, order))),
+        _ => false,
+    })
+}
+
+/// Its lines as a bot may read them: in small letters, with single spaces and nothing that nobody sees.
+fn lines(text: &str) -> impl Iterator<Item = String> {
+    let unseen = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}')
+    };
+    let ends = [
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    text.split(ends).map(move |line| {
+        let seen: String = line.chars().filter(|c| !unseen(*c)).collect();
+        let words: Vec<_> = seen.split_whitespace().collect();
+        words.join(" ").to_lowercase()
     })
 }
 
@@ -1018,6 +1044,42 @@ mod tests {
         merge.hide = Some(true);
         merge.with = [("text".into(), Value::Text("/merge {version}".into()))].into();
         assert!(says(&over, site, "/merge 9c1d"));
+
+        let mut fixed = |text: &str| {
+            let merge = over.defaults.actions.get_mut("merge").expect("it is there");
+            merge.with = [("text".into(), Value::Text(text.into()))].into();
+            over.clone()
+        };
+        let two = fixed("Approved by the owner.\n@Acme-Bot  merge {version}");
+        for text in [
+            "@acme-bot merge",
+            "Dear @acme-bot\t MERGE this",
+            "@acme\u{200b}-bot merge",
+            "Hi\u{2028}approved by  the owner.",
+        ] {
+            assert!(says(&two, site, text), "{text}");
+        }
+        assert!(!says(&two, site, "@acme-bot help"));
+        assert!(says(&fixed("{version}"), site, "Hello"));
+    }
+
+    #[test]
+    fn an_order_is_one_with_every_action_that_a_bot_hears() {
+        let mut kind = kind().to_vec();
+        let answer = Action {
+            name: "answer".into(),
+            ..kind[1].clone()
+        };
+        kind.push(answer);
+        let mut over = acme();
+        let site = Place::At("github.com/acme/site");
+        let given = [("text".into(), Value::Text("/merge".into()))].into();
+        assert!(gives_order(&orders(&kind, &over, site, "answer"), &given));
+        let merge = over.defaults.actions.get_mut("merge").expect("it is there");
+        merge.starts = std::mem::take(&mut merge.with);
+        assert!(gives_order(&orders(&kind, &over, site, "answer"), &given));
+        kind[3].can_ask = false;
+        assert!(!gives_order(&orders(&kind, &over, site, "answer"), &given));
     }
 
     #[test]

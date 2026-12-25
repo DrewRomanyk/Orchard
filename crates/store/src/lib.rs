@@ -17,6 +17,7 @@ mod kinds;
 mod lead_accepts;
 mod leads;
 mod left_out;
+mod overrides;
 mod pauses;
 mod plugins;
 mod projects;
@@ -40,7 +41,7 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor,
+    Allowed, ByRule, Draft, NewRule, NotNow, OnlyOwner, RuleHere, RulePlace, RuleView, ToActFor,
 };
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
@@ -52,8 +53,8 @@ pub use artifact_links::{
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
-    ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, OwnAction, Seen, ToLook,
-    WholeArtifact,
+    ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
+    OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -71,6 +72,7 @@ pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use overrides::OverrideView;
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
@@ -166,7 +168,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 41;
+pub const VERSION: i64 = 42;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -495,6 +497,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "read",
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
+        ("artifact_actions", "runs", "TEXT"),
+        (
+            "artifact_actions",
+            "settings",
+            "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))",
+        ),
+        ("artifacts", "place", "TEXT"),
+        ("artifacts", "place_before", "TEXT"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
