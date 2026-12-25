@@ -53,9 +53,12 @@ const actions = {
 
   async ask_review({ host, pr, path, who }) {
     if (pr.state !== "OPEN") no("It is not open any more, so nobody can be asked.");
-    const team = who.split("/")[1];
+    const [owner] = pr.repository.nameWithOwner.split("/");
+    const [organization, team, ...rest] = who.split("/");
+    if (who.includes("/") && (organization.toLowerCase() !== owner.toLowerCase() || !team || rest.length)) no(`${who} is no team of ${owner}, and only its teams can be asked here.`);
     const now = await write(host, "POST", `${path}/pulls/${pr.number}/requested_reviewers`, team ? { team_reviewers: [team] } : { reviewers: [who] });
-    const names = [...now.requested_reviewers.map(({ login }) => login), ...now.requested_teams.map(({ name }) => name)];
+    const names = [...now.requested_reviewers.map(({ login }) => login), ...now.requested_teams.map(({ slug }) => `${owner}/${slug}`)];
+    if (!names.some((name) => name.toLowerCase() === who.toLowerCase())) throw new Error(`GitHub took the request, but does not say that it waits for ${who}.`);
     return { says: `GitHub waits for a review of: ${names.join(", ")}` };
   },
 
@@ -108,6 +111,7 @@ export async function act(host, id, { artifact: { version }, action, input, oper
 
 const COMMENTS = "nodes { fullDatabaseId viewerDidAuthor body }";
 const TRACES = `${NOW}
+  timelineItems(itemTypes: ADDED_TO_MERGE_QUEUE_EVENT, last: 1) { nodes { __typename } }
   reviewRequests(first: 100) { nodes { requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
   comments(last: 100) { ${COMMENTS} }
   reviewThreads(last: 100) { nodes { comments(last: 30) { ${COMMENTS} } } }`;
@@ -132,7 +136,7 @@ const traces = {
     return pr.isInMergeQueue && { says: `It waits in line for ${base}.`, version: pr.headRefOid };
   },
   close: (pr) => pr.state === "CLOSED" && { says: "It is closed.", version: pr.headRefOid },
-  make_ready: (pr) => !pr.isDraft && { says: "It is ready for review.", version: pr.headRefOid },
+  make_ready: (pr) => pr.state === "OPEN" && !pr.isDraft && { says: "It is ready for review.", version: pr.headRefOid },
 };
 
 export async function didIt(host, id, asked) {
@@ -142,20 +146,21 @@ export async function didIt(host, id, asked) {
     const words = asked.action === "comment" || asked.action === "answer" || asked.action === "ask_review";
     const trace = (words || !other) && traces[asked.action](pr, asked);
     if (trace) return { did: trace };
-    // GitHub compares the commit by itself, so a merge that is still on its way fails too. Out of a line it can have fallen again.
-    if (asked.action === "merge" && other && !pr.isMergeQueueEnabled) return { did_not: "Somebody changed it before it was merged, so GitHub does not merge what you saw any more." };
+    // GitHub compares the commit by itself, so a merge that is still on its way fails too. But a merge queue may have taken it before.
+    const queued = pr.isMergeQueueEnabled || pr.timelineItems.nodes.length > 0;
+    if (asked.action === "merge" && other && pr.state !== "MERGED" && !queued) return { did_not: "Somebody changed it before it was merged, so GitHub does not merge what you saw any more." };
     return { unsure: "GitHub shows no sign of it. It can still have happened, so look there before you try again." };
   } catch (error) {
     return { unsure: error.message };
   }
 }
 
-/** The work is accepted, so its merge is next, if nothing at all stands in its way and it is what was accepted. */
+/** The work is accepted, so its merge is next, if nothing at all stands in its way and the accepted commit is its newest one. */
 export async function propose(host, id, { moment: { commit }, artifact: { version } }) {
   const pr = await ask(host, id, NOW);
   const { baseRefName: base, repository } = pr;
   const ready = pr.state === "OPEN" && !pr.isDraft && !pr.isInMergeQueue && ["CLEAN", "HAS_HOOKS"].includes(pr.mergeStateStatus);
-  if (!ready || pr.headRefOid !== version || (commit && commit !== version)) return [];
+  if (!ready || pr.headRefOid !== version || commit !== version) return [];
   const usual = repository.viewerDefaultMergeMethod.toLowerCase();
   const method = methods(repository).includes(usual) ? usual : methods(repository)[0];
   return [{ action: "merge", input: { method, base }, why: `The result is accepted, and GitHub says that nothing stands in the way of a merge into ${base}.` }];

@@ -31,7 +31,7 @@
                 "mergeStateStatus": "DRAFT",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -40,7 +40,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -60,7 +60,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": null,
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -133,6 +136,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "running",
                   "required": false,
@@ -157,7 +161,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 1, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -194,7 +200,7 @@
                 "mergeStateStatus": "DRAFT",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -203,7 +209,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -223,7 +229,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": null,
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -296,6 +305,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "running",
                   "required": false,
@@ -320,7 +330,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 1, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -357,7 +369,7 @@
                 "mergeStateStatus": "DRAFT",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -366,7 +378,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -380,7 +392,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -398,7 +410,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -479,6 +494,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "failed",
                   "required": false,
@@ -503,7 +519,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 1, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -540,7 +558,7 @@
                 "mergeStateStatus": "DRAFT",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -549,7 +567,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -563,7 +581,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -581,7 +599,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -662,6 +683,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "failed",
                   "required": false,
@@ -686,7 +708,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 1, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -723,7 +747,7 @@
                 "mergeStateStatus": "BLOCKED",
                 "reviewDecision": "REVIEW_REQUIRED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -732,7 +756,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -746,7 +770,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -764,7 +788,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -845,6 +872,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -869,7 +897,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -906,7 +936,7 @@
                 "mergeStateStatus": "BLOCKED",
                 "reviewDecision": "CHANGES_REQUESTED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -915,7 +945,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
@@ -929,7 +959,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -945,7 +975,7 @@
                       "submittedAt": "2026-12-02T11:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -962,7 +992,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -992,7 +1025,7 @@
                             "publishedAt": "2026-12-02T11:00:00Z",
                             "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -1003,9 +1036,13 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
                     {
-                      "authorCanPushToRepository": true,
+                      "fullDatabaseId": "401",
                       "state": "CHANGES_REQUESTED",
-                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" }
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1102,6 +1139,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -1116,6 +1154,7 @@
                 {
                   "id": "review-401",
                   "by": "lou",
+                  "app": false,
                   "state": "changes_requested",
                   "may_approve": true,
                   "current": true,
@@ -1136,7 +1175,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 1, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -1173,7 +1214,7 @@
                 "mergeStateStatus": "DIRTY",
                 "reviewDecision": "CHANGES_REQUESTED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -1182,7 +1223,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
@@ -1196,7 +1237,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1212,7 +1253,7 @@
                       "submittedAt": "2026-12-02T11:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1229,7 +1270,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -1259,7 +1303,7 @@
                             "publishedAt": "2026-12-02T11:00:00Z",
                             "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -1270,9 +1314,13 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
                     {
-                      "authorCanPushToRepository": true,
+                      "fullDatabaseId": "401",
                       "state": "CHANGES_REQUESTED",
-                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" }
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "submittedAt": "2026-12-02T11:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1373,6 +1421,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -1387,6 +1436,7 @@
                 {
                   "id": "review-401",
                   "by": "lou",
+                  "app": false,
                   "state": "changes_requested",
                   "may_approve": true,
                   "current": true,
@@ -1407,7 +1457,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 1, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -1444,7 +1496,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": "APPROVED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -1453,7 +1505,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": { "enabledAt": "2026-12-02T13:00:00Z" },
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
@@ -1467,7 +1519,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1483,7 +1535,7 @@
                       "submittedAt": "2026-12-02T11:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "402",
@@ -1494,7 +1546,7 @@
                       "submittedAt": "2026-12-02T13:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1511,7 +1563,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -1541,7 +1596,7 @@
                             "publishedAt": "2026-12-02T11:00:00Z",
                             "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -1550,7 +1605,17 @@
                 },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
-                  "nodes": [{ "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
+                    }
+                  ]
                 },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -1658,6 +1723,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -1670,17 +1736,9 @@
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
                 {
-                  "id": "review-401",
-                  "by": "lou",
-                  "state": "changes_requested",
-                  "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T11:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
-                },
-                {
                   "id": "review-402",
                   "by": "lou",
+                  "app": false,
                   "state": "approved",
                   "may_approve": true,
                   "current": true,
@@ -1701,7 +1759,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 1 } },
+              "cut": []
             }
           }
         }
@@ -1738,7 +1798,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": "APPROVED",
                 "isInMergeQueue": true,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -1747,7 +1807,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": { "position": 2, "state": "AWAITING_CHECKS" },
                 "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
@@ -1761,7 +1821,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1777,7 +1837,7 @@
                       "submittedAt": "2026-12-02T11:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "402",
@@ -1788,7 +1848,7 @@
                       "submittedAt": "2026-12-02T13:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -1805,7 +1865,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -1835,7 +1898,7 @@
                             "publishedAt": "2026-12-02T11:00:00Z",
                             "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -1844,7 +1907,17 @@
                 },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
-                  "nodes": [{ "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
+                    }
+                  ]
                 },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -1952,6 +2025,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -1964,17 +2038,9 @@
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
                 {
-                  "id": "review-401",
-                  "by": "lou",
-                  "state": "changes_requested",
-                  "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T11:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
-                },
-                {
                   "id": "review-402",
                   "by": "lou",
+                  "app": false,
                   "state": "approved",
                   "may_approve": true,
                   "current": true,
@@ -1995,7 +2061,9 @@
                   "here": true
                 }
               ],
-              "queue": { "position": 2, "state": "awaiting_checks" }
+              "queue": { "position": 2, "state": "awaiting_checks" },
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 1 } },
+              "cut": []
             }
           }
         }
@@ -2032,7 +2100,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": "APPROVED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -2041,7 +2109,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
@@ -2055,7 +2123,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -2071,7 +2139,7 @@
                       "submittedAt": "2026-12-02T11:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "402",
@@ -2082,7 +2150,7 @@
                       "submittedAt": "2026-12-02T13:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -2099,7 +2167,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -2129,7 +2200,7 @@
                             "publishedAt": "2026-12-02T11:00:00Z",
                             "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -2138,7 +2209,17 @@
                 },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
-                  "nodes": [{ "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
+                    }
+                  ]
                 },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -2235,6 +2316,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -2247,17 +2329,9 @@
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
                 {
-                  "id": "review-401",
-                  "by": "lou",
-                  "state": "changes_requested",
-                  "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T11:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
-                },
-                {
                   "id": "review-402",
                   "by": "lou",
+                  "app": false,
                   "state": "approved",
                   "may_approve": true,
                   "current": true,
@@ -2278,7 +2352,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 1 } },
+              "cut": []
             }
           }
         }
@@ -2315,7 +2391,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": "APPROVED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -2324,7 +2400,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
@@ -2338,7 +2414,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -2354,7 +2430,7 @@
                       "submittedAt": "2026-12-02T11:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "402",
@@ -2365,7 +2441,7 @@
                       "submittedAt": "2026-12-02T13:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -2382,7 +2458,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -2412,7 +2491,7 @@
                             "publishedAt": "2026-12-02T11:00:00Z",
                             "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -2421,7 +2500,17 @@
                 },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
-                  "nodes": [{ "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
+                    }
+                  ]
                 },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -2529,6 +2618,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -2541,17 +2631,9 @@
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
                 {
-                  "id": "review-401",
-                  "by": "lou",
-                  "state": "changes_requested",
-                  "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T11:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
-                },
-                {
                   "id": "review-402",
                   "by": "lou",
+                  "app": false,
                   "state": "approved",
                   "may_approve": true,
                   "current": true,
@@ -2572,7 +2654,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 1 } },
+              "cut": []
             }
           }
         }
@@ -2609,7 +2693,7 @@
                 "mergeStateStatus": "UNKNOWN",
                 "reviewDecision": "APPROVED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -2618,7 +2702,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [{ "name": "menu" }, { "name": "winter" }] },
@@ -2632,7 +2716,7 @@
                       "body": "Where are the desserts?",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T09:00:00Z",
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -2648,7 +2732,7 @@
                       "submittedAt": "2026-12-02T11:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "402",
@@ -2659,7 +2743,7 @@
                       "submittedAt": "2026-12-02T13:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -2676,7 +2760,10 @@
                         "url": "https://github.com/cafe/shop/runs/1",
                         "startedAt": "2026-12-01T09:00:00Z",
                         "completedAt": "2026-12-01T09:05:00Z",
-                        "checkSuite": { "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
                       }
                     ]
                   }
@@ -2706,7 +2793,7 @@
                             "publishedAt": "2026-12-02T11:00:00Z",
                             "originalCommit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -2715,7 +2802,17 @@
                 },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
-                  "nodes": [{ "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "402",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-402",
+                      "submittedAt": "2026-12-02T13:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
+                    }
+                  ]
                 },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -2812,6 +2909,7 @@
               "checks": [
                 {
                   "name": "build",
+                  "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
                   "required": false,
@@ -2824,17 +2922,9 @@
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
                 {
-                  "id": "review-401",
-                  "by": "lou",
-                  "state": "changes_requested",
-                  "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T11:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
-                },
-                {
                   "id": "review-402",
                   "by": "lou",
+                  "app": false,
                   "state": "approved",
                   "may_approve": true,
                   "current": true,
@@ -2855,7 +2945,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 1 } },
+              "cut": []
             }
           }
         }

@@ -1,4 +1,7 @@
 #!/bin/sh
-# Signed in at one server only. It must never be asked for anything else.
-[ "$*" = "auth token --hostname=git.cafe.example" ] && echo of-the-cafe && exit 0
-exit 1
+# Signed in at two servers. Like the real gh, it takes each name below github.com for github.com.
+case "$*" in
+  "auth token --hostname=git.cafe.example") echo of-the-cafe ;;
+  "auth token --hostname="*.github.com) echo a-recorded-token ;;
+  *) exit 1 ;;
+esac

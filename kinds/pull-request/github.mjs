@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 
 const outside = process.env.ORCHARD_OUTSIDE;
-const tokens = { "github.com": process.env.ORCHARD_TOKEN };
+const tokens = new Map([["github.com", process.env.ORCHARD_TOKEN]]);
 let stopped;
 
 /** GitHub itself said no, so nothing happened there. Any other error leaves that open. */
@@ -11,14 +11,18 @@ export class Refused extends Error {}
 /** gh keeps a token in the keyring of the system if there is one, and a program that Orchard starts may not reach that. */
 export const signIn = (host) => `This program finds no sign-in for ${host}. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname ${host} --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer.`;
 
+/** gh takes each name below one of these for the server itself, and would give out its token. */
+const BELOW = /\.github\.com$|\.github\.localhost$|\.[^.]+\.ghe\.com$/;
+
 /** A link can name any host, so none gets the token of another one. gh prints one only where it is signed in. */
 export function signedIn(host) {
+  if (BELOW.test(host)) return false;
   try {
-    tokens[host] ||= execFileSync("gh", ["auth", "token", `--hostname=${host}`], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    if (!tokens.get(host)) tokens.set(host, execFileSync("gh", ["auth", "token", `--hostname=${host}`], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim());
   } catch {
     // gh ends with an error if it knows no such host.
   }
-  return Boolean(tokens[host]);
+  return Boolean(tokens.get(host));
 }
 
 function address(host, path) {
@@ -41,25 +45,30 @@ export async function send(host, method, path, body) {
   if (stopped) throw stopped;
   if (!signedIn(host)) throw new Refused(signIn(host));
   const url = address(host, path);
+  const token = tokens.get(host);
   const answer = await fetch(outside ? `${outside}/${url}` : url, {
     method,
     headers: {
       accept: "application/vnd.github+json",
-      authorization: `Bearer ${tokens[host]}`,
+      authorization: `Bearer ${token}`,
       "content-type": "application/json",
       // Without it an older pull request has an ID of the old sort, until GitHub changes that some day.
       "x-github-next-global-id": "1",
     },
     body: body && JSON.stringify(body),
+    // Another address may be another server, and a change that is sent on can arrive as a mere question.
+    redirect: "manual",
     signal: AbortSignal.timeout(25_000),
   }).catch(() => {
     throw new Error("GitHub could not be reached, or gave no answer in time.");
   });
-  const said = await answer.json().catch(() => null);
+  // A server can repeat in its words what it was sent.
+  const said = await answer.text().then((text) => JSON.parse(text.replaceAll(token, "…"))).catch(() => null);
   const message = [said?.message, ...(said?.errors ?? []).map((error) => error.message ?? error)].filter(Boolean).join(" ");
   if (!answer.ok || (said?.errors && !said.data)) limit(answer.headers, message);
   if (stopped) throw stopped;
   if (answer.ok && said) return said;
+  if (answer.status >= 300 && answer.status < 400) throw new Refused("GitHub pointed to another address, and this program does not go there. If the repository just got another name, try again in a minute.");
   if (answer.status === 401) throw new Refused(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`);
   if (answer.status === 404) throw new Refused(HIDDEN);
   if (answer.status >= 400 && answer.status < 500 && answer.status !== 408) throw new Refused(`GitHub refused it: ${message}`);
