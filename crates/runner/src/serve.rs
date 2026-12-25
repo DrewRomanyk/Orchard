@@ -25,28 +25,38 @@ pub struct Served {
     ended: Option<ExitStatus>,
     printed: Arc<Mutex<Vec<u8>>>,
     readers: Vec<JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    way_in: Option<crate::WayIn>,
 }
 
 impl Served {
     /// `held` comes from [`crate::CheckRoom::leashed`]. After the end, ask the
     /// [`crate::Attempt`] whether something is left.
     pub fn start(held: &Launch) -> Result<Self> {
-        let mut command = Command::new(&held.program);
-        command
-            .args(&held.args)
-            .env_clear()
-            .envs(held.env.iter().map(|(key, value)| (key, value)))
-            .current_dir(&held.folder)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        Self::launch(command(held))
+    }
+
+    /// The same, and whoever opens the port of `way_in` on this computer reaches the server that
+    /// listens on it in the room. See [`crate::WayIn`].
+    #[cfg(target_os = "linux")]
+    pub fn start_open(held: &Launch, mut way_in: crate::WayIn) -> Result<Self> {
+        let mut command = command(held);
+        way_in.lead_into(&mut command)?;
+        let mut served = Self::launch(command)?;
+        way_in.begin()?;
+        served.way_in = Some(way_in);
+        Ok(served)
+    }
+
+    fn launch(mut command: Command) -> Result<Self> {
         // Whatever fails from here on, dropping this ends it.
         let mut served = Self {
             leash: spawning(&mut command)?,
             ended: None,
             printed: Arc::default(),
             readers: Vec::new(),
+            #[cfg(target_os = "linux")]
+            way_in: None,
         };
         if let Some(out) = served.leash.stdout.take() {
             served.readers.push(read(out, &served.printed)?);
@@ -62,7 +72,20 @@ impl Served {
         if self.ended.is_none() {
             self.ended = self.leash.try_wait()?;
         }
+        // Nobody is there any more, so the port is free for others.
+        #[cfg(target_os = "linux")]
+        if self.ended.is_some() {
+            self.way_in = None;
+        }
         Ok(self.ended)
+    }
+
+    /// Whether a server in the room listens on the port of the way in. An error means that nobody
+    /// knows. Without a way in nobody does.
+    #[cfg(target_os = "linux")]
+    pub fn is_answered(&self) -> Result<bool> {
+        let way_in = self.way_in.as_ref();
+        Ok(way_in.map_or(Ok(false), crate::WayIn::is_answered)?)
     }
 
     /// The end of what it printed until now.
@@ -73,6 +96,8 @@ impl Served {
 
     /// Asks the leash to end everything, and waits for that.
     pub fn stop(&mut self) {
+        #[cfg(target_os = "linux")]
+        drop(self.way_in.take());
         self.signal(Signal::TERM);
         if !self.wait(LIMIT) {
             self.signal(Signal::KILL);
@@ -102,6 +127,20 @@ impl Served {
         }
         true
     }
+}
+
+fn command(held: &Launch) -> Command {
+    let mut command = Command::new(&held.program);
+    command
+        .args(&held.args)
+        .env_clear()
+        .envs(held.env.iter().map(|(key, value)| (key, value)))
+        .current_dir(&held.folder)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
 }
 
 impl Drop for Served {

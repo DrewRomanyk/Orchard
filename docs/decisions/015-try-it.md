@@ -1,6 +1,6 @@
 # 015 · See a changed page before accepting it
 
-Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Steps 1 to 5 are built. The way in on Linux is not. One other model read this record. It did not look for ways around the sign-in, the question who listens, or the sandbox, so those three are not reviewed. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
+Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Steps 1 to 5 are built. Of step 6, the way into the room is built, and the Host does not use it yet. One other model read this record. It did not look for ways around the sign-in, the question who listens, or the sandbox, so those three are not reviewed. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
 
 A result can change a page, and today the owner needs a terminal to see it. With "Try it", Orchard starts the project's own program from exactly that commit and shows a link. This runs code that an agent wrote, and shows its page in the browser where the owner is signed in to Orchard.
 
@@ -110,7 +110,24 @@ An `orchard serve --demo` from a result would need two more things. It answers o
 
 ## Linux
 
-There a check has a network of its own, which no browser reaches. That proves whose program it is without asking, but it needs a way in: Orchard listens itself and passes the bytes through a socket in the folder of the try. This is a step of its own. Until then the page says that "Try it" works only on a Mac so far.
+There a check has a network of its own, which no browser reaches. That proves whose program it is without asking, but it needs a way in.
+
+1. **The room stays closed.** The program runs in the room of a check, with `PORT` as on a Mac.
+2. **Orchard itself listens** on the same number, at `127.0.0.1` and `::1`, before the program starts. If somebody has one of them, it takes the next number. From then on Linux gives neither to anybody else, also not to a program that asks for all addresses.
+3. **The first process of the room is Orchard's own.** It makes a new socket for each connection and hands it out. A socket belongs to the network where it was made, so it reaches the program there and nothing outside. Orchard connects it and passes the bytes.
+4. **Orchard never hands one in.** Tried: a connection from outside that is handed into the room does reach a server outside.
+5. **The program gets nothing of this,** and cannot answer in the name of the first process. The Host looks at what comes out all the same: one new TCP socket for each question and nothing else.
+6. **Listening on all addresses is allowed here,** because nobody else is in that network.
+7. **Limits** for the number of connections and for every wait, so that no program holds up Orchard or another run.
+8. **A check has no way in,** and its room is built exactly as before.
+
+It always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on. The name of each try keeps them apart.
+
+**A case that has to fail.** The command listens on 5173, whatever `PORT` says, and another program of the owner answers there outside. No link appears, that program is asked nothing, and the try ends after two minutes with the reason.
+
+**Known limits:** in WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And whoever opens Orchard through `ssh` has to know that the port on their own computer is the one of this tunnel.
+
+First planned was a socket with a name in the folder of the try. The program could have found that one, and would have had to be kept from answering there. A pair of sockets that the first process inherits has no name.
 
 ## Steps
 
@@ -121,7 +138,7 @@ Each is one small or medium pull request.
 3. **Store, and the project's settings:** the command.
 4. **Host:** start, look, stop, clean up. The range of ports. Orchard's own `vite` reads `PORT`. **Done when** one journey on a Mac has everything together: the real sandbox with its closed files, the prepared downloads, the leash and one port. It shows Orchard's own page.
 5. **Page:** the tap, the link, the log. The owner gets it only after that journey passes.
-6. **Linux:** the way in.
+6. **Linux:** the way in. First the runner, then the Host with its journey, the page and the guide.
 
 **Done** when a change to Orchard's own page can be seen from its result without a terminal.
 
