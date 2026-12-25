@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { audit, expect, test } from "./orchard.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
@@ -506,4 +506,28 @@ test("what a kind always wants checked stands in a rule, and nobody can take it 
   await ask.getByRole("button", { name: "Let this happen" }).click();
   await expect(ask).toBeHidden();
   await expect(page.getByRole("list", { name: "What it waits for" })).toContainText("“Can it be merged” is “yes”");
+});
+
+test("what decides in a dialog is in sight on a phone, and never covers the end of what it is about", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "A phone has the least room.");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const ask = question(page);
+  const inSight = async (decides: Locator, last: Locator) => {
+    await expect(decides).toBeInViewport({ ratio: 1 });
+    await ask.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(decides).toBeInViewport({ ratio: 1 });
+    await last.click({ trial: true, position: { x: 2, y: (await last.boundingBox())!.height - 2 } });
+  };
+  orchard.mock.artifacts.all.get("art-pull")!.link = `https://example.com/${"a-long-way/".repeat(200)}`;
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Merge…", exact: true }).click();
+  await inSight(ask.getByRole("button", { name: "Merge", exact: true }), ask.getByRole("listitem").last());
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  await ask.getByRole("radio", { name: /^By itself/ }).check();
+  await inSight(ask.getByRole("button", { name: "Let this happen" }), ask.getByLabel("The whole rule"));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Open it outside" }).click();
+  await inSight(ask.getByRole("link", { name: "Open it" }), ask.getByText("https://example.com/"));
 });

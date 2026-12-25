@@ -5,7 +5,7 @@ import * as paths from "../api/paths.ts";
 import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { Again, Build, Chart, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
@@ -231,7 +231,7 @@ function OpenLink({ url, close }: { url: string | undefined; close: () => void }
           <DialogDescription render={<p />}>It opens in a new tab.</DialogDescription>
         </DialogHeader>
         <p className="rounded-md bg-muted px-3 py-2.5 font-mono text-sm wrap-anywhere"><Inert text={url ?? ""} /></p>
-        {url !== undefined && /^https?:\/\//.test(url) && <a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "justify-self-start no-underline")} onClick={() => setTimeout(close)}>Open it</a>}
+        {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter className="justify-start"><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open it</a></DialogFooter>}
       </DialogContent>
     </Dialog>
   );

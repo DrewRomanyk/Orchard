@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { ActOnArtifact, Artifact, ArtifactAction, ArtifactEntry, DeclineAction, InputValue, Kind, KindAction, KindInput, SettleAction } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { changesSaid, clean, impossible, valueSaid, wrong } from "../ui/kinds.ts";
@@ -92,7 +92,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
           <li className="text-muted-foreground"><Inert text={action.protects} /></li>
         </ul>],
       ]} />
-      <div className="flex flex-wrap items-start gap-2.5">
+      <DialogFooter className="justify-start">
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
             action: action.name, input: sent, version: was.version, reading: seen.reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
@@ -104,7 +104,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
             }, focus: "happened",
           })}><Inert text={action.title} /></Act>
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
-      </div>
+      </DialogFooter>
     </>
   );
 }
