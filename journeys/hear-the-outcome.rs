@@ -74,7 +74,7 @@ fn with_a_bot() -> Outside {
             "for (const { id } of asked.artifacts) say(look(id));",
             &format!(
                 "for (const {{ id, follow = [] }} of asked.artifacts) {{
-      writeFileSync({follow}, follow.map(({{ name, version }}) => `${{name}} ${{version}}`).join(\", \") + \"\\n\", {{ flag: \"a\" }});
+      writeFileSync({follow}, follow.map(({{ name, version, own }}) => `${{name}} ${{version}}${{own ? \" own\" : \"\"}}`).join(\", \") + \"\\n\", {{ flag: \"a\" }});
       const said = look(id);
       if (said.reading) {{
         const {{ jobs = [], bot = \"idle\" }} = read(id).all;
@@ -147,6 +147,12 @@ impl Desk {
     fn bot(&self, is: &str) {
         self.outside
             .change("new-menu", |switch| switch["bot"] = is.into());
+    }
+
+    /// What each look so far had to say about parts.
+    fn follow(&self) -> Vec<String> {
+        let all = fs::read_to_string(self.outside.place.path("follow.txt")).unwrap();
+        all.lines().map(Into::into).collect()
     }
 
     fn wishes(&self) -> usize {
@@ -352,10 +358,7 @@ fn the_last_failure_stands_under_needs_you_and_one_tap_asks_again() {
 #[test]
 fn a_part_belongs_to_the_version_that_is_there() {
     let desk = Desk::open(with_a_bot(), Orchard::start);
-    let follow = || {
-        let all = fs::read_to_string(desk.outside.place.path("follow.txt")).unwrap();
-        all.lines().map(Into::into).collect::<Vec<String>>()
-    };
+    let follow = || desk.follow();
     assert_eq!(follow(), [""], "nobody wants to know of any");
     let first = desk.here()["version"].clone();
     let missing = json!([{"field": format!("part {JOB}"), "is": "missing"},
@@ -547,5 +550,41 @@ fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
         "{failed}"
     );
     assert_eq!(desk.wishes(), 2);
+    desk.stop();
+}
+
+/// Somebody changes the content while the bot is at work. Its job is still about what was there, and
+/// says nothing about whether the new content is fit, also once nobody wants the bot any more.
+#[test]
+fn a_job_is_followed_at_the_version_that_it_was_asked_for() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    let version = desk.passes()["version"].clone();
+    let over = |text: &str, after: usize| {
+        let files = shown(&desk.host)["shown"].clone();
+        let body = json!({"text": text, "after": after, "files": files});
+        let path = "/api/kinds/example%2Fswitch-file/override";
+        desk.host.tap(path, &body);
+    };
+    let bot = json!({"format": 1, "kind": "example/switch-file", "defaults": {"actions": {"turn_off": {
+        "does": "remark", "with": {"text": "/off"}, "later": {"part": JOB},
+        "who": {"may": "by_itself", "when": "tested"}}}}});
+    over(&bot.to_string(), 0);
+    desk.look();
+    desk.until_asked(1, "asked");
+    let none = json!({"format": 1, "kind": "example/switch-file", "defaults": {}});
+    over(&none.to_string(), 1);
+    desk.outside
+        .change("new-menu", |switch| switch["percent"] = 50.into());
+    desk.look();
+    let asked_for = format!("{JOB} {} own", text(&version));
+    assert_eq!(desk.follow().last(), Some(&asked_for));
+
+    let passed = json!([{"name": JOB, "version": version, "run": "1", "state": "passed"}]);
+    desk.outside
+        .change("new-menu", |switch| switch["jobs"] = passed);
+    let now = desk.look();
+    let one = &now["actions"][0];
+    assert_eq!(one["request"]["state"], "happened", "{one}");
+    assert_eq!(one["request"]["happenedTo"], now["version"]);
     desk.stop();
 }

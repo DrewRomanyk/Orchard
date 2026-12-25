@@ -834,6 +834,10 @@ async fn one_at_a_time_and_a_next_try_needs_what_allowed_it() -> Result<()> {
         "it is not late yet"
     );
     assert_eq!(world.asks(MERGE).await?, None);
+    let store = &world.desk.store;
+    let now = world.now.get();
+    let refused = store.settle_action(tap(), &id, false, now).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::Outdated));
 
     // The rule would have asked too, so it goes on with what the owner began.
     world.job("1", PartState::Failed, None).await?;
@@ -845,6 +849,18 @@ async fn one_at_a_time_and_a_next_try_needs_what_allowed_it() -> Result<()> {
     world.wait(5);
     assert_eq!(world.asks(MERGE).await?, None);
     assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Rule));
+
+    // It became another one between the look and the ask.
+    let world = World::by_itself().await?;
+    world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, None).await?;
+    world.wait(5);
+    let look = world.look().await?;
+    world
+        .rule(MERGE, vec![is(field("checks"), text("passed"))], None)
+        .await?;
+    let answer = world.begins_after(look, MERGE).await?;
+    assert!(matches!(answer, Allowed::No(_)), "{answer:?}");
 
     let mut world = World::by_itself().await?;
     let id = world.asks(MERGE).await?.unwrap();
@@ -949,6 +965,25 @@ async fn nothing_is_tried_again_where_nothing_may_happen() -> Result<()> {
         .execute(&world.desk.raw)
         .await?;
     assert_eq!(world.holds(MERGE).await?, NotNow::Rule(No::TooOften));
+    Ok(())
+}
+
+/// GitHub merges at once where nothing waits in line, so there is nothing to follow.
+#[tokio::test]
+async fn what_was_done_at_once_is_no_request() -> Result<()> {
+    let world = World::by_itself().await?;
+    let id = done(world.taps(MERGE, None).await?);
+    world.ends(&id, ActionState::Did).await?;
+    let all = world.all().await?;
+    assert_eq!((all[0].state, &all[0].request), (ActionState::Did, &None));
+    assert_eq!(
+        world
+            .desk
+            .store
+            .to_follow("home", &world.ids.artifact)
+            .await?,
+        []
+    );
     Ok(())
 }
 
