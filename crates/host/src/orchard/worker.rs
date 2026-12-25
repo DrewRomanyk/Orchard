@@ -37,6 +37,9 @@ const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing w
 const NO_LIST: &str = "Only the review of a pull request has the list `findings`. Leave it out, and \
     name each finding in `gaps`.";
 
+/// How much a refusal repeats of the name of a file.
+const NAME: usize = 100;
+
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
 /// How much of its conversation with the owner a Lead gets beside what waits for an answer.
@@ -207,6 +210,13 @@ fn does_not_fit(misfit: Misfit) -> Refusal {
 fn not_proposed(why: &str) -> Refusal {
     let rest = "Then call finish_phase again. Nothing was proposed, and your run goes on.";
     refuse(Problem::Invalid, &format!("{why} {rest}"))
+}
+
+/// The name of a file as one word of a sentence, however long it is and whatever stands in it.
+fn one_name(file: &str) -> String {
+    let start: String = file.chars().take(NAME).collect();
+    let more = if start.len() < file.len() { "…" } else { "" };
+    format!("{start:?}{more}")
 }
 
 fn found(one: Finding) -> orchard_store::Finding {
@@ -429,21 +439,25 @@ impl Orchard {
         let Some((at, why)) = wrong else {
             return Ok(());
         };
-        let (number, file) = (which[at], &places[at].0);
+        let (number, file) = (which[at], one_name(&places[at].0));
         let why = match why {
             Misplaced::NoFile => format!(
-                "names the file {file}, which the reviewed commit does not have. Write its path as \
-                 git lists it, from the top of the repository."
+                "names the file {file}, which the reviewed commit does not have. Write its real path \
+                 from the top of the repository, as `git ls-files -z` gives it, without git's quotes \
+                 and escapes. If the pull request removed it, or its name cannot be written, leave \
+                 out `place` and name it in `text`."
             ),
             Misplaced::Ends(lines) => format!(
                 "names a line that is not there: at the reviewed commit {file} ends at line {lines}. \
-                 Count in the whole file, not in the difference."
+                 Count in the whole file, not in the difference. If the pull request removed the \
+                 line, leave out `place` and name it in `text`."
+            ),
+            Misplaced::TooLarge => format!(
+                "names a line of {file}, which is too large to count its lines. Leave out `line`, and \
+                 say in `text` where it is."
             ),
         };
-        Err(not_proposed(&format!(
-            "Finding {number} {why} If the pull request removed it, leave out `place` and name it \
-             in `text`."
-        )))
+        Err(not_proposed(&format!("Finding {number} {why}")))
     }
 
     /// Whatever the agent still does no longer counts, so it may only finish its last words.
@@ -952,6 +966,10 @@ impl WorkerDesk for Orchard {
         }
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
+        // The store asks again. Here nobody first repairs a place in a list that they may not have.
+        if !finish.findings.is_empty() && written.standing.before.is_none() {
+            return Err(not_proposed(NO_LIST));
+        }
         self.is_solved(
             &worker.phase,
             project_of(&written.standing)?,
