@@ -204,7 +204,7 @@ impl Orchard {
 
     /// Looks at everything that is due, and ends the waits that are over.
     pub(super) async fn look_outside(&self) -> Reply<()> {
-        let linked = self.store.to_look(SPACE).await?;
+        let linked = self.store.to_look(SPACE, now()).await?;
         let waits = self.store.news_waits(SPACE, None).await?;
         if linked.is_empty() && waits.iter().all(|wait| wait.ended.is_some()) {
             return Ok(());
@@ -246,6 +246,8 @@ impl Orchard {
                     if let Err(refusal) = orchard.look_at(&known, some.to_vec()).await {
                         eprintln!("A look at {name} was not kept: {}", refusal.message);
                     }
+                    let ids: Vec<_> = some.iter().map(|one| one.id.clone()).collect();
+                    orchard.act_by_rules(&ids).await;
                 }
                 lock(&orchard.artifacts.busy).remove(&name);
             });
@@ -329,6 +331,7 @@ impl Orchard {
         };
         self.changed();
         self.read_first(&all, &artifact).await?;
+        self.rules_soon(Some(&artifact));
         self.show_artifact(&all, &artifact).await
     }
 
@@ -370,6 +373,7 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         did((self.store.change_link(tap, link, new.number, about)).await?)?;
         self.changed();
+        self.rules_soon(Some(&artifact));
         self.show_artifact(&all, &artifact).await
     }
 
@@ -419,7 +423,7 @@ impl Orchard {
                 .map(|one| news(known, version, one))
                 .collect(),
             actions: self.actions_here(id).await?,
-            rules: vec![],
+            rules: self.rules_at(known, id).await?,
             data: whole.artifact.data.clone(),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),

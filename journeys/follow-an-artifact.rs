@@ -865,10 +865,10 @@ async fn an_agent_links_only_to_its_own_task_and_the_owner_confirms() -> Result<
     assert!(!confirmed().await?);
     assert_eq!(link(&desk, "home", letter("one", &own)).await?, ids);
     assert!(confirmed().await?);
-    assert_eq!(desk.to_look("home").await?.len(), 1);
+    assert_eq!(desk.to_look("home", 0).await?.len(), 1);
     // Nobody looks at it once no task needs it.
     done(desk.unlink(tap("home"), &ids.link, 2, 3).await?);
-    assert_eq!(desk.to_look("home").await?, []);
+    assert_eq!(desk.to_look("home", 0).await?, []);
     let again = desk.unlink(tap("home"), &ids.link, 2, 3).await?;
     assert_eq!(again, Tapped::Refused(Refusal::Outdated));
     Ok(())

@@ -50,6 +50,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -62,6 +64,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -74,6 +78,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -86,6 +92,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -98,6 +106,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -110,6 +120,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -122,6 +134,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -134,6 +148,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -146,6 +162,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -158,6 +176,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -170,6 +190,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -182,6 +204,8 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
@@ -194,10 +218,40 @@
     "title": "Wake a snoozed task?"
   },
   {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
     "kind": "unseen",
+    "phaseId": "p-1",
+    "project": "Orchard",
+    "requestId": "q-1",
+    "section": "needs_you",
+    "taskId": "t-1",
+    "title": "Wake a snoozed task?"
+  },
+  {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
+    "at": "2026-12-21T22:20:00Z",
+    "detail": "Build",
+    "id": "i-1",
+    "kind": "action",
+    "phaseId": "p-1",
+    "project": "Orchard",
+    "requestId": "q-1",
+    "section": "needs_you",
+    "taskId": "t-1",
+    "title": "Wake a snoozed task?"
+  },
+  {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
+    "at": "2026-12-21T22:20:00Z",
+    "detail": "Build",
+    "id": "i-1",
+    "kind": "news",
     "phaseId": "p-1",
     "project": "Orchard",
     "requestId": "q-1",

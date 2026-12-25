@@ -11,16 +11,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
+    artifact::Values,
     handoff::{Asker, Blocked},
     initiative::Standing,
     phase::Status,
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
-    LeadStarted, Linked, Moved, NewSending, NewsView, PauseShown, Plan, Planned, Receiver, Refusal,
-    Replaced, Report, Rest, Saving, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, Waiting,
-    WaitsFor, WarningView, Worker,
+    About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
+    Ending, InitiativeView, LeadShown, LeadStarted, Linked, Moved, NewSending, NewsView, NotNow,
+    PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Store,
+    TakingUp, Tap, Tapped, ToActFor, Told, Undoes, Waiting, WaitsFor, Wanted, WantedAction,
+    WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -1040,6 +1042,11 @@ const STILL: &[(&str, &str)] = &[
     ("keep_look", "what is new there waits, and nobody gets it"),
     ("see_news", "about a thing outside, which has no task"),
     ("begin_action", "the owner's own tap about a thing outside"),
+    (
+        "set_rule",
+        "the owner says who may, and nothing happens by it",
+    ),
+    ("end_rules", "only takes a right away"),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
     ("settle_action", "how an action from before went"),
@@ -1256,7 +1263,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.replace(&run, Asker::Host, order).await?;
     check("replace", said == Replaced::Refused(NO)).await?;
     assert_eq!(store.to_continue("home").await?, []);
-    assert_eq!(store.to_look("home").await?, []);
+    assert_eq!(store.to_look("home", 0).await?, []);
     let said = store.continue_awaited(&run, order).await?;
     check("continue_awaited", said.unwrap_err() == NO).await?;
     let about = About {
@@ -1269,6 +1276,42 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("link_artifact", said == Tapped::Refused(NO)).await?;
     let said = store.link_for_agent(&lead, new, 4).await?;
     check("link_for_agent", said == Linked::Refused(NO)).await?;
+    let input = Values::new();
+    let words = ActionWords {
+        title: "Send it".into(),
+        changes: "It is sent.".into(),
+        protects: String::new(),
+        risk: None,
+        acts_as: None,
+        seen_by_others: true,
+        can_be_undone: false,
+    };
+    let wanted = WantedAction {
+        artifact: &letter.artifact,
+        action: "send",
+        input: &input,
+        reading: 1,
+        digest: "",
+        words: &words,
+        why: "It is ready.",
+        call: "1",
+    };
+    let said = store.propose_action(&lead, wanted, 4).await?;
+    check("propose_action", said == Wanted::Refused(NO)).await?;
+    let by_itself = ByRule {
+        what: ToActFor {
+            artifact: &letter.artifact,
+            action: "send",
+            task: &half,
+            draft: None,
+        },
+        kind: &outside::letters("one"),
+        operation: "o",
+        words: &|_| Ok(words.clone()),
+    };
+    let said = store.begin_by_rule("home", by_itself, 4).await?;
+    let over = Allowed::No(NotNow::TaskIsOver);
+    check("begin_by_rule", said == over).await?;
     let said = store.change_link(tap(), &letter.link, 1, about).await?;
     check("change_link", said == Tapped::Refused(NO)).await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;

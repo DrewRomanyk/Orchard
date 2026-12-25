@@ -36,6 +36,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
 | `POST /api/projects/:id/accepts/take-back` | `numbers` | |
+| `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `input` `everyHours` |
+| `POST /api/projects/:id/rules/end` | | |
 | `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |

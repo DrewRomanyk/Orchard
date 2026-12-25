@@ -11,12 +11,15 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    action_rules::settle_grounds,
     artifact_links::{self, Link, LinkView},
     values::{from_json, json},
 };
 
 /// A source can ask Orchard to wait, but not for longer.
 const LONGEST_REST: i64 = 24 * 60 * 60_000;
+/// How long Orchard still looks for a finished task after the last change.
+const STAYS: i64 = 7 * 24 * 60 * 60_000;
 const MOST_SHOWN: i64 = 200;
 const MOST_NEWS: i64 = 100;
 
@@ -188,18 +191,25 @@ impl Store {
         }))
     }
 
-    /// Everything that some task still needs. Whoever looks decides how often.
-    pub async fn to_look(&self, space: &str) -> Result<Vec<ToLook>> {
+    /// Everything that some task still needs. Whoever looks decides how often. While something may
+    /// happen by itself there, a finished task counts too, until nothing changes any more.
+    pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(
             "SELECT id, kind, theirs, asked_at, not_before FROM artifacts a
-            WHERE space=? AND EXISTS (SELECT 1 FROM artifact_links l
+            WHERE space=?1 AND EXISTS (SELECT 1 FROM artifact_links l
                 JOIN plans p ON p.space=l.space AND p.task=l.task
-                WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND p.done IS NULL
+                JOIN tasks t ON t.space=l.space AND t.id=l.task
+                WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
+                AND (p.done IS NULL OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
+                    WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
+                    AND r.who='by_itself' AND r.ended_at IS NULL
+                    AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id)))
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL))
             ORDER BY coalesce(asked_at,0), id",
         )
         .bind(space)
+        .bind(now - STAYS)
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {
@@ -377,6 +387,7 @@ async fn keep_reading(
         && row.try_get::<&str, _>("fields")? == fields
         && row.try_get::<bool, _>("more")? == reading.more
         && row.try_get::<&str, _>("data")? == look.data;
+    settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let number = number + i64::from(!same);
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
@@ -661,7 +672,7 @@ fn entry(row: &SqliteRow) -> Result<EntryView> {
     })
 }
 
-fn to_json(value: &Value) -> serde_json::Value {
+pub(crate) fn to_json(value: &Value) -> serde_json::Value {
     match value {
         Value::YesNo(yes) => (*yes).into(),
         Value::Number(n) => (*n).into(),
@@ -678,7 +689,7 @@ pub(crate) fn values_json(all: &Values) -> String {
     json(&all)
 }
 
-fn value_of(value: serde_json::Value) -> Result<Value> {
+pub(crate) fn value_of(value: serde_json::Value) -> Result<Value> {
     let other = || sqlx::Error::Decode("a field holds no value of an artifact".into());
     Ok(match value {
         serde_json::Value::Bool(yes) => Value::YesNo(yes),

@@ -68,7 +68,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -829,6 +829,9 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/projects/:id/accepts/take-back",
         "Drew take_back_accepts x 1",
     ),
+    ("GET /api/projects/:id/rules", "rules x"),
+    ("POST /api/projects/:id/rules", "Drew set_rule x 1"),
+    ("POST /api/projects/:id/rules/end", "Drew end_rules x 1"),
     ("POST /api/phases/:id/result/take", "Drew take_result x 1"),
     ("GET /api/previews", ""),
     ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
@@ -984,6 +987,7 @@ fn sample_of(answer: &str) -> Value {
         "Downloads" => json!(samples::downloads()),
         "Incoming" => json!(samples::incoming()),
         "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
+        "Rules" => json!(samples::rules()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
@@ -1077,6 +1081,8 @@ fn every_tap_says_what_it_is_compared_with() {
             // Nobody can change a draft or an unsure action, and the store refuses one that is over.
             "POST /api/actions/:id/decline",
             "POST /api/actions/:id/settle",
+            // Nobody has to see a right to end it.
+            "POST /api/projects/:id/rules/end",
             // It is about one draft, which nobody can change.
             "POST /api/drafts/:id/opened",
             "POST /api/drafts/:id/throw-away",

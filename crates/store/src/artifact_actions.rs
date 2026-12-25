@@ -73,7 +73,7 @@ pub enum ActionBy {
 impl ActionBy {
     const ALL: [Self; 5] = [Self::Owner, Self::Agent, Self::Lead, Self::Kind, Self::Rule];
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Owner => "owner",
             Self::Agent => "agent",
