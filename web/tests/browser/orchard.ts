@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
@@ -32,7 +34,9 @@ export const test = base.extend<{ orchard: Orchard }>({
 /** The page with every component, under the same policy. Opens it before the test. */
 export const testComponents = base.extend<{ url: string }>({
   url: [async ({ page }, use) => {
-    await strictly(page, new Mock(), fileURLToPath(new URL("../../.components", import.meta.url)), async (url) => {
+    const dist = fileURLToPath(new URL("../../.components", import.meta.url));
+    if (!existsSync(join(dist, "index.html"))) throw new Error("The page with every component is not built, so run `mise exec -- pnpm exec vite build --mode components` in `web` first.");
+    await strictly(page, new Mock(), dist, async (url) => {
       await page.goto(url);
       await use(url);
     });

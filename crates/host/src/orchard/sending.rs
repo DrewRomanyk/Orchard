@@ -80,6 +80,11 @@ impl<'a> Finished<'a> {
         if plan.stage == Stage::Dropped {
             return Err(blocked("This task was dropped. Take it up again first."));
         }
+        if view.review.is_some() {
+            return Err(blocked(
+                "This task only reads what somebody else wrote, so nothing of it can be sent.",
+            ));
+        }
         let mut done = Vec::new();
         for (summary, phase) in view.summary.phases.iter().zip(&view.phases) {
             if summary.status == Status::LeftOut {

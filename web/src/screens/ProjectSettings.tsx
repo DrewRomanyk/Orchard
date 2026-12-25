@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -12,7 +12,7 @@ import { joinCommand, short } from "../ui/words.ts";
 import { Downloads } from "./Downloads.tsx";
 import { HowToTryPart } from "./HowToTry.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
-import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
+import { added, agree, alike, broughtTo, commandOf, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
 export function ProjectSettingsPage({ id }: { id: string }) {
   return (
@@ -108,6 +108,14 @@ function Form({ project }: { project: Project }) {
           edit({ checks: [...now.checks, { id, name: "", line: "", loopback: false }] });
           focusOn(`check-${id}`);
         }}>Add a check</Button>
+        <Paste project={project.id} add={(rows) => {
+          const more = added(now.checks, rows);
+          if (more[0]) {
+            edit({ checks: [...now.checks, ...more] });
+            focusOn(`check-${more[0].id}`);
+          }
+          return more.length;
+        }} />
       </section>
       <section aria-labelledby="save" className={PART}>
         <h2 id="save" tabIndex={-1} className="text-lg font-semibold">Save</h2>
@@ -136,6 +144,30 @@ function Form({ project }: { project: Project }) {
       <HowToTryPart project={project} className={PART} />
       <UpstreamPart project={project} className={PART} />
     </div>
+  );
+}
+
+/** Fills in the fields of several checks at once. The owner reads them there and saves them like any other. */
+function Paste({ project, add }: { project: string; add: (rows: Pick<Typed, "name" | "line">[]) => number }) {
+  const [text, set] = useDraft<string>(`pasted checks ${project}`);
+  const [said, say] = useState("");
+  return (
+    <details>
+      <Summary>Paste several checks</Summary>
+      <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2.5 pb-1 pl-5.5 *:w-full">
+        <Field label="Table with a name and a command in each row" hint="Copied from a page or as Markdown. This only fills in the fields above. Nothing is saved yet, and no check may use this computer’s own network until you allow it there.">
+          {(ids) => <textarea {...ids} rows={5} value={text ?? ""} spellCheck={false} onChange={(e) => { set(e.target.value || undefined); say(""); }} />}
+        </Field>
+        <Button variant="outline" className="w-auto!" onClick={() => {
+          const found = pastedChecks(text ?? "");
+          if ("problem" in found) return say(found.problem);
+          const count = add(found.rows);
+          set(undefined);
+          say(count === 0 ? "All of these are there already." : `${count} added. Read them above, then save.`);
+        }}>Fill them in</Button>
+        <p role="status" className="empty:hidden">{said}</p>
+      </div>
+    </details>
   );
 }
 

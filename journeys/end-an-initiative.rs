@@ -956,6 +956,7 @@ const STILL: &[(&str, &str)] = &[
     ("change_initiative", "about an initiative"),
     ("open_initiative", "about an initiative"),
     ("create_task", "about a project"),
+    ("create_review", "about a project"),
     ("propose", "about a project, and creates nothing"),
     ("accept_proposal", "about a project, and only adds tasks"),
     ("decline_proposal", "about a project, and creates nothing"),

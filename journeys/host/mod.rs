@@ -202,6 +202,7 @@ impl OwnerDesk for Desk {
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read downloads(project: &str) -> Downloads = samples::downloads();
+        read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -219,6 +220,9 @@ impl OwnerDesk for Desk {
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
+        tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
         tap choose_task(InPause) -> Task = samples::full_task();
@@ -229,6 +233,7 @@ impl OwnerDesk for Desk {
         tap start_preview(StartPreview) -> Vec<Preview> =
             vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
+        tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();

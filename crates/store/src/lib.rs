@@ -20,6 +20,7 @@ mod readers;
 mod rebuild;
 mod requests;
 mod results;
+mod reviews;
 mod runs;
 mod sendings;
 mod sessions;
@@ -60,6 +61,7 @@ pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
+pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
     Arrived, Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There,
@@ -127,13 +129,16 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = OFFERED;
+const VERSION: i64 = REVIEWS;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
 
 /// The version that lets the Lead have results.
 const OFFERED: i64 = 27;
+
+/// The version that brought reviews of pull requests.
+const REVIEWS: i64 = 28;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -415,8 +420,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(&*add).await?;
         }
     }
-    if version < JOINED {
-        // Since then the start of the work can move.
+    if version < REVIEWS {
+        // Since then the start of the work can move, and a review starts at its own commit.
         tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
     }
     rebuild::phases(&mut tx).await?;

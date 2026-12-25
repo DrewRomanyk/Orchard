@@ -16,7 +16,7 @@ use crate::{
     private::RunFolder,
     run::{GuardCommand, Launch},
     sandbox::{Sandbox, text},
-    way_out::{Reach, Secret, Tools, WayOut, leads, local},
+    way_out::{Reach, Secret, Tools, WayOut, allows, local},
 };
 
 /// Where the program of a run may go.
@@ -60,8 +60,8 @@ impl OnlyGateway {
             tools,
             run,
         } = goal;
-        let server = leads(server, reach, tools.port)?;
-        let servers = BTreeMap::from([server]);
+        allows(server, reach, tools.port)?;
+        let servers = BTreeMap::from([(server.to_owned(), reach)]);
         let door = run.folder("door")?;
         let program = helper.program.canonicalize()?;
         let (bwrap, mut args) = self.0.around_tool(&launch.folder)?;

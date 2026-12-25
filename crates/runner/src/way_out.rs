@@ -249,8 +249,8 @@ pub(crate) fn local(servers: &BTreeMap<String, Reach>, tools: Option<&Tools>) ->
     ports(servers, tools).into_keys().collect()
 }
 
-/// A server with where it may lead, if a room can have it. `tools` is the port of the Host.
-pub(crate) fn leads(server: &str, reach: Reach, tools: u16) -> Result<(String, Reach)> {
+/// Whether a room can reach a server that is there. `tools` is the port of the Host.
+pub(crate) fn allows(server: &str, reach: Reach, tools: u16) -> Result<()> {
     let port: Option<u16> = server
         .rsplit_once(':')
         .and_then(|(_, port)| port.parse().ok());
@@ -266,7 +266,7 @@ pub(crate) fn leads(server: &str, reach: Reach, tools: u16) -> Result<(String, R
             ));
         }
     }
-    Ok((server.to_owned(), reach))
+    Ok(())
 }
 
 fn ports(servers: &BTreeMap<String, Reach>, tools: Option<&Tools>) -> BTreeMap<u16, To> {

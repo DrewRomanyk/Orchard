@@ -203,7 +203,9 @@ function Form({ request: r, phase, view, replaces, cancel }: {
   const none = free || words.choice === NONE;
   const lead = view.project?.lead;
   const passedUp = r.leadNote !== undefined || r.original !== undefined;
-  const canAskLead = r.state === "open" && lead !== undefined && !passedUp;
+  // It can be the words of somebody else, so the Host keeps it from every Lead.
+  const strangers = view.task.review?.whose === "others_copy";
+  const canAskLead = r.state === "open" && lead !== undefined && !passedUp && !strangers;
   const off =
     !free && words.choice === undefined ? "Choose an answer first."
     : none && !words.text.trim() ? "Write your answer first."
