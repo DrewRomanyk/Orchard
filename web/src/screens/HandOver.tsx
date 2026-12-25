@@ -30,7 +30,7 @@ export function HandOverPage({ id, chosen }: { id: string; chosen: string | unde
       {({ thread, talk, projects }) => (
         <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
           <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-            <p className="flex text-sm"><a className={`${LINK} min-w-0 truncate`} href={href(["threads", id])}><Inert text={thread.begins} /></a></p>
+            <p className="-my-1.5 text-sm"><a className="inline-flex min-h-8 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch" href={href(["threads", id])}><Inert text={thread.begins} /></a></p>
             <Title name="Turn into a task" className="font-sans text-xl font-bold tracking-normal">Turn into a task</Title>
             <p className="text-muted-foreground">You say what you want, and the Lead of a project proposes tasks. None is there before you accept them. The thread stays.</p>
           </div>

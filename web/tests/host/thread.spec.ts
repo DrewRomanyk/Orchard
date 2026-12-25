@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { test } from "./real.ts";
 
@@ -53,4 +55,43 @@ test("a thread reads the last commit of a folder, and each answer says which one
   await page.getByRole("button", { name: "Send and start" }).click();
   await expect(talk.getByText(`It had read commit ${second} on main.`)).toBeVisible();
   await expect(talk.getByText(`It had read commit ${first} on main.`)).toBeVisible();
+});
+
+test("a thread becomes a task: a new project, its first Lead, the Lead's list and the owner's yes", async ({ page, real }) => {
+  await page.goto(real.link);
+  await expect(page.locator("#main")).toBeVisible();
+  await page.goto(`${real.url}#/threads/new`);
+  await page.getByLabel("What do you want to think over?").fill("Why is the export slow?\nIt was fast.");
+  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(page.getByText("Not at work. Last on Stand-in.")).toBeVisible();
+  const thread = page.url().split("/").at(-1)!;
+
+  await page.getByRole("link", { name: "Turn into a task" }).click();
+  await page.getByRole("link", { name: "Add a project" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByLabel("Repository folder").fill(real.repo);
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
+  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await page.getByRole("button", { name: "Make it the Lead" }).click();
+
+  const list = { why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
+  writeFileSync(join(real.repo, "../scripts/lead.txt"), `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
+  await page.getByRole("textbox", { name: "What do you want from the Lead?" }).fill("Make it fast again.");
+  await expect(page.getByRole("status").filter({ hasText: "up to the answer of Stand-in" })).toContainText("The cache is missing.");
+  await page.getByRole("button", { name: "Hand it over and start the Lead" }).click();
+  await expect(page.locator("h1")).toHaveText("The Lead of Bells");
+  await expect(page.getByText("One task waits for you.")).toBeVisible();
+
+  const project = new URL(page.url().replace("#/", "")).pathname.replace(/\/lead$/, "");
+  await page.goto(`${real.url}#${project}/proposal`);
+  await expect(page.getByText(/^From the thread/)).toHaveText("From the thread Why is the export slow?");
+  await page.getByRole("button", { name: /^Accept/ }).click();
+  await page.getByRole("link", { name: "Cache the export" }).first().click();
+  await expect(page.locator("h1")).toHaveText("Cache the export");
+  await page.getByText(/^From the thread/).getByRole("link").click();
+  await expect(page.getByText(/^Became/)).toHaveText("Became Cache the export.");
+  await expect(page.getByText(/^Handed to the Lead of Bells at/)).toBeVisible();
 });
