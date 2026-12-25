@@ -85,6 +85,16 @@
                     }
                   }
                 }
+              },
+              "settings": {
+                "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+                "type": "object",
+                "propertyNames": {
+                  "$ref": "#/$defs/name"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/value"
+                }
               }
             }
           }
@@ -144,6 +154,16 @@
         "operation": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
         }
       }
     },
@@ -200,6 +220,16 @@
         "operation": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
         }
       }
     },
@@ -309,6 +339,16 @@
               "$ref": "#/$defs/text",
               "maxLength": 200
             }
+          }
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
           }
         }
       }

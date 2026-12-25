@@ -5,7 +5,13 @@ mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Instant};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use orchard_packs::outside::{Exchange, Outside as Recorded};
 use program::*;
@@ -188,5 +194,43 @@ fn a_flag_in_a_file_from_its_name_to_a_new_share() {
         (*field(&now, "percent") == 60).then_some(())
     });
     assert!(began.elapsed().as_secs() < 20, "only a regular look did it");
+    host.stop();
+}
+
+/// Ten more of a hundred a day, but one file only by the owner.
+#[test]
+fn one_file_is_an_exception_from_what_happens_everywhere() {
+    const KIND: &str = "orchard/flag-file";
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "New menu");
+    let folder = place.path("").canonicalize().unwrap();
+    let (shop, bank) = (folder.join("shop.json"), folder.join("bank.json"));
+    for file in [&shop, &bank] {
+        fs::copy(of_orchard("flag-file/example.json"), file).unwrap();
+    }
+    let kind = agree(&host, KIND);
+    let [shop, bank] =
+        [shop, bank].map(|file| link(&host, KIND, &format!("{}%23menu", file.display()), &task));
+
+    let who = json!({"may": "by_itself", "everyHours": 24, "conditions": [{"field": "state", "is": "on"}], "input": {"variant": {"is": "new"},
+        "percent": {"from": "percent", "step": 10, "atMost": 100}}});
+    let mut places = json!({});
+    places[text(&bank["place"])] = json!({"actions": {"advance": {"who": {"may": "owner"}}}});
+    let mine = json!({"format": 1, "kind": KIND, "places": places,
+        "defaults": {"actions": {"advance": {"who": who}}}});
+    let new = json!({"text": mine.to_string(), "after": 0, "files": kind["shown"]});
+    host.tap("/api/kinds/orchard%2Fflag-file/override", &new);
+    until("one step", || {
+        let now = host.get(&at(&shop, ""));
+        (*field(&now, "percent") == 25).then_some(())
+    });
+    for one in [&shop, &bank] {
+        look(&host, one);
+    }
+    sleep(Duration::from_millis(1500));
+    let percent = |one: &Value| field(&host.get(&at(one, "")), "percent").clone();
+    assert_eq!((percent(&shop), percent(&bank)), (json!(25), json!(15)));
     host.stop();
 }

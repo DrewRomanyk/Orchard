@@ -17,6 +17,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Review what somebody else changed | [`review-a-pull-request`](review-a-pull-request.rs) |
 | Link something outside, act on it with one tap, and let its news start an agent | [`act-on-an-artifact`](act-on-an-artifact.rs), with the example kind |
 | Bring in a kind of artifact by its folder, update it and take it out again | [`bring-in-a-kind`](bring-in-a-kind.rs), with the example kind |
+| Say what is different for you at a kind, everywhere or in one place: names, fixed words, who may trigger what | [`make-a-kind-yours`](make-a-kind-yours.rs), with [the tickets](ticket) of a made-up company |
 | Answer what somebody wrote outside, and only what is still there | [`name-an-entry`](name-an-entry.rs), with the example kind |
 | Let something happen outside without a tap, because the owner allowed it beforehand | [`act-without-asking`](act-without-asking.rs), with the example kind |
 | Link a pull request or a flag in a file, see its news and change it with a tap | [`kinds-that-come-along`](kinds-that-come-along.rs), with recorded answers of GitHub |

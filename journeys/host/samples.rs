@@ -2067,6 +2067,7 @@ pub fn kind_action() -> KindAction {
             name: s("why"),
             title: s("Why"),
             value: Scalar::Text(s("For {version}")),
+            value_title: Some(s("for {version}")),
         }],
         starts: vec![InputValue {
             name: s("percent"),

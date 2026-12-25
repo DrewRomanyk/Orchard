@@ -1,4 +1,8 @@
 [
+  { "why": "a place without an example", "file": "kind.json", "change": { "place": { "title": "Board" } } },
+  { "why": "a setting without a value", "file": "kind.json", "change": { "settings": [{ "name": "column", "title": "Column", "type": "text" }] } },
+  { "why": "a setting with several lines", "file": "kind.json", "change": { "settings": [{ "name": "column", "title": "Column", "type": "long_text", "value": "Done" }] } },
+  { "why": "a setting with a value that it cannot have", "file": "kind.json", "content": true, "change": { "settings": [{ "name": "column", "title": "Column", "type": "number", "value": "Done" }] } },
   { "why": "a program outside the folder", "file": "kind.json", "change": { "command": ["../watch"] } },
   { "why": "a shell string", "file": "kind.json", "change": { "command": "node main.mjs" } },
   { "why": "a name without its maker", "file": "kind.json", "change": { "name": "switch-file" } },

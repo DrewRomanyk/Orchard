@@ -65,7 +65,7 @@ It is also never one of the tries below.
 
 ## What is different for one owner
 
-Decided on 2026-12-25, [not built](../../contracts/artifact/additions.md#overrides). A company starts its CI with a comment, or a bot merges. Before, the only way was a copy of the whole kind, and nobody repairs a copy.
+Decided on 2026-12-25, [the format](../../contracts/artifact/README.md#what-is-different-for-the-owner). A company starts its CI with a comment, or a bot merges. Before, the only way was a copy of the whole kind, and nobody repairs a copy.
 
 **One kind, and one text without code that says what is different:** everywhere, and for one place such as a repository. The narrowest counts, value by value.
 

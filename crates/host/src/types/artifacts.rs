@@ -339,6 +339,9 @@ sent! {
         title: String,
         /// `{version}` in it stands for the version on screen.
         value: Scalar,
+        ;
+        /// What the kind calls this value.
+        value_title: String,
     }
 
     struct KindInput {

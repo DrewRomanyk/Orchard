@@ -186,7 +186,7 @@ fn a_rule_asks_again_by_itself_also_after_a_stop_and_never_says_done_too_early()
     let (status, _) = desk
         .host
         .refused(&desk.rules(), &desk.rule(json!({"when": "never"})));
-    assert_eq!(status, 404);
+    assert_eq!(status, 400);
     let often = json!({"when": "tested", "again": {"tries": 11, "minutes": 5}});
     let (_, why) = desk.host.refused(&desk.rules(), &desk.rule(often));
     assert!(why.contains("1 to 10"), "{why}");

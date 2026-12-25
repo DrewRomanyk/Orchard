@@ -1100,6 +1100,8 @@ export type FixedInput = {
   title: string,
   /** `{version}` in it stands for the version on screen. */
   value: string | number | boolean,
+  /** What the kind calls this value. */
+  valueTitle?: string,
 };
 
 export type FolderKind = "bundle" | "pack" | "runner" | "kind";

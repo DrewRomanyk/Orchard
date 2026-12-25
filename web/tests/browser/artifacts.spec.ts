@@ -507,3 +507,175 @@ test("what a kind always wants checked stands in a rule, and nobody can take it 
   await expect(ask).toBeHidden();
   await expect(page.getByRole("list", { name: "What it waits for" })).toContainText("“Can it be merged” is “yes”");
 });
+
+const PLACE = "github.example/orchard/orchard";
+const by_bot = {
+  format: 1, kind: "orchard/pull-request",
+  defaults: { actions: {
+    run_ci: { title: "Run CI", does: "comment", with: { text: "/ci run" } },
+    merge: { title: "Merge with the bot", does: "comment", with: { text: "/merge {version}" } },
+    close: { hide: true },
+  } },
+  places: { [PLACE]: { actions: { ask_review: { title: "Show it to the others" } } } },
+};
+const doing = (page: Page, name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
+
+test("what is different for the owner is one text, and they read what it changes before their yes", async ({ page, orchard }) => {
+  await orchard.open("kinds");
+  const card = page.getByRole("article", { name: /Pull request/ });
+  await card.getByText("What is different for you").click();
+  const text = card.getByLabel("The whole text");
+  const look = card.getByRole("button", { name: "See what would change" });
+  await text.fill('{"kind": "orchard/pull-request", "defaults": {"actions": {"jump": {"title": "Jump"}}}}');
+  await look.click();
+  await expect(card.getByRole("alert")).toContainText("defaults, actions, jump: The kind has no action `jump`.");
+  await card.getByLabel("Take it from a file…").setInputFiles({ name: "acme.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(by_bot, null, 2)) });
+  await expect(text).toHaveValue(/run_ci/);
+  await expect(card.getByRole("alert")).toBeHidden();
+  await look.click();
+  const would = card.getByRole("region", { name: "What would change" });
+  await expect(would).toContainText("“Run CI” is new. It does “Write a comment”. There “Text” is always “/ci run”.");
+  await expect(would).toContainText("“Merge with the bot” takes the place of “Merge”, and nobody can reach that one.");
+  await expect(would).toContainText(`For ${PLACE}: `);
+  await audit(page);
+  // A yes is for the text that was looked at, and not for another one.
+  const yes = card.getByRole("button", { name: "Use this from now on" });
+  await text.fill(`${JSON.stringify(by_bot, null, 2)}\n`);
+  await expect(yes).toBeHidden();
+  await look.click();
+  await yes.click();
+  await expect(card.getByRole("region", { name: "What is different for you now" })).toContainText("Nobody can see or trigger “Close without a merge”, not even you.");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/kinds/orchard%2Fpull-request/override", body: { after: 0, files: "files-of-pull-request" } });
+  const [file] = await Promise.all([page.waitForEvent("download"), card.getByRole("button", { name: "Save what counts now as a file" }).click()]);
+  expect(file.suggestedFilename()).toBe("orchard-pull-request.json");
+  await audit(page);
+
+  await page.goto(`${orchard.url}#/${PULL}`);
+  await expect(page.getByText("Close without a merge")).toBeHidden();
+  await expect(doing(page, "Show it to the others")).toContainText(`From you, for ${PLACE}: its name.`);
+  const run = doing(page, "Run CI");
+  await expect(run).toContainText("From you, everywhere: what it does, its name and “Text”.");
+  await run.getByRole("button", { name: "Run CI…" }).click();
+  const ask = question(page);
+  await expect(ask.getByRole("textbox")).toHaveCount(0);
+  await expect(ask).toContainText("/ci run from you, everywhere");
+  await expect(ask).toContainText("This comment stands there: /ci run");
+  await audit(page);
+  await ask.getByRole("button", { name: "Run CI" }).click();
+  await expect(ask).toBeHidden();
+  expect(orchard.sent().at(-1)).toMatchObject({ body: { action: "run_ci", input: [] } });
+
+  await page.goto(`${orchard.url}#/kinds`);
+  await card.getByText("What is different for you").first().click();
+  await card.getByRole("button", { name: "Take all of it away" }).click();
+  await expect(card.getByText("Nothing is. You use this kind as it came.")).toBeVisible();
+});
+
+test("a choice for everywhere goes into the same text, and says at which tasks something happens at once", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const mine = { format: 1, kind: "orchard/flag-file", defaults: { actions: { advance: { title: "One step further" } } } };
+  artifacts.change(["kinds", "orchard/flag-file", "override"], { text: JSON.stringify(mine), after: 0, files: "files-of-flag-file" } as never);
+  await orchard.open(FLAG);
+  const step = doing(page, "One step further");
+  await step.getByRole("button", { name: /Let somebody else/ }).click();
+  const choose = question(page);
+  await choose.getByRole("radio", { name: /^By itself/ }).check();
+  await expect(choose.getByRole("radio", { name: "In /Users/you/shop/flags.json" })).toBeVisible();
+  await choose.getByRole("radio", { name: "Everywhere" }).check();
+  await expect(choose.getByLabel("The whole rule")).toContainText("Orchard does “One step further” by itself everywhere, with");
+  await choose.getByRole("button", { name: "See what would change" }).click();
+  const would = choose.getByRole("region", { name: "What would change" });
+  await expect(would).toContainText("“Reach more people in steps” is called “One step further”.");
+  await expect(would.getByRole("link", { name: "Show who pays before every start" })).toBeVisible();
+  await audit(page);
+  await choose.getByRole("button", { name: "Let this happen" }).click();
+  await expect(choose).toBeHidden();
+  const text = JSON.parse(artifacts.kind("orchard/flag-file").override!.text) as typeof by_bot;
+  expect(text.defaults.actions).toMatchObject({ advance: { title: "One step further", who: { may: "by_itself", conditions: expect.anything(), everyHours: 24, input: { percent: { from: "percent", step: 10 } } } } });
+  await expect(step).toContainText("From you, everywhere: its name and who may trigger it.");
+  // Whoever opens it again finds what counts, and one tap here still ends it here.
+  await step.getByRole("button", { name: /Change this/ }).click();
+  await expect(choose.getByRole("radio", { name: "Everywhere" })).toBeChecked();
+  await expect(choose).toContainText("Now the choice for everywhere counts.");
+  await page.keyboard.press("Escape");
+  await step.getByRole("button", { name: "Stop it here" }).click();
+  await expect(step).toContainText("Only you");
+});
+
+test("where an agent may write a comment, the page says that bots listen there", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Let somebody else: Write a comment", exact: true }).click();
+  const choose = question(page);
+  await choose.getByRole("radio", { name: /worker/ }).check();
+  await expect(choose.getByLabel("The whole rule")).toContainText("With “Write a comment” an agent can also give orders to bots that listen there.");
+  await choose.getByRole("radio", { name: /^By itself/ }).check();
+  await expect(choose.getByLabel("The whole rule")).not.toContainText("orders to bots");
+});
+
+for (const late of ["kinds", "artifacts/art-flag"]) {
+  test(`a yes names the words on screen, also while ${late} is still the old answer`, async ({ page, orchard }) => {
+    const { artifacts } = orchard.mock;
+    await orchard.open(FLAG);
+    await doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" }).click();
+    const ask = question(page);
+    let go = () => {};
+    const waits = new Promise<void>((done) => { go = done; });
+    const held = page.waitForRequest((request) => request.url().endsWith(`/api/${late}`));
+    await page.route(`**/api/${late}`, async (route) => { await waits; await route.continue(); });
+    const other = page.waitForResponse((answer) => answer.url().endsWith(late === "kinds" ? "/api/artifacts/art-flag" : "/api/kinds"));
+    artifacts.change(["kinds", "orchard/flag-file", "override"], {
+      text: JSON.stringify({ format: 1, kind: "orchard/flag-file", defaults: { actions: { switch: { says: "It is loud." } } } }), after: 0, files: "files-of-flag-file",
+    } as never);
+    await held;
+    await other;
+    const send = ask.getByRole("button", { name: "Switch the flag" });
+    if (late === "kinds") {
+      // The new words are there, so they have to be read first.
+      await expect(ask).toContainText("It is loud.");
+      await expect(ask).toContainText("the action itself, or the files of its kind");
+      await expect(send).toHaveAttribute("aria-disabled", "true");
+    } else {
+      // The old words are there, so the yes is for those, and Orchard refuses it.
+      await expect(ask).not.toContainText("It is loud.");
+      await send.click();
+      await expect(page.getByText("The files of its kind changed since the page showed them.")).toBeVisible();
+      expect(orchard.sent().at(-1)).toMatchObject({ body: { action: "switch", shown: "files-of-flag-file" } });
+    }
+    go();
+  });
+}
+
+test("what is somewhere else now waits for the owner's word", async ({ page, orchard }) => {
+  orchard.mock.artifacts.get("art-pull").placeBefore = "github.example/orchard/old";
+  await orchard.open(PULL);
+  const moved = page.getByRole("region", { name: "It is somewhere else now" });
+  await expect(moved).toContainText(`It was in github.example/orchard/old, and now it is in ${PLACE}.`);
+  await audit(page);
+  await moved.getByRole("button", { name: "This is right" }).click();
+  await expect(moved).toBeHidden();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/place", body: { place: PLACE } });
+});
+
+test("a yes to an update is for the owner's own words beside it too, and the page says what does not fit any more", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const pull = artifacts.kind("orchard/pull-request");
+  artifacts.change(["kinds", pull.id, "override"], { text: JSON.stringify(by_bot), after: 0, files: pull.shown } as never);
+  pull.settings = [{ name: "bot", title: "Name of the bot", value: "acme-bot", from: "everywhere" }, { name: "wait", title: "Minutes to wait", value: 5 }];
+  pull.override = { ...pull.override!, unusedPlaces: ["github.example/orchard/typo"], rests: [{ at: "Line 1, defaults, actions, run_ci", why: "The kind has no action `comment` any more" }] };
+  await orchard.open("kinds");
+  const card = page.getByRole("article", { name: /Pull request/ });
+  await expect(card).toContainText("Something that you changed does not fit any more, so it does nothing.");
+  await card.getByText("What is different for you", { exact: false }).last().click();
+  await expect(card).toContainText("Name of the botacme-bot from you, everywhere");
+  await expect(card).toContainText("Minutes to wait5 from the kind");
+  await expect(card).toContainText("Nothing in Orchard is from github.example/orchard/typo.");
+  await audit(page);
+  delete pull.agreedAt;
+  pull.changed = ["main.mjs"];
+  artifacts.changed(artifacts.get("art-pull"));
+  const now = card.getByRole("region", { name: "What is different for you now" });
+  await expect(now).toContainText("Line 1, defaults, actions, run_ci: The kind has no action `comment` any more.");
+  await card.getByRole("button", { name: "Let Orchard run “Pull request”" }).click();
+  await expect(card).toContainText("You agreed");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/kinds/orchard%2Fpull-request/agree", body: { shown: pull.shown, override: pull.override.number } });
+});

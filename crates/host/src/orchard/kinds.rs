@@ -666,6 +666,10 @@ fn action(known: &Known, action: Effective) -> KindAction {
                 name: input.name.clone(),
                 title: input.title.clone(),
                 value: scalar(value),
+                value_title: match value {
+                    Value::Text(value) => input.value_titles.get(value).cloned(),
+                    _ => None,
+                },
             })
             .collect(),
         starts: action.starts.iter().map(given).collect(),
