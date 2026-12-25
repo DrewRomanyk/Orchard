@@ -55,15 +55,71 @@ const ASKS: usize = 20;
 pub(crate) struct Record {
     /// What stood above the guard. One of these takes over if the guard is ended by force.
     above: Vec<u32>,
-    /// The control groups of the guard, as Linux lists them. Whatever starts below it is in the same
-    /// ones. `None` if nobody could read them.
+    /// `None` if nobody could read them.
     #[serde(default)]
-    groups: Option<String>,
+    control_groups: Option<ControlGroups>,
     /// The agent's exit code, if it has ended but something that it left has not.
     pub agent: Option<u8>,
 }
 
+/// Where the guard was so far. Whatever starts below it begins in the same place, but somebody can
+/// move the guard, such as systemd.
+#[derive(Clone, Serialize, Deserialize)]
+struct ControlGroups {
+    /// Paths are told as seen from here, so those from elsewhere cannot be compared.
+    namespace: String,
+    /// Each as Linux lists it, with a line for each hierarchy.
+    lists: Vec<String>,
+}
+
+impl ControlGroups {
+    fn read() -> Option<Self> {
+        Some(Self {
+            namespace: namespace()?,
+            lists: vec![groups_of(Path::new("/proc/self"))?],
+        })
+    }
+
+    /// Whether a process with this list is where the guard never was. Not if that cannot be compared,
+    /// because it is seen from another namespace, or a hierarchy came or went meanwhile.
+    fn are_not(&self, namespace: &str, its: &str) -> bool {
+        // Such as `4:memory:/user.slice`.
+        let hierarchies = |list: &str| -> Vec<String> {
+            let each = list.lines().map(|line| line.splitn(3, ':').take(2));
+            each.map(|both| both.collect::<Vec<_>>().join(":"))
+                .collect()
+        };
+        self.namespace == namespace
+            && self
+                .lists
+                .iter()
+                .all(|list| list != its && hierarchies(list) == hierarchies(its))
+    }
+}
+
 impl Record {
+    /// Looks where the guard is now, and writes that down if it is new.
+    fn look_around(&mut self, path: &Path) {
+        let Some(so_far) = &self.control_groups else {
+            return;
+        };
+        let now = groups_of(Path::new("/proc/self"));
+        if now.as_ref().is_some_and(|now| so_far.lists.contains(now)) {
+            return;
+        }
+        let before = self.control_groups.take();
+        // If nobody can read it any more, everything counts.
+        self.control_groups = now.and_then(|now| {
+            let mut groups = before.clone()?;
+            groups.lists.push(now);
+            Some(groups)
+        });
+        if self.write(path, false).is_err() {
+            // The next look tries it again.
+            self.control_groups = before;
+        }
+    }
+
     /// `lasting` is for after a power failure. A slow disk can take many seconds for that.
     fn write(&self, path: &Path, lasting: bool) -> io::Result<()> {
         let new = path.with_extension("new");
@@ -101,7 +157,7 @@ pub(crate) fn run(
     set_child_subreaper(Some(getpid()))?;
     let mut record = Record {
         above: Table::read()?.above(std::process::id()),
-        groups: groups_of(Path::new("/proc/self")),
+        control_groups: ControlGroups::read(),
         agent: None,
     };
     record.write(path, true)?;
@@ -111,13 +167,7 @@ pub(crate) fn run(
         Ok((spawned(&mut command, launch)?, held))
     });
     let code = started.map(|(agent, _held)| {
-        let ended = |code| {
-            record.agent = Some(code);
-            // Without it the Host only learns later that the agent has ended. Nothing waits here, or
-            // what the agent left would go on meanwhile.
-            let _ = record.write(path, false);
-        };
-        ExitCode::from(watch(Pid::from_child(&agent), stdin, ended))
+        ExitCode::from(watch(Pid::from_child(&agent), stdin, &mut record, path))
     });
     // If it stays, the Host looks around once more and may name a stranger, but misses nothing.
     let _ = fs::remove_file(path);
@@ -129,8 +179,7 @@ pub(crate) fn run(
 /// takes: a program that starts the next one and ends can be faster than a look.
 ///
 /// One thread does all of it, so nothing is collected between looking at a child and ending it.
-fn watch(agent: Pid, mut stdin: io::BufReader<Stdin>, ended: impl FnOnce(u8)) -> u8 {
-    let mut ended = Some(ended);
+fn watch(agent: Pid, mut stdin: io::BufReader<Stdin>, record: &mut Record, path: &Path) -> u8 {
     let mut code = None;
     let mut word = Some(Vec::new());
     let mut force: Option<Instant> = None;
@@ -142,10 +191,12 @@ fn watch(agent: Pid, mut stdin: io::BufReader<Stdin>, ended: impl FnOnce(u8)) ->
     while !collect(agent, &mut code) {
         let forced = force.is_some_and(|force| Instant::now() >= force);
         let moment = if forced { QUICK } else { TICK };
-        if let Some(code) = code
-            && let Some(ended) = ended.take()
-        {
-            ended(code);
+        record.look_around(path);
+        if code.is_some() && record.agent.is_none() {
+            record.agent = code;
+            // Without it the Host only learns later that the agent has ended. Nothing waits here, or
+            // what the agent left would go on meanwhile.
+            let _ = record.write(path, false);
             force = sooner(force, LEFTOVER_GRACE);
         }
         match &mut word {
@@ -314,13 +365,22 @@ fn groups_of(process: &Path) -> Option<String> {
     (!groups.is_empty()).then_some(groups)
 }
 
-/// Whether a process is in another control group than the guard was. A desktop gives each program
-/// that the owner opens one of its own. If nobody can read either of them, it is not elsewhere.
+fn namespace() -> Option<String> {
+    let link = fs::read_link("/proc/self/ns/cgroup").ok()?;
+    link.into_os_string().into_string().ok()
+}
+
+/// Whether a process is in a control group in which the guard never was. A desktop gives each program
+/// that the owner opens one of its own. If nobody can tell, it is not elsewhere.
 ///
-/// Known limit: a program can move itself to another one that the owner may write to.
+/// Known limit: a program can move itself to another one that the owner may write to. Or somebody
+/// moves the guard and what is below it, and ends the guard before its next look.
 fn is_elsewhere(record: &Record, id: u32) -> bool {
     let its = groups_of(Path::new(&format!("/proc/{id}")));
-    record.groups.is_some() && its.is_some() && its != record.groups
+    match (&record.control_groups, namespace(), its) {
+        (Some(groups), Some(namespace), Some(its)) => groups.are_not(&namespace, &its),
+        _ => false,
+    }
 }
 
 /// Whether this process gets what loses its parent. In a container the Host can be the first one.
@@ -366,24 +426,53 @@ mod tests {
     #[test]
     fn only_another_control_group_that_can_be_read_is_elsewhere() {
         let own = std::process::id();
-        let elsewhere = |groups: Option<&str>, id| {
-            let groups = groups.map(str::to_owned);
+        let elsewhere = |control_groups: Option<ControlGroups>, id| {
             let record = Record {
                 above: vec![],
-                groups,
+                control_groups,
                 agent: None,
             };
             is_elsewhere(&record, id)
         };
-        let here = groups_of(Path::new("/proc/self")).unwrap();
-        assert!(!elsewhere(Some(&here), own));
-        assert!(elsewhere(Some("0::/user.slice/an-app.scope\n"), own));
+        let here = ControlGroups::read().unwrap();
+        let list = &here.lists[0];
+        let there = ControlGroups {
+            lists: vec![list.replace(":/", ":/another/")],
+            ..here.clone()
+        };
+        assert!(!elsewhere(Some(here.clone()), own));
+        assert!(elsewhere(Some(there), own));
         assert!(!elsewhere(None, own));
         // No process ever has this number.
-        assert!(!elsewhere(Some(&here), u32::MAX));
+        assert!(!elsewhere(Some(here), u32::MAX));
         // What an earlier Orchard wrote.
-        let old: Record = serde_json::from_str(r#"{"above":[1],"agent":null}"#).unwrap();
-        assert_eq!(old.groups, None);
+        for old in [
+            r#"{"above":[1],"agent":null}"#,
+            r#"{"above":[1],"groups":"0::/a\n","agent":null}"#,
+        ] {
+            let old: Record = serde_json::from_str(old).unwrap();
+            assert!(old.control_groups.is_none());
+        }
+    }
+
+    #[test]
+    fn where_the_guard_was_once_is_not_elsewhere() {
+        let guard = ControlGroups {
+            namespace: "cgroup:[1]".into(),
+            lists: vec!["4:memory:/a\n0::/a\n".into(), "4:memory:/a\n0::/b\n".into()],
+        };
+        let is = |its| guard.are_not("cgroup:[1]", its);
+        assert!(is("4:memory:/a\n0::/c\n"));
+        assert!(!is("4:memory:/a\n0::/a\n") && !is("4:memory:/a\n0::/b\n"));
+        // Another hierarchy came, one went, or one means something else now.
+        for its in [
+            "5:cpu:/\n4:memory:/a\n0::/c\n",
+            "0::/c\n",
+            "4:cpu:/a\n0::/c\n",
+        ] {
+            assert!(!is(its), "{its}");
+        }
+        assert!(!guard.are_not("cgroup:[2]", "4:memory:/a\n0::/c\n"));
     }
 
     #[test]

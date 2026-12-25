@@ -222,7 +222,7 @@ fn it_reaches_its_gateway_and_its_tools_and_nothing_else() {
         (has_virtual_machines(), "sockets to a virtual machine"),
     ] {
         if !is_there {
-            eprintln!("NOT TRIED: this computer has no {what}");
+            eprintln!("Not tried: this computer has no {what}");
         }
     }
     let program = format!(
@@ -352,7 +352,7 @@ fn it_cannot_ask_the_services_that_look_up_names() {
     let open = |path: &&str| UnixStream::connect(path).is_ok();
     let there: Vec<_> = all.into_iter().filter(open).collect();
     if there.is_empty() {
-        eprintln!("NOT TRIED: this computer has no such service, and /run/nscd is not ours");
+        eprintln!("Not tried: this computer has no such service, and /run/nscd is not ours");
     }
     let (stage, gateway) = (Stage::new(), server());
     let program = format!("{TOOLS}\nfor one in {there:?}: print(one, connects(one))");
@@ -492,7 +492,7 @@ fn it_may_start_as_much_as_a_run_without_this_network() {
     let expected = most(&events);
     let own = rustix::process::getrlimit(rustix::process::Resource::Nproc).maximum;
     if own.is_some_and(|own| own < expected + 1200) {
-        eprintln!("NOT TRIED: the limit of this account is not much higher than that of a run");
+        eprintln!("Not tried: the limit of this account is not much higher than that of a run");
     }
 
     let (_run, events) = stage

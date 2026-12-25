@@ -94,6 +94,8 @@ if (need.rust.length > 0) {
   const slowest = ["killed-host", "seven-steps", "what-is-told", "answer-once", "held-checks"];
   const rank = (name) => (slowest.indexOf(name) + 1) || slowest.length + 1;
   const chosen = need.rust.length === packages.length ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
+  // What a test that passed has printed, or nobody would see that it was "Not tried".
+  const show = ["--", "--show-output"];
   const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, "--all-features", ...args];
   step("Rust: build the tests", cargo("test", "--no-run"));
   const after = ["Rust: build the tests"];
@@ -101,9 +103,9 @@ if (need.rust.length > 0) {
   const tests = targets.filter(t => t.kind.includes("test")).map(t => t.name)
     .filter(name => name !== "killed-host" || need.killed);
   for (const name of tests.sort((a, b) => rank(a) - rank(b))) {
-    step(`Rust: ${name}`, cargo("test", "--test", name), { after });
+    step(`Rust: ${name}`, cargo("test", "--test", name, ...show), { after });
   }
-  step("Rust: inside the crates", cargo("test", "--lib", "--bins"), { after });
+  step("Rust: inside the crates", cargo("test", "--lib", "--bins", ...show), { after });
   step("Rust: in the documentation", cargo("test", "--doc"), { after });
   step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
 }
@@ -157,7 +159,13 @@ function run(one) {
     if (!running.delete(one)) return;
     one.is = code === 0 ? "pass" : "FAIL";
     one.took = seconds(from);
-    if (code !== 0) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${Buffer.concat(output)}`);
+    const said = Buffer.concat(output).toString();
+    if (code !== 0) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
+    let test;
+    for (const line of said.split("\n")) {
+      test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
+      if (line.startsWith("Not tried: ")) leftOut.push(`${one.name}, ${test}. ${line}`);
+    }
     console.log(`${one.is} ${one.took}  ${one.name}`);
     next();
   };
