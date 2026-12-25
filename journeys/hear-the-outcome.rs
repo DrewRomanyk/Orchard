@@ -465,10 +465,11 @@ fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
     let run = desk.host.start_phase(&desk.task, "Implement");
     let run = phase(&run, "Implement");
     let news = || call(&desk.outside.place, run, "take_messages", &json!({})).unwrap();
+    // The newest one is the last.
     let failed = |news: &Value| {
         let all = news["artifacts"].as_array().cloned().unwrap_or_default();
         let mut all = all.into_iter();
-        all.find(|one| one["event"] == "request.failed")
+        all.rfind(|one| one["event"] == "request.failed")
     };
     let jobs = |all: Value| {
         desk.outside
@@ -542,6 +543,17 @@ fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
     );
     assert!(request["nextAt"].is_string(), "{request}");
     assert_eq!(failed(&news()), None);
+
+    // A job of somebody else does not end, and the next try is long due.
+    let theirs = job(JOB, "9", "running", None);
+    jobs(json!([theirs, flaky, old]));
+    let long_due = "UPDATE action_requests SET next_at=next_at-2*60*60*1000 WHERE state='failed'";
+    desk.outside.place.sql(long_due);
+    desk.look();
+    let heard = until("a word about the wait", || failed(&news()));
+    assert_eq!(heard["request"]["why"], "waits", "{heard}");
+    assert_eq!(desk.wishes(), 1);
+    jobs(json!([flaky, old]));
     desk.pause_over();
     desk.look();
     desk.until_asked(2, "asked");

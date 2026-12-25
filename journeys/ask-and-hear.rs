@@ -306,6 +306,7 @@ impl World {
                 && here.standing.is_next_try()
             {
                 store.next_try_waits("home", &here, id, &no, now).await?;
+                return Ok(Allowed::No(NotNow::Rule(no)));
             }
         }
         self.begins_after(look, action).await
@@ -1097,7 +1098,11 @@ async fn what_waits_for_its_answer_is_looked_at_without_any_task() -> Result<()>
     world.wait(500);
     assert_eq!(world.asks(MERGE).await?, None);
 
-    let (world, id) = asked().await?;
+    // A tap is for no task in particular.
+    let world = World::open().await?;
+    let id = world.tapped(MERGE).await?;
+    let store = &world.desk.store;
+    done(store.unlink(tap(), &world.ids.link, 1, 1).await?);
     world.wait(60);
     world.look().await?;
     assert_eq!(world.is(&id).await?, State::NoAnswer);
