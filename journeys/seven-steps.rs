@@ -1240,7 +1240,6 @@ fn until_there(place: &Place, what: &str) -> Vec<String> {
     }
 }
 
-/// Orchard looked at the result of this phase, and gave it to the Lead or to the owner.
 /// The phase has its result and every check on it has ended. The save before it has checks too, so
 /// their end alone says nothing about a result.
 fn until_tried(orchard: &Orchard, task: &str, name: &str) -> Value {
@@ -1248,6 +1247,7 @@ fn until_tried(orchard: &Orchard, task: &str, name: &str) -> Value {
     orchard.until_checked(task, name)
 }
 
+/// Orchard looked at the result of this phase, and gave it to the Lead or to the owner.
 fn until_offered(place: &Place, said: &Value, name: &str) -> Value {
     let result = phase(said, name)["result"]["id"].clone();
     let id = text(&result);
