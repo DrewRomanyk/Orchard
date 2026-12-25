@@ -7,7 +7,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { changedFiles, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -104,6 +104,9 @@ if (need.rust.length > 0) {
   step("Rust: inside the crates", cargo("test", "--lib", "--bins", ...show), { after });
   step("Rust: in the documentation", cargo("test", "--doc"), { after });
   step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
+}
+if (need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
+  step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);
 }
 if (need.rust.includes("orchard-host") && !need.killed) {
   leftOut.push("A Host that dies at any moment. If the change can matter there:",

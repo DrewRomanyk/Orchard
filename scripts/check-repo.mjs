@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
-import { EVERY_SPEC, changedFiles, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -166,26 +166,30 @@ function checkChoice() {
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
-    [["web/src/text/inert.ts"], some("host", "packs"), ["web"], EVERY_SPEC],
-    [["web/src/api/generated.ts"], some("host"), ["web"], EVERY_SPEC],
+    [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
+    [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "killed", "pack", "runners", "web"], EVERY_SPEC]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "killed", "pack", "page", "runners", "web"], EVERY_SPEC]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
-    assert.deepEqual(["callers", "contracts", "killed", "pack", "runners", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(["callers", "contracts", "killed", "pack", "page", "runners", "web"].filter(name => need[name]), others, files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
   // Rust code that takes in a file from elsewhere has to be tested when that file changes.
   for (const file of execFileSync("git", ["ls-files", "crates", "journeys"], { encoding: "utf8" }).split("\n")) {
     if (!file.endsWith(".rs") || !existsSync(file)) continue;
-    const owner = packages.find(p => p.targets.some(t => t.src_path === resolve(file)));
+    const target = (p) => p.targets.find(t => resolve(t.src_path) === resolve(file));
+    const owner = packages.find(target);
     // A part that several journeys share belongs to the Host here.
     const crate = file.startsWith("crates/") ? "orchard-" + file.split("/")[1] : owner?.name ?? "orchard-host";
     for (const [, path] of read(file).matchAll(/include_(?:str|bytes)!\(\s*(?:concat!\(\s*)?"(\.\.\/[^"]+)"/g)) {
       const taken = posix.join(posix.dirname(file), path);
       if (taken.startsWith(file.split("/").slice(0, 2).join("/") + "/")) continue;
-      assert(whatToCheck([taken], uses).rust.includes(crate), `scripts/what-to-check.mjs leaves out ${crate}, but ${file} takes in ${taken}`);
+      const need = whatToCheck([taken], uses);
+      const test = /^crates\/\w+\/src\//.test(file) ? "--lib" : owner && target(owner).name;
+      const reads = need.page && READS_THE_PAGE.includes(crate) && READS_THE_PAGE.includes(test);
+      assert(reads || need.rust.includes(crate), `scripts/what-to-check.mjs leaves out ${crate}, but ${file} takes in ${taken}`);
     }
   }
 }

@@ -11,8 +11,12 @@ export const EVERY_SPEC = [
   "host",
 ];
 
+/** The Rust tests that read files of the page. Nothing else in Rust can break when only those change. */
+export const READS_THE_PAGE = ["-p", "orchard-host", "-p", "orchard-packs", "--lib", "--test", "contract", "--test", "sign-in"];
+
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
+ * `page` is for `READS_THE_PAGE`, unless `rust` has all of it.
  * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host
  * needs that comes back after its death.
  */
@@ -46,10 +50,8 @@ const TABLE = [
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
   [/^web\/tests\/unit\//, { web: true }],
   [/^web\/src\/screens\//, { web: true, browser: EVERY_SPEC.filter(name => !["components", "search", "sidebar"].includes(name)) }],
-  // The Host's tests compare these with its own types and answers.
-  [/^web\/src\/api\//, { web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],
-  // So does a test of the packs with the list of hidden characters.
-  [/^web\/src\/text\//, { web: true, rust: ["orchard-packs"], browser: EVERY_SPEC }],
+  // The Host's types and answers, and the packs' list of hidden characters.
+  [/^web\/src\/(api|text)\//, { web: true, page: true, browser: EVERY_SPEC }],
   [/^web\/(components|mock|public|src|tests)\//, { web: true, browser: EVERY_SPEC }],
 ];
 
@@ -62,7 +64,7 @@ export const changedFiles = (folder, since) => [
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */
 export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, web: false, killed: false, rust: new Set(), browser: new Set() };
+  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, web: false, page: false, killed: false, rust: new Set(), browser: new Set() };
   for (const file of files) {
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
@@ -75,7 +77,7 @@ export function whatToCheck(files, uses) {
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
-    need.contracts = need.runners = need.pack = need.callers = need.web = need.killed = true;
+    need.contracts = need.runners = need.pack = need.callers = need.web = need.page = need.killed = true;
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
   }

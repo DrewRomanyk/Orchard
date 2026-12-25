@@ -19,6 +19,7 @@ from fake import PLUGIN, Computer, Server
 
 sys.path.insert(0, str(PLUGIN.parents[1] / "scripts"))
 from runner_rules import ANSWER, check_disk, check_room  # noqa: E402
+from runner_tests import side_by_side  # noqa: E402
 
 # Word for word what a real one stored.
 REFUSED = "Orchard does not let commands with ! run here.\n\n[exit code: 77]"
@@ -1598,4 +1599,7 @@ class SignIn(Case):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # With names of tests, or -v, it runs them one after another.
+    if len(sys.argv) > 1:
+        unittest.main()
+    sys.exit(side_by_side(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]), 8))

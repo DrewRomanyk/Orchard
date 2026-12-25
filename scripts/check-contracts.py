@@ -23,6 +23,7 @@ from runner_rules import (  # noqa: E402
     ANSWER, EACH_ASKED, LONGEST_LINE, MOST_ACCOUNTS, MOST_ASKED, REQUEST, Contradiction, Talk,
     check_room, read,
 )
+from runner_tests import side_by_side  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -730,4 +731,6 @@ class ContractTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["RunnerCases"] and (at_once := runner_cases.load(RunnerCases.bench).at_once) > 1:
+        sys.exit(side_by_side(unittest.defaultTestLoader.loadTestsFromTestCase(RunnerCases), at_once))
     unittest.main()
