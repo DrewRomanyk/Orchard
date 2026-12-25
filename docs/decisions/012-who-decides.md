@@ -60,7 +60,7 @@ A phase marked with `review` ends with `clear`, which means that nothing has to 
 
 - **It starts fresh,** with only the brief that follows from the confirmed workflow.
 - **Maker, reviewer and Lead are three different runs.** A run that made any part of the change, or was the Lead of this project, reviews nothing.
-- **The Lead did not steer it.** If it answered a question of the review or wrote to it, the owner decides.
+- **The Lead did not steer it.** If it answered a question of the review or wrote to it, or if Orchard cannot tell where a part of it came from, the owner decides.
 
 The three may use the same model. This keeps out a reviewer that the Lead talked into something, and not a mistake that all of them make.
 
@@ -124,7 +124,7 @@ The owner chooses the command of a check, but what it runs lies in the repositor
 - **The owner decides** if the change touches a file whose name stands in the command, such as `check.mjs`, or one that agents follow.
 - **The Lead and the page name** every changed test, script and setting. That sends nothing to the owner, because most good changes touch a test.
 
-**This stays open:** a script that the named one calls, a `Makefile` behind `make check`, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
+**This stays open:** a script that the named one calls, a file in a folder that the command names, one that a tool finds by itself, a `Makefile` behind `make check`, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
 
 ### The "no" of the Lead
 
@@ -140,6 +140,7 @@ Each gets its own choice and conditions, and the format refuses them until Orcha
 
 - **A text can talk the Lead into a yes.** Checks and a review make that harder, because the Lead writes neither. They do not show that the Lead judged for itself. The page says so where the owner confirms.
 - The reviewer may be the same model as the maker and miss the same mistake.
+- How often normal work reaches the owner is not known.
 - Each change of a pack asks again in every project that handed something over. So does an update of Orchard that changes its own skill for workers.
 
 ## Open, for Drew
