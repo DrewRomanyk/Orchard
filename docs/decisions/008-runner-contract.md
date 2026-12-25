@@ -209,7 +209,7 @@ The price: a run that outlasts the sign-in fails, and a plugin has to see to it 
 | Sandbox | Exists for Codex and Antigravity. Claude Code's was only read. | Not tried | Not tried. In `full-access` the agent's commands ran without asking, A. |
 | Never starts again after `over` | Exists | Went on once after a restart of client or server. After one of the machine's service, the result was lost. | **Exists by archiving,** S. Before that it continued a running thread and one just started, as a second run, so its plugin says `goesOn` and archives before it says `over`. The same covers `autoResumeLimitedThreads`, code. The owner's settings stay as they are. |
 
-Neither has shown enough for a real task. Omnigent [failed](006-who-runs-agents.md#what-the-second-trial-showed) at exclusive tools and a final stop. T3 Code did better: with a launcher the tools are exclusive, and an archived thread stays closed. A detached command and the sign-in for the whole computer remain.
+Neither has shown enough for a real task. Omnigent [failed](006-who-runs-agents.md#what-the-trial-showed) at exclusive tools and a final stop. T3 Code did better: with a launcher the tools are exclusive, and an archived thread stays closed. A detached command and the sign-in for the whole computer remain.
 
 ## 5. Moving the built-in runner
 
