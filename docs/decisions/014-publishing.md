@@ -51,7 +51,7 @@ The tap is written down before anything is sent, with everything that goes into 
 - If others changed the same lines since, or renamed a file, git cannot tell whether a part was taken back.
 - Somebody can open a closed pull request again in the moment before Orchard opens the next one.
 
-The cases are in [a journey](../../journeys/build-on-others.rs), the [runner's tests](../../crates/runner/tests/git.rs) and beside the code. They run against a folder and a stand-in for `gh`, so no test reaches GitHub.
+The cases are in [a journey](../../journeys/build-on-others.rs), the [runner's tests](../../crates/runner/tests/git.rs) and beside the code. They run against a folder and a stand-in for `gh`, so no test reaches GitHub. Recognizing a squash or a rebase was tried only against the stand-in.
 
 ## The newest base branch comes into open work
 

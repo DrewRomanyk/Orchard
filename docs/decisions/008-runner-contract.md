@@ -95,7 +95,7 @@ Omnigent's helpers can outlive its host program, so its plugin could never hones
 
 ### What the owner agrees to
 
-A plugin's program runs as the owner, without a sandbox. So a yes holds for exactly what they saw, and one function looks before each start whether that is still there: the real path of its folder, its name and version, its program with the arguments and the names of its variables, and a digest of every file. If one is different, nothing runs, and an update costs one tap. This does not cover somebody with the owner's rights who changes a file between the look and the start, or what lies outside the folder, such as a new version of Node.
+A plugin's program runs as the owner, without a sandbox. So a yes holds for exactly what they saw, and one function looks before each start whether that is still there: the real path of its folder, its name and version, its program with the arguments and the names of its variables, and a digest of every file except `.git` at the top and `.DS_Store`. If one is different, nothing runs, and an update costs one tap. This does not cover somebody with the owner's rights who changes a file between the look and the start, or what lies outside the folder, such as a new version of Node.
 
 For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts until the owner confirms it again, and the accepted risk ends. If somebody else pays, its budget is gone. The versions of the product and one more optional call do not count, but a missing call does, and `room` counts both ways.
 
@@ -106,6 +106,7 @@ For one account, or for a plugin with all of its accounts ([issue 356](https://g
 - **From the tap on nothing starts there.** The store decides that in the transaction of the start. The page names every worker on it, and the tap ends exactly those.
 - **Orchard still calls the plugin to end them,** with `stop` and `look` only, and only while its folder is what the owner had agreed to. Otherwise the log tells the owner to stop the agent in the product.
 - **It counts as new afterwards.** The budget and the accepted risk end too. An old page can neither take back a newer yes nor bring one back.
+- **If the plugin is not attached, its yes cannot be taken back on the page,** and counts again when it comes back unchanged. The yes to one of its accounts can be taken back all the same.
 
 ### When a start or a look goes wrong
 
@@ -117,7 +118,7 @@ For one account, or for a plugin with all of its accounts ([issue 356](https://g
 
 ## 4. What each runner has today
 
-What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `codex-native` only. **T3 Code** was tried on a Mac only, with a stand-in agent and with Antigravity, and its plugin with a stand-in only. Codex and Claude were never started there. The plugins' own pages have the rest: [T3 Code](../../runners/t3-code/README.md), [Omnigent](../../runners/omnigent/README.md).
+What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `codex-native` only. **T3 Code** was tried on a Mac only, with a stand-in agent and with Antigravity, and its plugin with a stand-in only. In the trial, Codex and Claude were not started. Since then Codex did real tasks through the plugin, on a second T3 Code. Claude was never started there. The plugins' own pages have the rest: [T3 Code](../../runners/t3-code/README.md), [Omnigent](../../runners/omnigent/README.md).
 
 | | Built-in | Omnigent | T3 Code |
 |---|---|---|---|
