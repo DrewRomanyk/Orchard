@@ -78,7 +78,7 @@ It is needed if runs end often because of the connection, or if Orchard moves ba
 - **One ID for one call, also after the bridge gave up.** Today a new try of the agent gets a new ID. A save is then recognized only because its files are the same, and other calls have rules of their own.
 - **Far runs outlive a restart of Orchard.** The socket makes that possible without giving a token away.
 
-## The smallest first trial
+## The first trial
 
 **No agent, no change to Orchard and no box in the cloud.** A Linux container on this computer with SSH stands for the box, and a stand-in for the agent. A script plays the parts that are not written yet: the socket that passes on only `/worker`, the copies, and the minute without a sign.
 

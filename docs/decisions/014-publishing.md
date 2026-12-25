@@ -109,7 +109,7 @@ Accepted by the project lead on 2026-12-24, as [issue 252](https://github.com/Dr
 
 The border has four calls: look at the place, send the commit, open the pull request, say how it stands. What is stored names a kind of place and not `gh`. Orchard makes the commit, the text and the tap for every place. So another place for work is later either a second kind here, or one more listed action of a connector with the same record. GitHub Enterprise already works, because `gh` knows its host.
 
-## The smallest contract
+## The contract
 
 The page reads all that would be sent at `GET /api/tasks/{id}/pull-request`, as [`PullRequest`](../../crates/host/src/types.rs) and [an example of it](../../web/src/api/fixtures/host/PullRequest.json). The tap (`POST` to the same address) sends its `sends` back unchanged, with title and text beside it. The answer comes before anything has left, and Orchard sends right after it. If something speaks against sending, the answer is a refusal that says what. A title that cannot be sent is no refusal, because the owner can change it right there.
 

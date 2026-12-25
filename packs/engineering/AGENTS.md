@@ -2,10 +2,6 @@
 
 These are portable, uninstalled skills. Keep runtime instructions and provider preferences in private profiles.
 
-## Nested Context
-
-_None yet._
-
 ## Choosing a method
 
 Load the method that answers the current question. Use the handoffs in each skill only when the named condition arises and the work is in scope. A handoff carries the relevant evidence and next question. It neither launches an agent nor grants permission. If the other skill is absent, state the next question directly.
@@ -32,5 +28,5 @@ Use the [council workflow](workflows/council.md) for requested multi-review work
 - Keep the folder and skill name identical. Add one positive prompt and one near miss to [routing.json](routing.json). The local check verifies metadata and case coverage.
 - In skill instructions, reserve backticked lowercase names with optional hyphens for handoffs to other skills. Use plain text for ordinary words. Keep relative Markdown links inside the installed archive. The pack check resolves both after renaming review.
 - To test actual selection, load this pack in an isolated profile without conflicting names. Give each prompt separately without naming its expected skill. Record chosen skills and false activations by harness and version. A near miss may choose a different skill or none.
-- For behavior tests, judge outcomes. Give an implementation agent a small-PR constraint and test the fix against the [two-client journey](../../journeys/recover-approval.rs). Give a reviewer a green screenshot and a failing replay. Neither should sacrifice correctness.
+- For behavior tests, judge outcomes. Give an implementation agent a task with a tempting fix that leaves out a layer, and test its result against the [two-client journey](../../journeys/recover-approval.rs). Give a reviewer a green screenshot and a failing replay. Neither should sacrifice correctness.
 - Agents can suggest improvements. Skills never confer permission to delegate, spend, publish or manipulate live systems. Use only providers allowed by the user's instructions and local policy.

@@ -94,7 +94,7 @@ There are two forms. In the **private** one the whole Omnigent, server and host,
 
 **Recommendation, not yet decided:** Do not build the private form. Build the shared form, as a trial and for Linux only, once there is a shared server to use it with. Until then the built-in runner does the same with less.
 
-**The smallest first plugin:** one run, one host in the room, one session, `codex-native`. `go` starts the guard and creates the session, because creating it already starts Codex. `look` reads the stored history every few seconds, without the event stream, and trusts the guard over Omnigent's status. `stop` ends the guard and never relies on Omnigent. Orchard accepts its tool from one session for each run, which closes the gap in (b) and has to be shown first.
+**The first plugin:** one run, one host in the room, one session, `codex-native`. `go` starts the guard and creates the session, because creating it already starts Codex. `look` reads the stored history every few seconds, without the event stream, and trusts the guard over Omnigent's status. `stop` ends the guard and never relies on Omnigent. Orchard accepts its tool from one session for each run, which closes the gap in (b) and has to be shown first.
 
 ## What the T3 Code trial showed
 

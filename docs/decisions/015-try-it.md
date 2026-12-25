@@ -76,7 +76,7 @@ Between two looks, a tab can meet a stranger. That is another program of this co
 
 So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that. **Known limit:** two Orchards on one computer can pick the same number at the same moment, and then one try or both end like that.
 
-## The smallest first version
+## The first version
 
 - **A project has one optional command,** set by the owner like a check: a program, its arguments, the address to open, such as `/needs`, and if they want one line about what it does not show. It is a setting of its own beside the checks, because it is none: changing it touches no task and no result. The port is in `PORT`. Orchard's own page would be `vite --mode mock`, opened at `/needs#code=orchard-demo`. That was tried in a sandbox with one port and at `try-1.localhost`, and it answered in half a second.
 - **The tap on a result carries what was on screen:** the ID of the result, its commit and the command. If one changed, it is refused. If the result is replaced or decided while the try starts, the try ends, no link appears, and the page says why. Only the owner has this tap. No worker or Lead has a tool for it, and nothing starts it by itself.
