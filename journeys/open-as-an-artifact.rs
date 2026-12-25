@@ -1168,7 +1168,7 @@ fn where_nobody_knows_the_place_nothing_happens_by_itself() {
     follows_its_branch(&desk.there, &desk.github);
     desk.set("kind-no-place", true);
     let orchard = Orchard::start(&desk.place);
-    let (_, task, path) = ready(&desk, &orchard);
+    let (project, task, path) = ready(&desk, &orchard);
     let merges = json!({"merge": {"who": {"may": "by_itself", "conditions": [{"field": "state", "is": "open"}]}}});
     let clock = json!({"github.com/tide/clock": {"actions": {"merge": {"hide": true}, "create": {"hide": true}}}});
     differs(&orchard, merges, clock);
@@ -1191,9 +1191,36 @@ fn where_nobody_knows_the_place_nothing_happens_by_itself() {
     let sent = desk.is_there_once(&orchard, &task);
     let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
     orchard.tap(&look, &json!({}));
+    // Also not by a rule that the owner saves for exactly this one now.
+    let one = orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
+    let mut can = one["can"].as_array().unwrap().iter();
+    let merge = can.find(|one| one["name"] == "merge").unwrap();
+    let rule = json!({"kindId": KIND, "action": "merge", "who": "by_itself", "input": [],
+        "artifactId": sent["artifactId"], "conditions": [{"field": "state", "is": "open"}],
+        "shown": merge["shown"], "number": 0});
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    orchard.tap(&look, &json!({}));
     assert_eq!(desk.merges(), 0);
     better(&orchard, &task, "Quieter.");
     let would = orchard.get(&path);
     assert_eq!(would["sends"]["onto"], 7);
     assert_eq!(would["sends"]["becomes"]["byItself"], json!([]), "{would}");
+}
+
+#[test]
+fn a_rule_for_what_the_action_was_before_is_not_named() {
+    let desk = Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    let (project, _, path) = ready(&desk, &orchard);
+    merges_by_itself(&orchard, &project);
+    let by_itself = || orchard.get(&path)["sends"]["becomes"]["byItself"].clone();
+    let called = json!({"actions": {"merge": {"title": "Merge now"}}});
+    differs(
+        &orchard,
+        json!({}),
+        json!({"github.com/tide/clock": called}),
+    );
+    assert_eq!(by_itself(), json!(["Merge"]));
+    differs(&orchard, json!({}), json!({ HERE: called }));
+    assert_eq!(by_itself(), json!([]));
 }
