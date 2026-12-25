@@ -1,6 +1,6 @@
 use std::{
     env, fmt,
-    io::{self, BufRead, IsTerminal},
+    io::{self, BufRead, IsTerminal, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
@@ -13,7 +13,7 @@ use orchard_host::{
     by_use,
     data::DataFolder,
     link,
-    orchard::{Demo, Options, Orchard, PREVIEW_PORTS},
+    orchard::{Demo, Options, Orchard, PREVIEW_PORTS, go_back::GoBack},
     own_name, own_parts,
     types::Refusal,
 };
@@ -47,6 +47,11 @@ Usage:
       Show a new link to sign in to the Orchard that already runs, for example as a service.
       Only for the person who runs it.
 
+  orchard go-back [<number>] [--data <folder>]
+      Put the data back as it was before a newer Orchard changed it, for the older one. Stop
+      Orchard first. Shows the copies and asks which one, or takes its number. What was done since
+      then goes into a folder of its own.
+
   orchard check-bundle <folder>
       Say whether a private bundle fits this Orchard. Changes and starts nothing.
 
@@ -78,7 +83,7 @@ fn main() -> ExitCode {
     // Only for the commands that people type. The others pass on what follows as it is.
     let help = matches!(
         command.as_deref(),
-        Some("serve" | "link" | "account" | "check-bundle" | "mcp" | "token")
+        Some("serve" | "link" | "go-back" | "account" | "check-bundle" | "mcp" | "token")
     ) && args.peek().is_some_and(|word| asks_for_help(word));
     let outcome = match command.as_deref() {
         _ if help => {
@@ -87,6 +92,7 @@ fn main() -> ExitCode {
         }
         Some("serve") => Serve::from_args(args).and_then(serve),
         Some("link") => another_link(args),
+        Some("go-back") => go_back(args),
         Some("account") => account(args),
         Some("check-bundle") => check_bundle(args),
         Some("mcp") => mcp(args),
@@ -125,6 +131,7 @@ enum Stop {
     NoLink(String),
     /// About an account alone.
     Account(String),
+    NotBack(String),
     /// About a bundle alone. Orchard itself can run.
     Misfit(String),
 }
@@ -136,6 +143,7 @@ impl fmt::Display for Stop {
             Self::Failed(why) => write!(f, "Orchard cannot run. {why}"),
             Self::NoLink(why) => write!(f, "There is no link. {why}"),
             Self::Account(why) => f.write_str(why),
+            Self::NotBack(why) => write!(f, "Orchard did not go back. {why}"),
             Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
         }
     }
@@ -447,6 +455,77 @@ fn another_link(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     let (port, code) = link::ask(&data).map_err(|error| Stop::NoLink(error.to_string()))?;
     print_link(port, &code);
     println!("It works once, for 10 minutes.");
+    Ok(())
+}
+
+/// Only with a copy that the owner names, here or before.
+fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let mut data = DataFolder::standard();
+    let mut number = None;
+    let number_in = |text: &str| {
+        let why = format!("{text} is no number of a copy.");
+        text.parse::<i64>().map_err(|_| Stop::Usage(why))
+    };
+    while let Some(word) = args.next() {
+        match word.as_str() {
+            "--data" => {
+                let missing = || Stop::Usage("--data needs a value.".into());
+                data = Some(args.next().ok_or_else(missing)?.into());
+            }
+            _ if word.starts_with('-') || number.is_some() => {
+                return Err(Stop::Usage(format!("Orchard does not know {word} here.")));
+            }
+            _ => number = Some(number_in(&word)?),
+        }
+    }
+    let data = data.ok_or_else(|| Stop::Usage("There is no home folder, so say --data.".into()))?;
+    let not_back = |refusal: Refusal| Stop::NotBack(refusal.message);
+    let there = GoBack::open(&data).map_err(not_back)?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    let newer = if there.is_half_done() {
+        println!("It broke off before. Orchard ends that now.");
+        runtime.block_on(there.finish()).map_err(not_back)?
+    } else {
+        let copies = runtime.block_on(there.copies()).map_err(not_back)?;
+        if copies.is_empty() {
+            let why = "There is no copy from before an upgrade of this data.";
+            return Err(Stop::NotBack(why.into()));
+        }
+        println!("Copies from before an upgrade:");
+        for copy in &copies {
+            println!("  {:<4} made {}", copy.number, copy.made);
+        }
+        let number = match number {
+            Some(number) => number,
+            None => {
+                print!(
+                    "What you did after that goes into a folder of its own, and the older Orchard \
+                     does not know it.\nType the number of the copy to go back to, or nothing to \
+                     leave everything as it is: "
+                );
+                io::stdout().flush()?;
+                let mut line = String::new();
+                io::stdin().read_line(&mut line)?;
+                if line.trim().is_empty() {
+                    println!("Nothing was changed.");
+                    return Ok(());
+                }
+                number_in(line.trim())?
+            }
+        };
+        if !copies.iter().any(|copy| copy.number == number) {
+            let why = format!("There is no copy {number}, so nothing was changed.");
+            return Err(Stop::NotBack(why));
+        }
+        runtime.block_on(there.to(number)).map_err(not_back)?
+    };
+    println!(
+        "Your data is as it was before that upgrade. What came after it is in {}.\n\
+         Now go back to the older Orchard, because this one would change the data again: `git \
+         reflog` in its folder shows which commit you had. Check that one out, build it and start \
+         it.",
+        newer.display()
+    );
     Ok(())
 }
 

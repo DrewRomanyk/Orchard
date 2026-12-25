@@ -17,8 +17,10 @@ use crate::{
     types::{Problem, Refusal},
 };
 
-/// What belongs to the database. `docs/start-on-linux.md` names the same for the way back.
-const WITH_IT: [&str; 4] = ["accounts.json", "projects", "notes", "threads.git"];
+pub(super) const DATABASE: &str = "orchard.db";
+
+/// What belongs to the database.
+pub(super) const WITH_IT: [&str; 4] = ["accounts.json", "projects", "notes", "threads.git"];
 
 /// How many copies stay.
 const KEPT: usize = 3;
@@ -30,13 +32,20 @@ pub struct Copy {
 
 /// Copies older data before anything changes it. `None` if this data needs no upgrade.
 pub async fn copy(places: &Places) -> Reply<Option<Copy>> {
-    let database = places.database();
-    let Some(number) = orchard_store::older_data(&database).await? else {
+    let number = orchard_store::data_number(&places.database()).await?;
+    let Some(number) = number.filter(|number| *number < orchard_store::VERSION) else {
         return Ok(None);
     };
-    let (private, all) = (places.private(), places.before_upgrades());
-    match write(&database, private, &all, number).await {
-        Ok(()) => Ok(Some(Copy { all, number })),
+    let all = places.before_upgrades();
+    match write(&places.private(), &all, number).await {
+        Ok(()) => {
+            println!(
+                "An older Orchard left this data, and this one has to change it. How it was before \
+                 is in {}. `orchard go-back` goes back to it.",
+                folder(&all, number).display()
+            );
+            Ok(Some(Copy { all, number }))
+        }
         Err(refusal) => Err(Refusal::new(
             Problem::Failed,
             format!(
@@ -49,7 +58,7 @@ pub async fn copy(places: &Places) -> Reply<Option<Copy>> {
     }
 }
 
-async fn write(database: &Path, private: PathBuf, all: &Path, number: i64) -> Reply<()> {
+async fn write(private: &Path, all: &Path, number: i64) -> Reply<()> {
     let (new, whole) = (all.join("new"), folder(all, number));
     let (all, making) = (all.to_owned(), new.clone());
     blocking(move || {
@@ -57,7 +66,7 @@ async fn write(database: &Path, private: PathBuf, all: &Path, number: i64) -> Re
         // What a Host was still writing or removing when it died.
         for one in fs::read_dir(&all)? {
             let one = one?;
-            if number_of(&one).is_none() {
+            if is_half(&one.file_name().to_string_lossy()) {
                 orchard_runner::remove(&one.path())?;
             }
         }
@@ -66,19 +75,14 @@ async fn write(database: &Path, private: PathBuf, all: &Path, number: i64) -> Re
     })
     .await??;
     let copied = async {
-        orchard_store::copy_data(database, &new.join("orchard.db")).await?;
-        let (from, to, whole) = (private, new.clone(), whole);
+        copy_whole(private, &new).await?;
+        let from = new.clone();
         blocking(move || {
-            for name in WITH_IT {
-                if from.join(name).try_exists()? {
-                    copy_all(&from.join(name), &to.join(name), false)?;
-                }
-            }
             // The upgrade must not reach the disk before this does.
             rustix::fs::sync();
             // An upgrade that broke off left one of the same data, or of older data.
             orchard_runner::remove(&whole)?;
-            fs::rename(&to, &whole)?;
+            fs::rename(&from, &whole)?;
             rustix::fs::sync();
             Ok::<_, Refusal>(())
         })
@@ -90,6 +94,21 @@ async fn write(database: &Path, private: PathBuf, all: &Path, number: i64) -> Re
         let _ = blocking(move || orchard_runner::remove(&new)).await;
     }
     copied
+}
+
+/// Copies the database, reads all of it once, and copies what belongs to it.
+pub(super) async fn copy_whole(from: &Path, to: &Path) -> Reply<()> {
+    orchard_store::copy_data(&from.join(DATABASE), &to.join(DATABASE)).await?;
+    let (from, to) = (from.to_owned(), to.to_owned());
+    blocking(move || {
+        for name in WITH_IT {
+            if from.join(name).try_exists()? {
+                copy_all(&from.join(name), &to.join(name), false)?;
+            }
+        }
+        Ok::<_, Refusal>(())
+    })
+    .await?
 }
 
 /// Git writes an object once and never changes it, so another name for the same file is a copy that
@@ -115,39 +134,50 @@ fn copy_all(from: &Path, to: &Path, is_object: bool) -> io::Result<()> {
     fs::copy(from, to).map(|_| ())
 }
 
-fn folder(all: &Path, number: i64) -> PathBuf {
+pub(super) fn folder(all: &Path, number: i64) -> PathBuf {
     all.join(format!("data-{number}"))
 }
 
-fn number_of(folder: &fs::DirEntry) -> Option<i64> {
-    let name = folder.file_name();
-    name.to_str()?.strip_prefix("data-")?.parse().ok()
+/// Of all copies there, the newest first. Anything else in there belongs to the owner.
+pub(super) fn numbers(all: &Path) -> io::Result<Vec<i64>> {
+    let entries = match fs::read_dir(all) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        entries => entries?,
+    };
+    let number = |one: fs::DirEntry| {
+        let number = one.file_name().to_str()?.strip_prefix("data-")?.parse();
+        number
+            .ok()
+            .filter(|number| folder(all, *number) == one.path())
+    };
+    let mut numbers: Vec<_> = entries.flatten().filter_map(number).collect();
+    numbers.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(numbers)
+}
+
+/// A copy that Orchard did not finish, or one that it did not finish removing.
+fn is_half(name: &str) -> bool {
+    let removed = [".new.", ".data-"].iter().any(|own| name.starts_with(own));
+    name == "new" || removed && name.ends_with(".old")
 }
 
 impl Copy {
     /// Only after the upgrade. One that fails again and again must not cost an older copy.
-    pub async fn tell_and_drop_older(self) -> Reply<()> {
-        println!(
-            "This Orchard brought your data up to date. How it was before is in {}. \
-             docs/start-on-linux.md says how to go back, also on a Mac.",
-            folder(&self.all, self.number).display()
-        );
+    pub async fn drop_older(self) -> Reply<()> {
         blocking(move || {
-            if let Err(why) = self.drop_older() {
-                eprintln!("An old copy of the data is still there. {}", sentence(&why));
+            let older = numbers(&self.all).map_err(orchard_runner::Error::from);
+            let dropped = older.and_then(|all| {
+                let others = all.into_iter().filter(|number| *number != self.number);
+                let mut older = others.skip(KEPT - 1);
+                older.try_for_each(|number| orchard_runner::remove(&folder(&self.all, number)))
+            });
+            if let Err(why) = dropped {
+                eprintln!(
+                    "An old copy of the data is still there. {}",
+                    sentence(&why.to_string())
+                );
             }
         })
         .await
-    }
-
-    fn drop_older(&self) -> Result<(), String> {
-        let entries = fs::read_dir(&self.all).map_err(|error| error.to_string())?;
-        let numbers = entries.flatten().filter_map(|one| number_of(&one));
-        let mut others: Vec<_> = numbers.filter(|number| *number != self.number).collect();
-        others.sort_unstable_by(|a, b| b.cmp(a));
-        for number in others.into_iter().skip(KEPT - 1) {
-            orchard_runner::remove(&folder(&self.all, number)).map_err(|e| e.to_string())?;
-        }
-        Ok(())
     }
 }

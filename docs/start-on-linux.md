@@ -1,8 +1,8 @@
 # Start on Linux
 
-The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. We did not try an Intel or AMD processor.
+The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. On 2026-12-24 an agent followed steps 2 to 6 word by word, on a computer with an AMD or Intel processor and Ubuntu 24.04 under WSL. It had an empty home folder and a script as the worker, opened the page on the same computer, and brought an older build up to date. It left out `ssh`, `loginctl enable-linger` and a restart of the machine.
 
-You need a normal user who may use `sudo`, and `ssh` from the laptop to the machine.
+You need a normal user who may use `sudo`, about 3 GB of space, and `ssh` from the laptop to the machine. If you sit at the machine itself, you need no `ssh` and leave out [step 4](#4-open-it-on-your-laptop): open the link there.
 
 ## 1. Install what is missing
 
@@ -24,7 +24,7 @@ curl -fsS https://mise.run | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-A new login finds `mise` without the second line. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
+A new login finds `mise` without the second line. What the script says at its end about activating mise in your shell is not needed for Orchard. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
 
 ### One sandbox inside another
 
@@ -45,7 +45,7 @@ Tried on 2026-12-24 on Ubuntu 24.04.5 with an ARM processor, its own kernel 6.8 
 
 ## 2. Get Orchard and build it
 
-Clone it to where it can stay, because the program reads its page and packs from there:
+Clone it to where it can stay, because the program reads its packs from there:
 
 ```sh
 git clone --branch next <address of this repository> ~/orchard
@@ -74,7 +74,7 @@ Orchard answers only on the machine itself. In a second terminal **on the laptop
 ssh -N -L 4777:127.0.0.1:4777 <user>@<machine>
 ```
 
-Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one.
+Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one. You also need a new one after you quit the browser.
 
 - **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and forward `4801:127.0.0.1:4801`.
 - `channel … open failed: administratively prohibited` means that the machine's administrator does not allow forwards.
@@ -112,13 +112,14 @@ Or from the laptop, with the user and machine from step 4:
 ssh -t <user>@<machine> '~/orchard/target/release/orchard link'
 ```
 
-You need a new one after each start of Orchard, because that signs everyone out.
+You need a new one after each start of Orchard, because that signs everyone out. Nothing puts `orchard` on your `PATH`, so wherever you read `orchard link`, it is this command.
 
 | What | How |
 |---|---|
 | Is it running, and what did it say? | `systemctl --user status orchard`, `journalctl --user -u orchard` |
 | Stop, start | `systemctl --user stop orchard`, `systemctl --user start orchard`. Agents are stopped, and their unsaved edits are kept apart. A check that ran starts again. |
-| Another port | `systemctl --user edit orchard`, with the three lines below |
+| Another port | `systemctl --user edit orchard`, with the three lines below, between the two comments that the editor shows. Then `systemctl --user restart orchard`. `orchard link` finds the new port by itself. Forward that one from the laptop. |
+| It says `failed`, and `start-limit-hit` | It started more than five times in five minutes, for example because an Orchard in a terminal still had the data. The log says why. Repair that, then `systemctl --user reset-failed orchard` and start it. |
 | A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself, and [you can go back](#go-back-to-the-older-orchard). |
 
 ```ini
@@ -141,20 +142,12 @@ If your copy of `orchard.service` says `KillMode=mixed`, that happens after ever
 
 ### Go back to the older Orchard
 
-An older Orchard refuses data that a newer one has changed. So before the change Orchard copies what it needs, and says once where, for example `~/.local/share/orchard/private/before/data-35`. The number is the one of the data. It keeps the last three, on the same disk, so this is no backup. If the copy does not work, Orchard changes nothing and says why.
-
-**What you did with the newer Orchard is not there afterwards.** It stays in the folder `newer`, and what already reached your repository or GitHub stays there.
+An older Orchard refuses data that a newer one has changed. So Orchard makes a copy before it changes older data, and says where. If that does not work, it changes nothing and says why. The way back is the same on a Mac:
 
 1. Stop Orchard.
-2. Put the copy in its place, all of it together. On a Mac the first line is `cd ~/Library/Application\ Support/Orchard/private`.
+2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If it breaks off, run it again.
+3. Go back to the older program. `git reflog` in `~/orchard` shows which commit you had. Check that one out, [build it](../README.md#build) and start it.
 
-   ```sh
-   cd ~/.local/share/orchard/private && mkdir newer &&
-   for one in orchard.db* accounts.json projects notes threads.git; do
-     if [ -e "$one" ]; then mv "$one" newer/; fi
-   done &&
-   mv before/data-35/* .
-   ```
+**What you did with the newer Orchard is not there afterwards.** It is in a folder with a name like `newer-2026-12-24-213005` in `~/.local/share/orchard/private`, on a Mac in `~/Library/Application Support/Orchard/private`. Delete that once you are sure that you need nothing in it. What already reached your repository or GitHub stays there.
 
-3. Go back to the older program, and [build it](../README.md#build). `git reflog` in `~/orchard` shows which commit you had before.
-4. Start it. Delete `newer` once you are sure that you need nothing in there.
+**The newest three copies stay,** in the folder `before` beside it. They are on the same disk, so this is no backup. A copy also has what you removed later, such as an account or a text. You may delete each `data-<number>` there.

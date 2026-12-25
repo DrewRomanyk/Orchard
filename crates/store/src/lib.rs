@@ -41,7 +41,7 @@ pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
-pub use copy::{copy_data, older_data};
+pub use copy::{copy_data, data_number, now_on_the_clock, on_the_clock};
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
@@ -137,10 +137,11 @@ pub async fn within<T>(limit: Duration, work: impl Future<Output = T>) -> T {
 /// How long to wait for another program that writes to the same file.
 const FOR_OTHERS: Duration = Duration::from_secs(30);
 
-/// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
+/// Of everything in `schema.sql` and `host.sql`. Raise it with every change there, every new column
+/// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = 36;
+pub const VERSION: i64 = 36;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -398,8 +399,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // It allowed no later one beside one that was opened.
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
-    // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
-    // adds only what is missing, so it needs no number.
+    // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
+    // came without a number of their own.
     for (table, column, is) in [
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),

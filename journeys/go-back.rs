@@ -6,9 +6,10 @@ mod program;
 use std::{
     collections::BTreeSet,
     fs,
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 use program::*;
@@ -47,25 +48,53 @@ fn save_of(orchard: &Orchard, task: &str) -> String {
     text(&phase(&task, PART)["save"]["commit"]).into()
 }
 
-/// The commands of the guide, for this data.
-fn go_back(place: &Place, number: i64) {
-    let guide = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/start-on-linux.md"),
-    );
-    let guide = guide.unwrap();
-    let part = guide.split("### Go back to the older Orchard").nth(1);
-    let commands = part.and_then(|part| part.split("```sh").nth(1)?.split("```").next());
-    let folder = "~/.local/share/orchard/private";
-    let commands = commands.unwrap();
-    assert!(commands.contains(folder) && commands.contains("data-35"));
-    let commands = commands
-        .replace(folder, "\"$PRIVATE\"")
-        .replace("data-35", &format!("data-{number}"));
-    let done = Command::new("sh")
-        .args(["-ec", &commands])
-        .env("PRIVATE", place.data().join("private"))
-        .status();
-    assert!(done.unwrap().success());
+/// `orchard go-back` with these words, and this typed.
+fn go_back(place: &Place, words: &[&str], typed: &str, die_at: &str) -> Output {
+    let mut asked = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
+        .arg("go-back")
+        .args(words)
+        .arg("--data")
+        .arg(place.data())
+        .env("ORCHARD_DIE_AT", die_at)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // One that asks nothing can be over by now.
+    let _ = asked.stdin.take().unwrap().write_all(typed.as_bytes());
+    asked.wait_with_output().unwrap()
+}
+
+/// Goes back, and gives the folder with everything newer.
+fn went_back(place: &Place, words: &[&str], typed: &str) -> PathBuf {
+    let done = go_back(place, words, typed, "");
+    let said = String::from_utf8_lossy(&done.stdout).into_owned();
+    let why = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}{why}");
+    let newest = newer(place).pop_last().unwrap();
+    assert!(said.contains(newest.to_str().unwrap()), "{said}");
+    newest
+}
+
+fn not_back(place: &Place, words: &[&str], typed: &str) -> String {
+    let done = go_back(place, words, typed, "");
+    assert!(!done.status.success());
+    String::from_utf8(done.stderr).unwrap()
+}
+
+fn newer(place: &Place) -> BTreeSet<PathBuf> {
+    // No worker and no check may read what is in there.
+    let all = fs::read_dir(place.data().join("private")).unwrap();
+    let all = all.map(|one| one.unwrap().path().canonicalize().unwrap());
+    all.filter(|path| {
+        path.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("newer-")
+    })
+    .collect()
 }
 
 /// Starts it where it ends by itself.
@@ -81,8 +110,9 @@ fn ends(place: &Place, variable: (&str, &str)) -> Output {
 #[test]
 fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     let place = Place::new();
-    let all = format!("{}== run 2\n{}", steps("Older"), steps("Newer"));
-    place.script("implement", &all);
+    let newer = "write Newer.txt Newer\ncall save_progress {\"note\": \"Newer\"}\n\
+                 write Unsaved.txt Unsaved\nhang\n";
+    place.script("implement", &format!("{}== run 2\n{newer}", steps("Older")));
     let orchard = Orchard::start(&place);
     let project = orchard.add_project(&place);
     let task = orchard.add_task(&project, "Quiet hours");
@@ -95,13 +125,22 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{number}")].into());
     orchard.resume(&task, PART);
-    orchard.until_status(&task, PART, "stopped");
+    let run = place.data().join("work/p3-2");
+    orchard.until(&task, PART, |_| run.join("Unsaved.txt").exists());
     let newer = save_of(&orchard, &task);
     assert_ne!(newer, older);
-    orchard.stop();
+    // The next run of the older Orchard gets the same name as the one that this leaves.
+    orchard.signal("-KILL");
+    orchard.died();
+    assert!(run.join("Unsaved.txt").exists());
 
-    go_back(&place, number);
+    let kept = went_back(&place, &[], &format!("{number}\n"));
     assert_eq!(self::number(&place), number);
+    assert!(kept.join("work/p3-2/Unsaved.txt").exists());
+    let copy = fs::read_dir(kept.join("private/projects")).unwrap().next();
+    let copy = copy.unwrap().unwrap().path();
+    assert_eq!(git(&copy, &["cat-file", "-t", &newer]), "commit");
+
     let again = "write Again.txt Again\ncall save_progress {\"note\": \"Again\"}\n\
                  call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
     place.script("implement", &format!("{}== run 2\n{again}", steps("Older")));
@@ -111,16 +150,128 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     let done = orchard.until_status(&task, PART, "result");
     let log = orchard.log_text(phase(&done, PART));
     assert!(!log.contains("no worker of this phase saved"), "{log}");
-    // What the newer one did is not in it, and nothing of it is lost.
     let accepted = orchard.accept(&task, PART, true);
     let branch = text(&phase(&accepted, PART)["branch"]).to_owned();
     let files = place.git(&["ls-tree", "--name-only", &branch]);
     let has = |name: &str| files.lines().any(|line| line == format!("{name}.txt"));
-    assert!(has("Older") && has("Again") && !has("Newer"), "{files}");
-    let kept = place.data().join("private/newer/projects");
-    let copy = fs::read_dir(kept).unwrap().next().unwrap().unwrap().path();
-    assert_eq!(git(&copy, &["cat-file", "-t", &newer]), "commit");
+    assert!(has("Older") && has("Again"), "{files}");
+    assert!(!has("Newer") && !has("Unsaved"), "{files}");
     orchard.stop();
+
+    // A second time, from the upgrade that this start was.
+    let second = went_back(&place, &[&number.to_string()], "");
+    assert_ne!(second, kept);
+    assert_eq!(self::newer(&place), [kept, second].into());
+    let orchard = Orchard::start(&place);
+    assert_eq!(save_of(&orchard, &task), older);
+    orchard.stop();
+}
+
+#[test]
+fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let why = not_back(&place, &["1"], "");
+    assert!(why.contains("Another Orchard already runs"), "{why}");
+    orchard.stop();
+    let why = not_back(&place, &[], "");
+    assert!(why.contains("There is no copy"), "{why}");
+
+    let older = make_older(&place);
+    Orchard::start(&place).stop();
+    let is_as_before = || {
+        assert_eq!(number(&place), older + 1);
+        assert_eq!(newer(&place), [].into());
+        assert!(!place.data().join("private/going-back").exists());
+    };
+    let why = not_back(&place, &["1"], "");
+    assert!(
+        why.contains("There is no copy 1, so nothing was changed"),
+        "{why}"
+    );
+    is_as_before();
+    let why = not_back(&place, &[], "99\n");
+    assert!(
+        why.contains("There is no copy 99, so nothing was changed"),
+        "{why}"
+    );
+    is_as_before();
+    let left = go_back(&place, &[], "\n", "");
+    let said = String::from_utf8(left.stdout).unwrap();
+    assert!(
+        left.status.success() && said.contains(&format!("  {older}")),
+        "{said}"
+    );
+    assert!(said.contains("Nothing was changed."), "{said}");
+    is_as_before();
+
+    let copy = before(&place).join(format!("data-{older}/orchard.db"));
+    let whole = fs::read(&copy).unwrap();
+    fs::write(&copy, &whole[..whole.len() / 2]).unwrap();
+    let why = not_back(&place, &[&older.to_string()], "");
+    assert!(why.contains("nothing was changed"), "{why}");
+    is_as_before();
+    Orchard::start(&place).stop();
+
+    // The data is that old already.
+    fs::write(&copy, whole).unwrap();
+    make_older(&place);
+    let why = not_back(&place, &[&older.to_string()], "");
+    assert!(why.contains("There is no copy"), "{why}");
+}
+
+#[test]
+fn going_back_can_break_off_after_every_step() {
+    let place = Place::new();
+    Orchard::start(&place).stop();
+    let older = make_older(&place).to_string();
+    let mark = |all: &[&str], name: &str| {
+        for folder in all {
+            let folder = place.data().join(folder);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(name), name).unwrap();
+        }
+    };
+    let returns = ["private/projects", "private/notes"];
+    mark(&returns, "older");
+    let marks = [
+        "work",
+        "kept",
+        "private/runs",
+        "private/projects",
+        "private/notes",
+    ];
+    let mut steps = 0;
+    loop {
+        Orchard::start(&place).stop();
+        mark(&marks, "newer");
+        let at = format!("going back:{}", steps + 1);
+        let done = go_back(&place, &[&older], "", &at);
+        let is_over = done.status.success();
+        if !is_over {
+            steps += 1;
+            let said = ends(&place, ("ORCHARD_NOTHING", ""));
+            let why = String::from_utf8_lossy(&said.stderr);
+            assert!(why.contains("Run `orchard go-back` again"), "{at}: {why}");
+            went_back(&place, &[], "");
+        }
+        assert_eq!(number(&place).to_string(), older, "{at}");
+        let newest = newer(&place).pop_last().unwrap();
+        for folder in marks {
+            let mark = Path::new(folder).join("newer");
+            assert!(!place.data().join(&mark).exists(), "{at}: {mark:?}");
+            assert!(newest.join(&mark).exists(), "{at}: {mark:?}");
+        }
+        for folder in returns {
+            let mark = place.data().join(folder).join("older");
+            assert!(mark.exists(), "{at}: {mark:?}");
+        }
+        assert!(newest.join("private/orchard.db").exists(), "{at}");
+        if is_over {
+            break;
+        }
+    }
+    assert_eq!(steps, 11);
 }
 
 #[test]
@@ -128,7 +279,9 @@ fn a_kill_in_the_middle_costs_no_copy_and_only_the_last_three_stay() {
     let place = Place::new();
     Orchard::start(&place).stop();
     let number = make_older(&place);
-    for old in ["data-1", "data-2", "data-3"] {
+    // The last two are the owner's.
+    let owned = ["data-1-keep", "data-3 copy"];
+    for old in ["data-1", "data-2", "data-3"].iter().chain(&owned) {
         fs::create_dir_all(before(&place).join(old)).unwrap();
     }
     fs::set_permissions(before(&place), fs::Permissions::from_mode(0o700)).unwrap();
@@ -136,15 +289,26 @@ fn a_kill_in_the_middle_costs_no_copy_and_only_the_last_three_stay() {
     fs::create_dir_all(before(&place).join("new/projects")).unwrap();
     let made = format!("data-{number}");
     for _ in 0..2 {
-        ends(&place, ("ORCHARD_DIE_AT", "upgraded"));
+        let said = ends(&place, ("ORCHARD_DIE_AT", "upgraded")).stdout;
+        let said = String::from_utf8(said).unwrap();
+        assert!(
+            said.contains(&made) && said.contains("orchard go-back"),
+            "{said}"
+        );
         assert_eq!(self::number(&place), number, "it was already upgraded");
         let all = ["data-1", "data-2", "data-3", &made].map(String::from);
-        assert_eq!(copies(&place), all.into());
+        assert_eq!(
+            copies(&place),
+            all.into_iter().chain(owned.map(String::from)).collect()
+        );
     }
     Orchard::start(&place).stop();
     assert_eq!(self::number(&place), number + 1);
     let left = ["data-2", "data-3", &made].map(String::from);
-    assert_eq!(copies(&place), left.into());
+    assert_eq!(
+        copies(&place),
+        left.into_iter().chain(owned.map(String::from)).collect()
+    );
 
     // Nothing is copied without an upgrade.
     fs::remove_dir_all(before(&place)).unwrap();
