@@ -311,6 +311,62 @@ fn an_agent_proposes_and_the_owner_decides() {
     host.stop();
 }
 
+/// The program hears only of the moments that it asked for. What it proposes is a card for the owner,
+/// also if a rule would let the same thing happen by itself.
+#[test]
+fn a_kind_hears_of_an_accepted_result_and_the_owner_decides() {
+    let outside = Outside::new();
+    let place = &outside.place;
+    place.script(
+        "implement",
+        "call take_messages {}\nappend notes.txt x\n\
+         call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n",
+    );
+    let host = Orchard::start(place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    outside.switch("new-menu", 50, "running");
+    let artifact = link(&host, &outside, "new-menu", &task);
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", true);
+
+    let shown = until("proposed", || {
+        let now = host.get(&at(&artifact, ""));
+        (now["actions"][0]["state"] == "asks").then_some(now)
+    });
+    let draft = &shown["actions"][0];
+    assert_eq!(draft["by"], "kind", "{draft}");
+    assert_eq!(draft["changes"], "10 % of the people get it.");
+    assert_eq!(
+        draft["why"],
+        "The work is accepted, so a few people can get it."
+    );
+    let moments = || {
+        let all = outside.asked().into_iter();
+        all.filter(|one| one == "moment").count()
+    };
+    assert_eq!(moments(), 1, "it heard of more than it asked for");
+    let cards = || {
+        let items = host.get("/api/inbox")["items"].clone();
+        let items = items.as_array().unwrap().iter();
+        items.filter(|item| item["kind"] == "action").count()
+    };
+    assert_eq!(cards(), 1);
+    assert_eq!(outside.says("new-menu")["percent"], 50, "nobody said yes");
+
+    let mut yes = to(&host, &shown, 10);
+    yes["proposal"] = draft["id"].clone();
+    let done = host.tap(&at(&artifact, "/act"), &yes);
+    assert_eq!(
+        (&done["state"], &done["by"]),
+        (&json!("did"), &json!("kind"))
+    );
+    assert_eq!(outside.says("new-menu")["percent"], 10);
+    assert_eq!(cards(), 0);
+    host.stop();
+}
+
 /// Nobody has to have the page open, and one that breaks the program takes no other with it.
 #[test]
 fn orchard_looks_by_itself_and_one_that_fails_fails_alone() {

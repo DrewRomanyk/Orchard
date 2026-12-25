@@ -16,7 +16,7 @@ use crate::{
 };
 
 const MOST_ACTIONS: i64 = 50;
-const MOST_WANTED: usize = 10;
+pub(crate) const MOST_WANTED: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionState {

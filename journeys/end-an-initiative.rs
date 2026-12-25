@@ -925,6 +925,7 @@ impl Desk {
     async fn work(&self) -> Result<Rows> {
         let mut rows = self.rows().await?;
         for own in [
+            "artifact_moments",
             "changes",
             "clock",
             "commands",
@@ -1049,6 +1050,13 @@ const STILL: &[(&str, &str)] = &[
     ("end_rules", "only takes a right away"),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
+    ("moments", "forgets reasons that are over"),
+    ("forget_moments", "about what a kind wants to hear"),
+    ("moment_failed", "about a program outside"),
+    (
+        "keep_proposals",
+        "that it was dropped is a reason too, and the owner answers",
+    ),
     ("settle_action", "how an action from before went"),
     ("decline_action", "only says no"),
     ("wait_for", "needs a worker that is not cut off"),

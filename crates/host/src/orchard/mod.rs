@@ -30,6 +30,7 @@ mod kinds;
 mod lead;
 mod lists;
 mod merges;
+mod moments;
 mod newer;
 mod owner;
 mod places;
@@ -153,6 +154,8 @@ pub struct Parts {
     artifacts: artifacts::Looks,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
+    /// Something happened that a kind may want to hear.
+    moments_soon: Notify,
     /// The projects whose new results Orchard looks at for the Lead.
     offering: checks::OneEach,
     trials: trials::Trials,
@@ -358,6 +361,7 @@ impl Orchard {
             panels: Panels::default(),
             artifacts: artifacts::Looks::default(),
             look_soon: Notify::new(),
+            moments_soon: Notify::new(),
             checks: checks::Checks::default(),
             offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
@@ -415,6 +419,7 @@ impl Orchard {
         });
         self.spawn(Self::look_after);
         self.spawn(Self::start_what_is_approved);
+        self.spawn(Self::tell_the_kinds);
         self.ask_tools(Ask::Often);
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
@@ -486,6 +491,7 @@ impl Orchard {
             }
             cursor = changes.cursor;
             self.maybe_free.notify_one();
+            self.moments_soon.notify_one();
             let lists = [
                 &changes.tasks,
                 &changes.projects,

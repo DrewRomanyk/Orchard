@@ -207,7 +207,7 @@ An action starts no agent. What it changes can end a wait, and then decision 003
 
 `linked`, `unlinked`, `phase_started`, `result_ready`, `result_accepted`, `task_done`, `task_dropped`. Orchard tells the kinds that asked, for each artifact that is linked to that task. Each moment has an ID, and names the task, the phase and the version.
 
-The program can answer with `proposals`: an action, its input and why. Each is a card for the owner, and [a rule](#who-may-trigger-it) can never come from one. Orchard may ask about a moment again after a crash, so give the same answer for the same ID. The same proposal is not made twice. It goes away when its reason is over: the task was dropped, the result was sent back, the version is another one, or the link is gone. A moment never waits for a kind, and a kind cannot stop one. So never use it to clean up.
+The program can answer with `proposals`: an action, its input and why. Each is a card for the owner, and [a rule](#who-may-trigger-it) can never come from one. Orchard may ask about a moment again after a crash, so give the same answer for the same ID. If it gives no answer, Orchard asks five times in all, each time later. The same proposal for the same version is not made twice, also if the owner said no to it. It goes away when its reason is over: the task was dropped, the result was sent back or replaced, the version is another one, or the link is gone. What you propose because a task was dropped or a link ended stays until the owner takes the task up or links it again. `phase_started` comes once for a phase, and not for each run that goes on with it. A moment never waits for a kind, and a kind cannot stop one. So never use it to clean up.
 
 ## The panel
 

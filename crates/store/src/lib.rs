@@ -1,6 +1,7 @@
 mod action_rules;
 mod artifact_actions;
 mod artifact_links;
+mod artifact_moments;
 mod artifacts;
 mod beforehand;
 mod board;
@@ -47,6 +48,7 @@ pub use artifact_links::{
     About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
     TaskNews, ToContinue, Waiting, WaitsFor,
 };
+pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
     ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, Seen, ToLook, WholeArtifact,
 };
