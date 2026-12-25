@@ -164,7 +164,9 @@ function run(one) {
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
-      if (line.startsWith("Not tried: ")) leftOut.push(`${one.name}, ${test}. ${line}`);
+      // The name of the test can stand before it in the same line.
+      const at = line.indexOf("Not tried: ");
+      if (at >= 0) leftOut.push(`${one.name}, ${test}. ${line.slice(at)}`);
     }
     console.log(`${one.is} ${one.took}  ${one.name}`);
     next();

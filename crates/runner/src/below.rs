@@ -46,6 +46,8 @@ const TICK: Duration = Duration::from_millis(50);
 const LOOKS: usize = 3;
 /// Between two tries to end something by force.
 const QUICK: Duration = Duration::from_millis(10);
+/// In how many places a guard is told apart from others. Each is one more list to write and compare.
+const MOST_PLACES: usize = 100;
 /// How often the guard asks for its own children before it looks at every process again.
 const ASKS: usize = 20;
 
@@ -108,9 +110,12 @@ impl Record {
             return;
         }
         let before = self.control_groups.take();
-        // If nobody can read it any more, everything counts.
+        // If nobody can read it any more, or it never stays in one place, everything counts.
         self.control_groups = now.and_then(|now| {
             let mut groups = before.clone()?;
+            if groups.lists.len() == MOST_PLACES {
+                return None;
+            }
             groups.lists.push(now);
             Some(groups)
         });
@@ -452,6 +457,31 @@ mod tests {
         ] {
             let old: Record = serde_json::from_str(old).unwrap();
             assert!(old.control_groups.is_none());
+        }
+    }
+
+    #[test]
+    fn a_guard_that_never_stays_in_one_place_keeps_no_list_without_an_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("record");
+        let was = |places: usize| ControlGroups {
+            lists: (0..places).map(|n| format!("0::/{n}\n")).collect(),
+            ..ControlGroups::read().unwrap()
+        };
+        for (before, after) in [(MOST_PLACES - 1, Some(MOST_PLACES)), (MOST_PLACES, None)] {
+            let mut record = Record {
+                above: vec![],
+                control_groups: Some(was(before)),
+                agent: None,
+            };
+            for _ in 0..2 {
+                record.look_around(&path);
+                let written = Record::read(&path).unwrap().unwrap();
+                for record in [&record, &written] {
+                    let groups = record.control_groups.as_ref();
+                    assert_eq!(groups.map(|groups| groups.lists.len()), after);
+                }
+            }
         }
     }
 

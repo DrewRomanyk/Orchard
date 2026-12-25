@@ -104,7 +104,7 @@ fn a_room_reaches_the_confirmed_servers_and_nothing_else() {
     let past = own.as_ref().map_or_else(
         || {
             eprintln!(
-                "this computer has only its loopback, so another address of it was not tried"
+                "Not tried: another address of this computer, because it has only its loopback"
             );
             String::new()
         },
@@ -783,16 +783,18 @@ fn all_rooms_together_leave_half_of_the_files_to_the_host() {
     // 7 connections of its own, which take 2 each. So the fifth has 4 left, and the sixth nothing.
     let holds = "home = os.environ['HOME']\nheld = []\n\
         for _ in range(20):\n    one = socket.create_connection(PROXY); held.append(one)\n\
-        time.sleep(1)\ndef is_open(one):\n    one.setblocking(False)\n    \
+        def is_open(one):\n    one.setblocking(False)\n    \
         try: return one.recv(1) != b''\n    except BlockingIOError: return True\n    \
         except OSError: return False\n\
-        print(json.dumps(sum(map(is_open, held))), flush=True)\n\
+        while sum(map(is_open, held)) > OWN: time.sleep(0.01)\n\
+        time.sleep(0.1)\nprint(json.dumps(sum(map(is_open, held))), flush=True)\n\
         open(home + '/full', 'w').close()\n\
         while not os.path.exists(home + '/go'): time.sleep(0.01)";
     let home = |stage: &Stage, name: &str| stage.path("private/notes/home").join(name);
     let mut full = vec![];
-    for _ in 0..5 {
-        let stage = room(holds);
+    // Quickly, because one that asks for nothing gives its place back after 10 seconds.
+    for own in [7, 7, 7, 7, 2] {
+        let stage = room(&holds.replace("OWN", &own.to_string()));
         let (run, events) = stage.start(&stage.plan()).unwrap();
         until("it has its own", || home(&stage, "full").exists());
         full.push((stage, run, events));
