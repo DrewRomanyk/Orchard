@@ -39,7 +39,8 @@ use crate::{
     RunFile, Tool,
     by_use::Token,
     desk::{ResultPiece, Role},
-    hash, secret,
+    hash,
+    secret::{self, Deadline},
     types::{Changed, Problem, Refusal},
 };
 
@@ -136,8 +137,8 @@ struct Watched {
     called: bool,
     /// When its tool last wrote anything, in Unix milliseconds.
     last_sign: Option<i64>,
-    /// When the pages last heard of it.
-    told: Option<Instant>,
+    /// Until then the pages need not hear of it again.
+    told_until: Option<Deadline>,
     /// Only for a Lead: the results that it can read, by their IDs.
     reading: HashMap<String, Reading>,
     /// How many bytes its agent gets whole in one answer.
@@ -195,7 +196,7 @@ impl Live {
             knows_tools: false,
             called: false,
             last_sign: None,
-            told: None,
+            told_until: None,
             reading: HashMap::new(),
             longest: PART,
             answers: HashMap::new(),
@@ -234,9 +235,9 @@ impl Live {
             return false;
         };
         one.last_sign = Some(now);
-        let is_due = one.told.is_none_or(|at| at.elapsed() >= TELL_SIGNS);
+        let is_due = one.told_until.as_ref().is_none_or(Deadline::passed);
         if with_line || is_due {
-            one.told = Some(Instant::now());
+            one.told_until = Some(Deadline::after(TELL_SIGNS));
         }
         is_due && !with_line
     }
@@ -1300,9 +1301,13 @@ fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
         "they heard a moment ago"
     );
     assert_eq!(live.last_signs()[&key(&worker)], 3);
-    lock(&live.0).get_mut(&key(&worker)).unwrap().told = Instant::now().checked_sub(TELL_SIGNS);
-    assert!(live.gave_sign(&worker, 4, false));
-    assert!(!live.gave_sign(&worker, 5, false));
+    let mut now = 4;
+    for until in [Deadline::after(Duration::ZERO), Deadline::slept_through()] {
+        lock(&live.0).get_mut(&key(&worker)).unwrap().told_until = Some(until);
+        assert!(live.gave_sign(&worker, now, false));
+        assert!(!live.gave_sign(&worker, now + 1, false));
+        now += 2;
+    }
 }
 
 #[cfg(test)]
