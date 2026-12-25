@@ -127,14 +127,17 @@ const browser = [
   ...(need.browser.includes("host") ? ["pnpm --dir web test:host"] : []),
   ...(need.browser.includes("panel") ? ["pnpm --dir web test:panel"] : []),
 ];
-if (flags.browser) {
-  for (const line of browser) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
-} else {
-  leftOut.push("Browser tests" + (browser.length > 0 ? ". These fit, or add --browser:" : ""));
-  leftOut.push(...browser.map(line => `  mise exec -- ${line}`));
+// Other computers can lack what Safari's engine needs, so without this nobody would try it before a merge.
+const always = process.platform === "darwin" ? browser.filter(line => line.endsWith(" test:panel")) : [];
+for (const line of flags.browser ? browser : always) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
+if (!flags.browser) {
+  const others = browser.filter(line => !always.includes(line));
+  if (always.length > 0) console.log("On a Mac this also runs the tests of a panel's closed frame, because Safari's engine may be missing elsewhere.");
+  leftOut.push((always.length > 0 ? "The other browser tests" : "Browser tests") + (others.length > 0 ? ". These fit, or add --browser:" : ""));
+  leftOut.push(...others.map(line => `  mise exec -- ${line}`));
 }
 
-if ((need.web || flags.browser) && !existsSync(cwd + "web/node_modules/.modules.yaml")) {
+if ((need.web || flags.browser || always.length > 0) && !existsSync(cwd + "web/node_modules/.modules.yaml")) {
   console.error("The web packages are not installed. Run this once, then check again:\n\n  mise exec -- pnpm --dir web install --frozen-lockfile\n");
   process.exit(1);
 }
@@ -169,7 +172,7 @@ function run(one) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
       // The name of the test can stand before it in the same line.
       const at = line.indexOf("Not tried: ");
-      if (at >= 0) leftOut.push(`${one.name}, ${test}. ${line.slice(at)}`);
+      if (at >= 0) leftOut.push(`${[one.name, test].filter(Boolean).join(", ")}. ${line.slice(at)}`);
     }
     console.log(`${one.is} ${one.took}  ${one.name}`);
     next();

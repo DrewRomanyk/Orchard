@@ -11,7 +11,7 @@
     "test": "node --test \"tests/unit/*.test.ts\"",
     "build": "vite build",
     "test:browser": "vite build && vite build --mode components && playwright test",
-    "test:panel": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install webkit && vite build && playwright test --config playwright.panel.config.ts",
+    "test:panel": "node scripts/try-panel.ts",
     "test:host": "cargo build --locked -p orchard-host --bins --examples && vite build && vite build --mode components && playwright test --config playwright.host.config.ts"
   },
   "dependencies": {

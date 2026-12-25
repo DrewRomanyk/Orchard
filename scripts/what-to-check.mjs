@@ -55,7 +55,7 @@ const TABLE = [
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
-  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|mock\/panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
+  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|scripts\/try-panel\.ts$|mock\/panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
   [/^web\/tests\/unit\//, { web: true }],
   [/^web\/src\/screens\//, { web: true, browser: EVERY_SPEC.filter(name => !["components", "search", "sidebar"].includes(name)) }],
   // The Host's types and answers, and the packs' list of hidden characters.
