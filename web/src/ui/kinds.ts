@@ -16,10 +16,22 @@ export function allowedBy({ by, decidedBy, rule }: Pick<ArtifactAction, "by" | "
   return by === "rule" ? "by your rule" : `by the ${by === "lead" ? "Lead" : "worker"}, allowed by your rule`;
 }
 
-/** A value as a person reads it. Choices are the kind's own words. */
-export const valueSaid = (type: FieldType | undefined, value: Value | undefined): string =>
-  value === undefined ? "Not known" : typeof value === "boolean" ? (value ? "Yes" : "No")
-    : type === "time" ? timeNow(String(value)) : type === "choice" ? String(value).replaceAll("_", " ") : String(value);
+type Worded = { type: FieldType; valueTitles?: Record<string, string> };
+
+/** A value as a person reads it: in the words that the kind has for it, or as it is. What is sent is always the value. */
+export const valueSaid = (of: Worded | undefined, value: Value | undefined): string => {
+  if (value === undefined) return "Not known";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  const text = String(value);
+  if (of?.valueTitles && Object.hasOwn(of.valueTitles, text)) return of.valueTitles[text]!;
+  return of?.type === "time" ? timeNow(text) : of?.type === "choice" ? text.replaceAll("_", " ") : text;
+};
+
+/** The same inside a sentence. What somebody wrote or named stays as it is. */
+const within = (of: Worded | undefined, value: Value | undefined): string => {
+  const said = valueSaid(of, value);
+  return typeof value === "boolean" || (of?.type === "choice" && /^\p{Lu}(\P{Lu}|$)/u.test(said)) ? said[0]!.toLowerCase() + said.slice(1) : said;
+};
 
 const compares = (a: Value | undefined, b: Value) => (typeof a === typeof b ? (a! < b ? -1 : a! > b ? 1 : 0) : undefined);
 
@@ -33,11 +45,11 @@ export function holds(fields: ArtifactField[], { field, is, atLeast, atMost }: C
 }
 
 /** Such as "Checks are passed", in Orchard's words around the kind's. */
-export function conditionSaid(fields: Pick<KindField, "name" | "title" | "type">[], { field, is, atLeast, atMost }: Condition): string {
+export function conditionSaid(fields: Pick<KindField, "name" | "title" | "type" | "valueTitles">[], { field, is, atLeast, atMost }: Condition): string {
   const of = fields.find(({ name }) => name === field);
   const name = `“${of?.title ?? field}”`;
-  if (is !== undefined) return `${name} is ${valueSaid(of?.type, is).toLowerCase()}`;
-  return `${name} is ${[atLeast !== undefined && `at least ${valueSaid(of?.type, atLeast)}`, atMost !== undefined && `at most ${valueSaid(of?.type, atMost)}`].filter(Boolean).join(" and ")}`;
+  if (is !== undefined) return `${name} is ${within(of, is)}`;
+  return `${name} is ${[atLeast !== undefined && `at least ${valueSaid(of, atLeast)}`, atMost !== undefined && `at most ${valueSaid(of, atMost)}`].filter(Boolean).join(" and ")}`;
 }
 
 export interface Choosing { who: WhoMay; conditions: Condition[]; input: InputLimit[]; everyHours?: number | undefined; scope: Scope }
@@ -48,7 +60,7 @@ const WHERE: Record<Scope, string> = { project: "", task: " for this task", one:
 const limitSaid = ({ input, fields }: { input: KindInput[]; fields: KindField[] }, { name, is, from, step, atLeast, atMost }: InputLimit): string => {
   const of = input.find((one) => one.name === name);
   const title = of?.title ?? name;
-  if (is !== undefined) return `“${title}” ${valueSaid(of?.type, is).toLowerCase()}`;
+  if (is !== undefined) return `“${title}” ${within(of, is)}`;
   const ends = [atLeast !== undefined && `at least ${atLeast}`, atMost !== undefined && `at most ${atMost}`].filter(Boolean).join(" and ");
   if (from !== undefined) return `“${title}” ${Math.abs(Number(step))} ${Number(step) < 0 ? "below" : "above"} “${fields.find((one) => one.name === from)?.title ?? from}”${ends && `, ${ends}`}`;
   return `“${title}” ${ends}`;
@@ -70,11 +82,11 @@ export function ruleSaid(kind: Pick<Kind, "fields">, action: Pick<KindAction, "t
 /** A sentence of the kind with the inputs in it. None as long as one of them is missing. */
 export function changesSaid(changes: string, input: InputValue[], of: KindInput[]): string | undefined {
   let missing = false;
-  const said = changes.replace(/\{(\w+)\}/g, (all, name: string) => {
+  const said = changes.replace(/\{(\w+)\}/g, (all, name: string, at: number) => {
     const [value, one] = [input.find((each) => each.name === name)?.value, of.find((each) => each.name === name)];
     if (!one) return all;
     if (value === undefined) missing = true;
-    return valueSaid(one.type, value);
+    return at ? within(one, value) : valueSaid(one, value);
   });
   return missing ? undefined : said;
 }
@@ -113,3 +125,16 @@ export function counting(rules: ActionRule[], { action, kindId, artifactId, task
 
 /** What keeps a rule from acting now, in the Host's words. */
 export const waitsUntil = ({ conditions }: Pick<RuleHere, "conditions">): string[] => conditions.filter((one) => one.holds !== true).map((one) => one.says);
+
+/** What the form begins with, as far as nobody gave it: what the artifact has now if the kind says so, else the first choice, or no. */
+export function starts({ input: of }: Pick<KindAction, "input">, fields: ArtifactField[], given: InputValue[] = []): InputValue[] {
+  return of.flatMap((one): InputValue[] => {
+    const { name, type, values, optional, startsWith } = one;
+    const there = given.find((each) => each.name === name);
+    if (there) return [there];
+    const value = startsWith === undefined ? undefined : fields.find((each) => each.name === startsWith)?.value;
+    if (value !== undefined && wrong([one], [{ name, value }]) === undefined) return [{ name, value }];
+    if (optional) return [];
+    return type === "choice" ? [{ name, value: values[0]! }] : type === "yes_no" ? [{ name, value: false }] : [];
+  });
+}

@@ -30,10 +30,6 @@ export interface Question {
 
 export const keyOf = (artifact: Artifact, { action, from, againOf }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? ""}`;
 
-/** An input that nobody gave yet. A choice begins with its first one, and a yes or no with no. */
-export const first = (action: KindAction): InputValue[] =>
-  action.input.flatMap(({ name, type, values, optional }): InputValue[] => (type === "choice" && !optional ? [{ name, value: values[0]! }] : type === "yes_no" && !optional ? [{ name, value: false }] : []));
-
 export function AskToAct({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void }) {
   return (
     <Dialog open={question !== undefined} onOpenChange={(open) => {
@@ -138,7 +134,7 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
     const field = of?.input.find((one) => one.name === name);
     const entry = typeof value === "string" ? artifact.entries.find((one) => one.id === value) : undefined;
     // Nobody can read an ID, so what it stands for is here.
-    return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? name}: ${valueSaid(field?.type, value)}`;
+    return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? name}: ${valueSaid(field, value)}`;
   }).join(" · ");
 
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */

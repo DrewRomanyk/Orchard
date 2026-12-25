@@ -202,3 +202,23 @@ test("an address of an artifact that is gone says so and leaves the task", async
   } else await expect(page.getByRole("complementary", { name: "Artifact" })).toContainText("not here any more");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Show who pays before every start");
 });
+
+test("the owner can make a panel larger while there is more of it, and nothing else moves it", async ({ page, orchard }) => {
+  const grow = (height: number) => `say("ui/notifications/size-changed", { height: ${height} });`;
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} ${grow(200)} document.querySelector("button").onclick = () => { ${grow(420)} };`));
+  await orchard.open(FLAG);
+  const frame = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  const inside = panelOf(page, "orchard/flag-file").getByRole("button", { name: "Tap" });
+  const high = async () => Math.round((await frame.boundingBox())!.height);
+  const larger = page.getByRole("button", { name: "Larger" });
+  await expect(inside).toBeVisible();
+  expect(await high()).toBe(200);
+  await expect(larger).toBeHidden();
+  await inside.click();
+  await expect(larger).toBeVisible();
+  expect(await high()).toBe(200);
+  await larger.click();
+  await expect.poll(high).toBe(420);
+  await page.getByRole("button", { name: "Smaller" }).click();
+  await expect.poll(high).toBe(200);
+});

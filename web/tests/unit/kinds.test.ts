@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActionRule, ArtifactField, KindField, KindInput } from "../../src/api/types.ts";
-import { changesSaid, clean, counting, holds, ruleSaid, wrong } from "../../src/ui/kinds.ts";
+import { changesSaid, clean, counting, holds, ruleSaid, starts, valueSaid, wrong } from "../../src/ui/kinds.ts";
 
 const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
 const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
@@ -53,4 +53,27 @@ test("an input is checked before it is sent, and nothing else goes along", () =>
 test("a sentence of the kind has the inputs in it, or there is none yet", () => {
   assert.equal(changesSaid("{percent} % get it", [{ name: "percent", value: 25 }], [percent]), "25 % get it");
   assert.equal(changesSaid("{percent} % get it", [], [percent]), undefined);
+});
+
+test("a value has the words of its kind, also inside a sentence, and stays the same value", () => {
+  const how = { name: "how", title: "How", type: "choice", values: ["squash", "in_turn", "ci"], valueTitles: { squash: "As one commit", ci: "CI decides" }, optional: false } as KindInput;
+  assert.equal(valueSaid(how, "squash"), "As one commit");
+  assert.equal(valueSaid(how, "in_turn"), "in turn");
+  assert.equal(valueSaid(how, "constructor"), "constructor");
+  assert.equal(changesSaid("It goes in {how}.", [{ name: "how", value: "squash" }], [how]), "It goes in as one commit.");
+  assert.equal(changesSaid("It goes in: {how}.", [{ name: "how", value: "ci" }], [how]), "It goes in: CI decides.");
+  assert.equal(changesSaid("{how}, then it is gone.", [{ name: "how", value: "squash" }], [how]), "As one commit, then it is gone.");
+  // What somebody named themselves is never changed.
+  assert.equal(changesSaid("It is in {to}.", [{ name: "to", value: "Main" }], [{ ...how, name: "to", type: "text", valueTitles: {} }]), "It is in Main.");
+});
+
+test("a form begins with what the artifact has now, and never with what the input does not take", () => {
+  const to = { name: "to", title: "To", type: "text", values: [], valueTitles: {}, optional: false, startsWith: "base" } as KindInput;
+  const has = [{ name: "base", title: "Base", type: "text", value: "main" }, { name: "percent", title: "Share", type: "number", value: 15 }] as ArtifactField[];
+  assert.deepEqual(starts({ input: [to] }, has), [{ name: "to", value: "main" }]);
+  assert.deepEqual(starts({ input: [{ ...to, optional: true }] }, has), [{ name: "to", value: "main" }]);
+  assert.deepEqual(starts({ input: [to] }, has, [{ name: "to", value: "next" }, { name: "other", value: 1 }]), [{ name: "to", value: "next" }]);
+  assert.deepEqual(starts({ input: [to] }, []), []);
+  assert.deepEqual(starts({ input: [{ ...percent, startsWith: "percent" }] }, has), [{ name: "percent", value: 15 }]);
+  assert.deepEqual(starts({ input: [{ ...percent, startsWith: "percent", atMost: 10 }] }, has), []);
 });

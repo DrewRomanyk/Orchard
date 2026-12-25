@@ -9,13 +9,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Again, Build, Chart, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { allowedBy, howWord, valueSaid } from "../ui/kinds.ts";
+import { allowedBy, howWord, starts, valueSaid } from "../ui/kinds.ts";
 import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useStatus } from "../ui/use.ts";
 import { isFinished, list } from "../ui/words.ts";
-import { AskToAct, Draft, first, inputSaid, keyOf, Unsure, versionSaid, type Question } from "./ActOn.tsx";
+import { AskToAct, Draft, inputSaid, keyOf, Unsure, versionSaid, type Question } from "./ActOn.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
@@ -31,11 +31,11 @@ const TONES: Record<Tone, string> = { good: "bg-done", warn: "bg-foreground", ba
 
 /** A field in a few words. The dot repeats what the kind thinks of it, and the word says it. */
 export function FieldValue({ field }: { field: ArtifactField }) {
-  const { tone, type, value } = field;
+  const { tone, value, valueTitle } = field;
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       {tone && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", TONES[tone])} />}
-      <span className={cn("min-w-0 truncate", tone === "bad" && "text-destructive", value === undefined && "text-muted-foreground")}><Inert text={valueSaid(type, value)} /></span>
+      <span className={cn("min-w-0 truncate", tone === "bad" && "text-destructive", value === undefined && "text-muted-foreground")}><Inert text={valueTitle ?? valueSaid(field, value)} /></span>
     </span>
   );
 }
@@ -90,7 +90,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       if (busy) return "Orchard is asking something already.";
       const draft = proposal === undefined ? undefined : actions.find((one) => one.id === proposal && one.state === "asks" && one.action === name);
       if (proposal !== undefined && !draft) return "This draft was answered already.";
-      const next: Question = { action, input: draft ? draft.input : [...first(action).filter((one) => !input.some((other) => other.name === one.name)), ...input.filter((one) => action.input.some((other) => other.name === one.name))], from: draft ?? "panel", answered };
+      const next: Question = { action, input: starts(action, artifact.fields, draft ? draft.input : input), from: draft ?? "panel", answered };
       if (!draft) host.setDraft(keyOf(artifact, next), undefined);
       ask(next);
       return undefined;
@@ -154,7 +154,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
                     <h4 className="font-semibold"><Inert text={action.title} /></h4>
                     <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>
                   </div>
-                  <Button variant="outline" className="shrink-0" aria-label={`${action.title}…`} disabled={kind.agreedAt === undefined || artifact.state === "gone"} focusableWhenDisabled onClick={() => ask({ action, input: first(action), from: "you" })}>Do it…</Button>
+                  <Button variant="outline" className="shrink-0" aria-label={`${action.title}…`} disabled={kind.agreedAt === undefined || artifact.state === "gone"} focusableWhenDisabled onClick={() => ask({ action, input: starts(action, artifact.fields), from: "you" })}>Do it…</Button>
                 </div>
                 <WhoMayLine artifact={artifact} kind={kind} action={action} projectId={task.projectId} taskId={task.id} here={artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId)} choose={() => choose(action)} />
               </li>

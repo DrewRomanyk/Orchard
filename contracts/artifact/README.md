@@ -225,7 +225,7 @@ Both sides use `postMessage` with JSON-RPC 2.0. The words are a part of [MCP App
 | `orchard/suggest` with `{"action":"set_percent","input":{"percent":25}}` | Orchard opens **its own** question outside of the frame, with this input filled in. The answer comes once the owner decided |
 | `orchard/look` | Orchard looks again, once in ten seconds at most |
 | `ui/open-link` with `{"url":"https://…"}` | Orchard asks whether to open it. The address has to stand in the artifact: as a `link`, or as a whole text anywhere in `data` |
-| `ui/notifications/size-changed` with `{"height":420}` | How high it wants to be. Orchard follows once, before it shows the panel, up to a limit. After that nothing around the frame moves because of it, and a longer panel scrolls |
+| `ui/notifications/size-changed` with `{"height":420}` | How high it wants to be. Orchard follows once, before it shows the panel, up to a limit. After that nothing around the frame moves because of it, and a longer panel scrolls. The owner can make it larger while there is more of it. So go on saying the height when it changes |
 | `ping` | An empty answer |
 
 `orchard/suggest` and `ui/open-link` only work right after a tap or a key in the panel. A suggestion can name a `draft` that waits for the owner, and Orchard then opens that one. Its answer is `{"state":"did","says":"…"}`. `state` is `did`, `refused`, `unsure` or `declined`. If Orchard did not open its question at all, the answer is an error with a sentence.
