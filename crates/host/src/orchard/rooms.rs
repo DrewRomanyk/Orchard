@@ -260,8 +260,7 @@ impl Facts {
     /// What is different from the room that the owner confirmed.
     pub fn changed(&self, before: &Self) -> Vec<String> {
         let names = |facts: &Self| facts.servers.keys().cloned().collect::<BTreeSet<_>>();
-        let (proxy, old) = (self.proxy.as_ref(), before.proxy.as_ref());
-        let is_other = |old: &Proxy, new: &Proxy| old.server != new.server;
+        let by = |facts: &Self| facts.proxy.as_ref().map(|proxy| proxy.server.clone());
         // One that is gone takes nothing from what they confirmed.
         let mut sign_ins = self.sign_ins.iter();
         let more_sign_ins = sign_ins.any(|(path, tools)| {
@@ -281,10 +280,7 @@ impl Facts {
             ),
             (
                 "the proxy on the way to its servers",
-                match (old, proxy) {
-                    (Some(old), Some(new)) => is_other(old, new),
-                    (old, new) => old.is_some() != new.is_some(),
-                },
+                by(self) != by(before),
             ),
         ];
         let all = all.into_iter().filter(|(_, is_other)| *is_other);
@@ -293,13 +289,11 @@ impl Facts {
             was.zip(**reach).is_some_and(|(was, now)| was != now)
         });
         let moved = moved.map(|(name, _)| format!("where {} is", said(name)));
-        let its_place = old
-            .zip(proxy)
-            .filter(|(old, new)| !is_other(old, new) && old.place != new.place);
-        let its_place = its_place.map(|(_, new)| format!("where your proxy {} is", new.server));
+        let proxy = by(self).filter(|_| by(self) == by(before) && self.proxy != before.proxy);
+        let proxy = proxy.map(|proxy| format!("where your proxy {proxy} is"));
         all.map(|(what, _)| what.into())
             .chain(moved)
-            .chain(its_place)
+            .chain(proxy)
             .collect()
     }
 
