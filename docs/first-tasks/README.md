@@ -84,10 +84,11 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 |---|---|---|
 | A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. |
 | A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
+| Finished pull requests, joined | The Lead | [`node scripts/join.mjs`](../../scripts/join.mjs), whose top says how. A Mac and a Linux computer each run `check` once for the joint commit. |
 | `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
 | The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
 
-- A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word.
+- A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word. Only `join.mjs` shares one, among its own worktrees: it makes all files newer each time, behind the lock.
 - Nothing runs again only because `next` moved.
 - The author merges after the review.
 - If `next` is broken, that is repaired before anything else merges.
