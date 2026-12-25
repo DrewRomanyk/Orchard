@@ -162,6 +162,16 @@ class Product:
             agent["programs"]["agent"]["alive"] = True
         self.change(act)
 
+    def write_as_person(self, text):
+        """Somebody writes to the only agent in the product itself, past the runner."""
+        def act(all_):
+            (agent,) = [one["agent"] for one in all_["sessions"].values() if one["agent"]]
+            agent["people"] += 1
+            agent["count"] += 1
+            line = {"n": agent["count"], "text": f"Somebody wrote: {text}", "sent": False}
+            agent["lines"].append({**line, "stored": False})
+        self.change(act)
+
     def decide(self, session, number, text, allow):
         def act(all_):
             taken = self.settle(all_["sessions"][session]["agent"], "permission", number, text)
@@ -241,7 +251,7 @@ class Product:
         return {
             "turn": "turn-1", "end": end, "programs": programs, "lost": lost,
             "wishes": [{"number": n, **wish} for n, wish in enumerate(wishes, 1)],
-            "then": then, "asked": len(wishes), "count": len(lines),
+            "then": then, "asked": len(wishes), "count": len(lines), "people": 0,
             "lines": [
                 line for line in lines
                 if line["sent"] and not lost or line["n"] > len(lines) - KEPT

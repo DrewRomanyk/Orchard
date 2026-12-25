@@ -494,7 +494,11 @@ fn every_key_at_every_depth_is_there_once_and_nothing_else() {
             for (key, value) in &object {
                 let mut fewer = object.clone();
                 fewer.remove(key);
-                refused(&change(json!(fewer)), &format!("{key} is missing"));
+                match &**key {
+                    // An old plugin does not know it.
+                    "steered" => drop(Answer::read(change(json!(fewer)).as_bytes()).unwrap()),
+                    _ => refused(&change(json!(fewer)), &format!("{key} is missing")),
+                }
                 let again = format!("{},{}:{value}", value, json!(key));
                 let mut marked = object.clone();
                 marked[key] = json!(mark);

@@ -123,7 +123,7 @@ def picture():
         wish = {"id": str(len(said)), "for": "permission", "text": said[-1]["text"]}
         state = {"is": "waiting", "turn": "1", "on": [wish]}
     facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
-    facts |= {name: product[name] for name in ("model", "asked") if name in product}
+    facts |= {name: product[name] for name in ("model", "asked", "steered") if name in product}
     return {
         "is": "seen", "thread": "thread-7", "state": state, "facts": facts, "lines": lines[place:to],
         "missing": "nothing", "next": str(to), "last": not alive and to == len(lines),
@@ -1712,6 +1712,52 @@ fn an_agent_that_stays_out_of_sight_needs_the_owner_once() {
     // Its last lines come sooner that way.
     behaves(&shop.place, &good);
     shop.until_clean();
+    shop.host.stop();
+}
+
+/// A yes stays, and a no counts only from the answer that says how the run ended.
+#[test]
+fn whether_a_person_wrote_to_the_agent_is_kept_with_its_run() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let project = shop.host.add_project(&shop.place);
+    let run = |during: Value, at_the_end: Value| {
+        let product = |steered: &Value| {
+            let mut product = json!({ "proves": "yes" });
+            if steered != "left out" {
+                product["steered"] = steered.clone();
+            }
+            behaves(&shop.place, &product);
+        };
+        product(&during);
+        let task = shop.begin_in(&project);
+        shop.until_said(&task, "Written.");
+        let phase_id = phase(&shop.host.task(&task), "Implement")["id"].clone();
+        let steered = format!(
+            "SELECT steered FROM plugin_runs WHERE phase='{}'",
+            text(&phase_id)
+        );
+        // Whoever wrote is known at once, and that nobody did only at the end.
+        let known = during.as_bool().filter(|wrote| *wrote).map(i64::from);
+        let began = Instant::now();
+        while shop.place.number(&steered) != known {
+            assert!(began.elapsed().as_secs() < 20, "never kept: {during}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // More looks change nothing.
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(shop.place.number(&steered), known, "{during}");
+        product(&at_the_end);
+        let (path, stop) = shop.stop_tap(&task);
+        shop.host.tap(&path, &stop);
+        shop.host.until_status(&task, "Implement", "stopped");
+        shop.place.number(&steered)
+    };
+    let left_out = || json!("left out");
+    assert_eq!(run(json!(false), left_out()), None);
+    assert_eq!(run(json!(false), json!(null)), None);
+    assert_eq!(run(json!(null), json!(false)), Some(0));
+    assert_eq!(run(json!(true), json!(false)), Some(1));
+    assert_eq!(run(left_out(), json!(true)), Some(1));
     shop.host.stop();
 }
 

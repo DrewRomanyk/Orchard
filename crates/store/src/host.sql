@@ -143,7 +143,9 @@ CREATE TABLE IF NOT EXISTS kept (
 -- Runs that a plugin looks after. One without a row is Orchard's own. `run` is the name that every
 -- call to the plugin carries. `go_at` is written before the plugin is told to go, so from then on
 -- its agent may run. `after` is how far its lines are in the log. `room` is there if a closed room of
--- it was about to begin, and names the start of the computer in which that was.
+-- it was about to begin, and names the start of the computer in which that was. `steered` is 1 once
+-- somebody wrote to its agent in the plugin's product, and 0 if the plugin said at the end that nobody
+-- did. Without a value nobody knows.
 CREATE TABLE IF NOT EXISTS plugin_runs (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -153,9 +155,16 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
     go_at TEXT,
     after TEXT CHECK (after <> ''),
     room TEXT CHECK (room <> ''),
+    steered INTEGER CHECK (steered IN (0, 1)),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS plugin_runs_steered AFTER UPDATE OF steered ON plugin_runs
+WHEN new.steered IS NOT old.steered BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
 
 -- The models that a tool or a plugin named for a run, each once and in that order. `answered` is 0 for
 -- one that was only asked for.

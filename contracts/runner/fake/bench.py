@@ -16,6 +16,7 @@ class Bench(Base):
         "asks", "asks_both", "wonders",
     )}
     program = ["runner.py"]
+    tells_who_wrote = True
 
     def __init__(self, folder):
         super().__init__(folder)
@@ -44,6 +45,9 @@ class Bench(Base):
     def running(self):
         programs = [one for agent in self.agents_now() for one in agent["programs"].values()]
         return sum(one["alive"] for one in programs)
+
+    def write(self, text):
+        self.product.write_as_person(text)
 
     def hints(self):
         return self.product.read()["hints"]

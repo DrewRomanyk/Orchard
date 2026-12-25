@@ -725,7 +725,8 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
         ALTER TABLE accounts DROP COLUMN by_use; ALTER TABLE accounts DROP COLUMN choice;
-        ALTER TABLE results DROP COLUMN findings; ALTER TABLE log_lines DROP COLUMN from_room;";
+        ALTER TABLE results DROP COLUMN findings; ALTER TABLE log_lines DROP COLUMN from_room;
+        DROP TRIGGER plugin_runs_steered; ALTER TABLE plugin_runs DROP COLUMN steered;";
     let lead = desk
         .one
         .set_lead(tap(), &desk.project, Some("codex"), false, None, None);
@@ -763,11 +764,11 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         let columns: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM sqlite_master m, pragma_table_info(m.name) c
             WHERE m.type='table' AND c.name IN
-            ('asked_model','asked_effort','lead_model','lead_effort','by_use')",
+            ('asked_model','asked_effort','lead_model','lead_effort','by_use','steered')",
         )
         .fetch_one(&desk.raw)
         .await?;
-        assert_eq!(columns, 7);
+        assert_eq!(columns, 8);
         assert_eq!(store.accounts("home").await?, choices);
         store.close().await;
     }

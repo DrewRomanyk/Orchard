@@ -72,6 +72,8 @@ CAUGHT = {
     "Forgets_before_it_was_stored": "every_line_arrives_or_the_gap_is_told",
     "Zero_is_unknown": "what_nobody_reported_is_unknown_and_not_zero",
     "Asked_is_answered": "what_nobody_reported_is_unknown_and_not_zero",
+    "Never_heard_of_people": "words_of_a_person_are_never_denied",
+    "Takes_orchard_for_somebody": "what_orchard_sends_is_never_a_person",
     "Idle_is_over": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
     "Takes_any_yes": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
     "Calls_it_a_question": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",

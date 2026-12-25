@@ -231,6 +231,13 @@ pub struct Facts {
     pub context: Option<Context>,
     pub agents: Option<Count>,
     pub commands: Option<Count>,
+    /// Whether a person wrote to this agent in the runner's own product. False is a claim too.
+    #[serde(
+        default,
+        deserialize_with = "also_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub steered: Option<Option<bool>>,
 }
 
 /// For a key that a runner may leave out or set to `null`. A line is compared with what was read from
