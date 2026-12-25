@@ -304,6 +304,10 @@ fn opens_as_a_desktop(nap: &str) -> bool {
 
 #[test]
 fn what_the_owner_opens_after_a_killed_guard_does_not_count() {
+    if !opens_as_a_desktop("true") {
+        println!("Not tried: no control group of its own to be had here.");
+        return;
+    }
     if !is_alone("below::what_the_owner_opens_after_a_killed_guard_does_not_count") {
         return;
     }
@@ -312,11 +316,7 @@ fn what_the_owner_opens_after_a_killed_guard_does_not_count() {
     let script = format!("{}; sleep 0.3; kill -9 $PPID; sleep 60", hide(&hidden));
     let (run, events) = stage.start_shell(&script);
     let (_, ended) = rest(&events);
-    if !opens_as_a_desktop(&owners) {
-        println!("Not tried: no control group of its own to be had here.");
-        kill(number(&hidden));
-        return;
-    }
+    assert!(opens_as_a_desktop(&owners));
     wait_for("the owner opens something", || alive(&owners));
     let again = || {
         let record = stage.path("guard");
