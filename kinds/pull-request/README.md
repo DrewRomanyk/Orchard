@@ -12,7 +12,7 @@ Pull requests on github.com, on a `*.ghe.com` and on a GitHub Enterprise Server.
 gh auth login --hostname git.cafe.example --insecure-storage
 ```
 
-The sign-in then stands in a file of `gh` that each program of this account can read. Orchard asks `gh` for the token of github.com by name, because without a name `gh` can give out that of a company's server. So who is signed in only at such a server gets "no token" from Orchard, also for that server. A sign-in at github.com helps.
+The sign-in then stands in a file of `gh` that each program of this account can read. Orchard asks `gh` for the token of github.com by name, because without a name `gh` can give out that of a company's server. Without a sign-in there the program starts without a token, and reads only the servers that `gh` is signed in at.
 
 `gh` takes each name below `github.com` or below an organization's `*.ghe.com` for the server itself. The program asks for none of those, and it follows no redirect.
 

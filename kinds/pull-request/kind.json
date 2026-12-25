@@ -133,13 +133,15 @@
       "didIt": true,
       "seenByOthers": true,
       "canBeUndone": false,
+      "always": [
+        { "field": "merge", "is": "ready" },
+        { "field": "changes_requested", "atMost": 0 }
+      ],
       "suggests": [
         { "field": "state", "is": "open" },
         { "field": "draft", "is": false },
-        { "field": "merge", "is": "ready" },
         { "field": "checks", "is": "passed" },
         { "field": "approvals", "atLeast": 1 },
-        { "field": "changes_requested", "atMost": 0 },
         { "field": "open_conversations", "atMost": 0 },
         { "field": "stacked", "is": false }
       ]
