@@ -247,6 +247,24 @@ test("the owner writes the task themselves with the thread beside it, and both n
   await expect(page.locator("h1")).toHaveText("Measure the first run");
 });
 
+test("older messages beside the form come in above what the owner reads", async ({ page, orchard }) => {
+  const { talk } = orchard.mock.thread("h2");
+  const last = talk.at(-1)!;
+  talk.splice(0, talk.length, ...Array.from({ length: 150 }, (_, i) => ({ ...last, n: i + 1, text: `Thought ${i + 1}` })));
+  await orchard.open("projects/prj-pack/new?thread=h2");
+  if (test.info().project.name === "phone") await page.getByText("The thread that it comes from").click();
+  const top = (text: string | RegExp, role: "button" | "heading" | undefined) => (role ? page.getByRole(role, { name: text }) : page.getByText(text, { exact: true })).evaluate((it) => it.getBoundingClientRect().top);
+  const more = page.getByRole("button", { name: "Load older messages" });
+  await more.scrollIntoViewIfNeeded();
+  const [read, form] = [await top("Thought 51", undefined), await top("Write a task", "heading")];
+  await more.click();
+  await expect(page.getByText("This is the beginning of the conversation.")).toBeFocused();
+  await expect(page.getByText("Thought 2", { exact: true })).toBeAttached();
+  await expect.poll(() => top("Thought 51", undefined)).toBeCloseTo(read, 0);
+  // Beside the form only that column scrolls, and the form stays where it is.
+  if (test.info().project.name === "desktop") expect(await top("Write a task", "heading")).toBeCloseTo(form, 0);
+});
+
 test("a line of a list says from which thread it comes, before the owner accepts it", async ({ page, orchard }) => {
   const [first, ...others] = orchard.mock.proposes().tasks;
   orchard.mock.proposes({ tasks: [{ ...first!, cameFrom: { threadId: "h2", begins: "Why do people leave the first run?" } }, ...others] });
