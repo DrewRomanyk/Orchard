@@ -86,7 +86,8 @@ fn place(review: &ReviewView, one: &Finding) -> (String, String) {
     let Some((file, line)) = &one.place else {
         return Default::default();
     };
-    let name = harmless(&file.replace(['\n', '\r', '`'], " "));
+    // Anything that could be the end of a line, or of the code in which the name stands.
+    let name = harmless(&file.replace(|c: char| c == '`' || c.is_whitespace(), " "));
     let (line, at) = match line {
         Some(line) => (format!(", line {line}"), format!("#L{line}")),
         None => Default::default(),
@@ -162,6 +163,12 @@ mod tests {
                 None,
                 " `@ bot ] (//x) # 12`",
                 format!(" [`@ bot ] (//x) # 12`]({there}/%40bot%60%5D%28//x%29%0A%2312)"),
+            ),
+            (
+                "a\u{2028}\u{2029}# Yes\u{2028}b",
+                None,
+                " `a  # Yes b`",
+                format!(" [`a  # Yes b`]({there}/a%E2%80%A8%E2%80%A9%23%20Yes%E2%80%A8b)"),
             ),
         ] {
             assert_eq!(at(file, line), (read.into(), link));
