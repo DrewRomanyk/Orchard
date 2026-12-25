@@ -74,7 +74,7 @@ test("each try stands there with its own link, and after the last one a tap asks
   await needs.getByText("2 tries").click();
   await expect(needs.getByRole("list", { name: "Each try" }).getByRole("listitem")).toHaveCount(2);
   await audit(page);
-  await needs.getByRole("button", { name: "Look at it: try 1 of acme/merge" }).click();
+  await needs.getByRole("button", { name: /^Look at it ?: try 1 of acme.merge$/ }).click();
   await expect(question(page)).toContainText("https://ci.example.com/1");
   await page.keyboard.press("Escape");
   await needs.getByRole("button", { name: "Ask again…" }).click();

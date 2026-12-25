@@ -37,23 +37,29 @@ fn with_a_bot() -> Outside {
                 "says": "Once the test of this version passed.",
                 "conditions": [{"field": "test", "is": "passed"}]}],
         }));
+        kind["actions"].as_array_mut().unwrap().push(json!({
+            "name": "remark", "title": "Leave a remark", "says": "Writes a line that a bot can read.",
+            "input": [{"name": "text", "title": "Text", "type": "text"}], "changes": "The file says: {text}",
+            "protects": "The switch still says what it said when you looked.",
+            "didIt": true, "seenByOthers": true, "canBeUndone": true, "canAsk": true,
+        }));
         kind.to_string()
     });
     let follow = json!(outside.place.path("follow.txt")).to_string();
     outside.rewrite("main.mjs", |text| {
         text.replace(
             "const { remarks = [], test, last, ...own } = all;",
-            "const { remarks = [], test, last, bot, wishes, jobs, ...own } = all;",
+            "const { remarks = [], test, last, bot, wishes, jobs, line, ...own } = all;",
         )
         .replace(
             "function act({ artifact, input, operation }) {\n  const file = read(artifact.id);",
             "function act({ artifact, action, input, operation }) {
   const file = read(artifact.id);
-  if (action === \"turn_off\") {
+  if (action === \"turn_off\" || action === \"remark\") {
     if (file.version !== artifact.version) return { refused: \"The switch was changed since.\" };
     const wishes = [...(file.all.wishes ?? []), operation];
-    writeFileSync(artifact.id, JSON.stringify({ ...file.all, wishes, bot: \"at_work\" }));
-    return { did: { asked: true, says: \"The bot has the wish.\" } };
+    writeFileSync(artifact.id, JSON.stringify({ ...file.all, wishes, line: input.text, bot: \"at_work\" }));
+    return { did: { ...(action === \"turn_off\" && { asked: true }), says: \"The bot has the wish.\" } };
   }",
         )
         .replace(
@@ -74,7 +80,7 @@ fn with_a_bot() -> Outside {
         const {{ jobs = [], bot = \"idle\" }} = read(id).all;
         const known = ({{ name, version }}) => follow.some((one) => one.name === name && one.version === version);
         said.reading.fields.bot = bot;
-        if (follow.length) said.reading.parts = jobs.filter(known);
+        if (follow.length && jobs !== \"nobody knows\") said.reading.parts = jobs.filter(known);
       }}
       say(said);
     }}"
@@ -424,5 +430,122 @@ fn an_agent_reads_that_it_was_only_asked_for_and_hears_why_it_failed() {
         failed["request"],
         json!({"state": "failed", "why": "unknown"})
     );
+    desk.stop();
+}
+
+/// A made-up company turns it off with a line that its bot reads. The job of the bot tells how that
+/// went, and nothing of it is known to the kind.
+#[test]
+fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
+    let outside = with_a_bot();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let desk = Desk::open(outside, Orchard::start);
+    let run = desk.host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let news = || call(&desk.outside.place, run, "take_messages", &json!({})).unwrap();
+    let failed = |news: &Value| {
+        let all = news["artifacts"].as_array().cloned().unwrap_or_default();
+        let mut all = all.into_iter();
+        all.find(|one| one["event"] == "request.failed")
+    };
+    let jobs = |all: Value| {
+        desk.outside
+            .change("new-menu", |switch| switch["jobs"] = all);
+        desk.look()
+    };
+    let version = desk.passes()["version"].clone();
+    let job = |name: &str, run: &str, state: &str, outcome: Option<&str>| {
+        let mut one = json!({"name": name, "version": version, "run": run, "state": state,
+            "link": format!("https://ci.example/{run}")});
+        if let Some(outcome) = outcome {
+            one["outcome"] = outcome.into();
+        }
+        one
+    };
+
+    // Somebody else asked the bot already, so Orchard waits for the end of that.
+    jobs(json!([job(JOB, "1", "running", None)]));
+    let acme = json!({"format": 1, "kind": "example/switch-file", "defaults": {"actions": {"turn_off": {
+        "title": "Turn it off with the bot", "does": "remark", "with": {"text": "/off {version}"},
+        "later": {"part": JOB, "also": ["bot/smoke"], "flaky": ["timed_out"], "real": ["bot/smoke"]},
+        "who": {"may": "by_itself", "when": "tested"}}}}});
+    let files = shown(&desk.host)["shown"].clone();
+    desk.host.tap(
+        "/api/kinds/example%2Fswitch-file/override",
+        &json!({"text": acme.to_string(), "after": 0, "files": files}),
+    );
+    let now = desk.look();
+    let can = now["can"].as_array().unwrap();
+    let off = can.iter().find(|one| one["name"] == "turn_off").unwrap();
+    assert_eq!(off["later"], json!({"part": JOB, "minutes": 60}), "{off}");
+    let tap = |now: &Value| {
+        json!({"action": "turn_off", "input": [], "version": now["version"],
+            "reading": now["reading"], "shown": off["shown"]})
+    };
+    let (_, why) = desk.host.refused(&at(&desk.artifact, "/act"), &tap(&now));
+    assert!(why.contains("https://ci.example/1"), "{why}");
+    assert_eq!(desk.wishes(), 0);
+
+    // If nobody can say what is at work, an old run could count for the new line.
+    jobs(json!("nobody knows"));
+    let (_, why) = desk.host.refused(&at(&desk.artifact, "/act"), &tap(&now));
+    assert!(why.contains("Nobody can tell now what is at work"), "{why}");
+    assert_eq!(desk.wishes(), 0);
+
+    // The old run failed. That says nothing about the line that comes now.
+    let old = job(JOB, "1", "failed", Some("timed_out"));
+    jobs(json!([old]));
+    let now = desk.until_asked(1, "asked");
+    let line = format!("/off {}", text(&version));
+    assert_eq!(desk.outside.says("new-menu")["line"], *line);
+    assert_eq!(now["actions"][0]["state"], "asked");
+
+    // A fault of the machines: nobody but the page hears of it, and Orchard asks again.
+    let flaky = job(JOB, "2", "failed", Some("timed_out"));
+    let now = jobs(json!([flaky, old]));
+    let request = &now["actions"][0]["request"];
+    assert_eq!(
+        (
+            &request["state"],
+            &request["why"],
+            &request["outcome"],
+            &request["link"]
+        ),
+        (
+            &json!("failed"),
+            &json!("flaky"),
+            &json!("timed_out"),
+            &json!("https://ci.example/2")
+        )
+    );
+    assert!(request["nextAt"].is_string(), "{request}");
+    assert_eq!(failed(&news()), None);
+    desk.pause_over();
+    desk.look();
+    desk.until_asked(2, "asked");
+
+    // A test of the content failed as well, so another try would not help and the agent hears it.
+    let now = jobs(json!([
+        job(JOB, "3", "failed", Some("timed_out")),
+        flaky,
+        old,
+        job("bot/smoke", "4", "failed", None)
+    ]));
+    let request = &now["actions"][0]["request"];
+    assert_eq!(
+        (&request["why"], &request["stopped"], &request["also"]),
+        (&json!("real"), &json!("real"), &json!(["bot/smoke"]))
+    );
+    let heard = news();
+    let failed = failed(&heard).unwrap_or_else(|| panic!("{heard}"));
+    assert_eq!(
+        failed["request"],
+        json!({"state": "failed", "why": "real", "part": JOB, "outcome": "timed_out", "also": ["bot/smoke"]})
+    );
+    assert_eq!(
+        failed["othersWrote"]["link"], "https://ci.example/3",
+        "{failed}"
+    );
+    assert_eq!(desk.wishes(), 2);
     desk.stop();
 }
