@@ -44,7 +44,8 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
-/// `--script FILE [--run N] [--mcp PROGRAM ARGS...]`
+/// `--script FILE [--run N] [--session NAME] [--mcp PROGRAM ARGS...]`. With a name it says with each
+/// call which session it is, as Codex does.
 pub fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     match follow(&args) {
@@ -66,6 +67,7 @@ fn follow(args: &[String]) -> Fallible<u8> {
     let mcp = args.iter().position(|a| a == "--mcp");
     let mut actor = Actor {
         mcp: mcp.map_or(&[], |at| &args[at + 1..]),
+        session: after("--session"),
         connection: None,
         answer: Value::Null,
     };
@@ -96,6 +98,7 @@ fn steps(script: &str, run: u64) -> Vec<&str> {
 
 struct Actor<'a> {
     mcp: &'a [String],
+    session: Option<&'a String>,
     connection: Option<Connection>,
     answer: Value,
 }
@@ -178,7 +181,11 @@ impl Actor<'_> {
             self.connection = Some(Connection::open(self.mcp)?);
         }
         let connection = self.connection.as_mut().ok_or("no connection")?;
-        let result = connection.ask("tools/call", &json!({ "name": tool, "arguments": input }))?;
+        let mut params = json!({ "name": tool, "arguments": input });
+        if let Some(session) = self.session {
+            params["_meta"] = json!({ "sessionId": session });
+        }
+        let result = connection.ask("tools/call", &params)?;
         let text = result["content"][0]["text"].as_str().unwrap_or("");
         self.answer = match &result["structuredContent"] {
             // Orchard adds a sentence for the model after the answer.

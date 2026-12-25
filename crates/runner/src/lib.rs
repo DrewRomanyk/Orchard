@@ -44,7 +44,7 @@ pub use git::{
     Opened, Place, Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack,
     Upstream, Words, WouldJoin, Written, author, incoming, park, remove,
 };
-pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
+pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
 pub use guard::stop_guarded;
 pub use only_gateway::{Goal, OnlyGateway};
 pub use port::{Listening, free_port};

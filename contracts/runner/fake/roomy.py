@@ -1,4 +1,5 @@
 """The fake as a runner that needs a room around its agent. Orchard builds it and holds it."""
+import stat
 import sys
 import time
 from pathlib import Path
@@ -45,8 +46,11 @@ class Roomy(Runner):
         return told
 
     def is_ready(self, ask):
-        """The program in the room says so. A real one is seen by its product."""
-        return (Path(ask["files"]) / "home/ready").exists()
+        """The program in the room says so. A real one is seen by its product. No link counts."""
+        try:
+            return stat.S_ISREG((Path(ask["files"]) / "home/ready").lstat().st_mode)
+        except OSError:
+            return False
 
     def wait_for_the_room(self, ask):
         """Without holding the run, so a stop gets past it."""

@@ -1631,13 +1631,8 @@ mod tests {
             port,
             key,
             feed: feed.clone(),
-            tools: RoomTools {
-                router: axum::Router::new(),
-                limits: Arc::default(),
-                stopping: tokio::sync::watch::channel(false).1,
-                connections: tokio::sync::watch::channel(()).0,
-                runtime: tokio::runtime::Handle::current(),
-            },
+            tools: RoomTools::none(),
+            room_tools: RoomTools::none(),
         };
         assert!(parts.outside.set(outside).is_ok());
         (orchard, tool, feed, dir)

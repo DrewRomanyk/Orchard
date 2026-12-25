@@ -348,6 +348,12 @@ pub struct Hold {
 }
 
 impl Hold {
+    /// What `ORCHARD_HOLD_AT` has to say for it.
+    pub fn at(place: &Place, points: &str) -> (String, Self) {
+        let (file, here) = (place.path("hold"), place.path("hold.here"));
+        (format!("{points}={}", file.display()), Self { file, here })
+    }
+
     pub fn on(&self) {
         fs::write(&self.file, "").unwrap();
     }
@@ -495,11 +501,8 @@ impl Orchard {
 
     /// Waits at one of these points, with `|` between them, once [`Hold::on`] says so.
     pub fn start_and_hold_at(place: &Place, points: &str) -> (Self, Hold) {
-        let file = place.path("hold");
-        let at = format!("{points}={}", file.display());
-        let here = place.path("hold.here");
-        let started = Self::start_as(place, Some(("ORCHARD_HOLD_AT", &at)));
-        (started, Hold { file, here })
+        let (at, hold) = Hold::at(place, points);
+        (Self::start_as(place, Some(("ORCHARD_HOLD_AT", &at))), hold)
     }
 
     /// With one more variable.
@@ -509,6 +512,10 @@ impl Orchard {
 
     /// Another copy of the program, wherever it is.
     pub fn start_build(program: &Path, place: &Place, variable: Option<(&str, &str)>) -> Self {
+        Self::start_with(program, place, variable.as_slice())
+    }
+
+    pub fn start_with(program: &Path, place: &Place, variables: &[(&str, &str)]) -> Self {
         let (data, scripts) = (place.data(), place.scripts());
         let packs = place.path("packs");
         let mut own = vec![
@@ -536,21 +543,21 @@ impl Orchard {
         }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
-        let rest = match variable {
-            Some(("HOME", _)) => path_for_another_home(),
-            _ => path(),
+        let rest = match variables.iter().any(|(name, _)| *name == "HOME") {
+            true => path_for_another_home(),
+            false => path(),
         };
         let path = format!("{}:{rest}", tools.display());
-        Self::serve(program, &own, variable, &path)
+        Self::serve(program, &own, variables, &path)
     }
 
     /// A made-up project in a folder of its own, for a first look.
     pub fn demo() -> Self {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        Self::serve(&program, &["--demo".as_ref()], None, &path())
+        Self::serve(&program, &["--demo".as_ref()], &[], &path())
     }
 
-    fn serve(program: &Path, more: &[&OsStr], variable: Option<(&str, &str)>, path: &str) -> Self {
+    fn serve(program: &Path, more: &[&OsStr], variables: &[(&str, &str)], path: &str) -> Self {
         let mut command = Command::new(program);
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
@@ -566,7 +573,7 @@ impl Orchard {
             .env("USER", "Drew")
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        command.envs(variable);
+        command.envs(variables.iter().copied());
         let mut program = command.spawn().unwrap();
         let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
         let mut before = Vec::new();
@@ -1072,14 +1079,18 @@ pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<V
 /// The same with the words that the agent reads.
 pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<String, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
-    let run = format!("private/runs/{id}-{generation}/secret/token");
-    let path = place.data().join(run);
+    let run = format!("private/runs/{id}-{generation}");
+    // A run in a closed room has the second one.
+    let paths = ["secret/token", "for-room/token"].map(|token| place.data().join(&run).join(token));
     let began = Instant::now();
-    while !path.is_file() {
+    let path = loop {
+        if let Some(path) = paths.iter().find(|path| path.is_file()) {
+            break path;
+        }
         assert!(began.elapsed().as_secs() < 20, "no run");
         sleep(Duration::from_millis(30));
-    }
-    let run = orchard_host::RunFile::read(&path).unwrap();
+    };
+    let run = orchard_host::RunFile::read(path).unwrap();
     let (host, token, body) = (run.host, &run.token, given.to_string());
     let request = format!(
         "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
