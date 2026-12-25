@@ -483,8 +483,8 @@ sent! {
         /// A worker's question may start it. Always false on a Claude plan.
         starts_itself: bool,
         status: LeadStatus,
-        /// Questions it may still take before the owner acts on the project.
-        left: i64,
+        /// Questions and results that it got since the owner last did something in the project.
+        had: i64,
         /// Asking it needs the owner to say they looked at what its last run did.
         needs_review: bool,
         /// Questions it has not settled yet. Its next run gets them.

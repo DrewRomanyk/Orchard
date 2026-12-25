@@ -877,7 +877,7 @@ pub fn lead(status: LeadStatus) -> Lead {
         starts_itself: true,
         asks: working.then(asks),
         status,
-        left: 9,
+        had: 9,
         needs_review: status == LeadStatus::Stopped,
         waiting: vec![Message {
             id: s("m-3"),

@@ -269,7 +269,7 @@ test("where no result reaches the Lead by itself, that stands before every choic
   const lead = page.getByRole("region", { name: "Project Lead" });
   await expect(lead).toContainText("Of 1 workflow. Who accepts results");
   await expect(lead).toContainText("By itself, when a worker asks or leaves a result that it may accept");
-  await expect(lead).toContainText("It may take 7 more questions or results.");
+  await expect(lead).toContainText("It got 3 questions or results.");
   orchard.mock.accepts.get("prj-orchard")!.shift();
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(lead).toContainText("Only for older tasks. Who accepts results");

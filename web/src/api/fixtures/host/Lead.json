@@ -1,7 +1,7 @@
 [
   {
     "accountId": "codex",
-    "left": 9,
+    "had": 9,
     "needsReview": false,
     "startsItself": true,
     "status": "idle",
@@ -21,7 +21,7 @@
       "model": "big"
     },
     "detail": "It is busy.",
-    "left": 9,
+    "had": 9,
     "needsReview": false,
     "run": {
       "accountId": "codex",
@@ -48,7 +48,7 @@
   },
   {
     "accountId": "codex",
-    "left": 9,
+    "had": 9,
     "needsReview": true,
     "startsItself": true,
     "status": "stopped",
