@@ -216,11 +216,21 @@ function OutOfSight({ asks, came }: { asks: Came[]; came: Came | undefined }) {
     watch.observe(heading);
     return () => watch.disconnect();
   }, [key, at]);
-  if (!next || hidden?.key !== key) return null;
+  const now = next && hidden?.key === key ? { ...next, title: next.says ?? hidden!.title } : undefined;
+  // It can go by itself, as after an answer in another window. A finger on its way must not reach what is beneath it.
+  const [line, setLine] = useState(now);
+  if (now && !line) setLine(now);
+  const over = line !== undefined && line.key !== now?.key;
+  useEffect(() => {
+    if (!over) return undefined;
+    const timer = setTimeout(() => setLine(undefined), 700);
+    return () => clearTimeout(timer);
+  }, [over]);
+  if (!line) return null;
   return (
-    <div role="status" className={cn(cardVariants({ tone: next.says === undefined ? "needs" : "calm" }), "sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 shadow-pop")}>
-      <p className="min-w-0 wrap-anywhere"><Inert text={next.says ?? hidden!.title} /></p>
-      <Button variant="outline" onClick={() => document.getElementById(next.at)?.focus()}>{next.says === undefined ? "Show the question" : "Show what happened"}</Button>
+    <div role="status" className={cn(cardVariants({ tone: line.says === undefined ? "needs" : "calm" }), "sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 shadow-pop")}>
+      <p className="line-clamp-2 min-w-0 wrap-anywhere"><Inert text={line.title} /></p>
+      <Button variant="outline" disabled={over} focusableWhenDisabled onClick={() => document.getElementById(line.at)?.focus()}>{line.says === undefined ? "Show the question" : "Show what happened"}</Button>
     </div>
   );
 }

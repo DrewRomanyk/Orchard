@@ -334,15 +334,57 @@ test("the page stays where the owner answered, and the question that follows is 
   expect(await top()).toBe(there);
 });
 
+/** The line at the edge of the page that leads to what is out of sight. */
+const edge = (page: Page) => page.getByRole("status").filter({ has: page.getByRole("button", { name: /^Show (the question|what happened)$/ }) });
+
 test("a question that was there before is not named again", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
+  // The mock forgets what waits once the page has seen it.
+  Object.defineProperty(orchard.mock.artifacts.all.get("art-pull")!, "seen", { get: () => 3, set: () => {} });
   await orchard.open(PULL);
-  const held = page.getByRole("heading", { name: "Should an agent read this?" });
-  await expect(held).toBeAttached();
-  await expect(held).not.toBeInViewport();
-  // Long enough for the page to look what is in sight.
-  await page.evaluate(async () => { for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame); });
-  expect(await page.getByRole("button", { name: "Show the question" }).count()).toBe(0);
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
+  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  // A question would go before it.
+  await expect(edge(page)).toContainText("It stands there now.");
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
+});
+
+test("a line that goes by itself keeps its place for a finger on its way, and stays short", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const pull = artifacts.all.get("art-pull")!;
+  pull.seen = 5;
+  artifacts.ends = { state: "refused", says: "It is long. ".repeat(40) };
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  await expect(edge(page)).toContainText("It is long.");
+  expect((await edge(page).getByRole("paragraph").boundingBox())!.height).toBeLessThan(50);
+  writes(artifacts, "Is it for everybody?");
+  const shows = page.getByRole("button", { name: "Show the question" });
+  await expect(shows).toBeVisible();
+  // Watches before anything goes.
+  const kept = await shows.evaluateHandle((button) => ({ ended: new Promise<{ there: boolean; ms: number }>((done) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    let off: { there: boolean; at: number } | undefined;
+    new MutationObserver((_, watch) => {
+      const waits = button.isConnected && button.ariaDisabled === "true";
+      if (!off && (waits || !button.isConnected || !button.textContent.includes("question"))) {
+        off = { there: button.contains(document.elementFromPoint(x + width / 2, y + height / 2)), at: performance.now() };
+      }
+      if (waits || !off) return;
+      watch.disconnect();
+      done({ there: off.there, ms: performance.now() - off.at });
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  }) }));
+  artifacts.settled.add("link-pull 6");
+  artifacts.changed(pull);
+  const { there, ms } = await kept.evaluate(({ ended }) => ended);
+  expect(there).toBe(true);
+  expect(ms).toBeGreaterThan(600);
 });
 
 test("what comes in a part of the page that is out of sight is named, with a way there", async ({ page, orchard }) => {
@@ -356,7 +398,7 @@ test("what comes in a part of the page that is out of sight is named, with a way
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   await expect(question(page)).toBeHidden();
-  const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: /^Show / }) });
+  const line = edge(page);
   await expect(line).toContainText("It stands there now.");
   await expect(line.getByRole("button", { name: "Show what happened" })).toBeInViewport({ ratio: 1 });
   writes(orchard.mock.artifacts, "Is it for everybody?");
