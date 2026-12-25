@@ -145,7 +145,7 @@ fn the_owner_asks_reads_and_asks_on_without_a_project() {
 #[test]
 fn an_agent_in_a_thread_has_no_way_to_a_project() {
     let place = Place::new();
-    place.script("thread", "call get_brief {}\nhang\n");
+    place.script("thread", "hang\n");
     let orchard = Orchard::start(&place);
     orchard.allow_spending();
     let project = orchard.add_project(&place);
@@ -159,8 +159,6 @@ fn an_agent_in_a_thread_has_no_way_to_a_project() {
             assert_eq!(why, "This run has no such tool.", "{tool}");
         }
     }
-    let unanswered = call(&place, &run, "finish", &json!({ "note": "Bye" })).unwrap_err();
-    assert!(unanswered.contains("waits for an answer"), "{unanswered}");
     for tool in ["get_brief", "take_messages"] {
         let told = call(&place, &run, tool, &json!({})).unwrap().to_string();
         for secret in ["Bells", "Quiet hours", text(&json!(project))] {
@@ -170,6 +168,9 @@ fn an_agent_in_a_thread_has_no_way_to_a_project() {
     let wrong = json!({ "answers": 7, "text": "Hm" });
     let refused = call(&place, &run, "reply_to_owner", &wrong).unwrap_err();
     assert!(refused.contains("Nothing was sent."), "{refused}");
+    let bye = json!({ "note": "Bye" });
+    let unanswered = call(&place, &run, "finish", &bye).unwrap_err();
+    assert!(unanswered.contains("waits for an answer"), "{unanswered}");
     // Nor does anything of a task open it.
     let phase = text(&run["id"]);
     let stop = json!({ "generation": 1 });
@@ -179,6 +180,22 @@ fn an_agent_in_a_thread_has_no_way_to_a_project() {
             .0,
         404
     );
+}
+
+#[test]
+fn a_thread_does_not_end_without_its_brief() {
+    let place = Place::new();
+    place.script("thread", "hang\n");
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = started(&orchard, "Why is it slow?");
+    let run = run_of(&place, 1);
+    call(&place, &run, "take_messages", &json!({})).unwrap();
+    let answer = json!({ "answers": 1, "text": "The cache is missing." });
+    call(&place, &run, "reply_to_owner", &answer).unwrap();
+    ends_only_with_its_brief(&place, &run, "finish", &json!({ "note": "Said why" }));
+    until(&orchard, &thread, "idle");
+    assert!(orchard.stop().success());
 }
 
 /// A message without an answer waits, also over a crash, until the owner taps.

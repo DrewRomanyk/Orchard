@@ -381,6 +381,20 @@ impl Orchard {
         ))
     }
 
+    /// Whoever never got its brief worked without the design, and one that read only a part of it may
+    /// have missed something.
+    fn may_end(&self, worker: &Holder) -> Reply<()> {
+        if self.live.never_got(worker, Tool::GetBrief) {
+            return Err(refuse(
+                Problem::Invalid,
+                "You never got your brief, so nothing was saved. Call get_brief, read all of it, \
+                 and compare your work with it. Then try this again.",
+            ));
+        }
+        self.has_read(worker, Tool::GetBrief)?;
+        self.has_read(worker, Tool::TakeMessages)
+    }
+
     /// The deliveries behind the IDs a model names, without those it handled before. A Lead may
     /// name a question by its own ID.
     async fn unhandled(&self, worker: &Holder, named: &[Id]) -> Reply<Vec<i64>> {
@@ -1002,8 +1016,7 @@ impl WorkerDesk for Orchard {
         if let Some(made) = self.made(&worker, call).await? {
             return proposed(&made);
         }
-        self.has_read(&worker, Tool::GetBrief)?;
-        self.has_read(&worker, Tool::TakeMessages)?;
+        self.may_end(&worker)?;
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
         // The store asks again. Here nobody first repairs a place in a list that they may not have.
@@ -1268,8 +1281,7 @@ impl WorkerDesk for Orchard {
         if let Some(made) = self.made(&worker, call).await? {
             return saved(&made);
         }
-        self.has_read(&worker, Tool::GetBrief)?;
-        self.has_read(&worker, Tool::TakeMessages)?;
+        self.may_end(&worker)?;
         let written = self.write(&worker, &finish.note, &finish.handled).await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::Finish, left_out);

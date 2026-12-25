@@ -423,6 +423,7 @@ fn a_result_waits_for_its_turn_to_be_written() {
     let (place, orchard, _, task) = a_task("hang\n");
     let view = orchard.start_phase(&task, BUILD);
     until_noted(&place);
+    call(&place, phase(&view, BUILD), "get_brief", &json!({})).unwrap();
     let (begun, is_begun) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
@@ -497,6 +498,7 @@ fn a_call_that_waits_when_orchard_stops_is_answered() {
     let (place, orchard, _, task) = a_task("hang\n");
     let view = orchard.start_phase(&task, BUILD);
     until_noted(&place);
+    call(&place, phase(&view, BUILD), "get_brief", &json!({})).unwrap();
     let (begun, is_begun) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
@@ -1319,6 +1321,7 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     };
     let (before, name) = ("Check the evidence", "Challenge the behavior");
     let view = start(before);
+    tool(&view, before, "get_brief", json!({}));
     tool(&view, before, "save_progress", json!({ "note": "Read it" }));
     orchard.until_checked(task, before);
     let done = json!({ "summary": "All there", "gaps": ["No phone"] });
@@ -2930,6 +2933,7 @@ hang
         .collect();
     assert_eq!(texts, ["What is left?", "Two tasks are left.", "Which?"]);
     assert_eq!(orchard.get(&path)[2]["state"], "with_lead");
+    call(&place, &lead, "get_brief", &json!({})).unwrap();
     let silent = call(&place, &lead, "finish", &json!({ "note": "n" })).unwrap_err();
     assert!(silent.contains("reply_to_owner"), "{silent}");
 }

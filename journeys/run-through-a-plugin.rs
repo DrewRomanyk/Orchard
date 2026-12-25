@@ -536,6 +536,22 @@ hang
     shop.host.stop();
 }
 
+#[test]
+fn a_run_through_a_plugin_does_not_end_without_its_brief() {
+    let shop = Workshop::new("yes", "hang\n");
+    let task = shop.begin();
+    let view = shop.host.until_status(&task, "Implement", "working");
+    let done = json!({ "summary": "Done", "gaps": [] });
+    ends_only_with_its_brief(
+        &shop.place,
+        phase(&view, "Implement"),
+        "finish_phase",
+        &done,
+    );
+    shop.host.until_status(&task, "Implement", "result");
+    shop.host.stop();
+}
+
 /// Without a list the owner has to know the name of a model by heart.
 #[test]
 fn a_plugin_is_asked_for_its_models_when_the_owner_looks_and_its_list_forbids_nothing() {
