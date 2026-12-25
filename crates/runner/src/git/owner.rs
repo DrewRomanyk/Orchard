@@ -349,6 +349,13 @@ impl Project {
                 .arg(format!("+{from}:{to}"))
                 .output_within(FETCHING, b"")?;
             if !fetched.status.success() {
+                let there = Git::at(window).args(["show-ref", "--verify", "--quiet", &from]);
+                if !there.output(b"")?.status.success() {
+                    return refused(format!(
+                        "There is no branch {branch} with a commit in this folder. In a new \
+                         repository, make the first commit there. Otherwise name another branch."
+                    ));
+                }
                 let said = plain(fetched.stderr.trim_ascii(), 300);
                 return refused(format!("The branch {branch} could not be read: {said}"));
             }

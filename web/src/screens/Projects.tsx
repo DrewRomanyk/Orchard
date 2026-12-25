@@ -237,8 +237,8 @@ function ProjectForm() {
       <fieldset>
         <legend>Checks</legend>
         <p className="quiet">
-          Orchard runs these on every saved commit. Each one is a single program with its arguments, so shell signs such
-          as && and | do not work.
+          Orchard runs these on every saved commit. Each one is a single program with its arguments. For shell signs
+          such as && and |, write <code>sh -c '…'</code>.
         </p>
         {draft.checks.map((check, i) => {
           const words = splitCommand(check.line);

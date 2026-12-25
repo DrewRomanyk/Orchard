@@ -920,3 +920,15 @@ for (const allowed of [true, false]) {
     await audit(page);
   });
 }
+
+test("somebody new signs in with a command that is there, and is led to a first project", async ({ page, orchard }) => {
+  const { world } = orchard.mock;
+  for (const all of [world.projects, world.tasks, world.initiatives, world.threads, world.drafts, world.proposals]) all.length = 0;
+  await page.goto(orchard.url);
+  await expect(page.getByText("target/release/orchard link", { exact: true })).toBeVisible();
+  await orchard.open();
+  await page.getByRole("link", { name: "Add a project", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add a project");
+  await expect(page.getByRole("group", { name: "Checks" })).toContainText("sh -c '…'");
+  await audit(page);
+});
