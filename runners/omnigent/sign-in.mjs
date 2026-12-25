@@ -7,8 +7,8 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { Lasting } from "./lasting.mjs";
-import { access, address, ask, Away, plain, revoke, who } from "./server.mjs";
+import { Lasting } from "./notes.mjs";
+import { access, address, ask, Away, plain, refuseAdmin, revoke, who } from "./server.mjs";
 
 const lasting = new Lasting();
 const isText = (value) => typeof value === "string" && value !== "";
@@ -85,9 +85,10 @@ async function signOut() {
 /** The server already keeps this sign-in. So if it is of no use here, it has to end there too. */
 async function keep(signIn) {
   try {
-    const user = await who(signIn.server, await access(signIn));
-    lasting.allow({ ...signIn, user });
-    return user;
+    const me = await who(signIn.server, (await access(signIn)).token);
+    refuseAdmin(me);
+    lasting.allow({ ...signIn, user: me.user });
+    return me.user;
   } catch (error) {
     const ended = await revoke(signIn).then(() => true, () => false);
     if (ended) throw error;

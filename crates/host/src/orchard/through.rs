@@ -522,7 +522,8 @@ impl Orchard {
             };
             if let Some((what, why)) = trouble {
                 blind += 1;
-                if blind == BLIND && told.insert(what) {
+                // Also if the trouble is another one by now. Each is told once.
+                if blind >= BLIND && told.insert(what) {
                     let line = format!(
                         "The plugin {id} {what}. That does not end it, and what it hands in \
                          counts. Stop it if this stays so. {why}"

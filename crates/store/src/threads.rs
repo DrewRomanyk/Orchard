@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// How many characters of all threads together a Lead gets at once.
-const FOR_LEAD: usize = 60_000;
+pub const FOR_LEAD: usize = 60_000;
 
 /// A folder of the owner's that a thread reads.
 #[derive(Clone, Debug, PartialEq, Eq)]

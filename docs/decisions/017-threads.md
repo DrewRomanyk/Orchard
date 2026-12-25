@@ -1,6 +1,6 @@
 # 017 · A thread that belongs to no project
 
-Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are the first four [steps](#steps):** the owner can start a thread on the page, give it a folder to read, write in it and read it. The Host can also hand a thread to a Lead, and knows which tasks came from it. The page does not offer that yet.
+Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are all [steps](#steps):** the owner can start a thread on the page, give it a folder to read, write in it, read it, and turn it into a task. Only "Put away" is not there yet.
 
 Not every thought starts as a task. In a thread, the owner writes, an agent answers, and it goes on. If it becomes work, the owner hands it to a Lead.
 

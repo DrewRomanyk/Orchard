@@ -96,9 +96,9 @@ The owner can approve that phases of a task start by themselves, with the approv
 
 ### A question may start the project Lead
 
-**Accepted by Drew on 2026-12-21, and on 2026-12-22 without a fixed number of questions. The limit of 10 below is still in the code, see [issue 9](https://github.com/DrewRomanyk/Orchard/issues/9).**
+**Accepted by Drew on 2026-12-21, and on 2026-12-22 without a fixed number of questions.**
 
-This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything. [Decision 012](012-who-decides.md) proposes how the owner can let it approve and accept. That is not built.
+This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything. [Decision 012](012-who-decides.md) proposes how the owner can let it approve and accept. That is not built.
 
 ### The owner writes to the project Lead
 
@@ -147,7 +147,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 Such an account follows the row "API key" above, also with Claude Code, because the terms of the providers for plans do not speak about it. `core` has that as [`route_by_use`](../../crates/core/src/lib.rs), and no plan can get it: the Host and the store each have to know the account as one that is paid by use, and the stricter answer holds.
 
 - **It asks at first,** unlike the row, because every run costs money and Orchard does not count it. Only the owner's tap under Accounts changes that.
-- **A question starts the Lead only with three decisions of the owner:** that one, the one in the project, and No limit. The limit of 10 questions stays, and a [pause](#a-paused-project) holds in any case.
+- **A question starts the Lead only with three decisions of the owner:** that one, the one in the project, and No limit. A [pause](#a-paused-project) holds in any case.
 - **Chosen comments and a restart after a failure** follow the same choice in `core`. Nothing in Orchard uses it for them yet. Whoever builds one of them first lets the page say so, and an earlier yes does not count for it before that.
 - **A shared job and a message from somebody unknown** never start it by themselves.
 - **It asks again** if the address, the models, a header or the command change, like an approval beforehand. The same holds if a plan takes its place. An account that was taken away and comes back is a new one, also for the budget and for what was approved beforehand, once Orchard started without it.

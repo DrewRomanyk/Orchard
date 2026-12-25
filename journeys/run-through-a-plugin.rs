@@ -1548,7 +1548,8 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
     let dark = json!({ "proves": "yes", "blind": true });
     behaves(&shop.place, &dark);
     shop.until_said(&task, lost);
-    behaves(&shop.place, &json!({ "proves": "yes" }));
+    // It may say in both ways that it does not know which model it asked for.
+    behaves(&shop.place, &json!({ "proves": "yes", "asked": null }));
     shop.until_said(&task, "Orchard sees this agent again.");
     behaves(&shop.place, &dark);
     let began = Instant::now();
@@ -1556,6 +1557,14 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
         assert!(began.elapsed().as_secs() < 20, "{}", shop.log(&task));
         std::thread::sleep(Duration::from_millis(100));
     }
+    // A line that nobody can read is told as well, with the reason.
+    behaves(&shop.place, &json!({ "proves": "yes", "model": 5 }));
+    shop.until_said(
+        &task,
+        "does not say how this agent is. That does not end it",
+    );
+    let log = shop.log(&task);
+    assert!(log.contains("Orchard cannot read its answer."), "{log}");
     shop.host.stop();
 }
 

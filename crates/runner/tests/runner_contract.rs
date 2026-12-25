@@ -2,6 +2,8 @@
 
 #[path = "runner_contract/bridge.rs"]
 mod bridge;
+#[path = "runner_contract/schema.rs"]
+mod schema;
 
 use std::{
     collections::VecDeque,

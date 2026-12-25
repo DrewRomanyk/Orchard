@@ -304,7 +304,8 @@ pub(super) const SAID: usize = 1000;
 /// The model that answered, or else the one that the product was asked for.
 fn named(facts: &Facts) -> Option<Named> {
     let answered = facts.model.is_some();
-    let model = said(facts.model.as_ref().or(facts.asked.as_ref())?);
+    let asked = facts.asked.as_ref().and_then(Option::as_ref);
+    let model = said(facts.model.as_ref().or(asked)?);
     (!model.is_empty()).then_some(Named { model, answered })
 }
 

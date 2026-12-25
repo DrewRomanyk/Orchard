@@ -1186,7 +1186,7 @@ pub fn project(
                 store::LeadStatus::Working => LeadStatus::Working,
                 store::LeadStatus::Stopped => LeadStatus::Stopped,
             },
-            left: lead.left,
+            had: lead.had,
             needs_review,
             waiting: lead.waiting.iter().map(message).collect(),
             run: lead.run.as_ref().map(run),
