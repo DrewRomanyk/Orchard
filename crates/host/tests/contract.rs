@@ -269,6 +269,29 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
+    let unread = WhatIsLeft {
+        limits: vec![],
+        more: false,
+        why: Some("Orchard could not read from Codex what is left.".into()),
+        ..what_is_left()
+    };
+    let not_asked = WhatIsLeft {
+        read_at: None,
+        ..unread.clone()
+    };
+    let being_read = WhatIsLeft {
+        reading: true,
+        why: None,
+        ..not_asked.clone()
+    };
+    let read = [what_is_left(), unread, not_asked, being_read];
+    add("WhatIsLeft", read.iter().map(json).collect());
+    let alone = LeftOf {
+        of: None,
+        ..what_is_left().limits[0].clone()
+    };
+    let resets = what_is_left().limits[1].clone();
+    add("LeftOf", vec![json(&alone), json(&resets)]);
     add("KeptAnswer", vec![json(&kept_answer())]);
     let risk = Risk {
         accepted_at: None,

@@ -1,11 +1,13 @@
-use std::{env, fs, io::ErrorKind, path::Path, path::PathBuf, time::Duration};
+use std::{
+    env, fs, io::ErrorKind, path::Path, path::PathBuf, sync::atomic::AtomicBool, time::Duration,
+};
 
 use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, folded, installed,
-    instructions_stay_inside, probe, ran, reached_out, spellings,
+    LogLine, Reader, Stream, Trouble, WhatIsLeft, WhyNot, at, check, environment, failure, folded,
+    installed, instructions_stay_inside, left, probe, ran, reached_out, spellings,
     steers::{ANTIGRAVITY, CUSTOM, GEMINI},
     text,
 };
@@ -136,7 +138,7 @@ impl Antigravity {
     fn in_the_way(&self) -> Option<WhyNot> {
         hook_is_blind(&HOOK_READERS)
             .map(WhyNot::definite)
-            .or_else(|| self.own_servers())
+            .or_else(|| self.own_servers(&AtomicBool::new(false)))
             .or_else(|| self.own_setup())
     }
 
@@ -145,20 +147,16 @@ impl Antigravity {
     /// too, also with `agy models` and `agy usage`, but not with `agy mcp list`. So this comes
     /// before all of those. The disabled ones can be left alone once agy no longer starts them, and
     /// all of them once it can leave them out for one run.
-    fn own_servers(&self) -> Option<WhyNot> {
+    fn own_servers(&self, stop: &AtomicBool) -> Option<WhyNot> {
         let Some(mut servers) = self.servers_in_file() else {
             return Some(WhyNot::definite(
                 "Orchard cannot tell whether Antigravity has MCP servers of its own, because it \
                  cannot read ~/.gemini/config/mcp_config.json",
             ));
         };
-        let list = probe::ask(
-            &self.program,
-            &["mcp", "list"],
-            &[],
-            Duration::from_secs(10),
-        );
-        let list = match list {
+        let list = probe::question(&self.program, &["mcp", "list"], &[], &[]);
+        let list = probe::run_to_end(list, Duration::from_secs(10), stop);
+        let list = match list.ok().flatten() {
             None => return Some(WhyNot::slow("Antigravity")),
             Some(a) if !a.success => {
                 return Some(WhyNot::passing(
@@ -266,6 +264,26 @@ impl Adapter for Antigravity {
             version: Some(version),
             why_not: self.in_the_way().or_else(|| signed_out(&self.program)),
             who: None,
+        }
+    }
+
+    fn what_is_left(&self, stop: &AtomicBool) -> std::result::Result<WhatIsLeft, WhyNot> {
+        // It would start these too, and one may be new since the last look.
+        if let Some(why) = self.own_servers(stop) {
+            return Err(why);
+        }
+        // A server of its own would go on afterwards. These have to stand before the command.
+        let no_server = ["--no-server", "--settings", r#"{"sharedServer":"off"}"#];
+        let args = [&no_server[..], &["usage", "--json"]].concat();
+        let command = probe::question(&self.program, &args, &[], &[]);
+        // Google's service answers this too. Seen with agy 1.6.4.
+        match probe::answer_alone(command, left::LIMIT, stop) {
+            Err(_) => Err(WhyNot::no_version(&self.program, "Antigravity")),
+            Ok(None) => Err(WhyNot::slow("Antigravity")),
+            Ok(Some(answer)) => Some(answer)
+                .filter(|answer| answer.success)
+                .and_then(|answer| left::of_antigravity(&answer.out))
+                .ok_or_else(|| WhyNot::not_left("Antigravity")),
         }
     }
 

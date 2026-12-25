@@ -135,7 +135,7 @@ function whatIsLeft({ checks, merge, approvals, changes_requested, open_conversa
     changes_requested > 0 && `${count(changes_requested, "person wants", "people want")} changes.`,
     approvals === 0 && merge !== "ready" && `Nobody approved the newest commit${awaited.length ? `. ${awaited.map(({ name }) => name).join(", ")} ${awaited.length === 1 ? "is" : "are"} asked` : ""}.`,
     open_conversations > 0 && `${count(open_conversations, "conversation is", "conversations are")} open.`,
-    merge === "behind" && `It is ${count(behind, "commit")} behind its base.`,
+    merge === "needs_update" && `It is ${count(behind, "commit")} behind its base.`,
     stacked && "It builds on another open pull request.",
   ].filter(Boolean);
 }
@@ -144,7 +144,7 @@ function verdict({ fields, data }) {
   const { state, merge, base, merge_methods = "", in_queue } = fields;
   if (state !== "open") return h("section", { id: "top" }, h("p", { class: "verdict" }, state === "merged" ? `Merged into ${base}` : "Closed without a merge"));
   const left = whatIsLeft(fields, data);
-  const may = merge === "ready" || merge === "unstable";
+  const may = merge === "ready" || merge === "ready_without_all_checks";
   const [method = "squash"] = merge_methods.split(", ").filter(Boolean);
   return h("section", { id: "top" },
     h("p", { class: "verdict" }, in_queue ? `In the merge queue${data.queue ? `, at place ${data.queue.position}` : ""}` : may && !left.length ? "Nothing is left. GitHub would merge it now." : left.length ? `${left.length === 1 ? "One thing is" : `${left.length} things are`} left before it can go into ${base}` : "GitHub does not let it merge yet"),
@@ -189,8 +189,7 @@ function conversations({ data, entries, drafts }) {
     return h("li", { class: "talk" },
       h("p", { class: "mono quiet" }, line ? `${file}:${line}` : file, outdated && " · the line changed since"),
       said.slice(-3).map(({ by, text }) => h("div", { class: "said" }, h("b", {}, by ?? "Somebody"),
-        // Its first line names the place, and that stands above.
-        h("p", { class: "words" }, text.startsWith(file) ? text.split("\n").slice(1).join("\n") : text))),
+        h("p", { class: "words" }, text))),
       h("div", { class: "row" },
         draft ? button(`draft-${last}`, "Look at the prepared answer…", () => orchard.suggest("answer", draft.input, draft.id)) : button(`answer-${last}`, "Answer…", () => orchard.suggest("answer", { comment: last })),
         said.at(-1)?.link && out(`open-${last}`, "Open there", said.at(-1).link)));

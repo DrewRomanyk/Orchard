@@ -1509,6 +1509,17 @@ export type LeftBranch = {
   branch: string,
 };
 
+export type LeftOf = {
+  /** Such as "Weekly". */
+  name: string,
+  /** In whole percent, rounded down. */
+  left: number,
+  /** The models that share this limit, in the tool's words. Absent if it makes no groups. */
+  of?: string,
+  /** When it starts again. Absent if the tool does not say. */
+  resets?: string,
+};
+
 /**
  * These phases have no result, and nobody reviewed the work in them. The task counts as accepted
  * all the same. It ends if that result is reopened or a design is approved again.
@@ -3612,6 +3623,25 @@ export type WarnedTask = {
  */
 export type Weight = "blocks" | "matters" | "small";
 
+/** What an account's tool says about its limits. Orchard keeps it in memory only. */
+export type WhatIsLeft = {
+  /** In the tool's order. Empty if nobody knows. Then `why` says so, or it is being read. */
+  limits: Array<LeftOf>,
+  /** The tool said something else that can matter, and Orchard does not know what it means. */
+  more: boolean,
+  /**
+   * Orchard asks the tool right now, and nobody waits for that. Pages hear when it is done, like
+   * of any change. What stands here meanwhile is from the last time.
+   */
+  reading: boolean,
+  /**
+   * When Orchard asked, also without an answer that it understands. Absent if it did not,
+   * because the account is not ready or its tool does not say this.
+   */
+  readAt?: string,
+  why?: string,
+};
+
 /**
  * Who accepts the results of each workflow in a project, as the owner set it. Without a setting
  * the owner does.
@@ -3966,6 +3996,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WaitLine: { until: "Point" },
   Wanted: { how: "How" },
   Weight: ["blocks", "matters", "small"],
+  WhatIsLeft: { limits: "LeftOf" },
   WhoAccepts: { settings: "AcceptSetting", onlyByTap: "OnlyByTap" },
   WhoMay: ["owner", "lead", "worker", "by_itself"],
   Whose: ["place", "own_copy", "others_copy"],

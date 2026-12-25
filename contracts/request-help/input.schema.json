@@ -14,7 +14,7 @@
     "canContinue": { "description": "What a worker can still do without the answer.", "$ref": "#/$defs/text" },
     "attempts": { "description": "What you tried or read already, one thing in each.", "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50 },
     "evidenceRefs": { "description": "IDs or commits that support the question. They are shown as words.", "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true },
-    "subjectRevision": { "description": "The design approval you worked from, such as publication-2. It belongs only here, never in a text.", "$ref": "#/$defs/ref" },
+    "subjectRevision": { "description": "publication- and the number at `publication` in the `design` of your brief, such as publication-2. Not its `revision`. It belongs only here, never in a text.", "$ref": "#/$defs/ref" },
     "textFormat": { "enum": ["plain", "markdown"] },
     "designRef": {
       "description": "The part of the approved design that the question is about.",

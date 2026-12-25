@@ -74,7 +74,7 @@ Between two looks, a tab can meet a stranger. That is another program of this co
 
 **One look can fail for a moment.** A program anywhere on the computer with a line break in its name makes the list unreadable, and `nettop` can take too long. So a failed look takes the link away at once, and the try ends only if a second one fails too.
 
-So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that. **Known limit:** two Orchards on one computer can pick the same number at the same moment, and then one try or both end like that.
+So Orchard picks a number of its own range on which nobody listens, and starts. On a Mac that is not always the first one, so that a browser seldom finds anything there that it knows from before. [On Linux](#linux) it is. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that. **Known limit:** two Orchards on one computer can pick the same number at the same moment, and then one try or both end like that.
 
 ## The smallest first version
 
@@ -121,7 +121,7 @@ There a check has a network of its own, which no browser reaches. That proves wh
 7. **Limits** for the number of connections and for every wait, so that no program holds up Orchard or another run.
 8. **A check has no way in,** and its room is built exactly as before.
 
-It always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on. **The name of a try separates only what the browser keeps for it,** such as cookies. A tab of an earlier try goes on using the number, and after a reload it shows the program that has it now, under the old name. The page says beside the link to close such tabs. [Issue 457](https://github.com/DrewRomanyk/Orchard/issues/457) is about letting in only the link of this try.
+Here it always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on. **The name of a try separates only what the browser keeps for it,** such as cookies. A tab of an earlier try goes on using the number, and after a reload it shows the program that has it now, under the old name. The page says beside the link to close such tabs. [Issue 457](https://github.com/DrewRomanyk/Orchard/issues/457) is about letting in only the link of this try.
 
 Orchard gives the number back only after it has taken the link away, also when the program ends by itself. Until then, whoever opens the link gets no answer from anybody else.
 

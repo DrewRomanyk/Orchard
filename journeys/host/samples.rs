@@ -999,6 +999,25 @@ pub fn model() -> OfferedModel {
     }
 }
 
+pub fn what_is_left() -> WhatIsLeft {
+    let limit = |name: &str, left, resets: Option<&str>| LeftOf {
+        name: s(name),
+        left,
+        of: Some(s("Gemini Models")),
+        resets: resets.map(s),
+    };
+    WhatIsLeft {
+        limits: vec![
+            limit("Weekly", 11, Some("2026-12-29T01:42:22Z")),
+            limit("Five hours", 81, None),
+        ],
+        more: true,
+        reading: false,
+        read_at: Some(s(AT)),
+        why: None,
+    }
+}
+
 pub fn only_a_name() -> OfferedModel {
     OfferedModel {
         name: s("gateway-model"),

@@ -4,6 +4,7 @@ import type { ActOnArtifact, Artifact, ArtifactAction, DeclineAction, InputValue
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { changesSaid, clean, valueSaid, wrong } from "../ui/kinds.ts";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
@@ -122,8 +123,13 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
   );
 }
 
-/** Nobody can read the ID of an entry, so a sentence has who wrote it. */
-const named = (input: InputValue[], { entries }: Artifact): InputValue[] => input.map(({ name, value }) => ({ name, value: entries.find(({ id }) => id === value)?.by ?? value }));
+/** Nobody can read the ID of an entry, so a sentence has the first of its words. */
+const named = (input: InputValue[], { entries }: Artifact): InputValue[] => input.map(({ name, value }) => {
+  const about = entries.find(({ id }) => id === value);
+  if (!about) return { name, value };
+  const words = plain(about.text).split("\n").find((line) => line.trim() && line !== about.place) ?? "";
+  return { name, value: `“${words.length > 60 ? `${words.slice(0, 59)}…` : words}”` };
+});
 
 /** An input in one line, for a list. */
 export const inputSaid = (input: InputValue[], of: KindAction | undefined, artifact: Pick<Artifact, "entries">): string =>

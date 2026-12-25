@@ -606,8 +606,10 @@ fn say_what_runs(
                 "These runs may still work, and the older Orchard will not know that:\n  {}",
                 runs.join("\n  ")
             ),
-            "Start the newer Orchard once, so that it ends them, and stop it again. If it cannot \
-             do that any more, end their agents yourself.",
+            "Start the newer Orchard once, so that it ends them, and stop it again. If one went \
+             through a plugin that waits for your yes, first agree to that plugin on the Accounts \
+             page, because only it can end the agent. If the newer Orchard cannot do that any \
+             more, end their agents yourself.",
         ),
         None => (
             "Nobody can read in this data which runs may still work, and the older Orchard will \

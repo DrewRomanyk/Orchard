@@ -63,19 +63,19 @@ const VERSION = "9f31c2e7ab04d6c1f7e0b2a95d3c8841aa6f0e27";
 const OLDER = "41c0aa2f9d10b7e3c85a6f21d09e4b37cc18f562";
 
 function pullRequest(): Kept {
-  const long = entry("line-501", "Comment on a line", "mira", 40, "web/src/screens/Limit.tsx:48\nDoes this still fit with a <b>very</b> long account name? It ran over the button for me at 360 px.");
-  const nit = entry("line-502", "Comment on a line", "jonas", 31, "crates/host/src/data.rs:112\nThe name says plan, but this holds the account.");
+  const long = entry("line-501", "Comment on a line", "mira", 40, "Does this still fit with a <b>very</b> long account name? It ran over the button for me at 360 px.", { place: "web/src/screens/Limit.tsx:48" });
+  const nit = entry("line-502", "Comment on a line", "jonas", 31, "The name says plan, but this holds the account.", { place: "crates/host/src/data.rs:112" });
   const review = entry("review-77", "Review", "mira", 38, "Approved\nReads well now. Two small things inline.");
   const comment = manifest("pull-request").actions.find(({ name }) => name === "answer")!;
   const text = "Good catch. A long name now wraps, and a test holds it at 360 px. See 9f31c2e.";
   return {
     id: "art-pull", kindId: PULL, kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3,
     fields: reading(PULL, {
-      state: "open", draft: false, checks: "waiting", merge: "blocked", review: "approved", approvals: 1, older_approvals: 0, changes_requested: 0, reviews_awaited: 1, open_conversations: 2, conflicts: false, behind: 0, stacked: false,
+      state: "open", draft: false, checks: "waiting", merge: "not_allowed_yet", review: "approved", approvals: 1, older_approvals: 0, changes_requested: 0, reviews_awaited: 1, open_conversations: 2, conflicts: false, behind: 0, stacked: false,
       in_queue: false, auto_merge: false, from_fork: false, files: 6, added: 214, removed: 38, number: 482, repository: "orchard/orchard", base: "main", head: "orchard/show-who-pays", author: "drew", labels: "page", merge_methods: "squash, merge",
     }),
     links: [{ id: "link-pull", taskId: "t-pays", role: "The pull request of this task", wants: [{ event: "checks_failed", how: "wake" }, { event: "line_comment_written", how: "wake" }, { event: "new_commits", how: "observe" }], by: "owner", confirmed: true, number: 1 }],
-    entries: [nit, review, long, entry("line-490", "Comment on a line", "mira", 190, "web/src/screens/Limit.tsx:20\nCould this be a constant?", { olderVersion: OLDER })], more: false,
+    entries: [nit, review, long, entry("line-490", "Comment on a line", "mira", 190, "Could this be a constant?", { place: "web/src/screens/Limit.tsx:20", olderVersion: OLDER })], more: false,
     news: [
       { id: 5, event: "line_comment_written", says: "Somebody wrote about a line", at: at(31), reading: 14, entry: nit },
       { id: 4, event: "review_written", says: "Somebody reviewed it, or a review was dismissed", at: at(38), reading: 13, entry: review },
@@ -324,8 +324,8 @@ export class Artifacts {
         done.says = `Merged ${one.version?.slice(0, 7)} into main.`;
       } else if (name === "comment" || name === "answer") {
         const id = `line-${randomUUID().slice(0, 6)}`;
-        const about = one.entries.find((each) => each.id === get("comment"))?.text.split("\n")[0];
-        one.entries.unshift(entry(id, name === "answer" ? "Comment on a line" : "Comment", "drew", 0, `${about ? `${about}\n` : ""}${String(get("text"))}`, { ours: true }));
+        const about = one.entries.find((each) => each.id === get("comment"));
+        one.entries.unshift(entry(id, name === "answer" ? "Comment on a line" : "Comment", "drew", 0, String(get("text")), { ours: true, ...(about?.place && { place: about.place, replyTo: about.replyTo ?? about.id }) }));
         const data = JSON.parse(one.data) as { conversations: { comments: string[] }[] };
         data.conversations.find(({ comments }) => comments.includes(String(get("comment"))))?.comments.push(id);
         one.data = JSON.stringify(data);

@@ -412,12 +412,14 @@ impl Orchard {
     /// Orchard stops. Requests that wait for the database hear that, before their time is up.
     pub fn hurry(&self) {
         self.store.hurry();
+        self.tools.stop_reading();
     }
 
     /// Stops every agent and check, keeps unfinished edits and lets go of the database. False
     /// means that something was still running after `limit`. The next start looks after that.
     pub async fn close(&self, limit: Duration) -> bool {
         self.closing.send_replace(true);
+        self.tools.stop_reading();
         self.news.notify_waiters();
         self.stop_all();
         self.tokens.stop();
@@ -568,6 +570,19 @@ impl Orchard {
             self.maybe_free.notify_one();
         }
         Ok(())
+    }
+
+    /// No request waits for this: a browser has few connections, and a tool that hangs would take
+    /// them from everything else on the page. Closing waits, because it ends the tool.
+    fn begin_to_read_left(&self, id: &str, begins: accounts::Begins, at: String) {
+        let id = id.to_owned();
+        self.spawn(|orchard| async move {
+            let one = orchard.clone();
+            if let Err(refusal) = blocking(move || one.tools.read_left(&id, begins, at)).await {
+                eprintln!("What is left could not be read: {}", refusal.message);
+            }
+            orchard.everything_changed();
+        });
     }
 
     /// Asks the tool now and waits for the answer, but not longer than a page does.

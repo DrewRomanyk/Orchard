@@ -9,6 +9,7 @@ const HEAD = "7b1e0c64d2f95a83b6c1de4f0a92873c5d6e4f10";
 
 export class Refused extends Error {}
 export const signedIn = (host) => host === HOST;
+export const signIn = () => "The demo knows only one pull request, at https://github.com/tide/timer/pull/12.";
 
 const people = { mira: 4101, jo: 4102, "tide-bot": 4103, you: 4100 };
 const actor = (login) => ({ login, databaseId: people[login] });
@@ -69,13 +70,13 @@ function pullRequest(all) {
     createdAt: minutes(60, all.began), additions: 19, deletions: 3, changedFiles: 3, mergeable: "MERGEABLE", mergeStateStatus: merges, isInMergeQueue: false, isMergeQueueEnabled: false,
     reviewDecision: wanted ? "CHANGES_REQUESTED" : approved ? "APPROVED" : "REVIEW_REQUIRED",
     author: actor("you"), headRepositoryOwner: { login: "tide" },
-    repository: { nameWithOwner: "tide/timer", defaultBranchRef: { name: "main" }, mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false },
+    repository: { nameWithOwner: "tide/timer", defaultBranchRef: { name: "main" }, mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false, viewerDefaultMergeMethod: "SQUASH" },
     baseRef: { refUpdateRule: { requiredStatusCheckContexts: ["Tests", "README names every function"] }, rules: { nodes: [] }, compare: { behindBy: 0 } },
     autoMergeRequest: null, mergeQueueEntry: null, labels: { nodes: [{ name: "timer" }] },
     reviewRequests: whole(all.asked.map((login) => ({ asCodeOwner: false, requestedReviewer: { login } }))),
     comments: whole(all.comments.map((one) => said(one, "issuecomment-"))),
     reviews: whole(all.reviews.map(({ id, by, state, body, at }) => ({ fullDatabaseId: String(id), state, body, url: `${AT}#pullrequestreview-${id}`, createdAt: at, submittedAt: at, authorCanPushToRepository: true, commit: { oid: HEAD }, author: actor(by) }))),
-    opinions: whole(newest.map(({ state }) => ({ state, commit: { oid: HEAD } }))),
+    opinions: whole(newest.map(({ state }) => ({ state, authorCanPushToRepository: true, commit: { oid: HEAD } }))),
     threads: whole(all.threads.map(({ id, path, line, isResolved, comments }) => ({ id, path, line, isResolved, isOutdated: false, originalLine: line, originalStartLine: null, diffSide: "RIGHT", comments: whole(comments.map((one) => said(one, "discussion_r"))) }))),
     files: whole([["src/duration.js", 9, 2], ["tests/tide.test.js", 9, 1], ["README.md", 1, 0]].map(([path, additions, deletions]) => ({ path, changeType: "MODIFIED", additions, deletions }))),
     statusCheckRollup: { contexts: whole([check("README names every function", "Checks"), check("Tests", "Checks", ready)]) },
@@ -98,10 +99,10 @@ export async function graphql(_host, query, { number }) {
 export async function send(_host, method, path, body) {
   const all = read();
   const [, place, id, part] = path.match(/^\/repos\/tide\/timer\/(issues|pulls)\/(comments|12)(?:\/(.+))?$/) ?? [];
-  if (!place) throw new Refused("GitHub answered 404. Not Found");
+  if (!place) throw new Refused("GitHub does not show it.");
   if (method === "GET") {
     const first = all.threads.flatMap(({ comments }) => comments).find(({ fullDatabaseId }) => fullDatabaseId === part);
-    if (!first) throw new Refused("GitHub answered 404. Not Found");
+    if (!first) throw new Refused("GitHub does not show it.");
     return { id: Number(part), pull_request_url: `${AT.replace("/pull/", "/pulls/")}`, ...(first.replyTo && { in_reply_to_id: Number(first.replyTo) }) };
   }
   const said = { fullDatabaseId: String(all.next++), by: "you", body: body.body, at: minutes(0) };
@@ -118,13 +119,13 @@ export async function send(_host, method, path, body) {
   }
   if (part === "requested_reviewers") {
     const who = body.reviewers?.[0];
-    if (!Object.hasOwn(people, who)) throw new Refused("GitHub answered 422. Reviews may only be requested from collaborators.");
+    if (!Object.hasOwn(people, who)) throw new Refused("GitHub refused it: Reviews may only be requested from collaborators.");
     all.asked = [...new Set([...all.asked, who])];
     write(all);
     return { requested_reviewers: all.asked.map((login) => ({ login })), requested_teams: [] };
   }
   if (part === "merge") {
-    if (body.sha !== HEAD) throw new Refused("GitHub answered 409. Head branch was modified.");
+    if (body.sha !== HEAD) throw new Refused("GitHub refused it: Head branch was modified.");
     write({ ...all, state: "MERGED" });
     return { sha: "c0ffee5a11d0b7e2" };
   }

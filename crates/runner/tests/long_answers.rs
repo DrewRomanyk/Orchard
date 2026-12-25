@@ -24,7 +24,7 @@ const MODELS: [&str; 2] = ["gpt-6-luna", "main.models.opus"];
 #[test]
 fn a_long_brief_reaches_the_model_whole() {
     if on_path("codex").is_none() {
-        println!("Codex is not installed, so nothing was tried");
+        println!("Not tried: Codex is not installed.");
         return;
     }
     // Three bytes for each character, because Codex counts bytes. Ten times what it takes by
@@ -54,7 +54,7 @@ fn a_long_brief_reaches_the_model_whole() {
 #[test]
 fn the_agent_and_its_helper_name_one_session() {
     if on_path("codex").is_none() {
-        println!("Codex is not installed, so nothing was tried");
+        println!("Not tried: Codex is not installed.");
         return;
     }
     let (_, log) = asked_by_codex(MODELS[0], "Short", true);

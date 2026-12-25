@@ -144,7 +144,8 @@ impl Tool {
                     your work. After it succeeds, end your turn. Choose the kind honestly: \
                     `decision` for anything that changes how the product behaves, `permission` \
                     for any access. A `decision` also needs `subjectRevision` (the design approval \
-                    you worked from, such as `publication-2`), at least two `options` and a \
+                    you worked from: `publication-` and the number at `publication` in the \
+                    `design` of your brief, not its `revision`), at least two `options` and a \
                     `recommendation`. A `permission` also needs `subjectRevision` and the exact \
                     `requestedScope`. A `designRef` also needs `subjectRevision`. No answer means \
                     no permission.",

@@ -298,28 +298,35 @@ fn as_a_desktop() -> Command {
     command
 }
 
-/// The guard gets a control group of its own too, so that no program of another test counts.
+/// Whether this is the inner one, whose guard has a control group of its own too, so that no program of
+/// another test counts. The outer one has seen it pass then, or says that it was not tried.
+fn is_as_on_a_desktop(test: &str) -> bool {
+    const INSIDE: &str = "ORCHARD_TEST_GROUP";
+    if env::var_os(INSIDE).is_some() {
+        return true;
+    }
+    let can = as_a_desktop().arg("true").stderr(Stdio::null()).status();
+    if !can.is_ok_and(|status| status.success()) {
+        println!("Not tried: nobody is signed in with systemd here.");
+        return false;
+    }
+    let output = as_a_desktop()
+        .arg(env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(INSIDE, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    let why = String::from_utf8_lossy(&output.stderr);
+    // A wrong name would pass too, with no test at all.
+    let passed = output.status.success() && said.contains("test result: ok. 1 passed");
+    assert!(passed, "{said}\n{why}");
+    false
+}
+
 #[test]
 fn what_the_owner_opens_after_a_killed_guard_does_not_count() {
-    const INSIDE: &str = "ORCHARD_TEST_GROUP";
-    if env::var_os(INSIDE).is_none() {
-        let can = as_a_desktop().arg("true").stderr(Stdio::null()).status();
-        if !can.is_ok_and(|status| status.success()) {
-            println!("Not tried: nobody is signed in with systemd here.");
-            return;
-        }
-        let name = "below::what_the_owner_opens_after_a_killed_guard_does_not_count";
-        let output = as_a_desktop()
-            .arg(env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture"])
-            .env(INSIDE, "1")
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&output.stdout);
-        let why = String::from_utf8_lossy(&output.stderr);
-        // A wrong name would pass too, with no test at all.
-        let passed = output.status.success() && said.contains("test result: ok. 1 passed");
-        assert!(passed, "{said}\n{why}");
+    if !is_as_on_a_desktop("below::what_the_owner_opens_after_a_killed_guard_does_not_count") {
         return;
     }
     let stage = Stage::new();
@@ -343,6 +350,67 @@ fn what_the_owner_opens_after_a_killed_guard_does_not_count() {
     kill(owners);
     assert!(!stopped.confirmed);
     assert_eq!(stopped.left, [hidden], "{owners} is the owner's");
+}
+
+/// systemd can do that, and so can a rule of the owner's.
+#[test]
+fn what_moved_to_another_group_with_its_guard_still_counts() {
+    if !is_as_on_a_desktop("below::what_moved_to_another_group_with_its_guard_still_counts") {
+        return;
+    }
+    let stage = Stage::new();
+    let unit = format!("orchard-test-{}.scope", std::process::id());
+    let mut other = as_a_desktop()
+        // systemd moves others only into such a one.
+        .args(["--property", "Delegate=yes", "--unit", &unit, "sleep", "74"])
+        // Or a test that fails would wait for it.
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let group = |id: u32| fs::read_to_string(format!("/proc/{id}/cgroup")).unwrap();
+    wait_for("the other group is there", || {
+        group(other.id()).contains(&unit)
+    });
+
+    // Nothing ends it if the test fails, so it ends soon.
+    let hides = nap(73);
+    let script = format!("{}; echo '{READY}'; sleep 60", hide(&hides));
+    let (run, events) = stage.start_shell(&script);
+    until(&events, "ready");
+    wait_for("it hides", || alive(&hides));
+    let (guard, hidden) = (run.recorded().group, number(&hides));
+    let moved = Command::new("busctl")
+        .args(["--user", "call", "org.freedesktop.systemd1"])
+        .args([
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+        ])
+        .args(["AttachProcessesToUnit", "ssau", &unit, "", "2"])
+        .args([guard, hidden].map(|id| id.to_string()))
+        .status();
+    assert!(moved.unwrap().success());
+    assert!(group(guard).contains(&unit) && group(hidden).contains(&unit));
+    let record = stage.path("guard");
+    wait_for("the guard notices", || {
+        fs::read_to_string(&record).unwrap().contains(&unit)
+    });
+    kill(guard);
+    let (_, ended) = rest(&events);
+    let again = || stop_guarded(run.recorded(), &record, &ended.stopped.known, SECOND).unwrap();
+    let stopped = again();
+    // The Host ends it itself if one of its looks saw it below the guard.
+    let is_there = alive(&hides);
+    if is_there {
+        kill(hidden);
+    }
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(
+        !is_there || !stopped.confirmed && stopped.left == [hidden],
+        "{stopped:?}"
+    );
+    wait_for("nothing is left", || again().confirmed);
 }
 
 #[test]
