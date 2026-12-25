@@ -92,7 +92,8 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
     let mut acme: Value = serde_json::from_str(&acme).unwrap();
     let actions = acme["defaults"]["actions"].as_object_mut().unwrap();
     actions.remove("create");
-    parse_override(&pull_request(), &acme.to_string()).unwrap();
+    let acme = parse_override(&pull_request(), &acme.to_string()).unwrap();
+    assert_eq!(rests(&pull_request(), &acme), []);
 }
 
 #[test]

@@ -400,7 +400,11 @@ fn no_next_try_waits_for_what_is_not_possible_any_more() {
     });
     let request = &now["actions"][0]["request"];
     assert_eq!(request["stopped"], "condition", "{now}");
-    assert_eq!((&now["asks"], desk.wishes()), (&json!(1), 1), "{now}");
+    // The agent hears of it, and nobody waits for the owner.
+    let news = now["news"].as_array().unwrap();
+    let failed = news.iter().find(|one| one["event"] == "request.failed");
+    assert_eq!(failed.unwrap()["request"]["why"], "real", "{now}");
+    assert_eq!((&now["asks"], desk.wishes()), (&json!(0), 1), "{now}");
     desk.stop();
 }
 

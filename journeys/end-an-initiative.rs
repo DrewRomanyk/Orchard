@@ -954,7 +954,6 @@ const STILL: &[(&str, &str)] = &[
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
     ("stands", "what GitHub says of a tap from before"),
-    ("acted_before", "only reads"),
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
