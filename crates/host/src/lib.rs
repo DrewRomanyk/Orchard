@@ -42,6 +42,9 @@ pub use secret::hash;
 pub use server::{Access, Host, Settings, own_name, routes};
 pub use tools::Tool;
 
+/// Where a Host listens if nobody says another number.
+pub const PORT: u16 = 4777;
+
 /// What a client may cost and how long things last.
 #[derive(Clone, Debug)]
 pub struct Limits {

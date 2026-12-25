@@ -422,6 +422,7 @@ pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
         "models": ["main.models.opus", "main.models.small"],
         "headers": { "x-mode": "coding", "x-team": "bells" },
         "command": ["sh", "-c", script],
+        "place": if address.contains("127.0.0.1") { "this_computer" } else { "outside" },
     }]);
     let file = private.join("accounts.json");
     fs::write(&file, accounts.to_string()).unwrap();
