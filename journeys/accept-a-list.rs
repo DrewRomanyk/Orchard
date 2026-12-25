@@ -888,3 +888,65 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     desk.sends(&next, "c3", &from(&slow)).await?;
     Ok(())
 }
+
+/// Nothing is missing in silence. The Lead answers the oldest message, and then the next thread has room.
+#[tokio::test]
+async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let thread = async |long| -> Result<String> {
+        let begun = store.start_thread(tap(), "Why?", None, "empty", order());
+        let (id, handed) = done(begun.await?);
+        let asked = store.talk_for_lead(&handed.worker, 20).await?.unwrap();
+        let (says, last) = ("b".repeat(long), asked.lines[0].seq);
+        let said = store.reply_to_owner(&handed.worker, "a", last, &says);
+        said.await?;
+        Ok(id)
+    };
+    let (long, short) = (thread(59_000).await?, thread(3_000).await?);
+    let hand = async |thread: &str, shown| -> Result<Option<Worker>> {
+        let newest = store.thread("home", thread).await?.unwrap().newest;
+        let word = Word {
+            says: "Do it",
+            thread: Some(UpTo { thread, newest }),
+        };
+        let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
+        Ok(done(wrote.await?).map(|handed| handed.worker))
+    };
+    let nothing = TalkShown::default();
+    let lead = hand(&long, nothing).await?.unwrap();
+    let first = store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest: first,
+        ..nothing
+    };
+    assert!(hand(&short, shown).await?.is_none(), "it is at work");
+
+    let read = async || -> Result<Vec<(String, usize, i64)>> {
+        let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+        let entries = talk.threads.into_iter();
+        Ok(entries
+            .map(|one| (one.thread, one.lines.len(), one.left_out))
+            .collect())
+    };
+    let mut list = example();
+    list.tasks[1].thread = Some(short.clone());
+    let one_first = [(long.clone(), 2, 0), (short.clone(), 0, 2)];
+    assert_eq!(read().await?, one_first);
+    let workflows = workflows();
+    let sent = store.propose(&lead, "c0", &list, &workflows).await?;
+    let why = Misfit {
+        line: "button".into(),
+        why: Unfit::NotGiven(short.clone()),
+    };
+    assert_eq!(sent, Proposed::Misfit(why));
+    store.reply_to_owner(&lead, "c1", first, "Done").await?;
+    assert_eq!(read().await?, [(short, 2, 0), (long, 0, 2)]);
+    desk.sends(&lead, "c2", &list).await?;
+    Ok(())
+}

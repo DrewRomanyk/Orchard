@@ -349,8 +349,9 @@ pub(super) fn to_read(thread: store::ThreadForLead) -> ThreadToRead {
                  names this thread."
             }
             true => {
-                "Nothing of this thread fitted beside the others, so you know nothing of what it \
-                 says. Tell the owner, who can hand it over again."
+                "Nothing of this thread fitted beside the others. If its message waits, answer the \
+                 older ones first and call take_messages again. If nothing fits even then, tell the \
+                 owner, who can hand it over again."
             }
         },
         messages: (thread.lines.into_iter().map(message))

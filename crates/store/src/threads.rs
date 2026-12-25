@@ -406,9 +406,9 @@ pub(crate) async fn hand_over(
 
 /// What a Lead gets of the threads that came with these messages. Each one comes once, up to the
 /// latest message that the owner handed over with any of them. Those that came with a message that
-/// waits are first, and of these the one handed over last. If all are too long together, the oldest
-/// messages are missing, and one without room for any comes without messages. This run may name each
-/// thread in a list of which it got a message.
+/// waits are first, and of these the oldest: once the Lead answered that one, the next has room. If all
+/// are too long together, the oldest messages are missing, and one without room for any comes without
+/// messages. This run may name each thread in a list of which it got a message.
 pub(crate) async fn read_for_lead(
     tx: &mut SqliteConnection,
     lead: &Worker,
@@ -416,8 +416,8 @@ pub(crate) async fn read_for_lead(
 ) -> Result<Vec<ThreadForLead>> {
     let waits =
         |line: &&TalkView| matches!(line.state, Some(TalkState::Waits | TalkState::WithLead));
-    let (waiting, others): (Vec<_>, Vec<_>) = talk.iter().rev().partition(waits);
-    let handed: Vec<_> = (waiting.into_iter().chain(others))
+    let (waiting, others): (Vec<_>, Vec<_>) = talk.iter().partition(waits);
+    let handed: Vec<_> = (waiting.into_iter().chain(others.into_iter().rev()))
         .filter_map(|line| line.thread.as_ref())
         .collect();
     let mut room = FOR_LEAD;
