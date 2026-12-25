@@ -32,6 +32,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 
 ## Tests against the real Host
 
+- New behavior between page and Host gets its browser test in `tests/host`. The mock stays for what it has, and for states that the Host reaches only by luck or after hours. We do not move the old tests, because each one would cost 0.56 s more CPU against the real Host.
 - [`tests/host`](tests/host/orchard.ts) puts [a proxy](tests/host/proxy.ts) between page and Host. A test breaks the connection there, with `loseAnswers`, `slow`, `stop`, `dropStreams` and `endSessions`.
 - The proxy closes each connection after its answer. Chrome sends a change again by itself when a connection breaks that it used before, and `sent` would show taps that nobody made.
 - `test.use({ prepared: true })` begins with the demo as its stand-ins left it: a result, a question, a task to continue and a design to approve. [`prepare.rs`](../crates/host/examples/prepare.rs) plays it once per worker (about 6 s) at that worker's own place, because the data names the project's folder and works nowhere else. Find its tasks by title. Their IDs can differ, because the stand-ins work side by side.
