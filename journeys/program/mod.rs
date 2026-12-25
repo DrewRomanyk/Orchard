@@ -667,7 +667,8 @@ impl Orchard {
     fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(u16, String, Value)> {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.port())).ok()?;
-        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        // A Mac refuses this if the Host has died since the line above.
+        stream.set_read_timeout(Some(PATIENCE)).ok()?;
         let name = &self.name;
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: {name}\r\nOrigin: http://{name}\r\n\
