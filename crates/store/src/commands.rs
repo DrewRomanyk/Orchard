@@ -1,6 +1,8 @@
 use orchard_core::{handoff, phase::Blocker, question};
 use sqlx::{Result, SqliteConnection};
 
+use crate::requests_outside::Held;
+
 /// One tap of the signed-in owner. The Host makes it from the owner's session and never from
 /// anything a worker sent, so a worker cannot do what needs one.
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +36,15 @@ pub enum Refusal {
     /// The same action was done here since the reading that was on screen. The owner can look again and
     /// do it once more on purpose.
     DoneMeanwhile,
+    /// Somebody else started a run of what it would ask for, with its link. Its outcome would count for
+    /// this request.
+    AtWork(Option<String>),
+    /// Nobody knows which runs are there already.
+    PartsUnknown,
+    /// A later commit is on its way to this pull request.
+    BeingSent,
+    /// Something was asked for at this pull request, and a later commit would come in between.
+    AskedFor,
     /// Reopen the phase first. Nobody would read this now.
     PhaseDone,
     PhaseBlocked(Blocker),
@@ -63,6 +74,16 @@ pub enum Refusal {
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),
+}
+
+impl From<Held> for Refusal {
+    fn from(held: Held) -> Self {
+        match held {
+            Held::AtWork(link) => Self::AtWork(link),
+            Held::Unknown => Self::PartsUnknown,
+            Held::Sending => Self::BeingSent,
+        }
+    }
 }
 
 impl<T> From<Refusal> for Tapped<T> {

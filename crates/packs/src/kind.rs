@@ -10,10 +10,11 @@ use std::{
 };
 
 use orchard_core::artifact::{
-    Condition, Entry, Event, Field, How, Input, Look, OWN_EVENTS, Of, Reading, Signed, Test,
-    Titled, Type, VERSION, Value, ValueTitles, Values, When, check_input,
+    Condition, Entry, Event, Field, Followed, How, Input, Look, OWN_EVENTS, Of, Reading, Signed,
+    Test, Titled, Type, VERSION, Value, ValueTitles, Values, When, check_input,
 };
 pub use orchard_core::effective::Action as KindAction;
+use orchard_core::effective::{Later, Part, PartState, Ready};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
@@ -38,6 +39,11 @@ const MOST_ENTRIES: usize = 200;
 const EXACT: f64 = 9_007_199_254_740_991.0;
 /// How many artifacts one question is about at most.
 pub const MOST_ASKED: usize = 16;
+/// How many parts it can be asked about at most, and how many runs of each it says.
+pub const MOST_FOLLOWED: usize = 16;
+const MOST_RUNS: usize = 20;
+/// How long a request goes without an answer if nobody says it, in minutes.
+const LATER: u32 = 60;
 /// How long to wait for a program that was asked to end.
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -109,6 +115,7 @@ pub struct Kind {
     /// Name and title of each sort.
     pub entries: Vec<(String, String)>,
     pub events: Vec<KindEvent>,
+    pub parts: Option<Parts>,
     pub actions: Vec<KindAction>,
     pub moments: BTreeSet<Moment>,
     pub reaches: Vec<String>,
@@ -123,6 +130,33 @@ pub struct Finds {
     pub says: String,
     pub example: String,
     pub starts: Vec<String>,
+}
+
+/// The kind can say how something stands that has a name of its own, such as one automatic check.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parts {
+    pub title: String,
+    /// How one can end, with the words for it.
+    #[serde(default)]
+    pub outcomes: ValueTitles,
+}
+
+/// A part that the program should look for.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Follow {
+    pub name: String,
+    pub version: String,
+    /// It only reports about a request that stands in for an action.
+    pub own: bool,
+}
+
+/// One artifact of a look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToLook {
+    pub id: String,
+    /// Only for a kind with [`Parts`].
+    pub follow: Vec<Follow>,
 }
 
 #[derive(Clone, Debug)]
@@ -202,6 +236,8 @@ pub struct Act<'a> {
 pub enum Acted {
     Did {
         says: String,
+        /// It only asked for the change, and that comes later.
+        asked: bool,
         version: Option<String>,
         made: Option<Named>,
         entry: Option<String>,
@@ -250,6 +286,7 @@ struct KindFile {
     entries: Vec<EntryFile>,
     #[serde(default)]
     events: Vec<EventFile>,
+    parts: Option<Parts>,
     #[serde(default)]
     actions: Vec<ActionFile>,
     #[serde(default)]
@@ -350,6 +387,27 @@ struct ActionFile {
     possible_if: Vec<ConditionFile>,
     #[serde(default)]
     sets: Vec<String>,
+    later: Option<LaterFile>,
+    #[serde(default)]
+    choices: Vec<ReadyFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterFile {
+    happened: Vec<ConditionFile>,
+    #[serde(default)]
+    failed: Vec<ConditionFile>,
+    minutes: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadyFile {
+    name: String,
+    title: String,
+    says: String,
+    conditions: Vec<ConditionFile>,
 }
 
 #[derive(Deserialize)]
@@ -494,6 +552,14 @@ impl Kind {
             .into_iter()
             .map(|one| event(one, &fields, &entries));
         let events = events.collect::<Result<_, _>>()?;
+        if let Some(parts) = &file.parts {
+            check_line("title", &parts.title, 60)?;
+            count("outcomes", parts.outcomes.len(), 0, 32)?;
+            for (outcome, words) in &parts.outcomes {
+                check_kind("outcomes", outcome)?;
+                check_line("outcomes", words, 60)?;
+            }
+        }
         count("actions", file.actions.len(), 0, 16)?;
         check_names("actions", file.actions.iter().map(|one| &one.name))?;
         let actions = file
@@ -519,6 +585,7 @@ impl Kind {
             tones,
             entries,
             events,
+            parts: file.parts,
             actions,
             moments,
             reaches: file.reaches,
@@ -599,15 +666,29 @@ impl Kind {
     }
 
     /// Exactly one answer for each of these. One that does not fit makes only that one unknown.
-    pub fn look(&self, ask: Ask<'_>, ids: &[String]) -> Result<BTreeMap<String, Seen>, Problem> {
-        let asked: Vec<_> = ids.iter().map(|id| json!({"id": id})).collect();
+    pub fn look(&self, ask: Ask<'_>, all: &[ToLook]) -> Result<BTreeMap<String, Seen>, Problem> {
+        let asked = all.iter().map(|one| {
+            let mut asked = json!({"id": one.id});
+            if !one.follow.is_empty() {
+                let follow = one.follow.iter().map(|part| {
+                    let mut asked = json!({"name": part.name, "version": part.version});
+                    if part.own {
+                        asked["own"] = json!(true);
+                    }
+                    asked
+                });
+                asked["follow"] = follow.collect();
+            }
+            asked
+        });
+        let asked: Vec<_> = asked.collect();
         let said = self.ask(ask, &json!({"question": "look", "artifacts": asked}))?;
-        said.read(|lines| self.looked(ids, lines))
+        said.read(|lines| self.looked(all, lines))
     }
 
     pub(crate) fn looked(
         &self,
-        ids: &[String],
+        all: &[ToLook],
         lines: Vec<Line>,
     ) -> Result<BTreeMap<String, Seen>, String> {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
@@ -615,19 +696,20 @@ impl Kind {
             let id = line
                 .remove("id")
                 .and_then(|id| Some(id.as_str()?.to_owned()));
-            let id = id.filter(|id| ids.contains(id));
-            let id = id.ok_or("it answered about something that nobody asked for")?;
+            let of = |id: &String| all.iter().find(|one| one.id == *id);
+            let asked = id.and_then(|id| Some((of(&id)?, id)));
+            let (asked, id) = asked.ok_or("it answered about something that nobody asked for")?;
             let one = match seen.contains_key(&id) {
                 true => unknown("The program answered twice about it."),
                 false => self
-                    .seen(line)
+                    .seen(asked, line)
                     .unwrap_or_else(|why| unknown(&refused(&why))),
             };
             seen.insert(id, one);
         }
-        for id in ids {
+        for one in all {
             let missing = || unknown("The program said nothing about it.");
-            seen.entry(id.clone()).or_insert_with(missing);
+            seen.entry(one.id.clone()).or_insert_with(missing);
         }
         Ok(seen)
     }
@@ -652,7 +734,10 @@ impl Kind {
         });
         let answered = self.ask(ask, &body).and_then(|said| {
             let log = said.log.clone();
-            Ok((said.read(|lines| acted(question, lines))?, log))
+            Ok((
+                said.read(|lines| self.acted_by(act.action, question, lines))?,
+                log,
+            ))
         });
         answered.unwrap_or_else(|problem| {
             let why = problem.why.to_string();
@@ -662,6 +747,26 @@ impl Kind {
             };
             (acted, problem.log)
         })
+    }
+
+    /// `question` is `act` or `did_it`.
+    pub(crate) fn acted_by(
+        &self,
+        action: &str,
+        question: &str,
+        lines: Vec<Line>,
+    ) -> Result<Acted, String> {
+        let (answer, body) = one_answer(lines)?;
+        match (&*answer, question) {
+            ("did", _) => {
+                let can_ask = self.action(action).is_some_and(|one| one.later.is_some());
+                did(&body, can_ask)
+            }
+            ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
+            ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
+            ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
+            _ => Err(other(&answer)),
+        }
     }
 
     pub fn at_moment(&self, ask: Ask<'_>, at: &AtMoment<'_>) -> Result<Vec<Proposed>, Problem> {
@@ -750,7 +855,7 @@ impl Kind {
         }
     }
 
-    fn seen(&self, mut line: Line) -> Result<Seen, String> {
+    fn seen(&self, asked: &ToLook, mut line: Line) -> Result<Seen, String> {
         let not_before = match line.contains_key("unknown") {
             true => line.remove("notBefore").as_ref().map(time_of).transpose()?,
             false => None,
@@ -760,16 +865,16 @@ impl Kind {
             return Err("an answer needs exactly one of reading, unknown and gone".into());
         };
         match &*answer {
-            "reading" => Ok(Seen::Reading(Box::new(self.reading(&body)?))),
+            "reading" => Ok(Seen::Reading(Box::new(self.reading(asked, &body)?))),
             "unknown" => Ok(Seen::Unknown(says(&body)?, not_before)),
             "gone" => Ok(Seen::Gone(says(&body)?)),
             _ => Err(other(&answer)),
         }
     }
 
-    fn reading(&self, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 8] = [
-            "title", "link", "version", "fields", "entries", "more", "data", "actsAs",
+    fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
+        const KNOWN: [&str; 9] = [
+            "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "parts",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -821,7 +926,11 @@ impl Kind {
             .get("actsAs")
             .map(|name| prose(name, "actsAs", NAME))
             .transpose()?;
-        Ok(Look {
+        let parts = body.get("parts");
+        let parts = parts
+            .map(|parts| self.parts(&asked.follow, parts))
+            .transpose()?;
+        let look = Look {
             title: one_line(&prose(
                 body.get("title").unwrap_or(&Json::Null),
                 "title",
@@ -837,6 +946,58 @@ impl Kind {
             },
             signed,
             data,
+            parts,
+        };
+        Ok(look.with_parts())
+    }
+
+    fn parts(&self, follow: &[Follow], given: &Json) -> Result<Followed, String> {
+        let known = self.parts.as_ref().ok_or("kind.json has no parts")?;
+        let all = given.as_array().ok_or("parts must be a list")?;
+        let (mut parts, mut runs) = (vec![], BTreeSet::new());
+        for one in all {
+            let one = fields_of(one, &["name", "version", "run", "state", "outcome", "link"])?;
+            let state = text_of(one.get("state"), "state")?;
+            let mut states = PartState::ALL.into_iter();
+            let state = states.find(|one| one.name() == state && *one != PartState::Missing);
+            let outcome = one.get("outcome");
+            let outcome = outcome
+                .map(|one| text_of(Some(one), "outcome"))
+                .transpose()?;
+            ensure(
+                outcome.is_none_or(|one| known.outcomes.contains_key(one)),
+                || "a part has an outcome that kind.json does not have".into(),
+            )?;
+            let part = Part {
+                name: line_of(one.get("name"), "name", 200)?,
+                version: line_of(one.get("version"), "version", 200)?,
+                run: line_of(one.get("run"), "run", 200)?,
+                state: state.ok_or("a part must be running, passed, failed or skipped")?,
+                outcome: outcome.map(Into::into),
+                link: link_of(one.get("link"))?,
+            };
+            let is_asked = |one: &Follow| one.name == part.name && one.version == part.version;
+            ensure(follow.iter().any(is_asked), || {
+                "parts has one that nobody asked about".into()
+            })?;
+            ensure(runs.insert((part.name.clone(), part.run.clone())), || {
+                "parts has the same run twice".into()
+            })?;
+            parts.push(part);
+        }
+        let of = |one: &Follow| {
+            let same = |part: &&Part| part.name == one.name && part.version == one.version;
+            parts.iter().filter(same).count()
+        };
+        ensure(follow.iter().all(|one| of(one) <= MOST_RUNS), || {
+            format!("parts has more than {MOST_RUNS} runs of one, so say only the newest ones")
+        })?;
+        let asked = follow.iter();
+        Ok(Followed {
+            asked: asked
+                .map(|one| (one.name.clone(), one.version.clone()))
+                .collect(),
+            runs: parts,
         })
     }
 
@@ -922,18 +1083,6 @@ pub(crate) fn found(lines: Vec<Line>) -> Result<Find, String> {
     }
 }
 
-/// `question` is `act` or `did_it`.
-pub(crate) fn acted(question: &str, lines: Vec<Line>) -> Result<Acted, String> {
-    let (answer, body) = one_answer(lines)?;
-    match (&*answer, question) {
-        ("did", _) => did(&body),
-        ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
-        ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
-        ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
-        _ => Err(other(&answer)),
-    }
-}
-
 fn unknown(why: &str) -> Seen {
     Seen::Unknown(why.into(), None)
 }
@@ -949,8 +1098,13 @@ fn other(answer: &str) -> String {
     )
 }
 
-fn did(body: &Json) -> Result<Acted, String> {
-    let body = fields_of(body, &["says", "version", "made", "entry"])?;
+fn did(body: &Json, can_ask: bool) -> Result<Acted, String> {
+    let body = fields_of(body, &["says", "asked", "version", "made", "entry"])?;
+    let asked = match body.get("asked") {
+        None => false,
+        Some(Json::Bool(true)) if can_ask => true,
+        Some(_) => return Err("asked has to be true, and its action needs later".into()),
+    };
     let optional = |name: &str| {
         body.get(name)
             .map(|_| line_of(body.get(name), name, 200))
@@ -958,6 +1112,7 @@ fn did(body: &Json) -> Result<Acted, String> {
     };
     Ok(Acted::Did {
         says: says(body.get("says").unwrap_or(&Json::Null))?,
+        asked,
         version: optional("version")?,
         made: body.get("made").map(named).transpose()?,
         entry: optional("entry")?,
@@ -1299,6 +1454,38 @@ fn action(
     ensure(file.sets.iter().all(is_field), || {
         "sets names a field that is not in fields".into()
     })?;
+    let later = file.later.map(|later| {
+        let minutes = later.minutes.unwrap_or(LATER);
+        ensure((1..=10_080).contains(&minutes), || {
+            "minutes must be 1 to 10080".into()
+        })?;
+        count("happened", later.happened.len(), 1, 12)?;
+        Ok::<_, String>(Later {
+            part: None,
+            also: vec![],
+            happened: conditions("happened", later.happened, fields)?,
+            instead: vec![],
+            failed: conditions("failed", later.failed, fields)?,
+            minutes,
+            flaky: vec![],
+            real: vec![],
+        })
+    });
+    count("choices", file.choices.len(), 0, 4)?;
+    check_names("choices", file.choices.iter().map(|one| &one.name))?;
+    let choices = file.choices.into_iter().map(|one| {
+        check_kind("choices", &one.name)?;
+        check_line("title", &one.title, 60)?;
+        check_line("says", &one.says, 300)?;
+        count("conditions", one.conditions.len(), 1, 12)?;
+        Ok(Ready {
+            name: one.name,
+            title: one.title,
+            says: one.says,
+            conditions: conditions("conditions", one.conditions, fields)?,
+        })
+    });
+    let choices = choices.collect::<Result<_, String>>()?;
     Ok(KindAction {
         name: file.name,
         title: file.title,
@@ -1314,6 +1501,8 @@ fn action(
         always,
         possible_if,
         sets: file.sets,
+        later: later.transpose()?,
+        choices,
     })
 }
 

@@ -554,6 +554,8 @@ impl Store {
             JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
             JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
             WHERE n.space=? AND s.action IS NULL
+            -- These stand there themselves.
+            AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
             AND (n.state='held' OR n.state='waiting' AND p.phase IS NULL)
             GROUP BY p.link ORDER BY since DESC",
         )

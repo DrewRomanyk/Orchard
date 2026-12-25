@@ -184,6 +184,51 @@
               "description": "For the panel only, 256 KB at most.",
               "type": "object"
             },
+            "parts": {
+              "description": "Every run of what `follow` named, the newest one of each name first and 20 of each at most. Left out if the program cannot tell for sure.",
+              "type": "array",
+              "maxItems": 320,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "version",
+                  "run",
+                  "state"
+                ],
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/text",
+                    "maxLength": 200
+                  },
+                  "version": {
+                    "$ref": "#/$defs/text",
+                    "maxLength": 200
+                  },
+                  "run": {
+                    "description": "Another one for each new run, also for a second try of the same job.",
+                    "$ref": "#/$defs/text",
+                    "maxLength": 200
+                  },
+                  "state": {
+                    "enum": [
+                      "running",
+                      "passed",
+                      "failed",
+                      "skipped"
+                    ]
+                  },
+                  "outcome": {
+                    "description": "One of `outcomes` in kind.json.",
+                    "$ref": "#/$defs/name"
+                  },
+                  "link": {
+                    "$ref": "#/$defs/link"
+                  }
+                }
+              }
+            },
             "actsAs": {
               "description": "The name of the account under which an action would appear there.",
               "type": "string",
@@ -252,6 +297,10 @@
             "says": {
               "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
               "type": "string"
+            },
+            "asked": {
+              "description": "It only asked for the change, which comes later or not at all. Only for an action with `later`.",
+              "const": true
             },
             "version": {
               "description": "The version after it.",

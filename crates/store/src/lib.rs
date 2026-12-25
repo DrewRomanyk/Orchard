@@ -25,6 +25,7 @@ mod read;
 mod readers;
 mod rebuild;
 mod requests;
+mod requests_outside;
 mod results;
 mod reviews;
 mod runs;
@@ -84,6 +85,7 @@ pub use proposals::{
 pub use read::*;
 pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
+pub use requests_outside::{ComesLater, RequestNews, RequestView, Stopped, ToFollow};
 pub use results::{
     Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
     Weight,
@@ -166,7 +168,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 41;
+pub const VERSION: i64 = 43;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -491,6 +493,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifact_news", "action", "TEXT"),
         (
+            "artifact_news",
+            "request",
+            "TEXT CHECK (json_valid(request))",
+        ),
+        ("artifacts", "parts", "TEXT CHECK (json_valid(parts))"),
+        (
             "artifact_actions",
             "read",
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
@@ -539,6 +547,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         }
     }
     rebuild::phases(&mut tx).await?;
+    rebuild::actions(&mut tx).await?;
     // The view says whether it is the old one, because data can have this number from another build.
     let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
         AND sql NOT LIKE '%threads%')";

@@ -23,8 +23,9 @@ pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use check::{Fits, Misfit, check_kind_of_artifact};
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use kind::{
-    Act, Acted, Ask, AtMoment, Find, Finds, Kind, KindAction, KindEvent, MOST_ASKED, Moment, Named,
-    Proposed, Seen, Tone, is_plain, json_of, load_kinds, to_json, value_of,
+    Act, Acted, Ask, AtMoment, Find, Finds, Follow, Kind, KindAction, KindEvent, MOST_ASKED,
+    MOST_FOLLOWED, Moment, Named, Parts, Proposed, Seen, ToLook, Tone, is_plain, json_of,
+    load_kinds, to_json, value_of,
 };
 pub use pack::{
     Accept, Decides, Design, Need, Pack, Phase, Skill, Snapshot, Workflow, load_packs, load_places,

@@ -7,10 +7,6 @@ use sqlx::{Error, Executor, Result, SqliteConnection};
 
 /// Before this, `phases` allowed none without a project, and a thread has none. The table itself says
 /// whether this has to happen. A number could come from a build that never got this far.
-///
-/// The connection needs foreign keys off, or dropping the old table would delete what refers to it,
-/// and `legacy_alter_table` on, or everything that refers to it would follow the old one to its new
-/// name. So this looks itself whether a reference got lost.
 pub(crate) async fn phases(tx: &mut SqliteConnection) -> Result<()> {
     let required = "SELECT \"notnull\" FROM pragma_table_info('phases') WHERE name='project'";
     let required: Option<bool> = sqlx::query_scalar(required)
@@ -19,41 +15,67 @@ pub(crate) async fn phases(tx: &mut SqliteConnection) -> Result<()> {
     if required != Some(true) {
         return Ok(());
     }
-    let before = broken(tx).await?;
-    // They took it for granted that a phase has a project. `schema.sql` and `host.sql` make them again.
-    for old in [
+    // They took it for granted that a phase has a project.
+    let old = [
         "DROP VIEW IF EXISTS phase_owners",
         "DROP TRIGGER IF EXISTS results_update",
         "DROP TRIGGER IF EXISTS kept_insert",
         "DROP TRIGGER IF EXISTS feedback_insert",
-    ] {
-        tx.execute(old).await?;
+    ];
+    anew(tx, "phases", &old).await
+}
+
+/// Before this, an action was done or not. Now it can have asked for something that comes later.
+pub(crate) async fn actions(tx: &mut SqliteConnection) -> Result<()> {
+    let old = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+        AND name='artifact_actions' AND sql NOT LIKE '%''asked''%')";
+    if !sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        return Ok(());
     }
-    let had = columns(tx, "phases").await?;
-    tx.execute("ALTER TABLE phases RENAME TO phases_before")
-        .await?;
-    step("phases renamed");
-    tx.execute(table("phases")).await?;
-    step("phases made");
-    let has = columns(tx, "phases").await?;
+    anew(
+        tx,
+        "artifact_actions",
+        &["DROP VIEW IF EXISTS open_actions"],
+    )
+    .await
+}
+
+/// `schema.sql` and `host.sql` make again whatever is in `old`.
+///
+/// The connection needs foreign keys off, or dropping the old table would delete what refers to it,
+/// and `legacy_alter_table` on, or everything that refers to it would follow the old one to its new
+/// name. So this looks itself whether a reference got lost.
+async fn anew(tx: &mut SqliteConnection, name: &str, old: &[&str]) -> Result<()> {
+    let before = broken(tx).await?;
+    for old in old {
+        tx.execute(*old).await?;
+    }
+    let had = columns(tx, name).await?;
+    let rename = format!("ALTER TABLE {name} RENAME TO {name}_before");
+    tx.execute(&*rename).await?;
+    step(&format!("{name} renamed"));
+    tx.execute(table(name)).await?;
+    step(&format!("{name} made"));
+    let has = columns(tx, name).await?;
     if let Some(lost) = had.iter().find(|column| !has.contains(column)) {
         return Err(not_moved(&format!(
-            "this version does not know `{lost}` in `phases`"
+            "this version does not know `{lost}` in `{name}`"
         )));
     }
-    let all: String = had.iter().map(|name| format!(", \"{name}\"")).collect();
-    let copy = format!("INSERT INTO phases(rowid{all}) SELECT rowid{all} FROM phases_before");
+    let all: String = had.iter().map(|one| format!(", \"{one}\"")).collect();
+    let copy = format!("INSERT INTO {name}(rowid{all}) SELECT rowid{all} FROM {name}_before");
     tx.execute(&*copy).await?;
-    step("phases copied");
-    // It takes its index along, and `schema.sql` makes that again.
-    tx.execute("DROP TABLE phases_before").await?;
-    step("phases dropped");
+    step(&format!("{name} copied"));
+    // It takes its indexes and triggers along, and `schema.sql` makes them again.
+    let drop = format!("DROP TABLE {name}_before");
+    tx.execute(&*drop).await?;
+    step(&format!("{name} dropped"));
     if let Some((child, _, parent, _)) = broken(tx).await?.difference(&before).next() {
         return Err(not_moved(&format!(
             "something in `{child}` would lose what it refers to in `{parent}`"
         )));
     }
-    step("phases checked");
+    step(&format!("{name} checked"));
     Ok(())
 }
 

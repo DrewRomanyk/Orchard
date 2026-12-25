@@ -1,9 +1,9 @@
 //! What an action is at one place, after everything that the owner changed about it. Whoever shows an
 //! action, runs it or lets it happen takes it from here. `contracts/artifact` has the words.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::artifact::{Choice, Condition, Input, Value, Values};
+use crate::artifact::{Choice, Condition, Input, Of, Value, Values};
 
 /// An action as its kind describes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +25,9 @@ pub struct Action {
     pub possible_if: Vec<Condition>,
     /// The fields that it changes itself.
     pub sets: Vec<String>,
+    /// How to tell what became of it, if its program can answer that it only asked.
+    pub later: Option<Later>,
+    pub choices: Vec<Ready>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +82,10 @@ pub struct Later {
     pub part: Option<String>,
     /// Other parts of the same request. They only tell why it failed.
     pub also: Vec<String>,
+    /// All of them together. Without any, that its part passed.
     pub happened: Vec<Condition>,
+    /// Proves it too: how the action that this one stands in for tells that it happened.
+    pub instead: Vec<Condition>,
     pub failed: Vec<Condition>,
     /// After that long without an outcome there was no answer.
     pub minutes: u32,
@@ -104,6 +110,29 @@ pub struct Again {
     pub tries: u32,
     /// Before the second one. Each later pause is three times as long.
     pub minutes: u32,
+}
+
+impl Effective {
+    /// Whatever its program says, it only asked. For what the kind calls a request itself, only the
+    /// answer tells.
+    pub fn only_asks(&self) -> bool {
+        self.later.is_some() && self.from.get("later").is_some_and(|at| *at != Layer::Kind)
+    }
+}
+
+impl Later {
+    /// Every part that says something about it, the one that tells how it went first.
+    pub fn parts(&self) -> impl Iterator<Item = &String> {
+        let conditions = self.happened.iter().chain(&self.failed);
+        let named = conditions.filter_map(|one| match &one.of {
+            Of::Part(name) => Some(name),
+            Of::Field(_) => None,
+        });
+        let all: BTreeSet<_> = named.chain(&self.also).collect();
+        let part = self.part.as_ref();
+        part.into_iter()
+            .chain(all.into_iter().filter(move |name| Some(*name) != part))
+    }
 }
 
 impl Default for Again {
@@ -178,6 +207,8 @@ fn of_kind(action: &Action) -> Effective {
         always,
         possible_if,
         sets,
+        later,
+        choices,
     } = action.clone();
     Effective {
         runs: name.clone(),
@@ -198,8 +229,8 @@ fn of_kind(action: &Action) -> Effective {
         always,
         possible_if,
         sets,
-        later: None,
-        choices: vec![],
+        later,
+        choices,
         who: None,
         from: BTreeMap::new(),
         changed: false,
@@ -210,7 +241,7 @@ fn of_kind(action: &Action) -> Effective {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artifact::{Of, Test};
+    use crate::artifact::Test;
 
     #[test]
     fn without_a_word_of_the_owner_an_action_is_what_its_kind_says() {
@@ -235,6 +266,8 @@ mod tests {
             always: condition("ready"),
             possible_if: condition("open"),
             sets: vec!["state".into()],
+            later: None,
+            choices: vec![],
         };
         let close = Action {
             name: "close".into(),
