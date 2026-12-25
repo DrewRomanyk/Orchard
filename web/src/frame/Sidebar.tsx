@@ -1,15 +1,15 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
-import type { InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
+import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { useKeepPlace, useRead } from "../ui/use.ts";
-import { stateWord } from "../ui/words.ts";
+import { stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
-import { Glyph, Logo } from "./Glyph.tsx";
+import { Glyph, Logo, ThreadGlyph } from "./Glyph.tsx";
 import { NEW_TASK_KEYS, SEARCH_KEYS } from "./Search.tsx";
 import { homeOf, isQuiet, live, QUIET, statesOf, type State } from "./state.ts";
 
@@ -19,6 +19,7 @@ export interface Here {
   project?: string | undefined;
   task?: string | undefined;
   initiative?: string | undefined;
+  thread?: string | undefined;
 }
 
 /** Which lists of quiet tasks are unfolded. It outlives the drawer, and ends with the session. */
@@ -35,11 +36,12 @@ export function useFolds(): Folds {
 }
 
 /** What `useWork` reads. */
-export const WORK = [read.projects, read.allTasks, read.inbox, read.initiatives];
+export const WORK = [read.projects, read.allTasks, read.inbox, read.initiatives, read.threads];
 
 /** What the frame and the lists of work rest on. Each part is there as soon as it is known, and `all` once everything is. */
 export function useWork() {
   const [projects, tasks, inbox, initiatives] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox), useRead(read.initiatives)];
+  const threads = useRead(read.threads).value;
   return useMemo(() => {
     const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
     // If they are refused, each task stands under its project.
@@ -49,9 +51,9 @@ export function useWork() {
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
-      /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks and a plugin that waits belong to no task. */
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.plugins,
-      initiatives,
+      /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a plugin that waits belong to no task. */
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.plugins,
+      initiatives, threads,
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */
       homes, at: (home: string) => listed?.get(home) ?? [],
@@ -63,7 +65,7 @@ export function useWork() {
         return of !== undefined && initiatives.value !== undefined && !initiatives.value.some((one) => one.id === of);
       },
     };
-  }, [projects, tasks, inbox, initiatives]);
+  }, [projects, tasks, inbox, initiatives, threads]);
 }
 export type Work = ReturnType<typeof useWork>;
 
@@ -91,8 +93,8 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
   // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
   // it opens or changes its state: afterwards the owner may fold it and look elsewhere. Each part of the list that
   // arrives pushes the rest down, so it is brought into sight after each.
-  const parts = [projects, homes, placed].filter(Boolean).length;
-  const at = `${parts} ${here.page} ${here.project ?? here.task ?? here.initiative ?? ""} ${open ?? ""} ${home ?? ""}`;
+  const parts = [projects, homes, placed, work.threads].filter(Boolean).length;
+  const at = `${parts} ${here.page} ${here.project ?? here.task ?? here.initiative ?? here.thread ?? ""} ${open ?? ""} ${home ?? ""}`;
   const bring = useRef(false);
   useLayoutEffect(() => {
     bring.current = true;
@@ -167,6 +169,7 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
         <a href={href(["work"])} aria-current={page("work")} className={ROW}>All work</a>
       </div>
       <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border" data-slot="projects">
+        <Threads all={work.threads} here={here} />
         <ul className="list-none">
           {projects?.map((one) => (
             <li key={one.id} className="border-b border-border p-2">
@@ -184,6 +187,38 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
         <a href={href(["settings"])} aria-current={page("settings")} className={ROW}>Settings</a>
       </div>
     </nav>
+  );
+}
+
+/** So many stand here. The others are one tap away, unless there is something new or something to do in them. */
+const RECENT = 5;
+
+/** Talks that belong to no project. A new answer is bold until the owner had it on screen. */
+function Threads({ all = [], here }: { all?: Thread[] | undefined; here: Here }) {
+  const id = useId();
+  const shown = all.filter((one, i) => i < RECENT || one.id === here.thread || threadWord(one) !== undefined);
+  return (
+    <section aria-labelledby={id} className="border-b border-border p-2">
+      <div className="flex items-center">
+        <p id={id} className="flex-1 px-2 text-sm text-muted-foreground">Threads</p>
+        <a href={href(["threads", "new"])} aria-current={here.page === "new-thread" ? "page" : undefined} title="New thread"
+          className={cn(ROW, "w-auto px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Plus className="size-4" /><span className="sr-only">New thread</span></a>
+      </div>
+      {shown.length > 0 && (
+        <ul aria-labelledby={id} className="list-none">
+          {shown.map((one) => (
+            <li key={one.id}>
+              <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
+                <ThreadGlyph thread={one} />
+                <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
+                {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {all.length > 0 && <a href={href(["threads"])} aria-current={here.page === "threads" ? "page" : undefined} className={cn(ROW, "text-muted-foreground")}>All threads</a>}
+    </section>
   );
 }
 

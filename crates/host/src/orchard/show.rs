@@ -786,14 +786,33 @@ fn result(result: &store::ResultView) -> PhaseResult {
             },
             because: some(&offer.because),
             note: some(&offer.note),
+            repair: some(&offer.repair),
         }),
         test_it: None,
+        findings: (!result.findings.is_empty())
+            .then(|| result.findings.iter().map(finding).collect()),
         review: result.review.map(|word| Reviewed {
             word: match word {
                 Says::Clear => ReviewWord::Clear,
                 Says::Findings => ReviewWord::Findings,
             },
             generation: result.generation,
+        }),
+    }
+}
+
+fn finding(one: &store::Finding) -> Finding {
+    Finding {
+        weight: match one.weight {
+            store::Weight::Blocks => Weight::Blocks,
+            store::Weight::Matters => Weight::Matters,
+            store::Weight::Small => Weight::Small,
+        },
+        text: one.text.clone(),
+        evidence: one.evidence.clone(),
+        place: (one.place.as_ref()).map(|(file, line)| FoundAt {
+            file: file.clone(),
+            line: *line,
         }),
     }
 }
@@ -1432,6 +1451,7 @@ pub struct More {
     pub proposals: Vec<Id>,
     pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
+    pub threads: Vec<Id>,
 }
 
 /// Everything that needs the owner. What a paused project would ask is only counted.
@@ -1478,6 +1498,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         plugins: count(more.plugins),
         leads: more.leads,
         proposals: more.proposals,
+        threads: more.threads,
         drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
     }

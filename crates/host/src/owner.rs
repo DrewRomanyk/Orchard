@@ -104,6 +104,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        show!("/api/tasks/{id}/review-text", review_text, id),
         show!("/api/tasks/{id}/pull-request", pull_request, id),
         show!("/api/initiatives", initiatives),
         show!("/api/initiatives/{id}", initiative, id),
@@ -114,6 +115,20 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/readers", readers),
+        show!("/api/threads", threads),
+        show!("/api/threads/{id}", thread, id),
+        read(
+            "/api/threads/{id}/messages",
+            async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
+                app.desk.thread_talk(&id, part).await.map(Json)
+            },
+        ),
+        read(
+            "/api/threads/{id}/log",
+            async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
+                app.desk.thread_log(&id, part).await.map(Json)
+            },
+        ),
         show!("/api/drafts", drafts),
         show!("/api/accounts", accounts),
         show!("/api/accounts/{id}/models", models, id),
@@ -192,6 +207,15 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/readers/{id}/drafts", let_draft),
         tap!("/api/drafts/{id}/opened", opened_draft),
         tap!("/api/drafts/{id}/throw-away", throw_away_draft),
+        change(
+            "/api/threads",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(start)| {
+                app.desk.start_thread(&by.owner, start).await.map(Json)
+            },
+        ),
+        tap!("/api/threads/{id}/messages", write_in_thread),
+        tap!("/api/threads/{id}/stop", stop_thread),
+        tap!("/api/threads/{id}/seen", see_thread),
         change(
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {

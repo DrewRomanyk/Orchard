@@ -255,7 +255,7 @@ function From({ whose, copy }: { whose: Whose; copy: string | undefined }) {
 const Author = ({ author }: { author?: string | undefined }) => (author === undefined ? <>Somebody whose account was removed</> : <Inert text={author} />);
 
 /** The Host made it from the number. Anything else would be somebody's words. */
-const Link = ({ host, link }: { host: string; link: string }) => (link.startsWith(`https://${host}/`)
+export const Link = ({ host, link }: { host: string; link: string }) => (link.startsWith(`https://${host}/`)
   ? <a className="break-all text-primary" href={link} target="_blank" rel="noreferrer">{link}</a> : <Inert text={link} />);
 
 function About({ of }: { of: Incoming }) {

@@ -24,6 +24,21 @@ call finish_phase {"summary": "Quiet at night", "gaps": ["Holidays"], "handled":
 finish
 `;
 
+/** The numbers of the owner's messages are 1 and 3, because an answer has one too. */
+const THREAD = `
+call get_brief {}
+call take_messages {}
+call reply_to_owner {"answers": 1, "text": "The cache is missing."}
+call finish {"note": "Said why"}
+finish
+
+== run 2
+call take_messages {}
+call reply_to_owner {"answers": 3, "text": "One line is enough."}
+call finish {"note": "Said how much"}
+finish
+`;
+
 interface Real { link: string; url: string; repo: string }
 
 /** Each test gets its own Orchard, repository and data. `start` is for a test that needs a certain port, or something before it. */
@@ -37,6 +52,7 @@ export const test = base.extend<{ web: string; start: (port?: number) => Promise
     mkdirSync(join(dir, "scripts"));
     writeFileSync(join(dir, "scripts/default.txt"), "crash 3\n");
     writeFileSync(join(dir, "scripts/implement.txt"), SCRIPT);
+    writeFileSync(join(dir, "scripts/thread.txt"), THREAD);
     writeFileSync(join(repo, "README.md"), "Bells\n");
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
     git("init", "--quiet", "--initial-branch=main");

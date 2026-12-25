@@ -21,7 +21,7 @@ use crate::{
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Reach, Secret, Tools, WayOut, allows, local},
+    way_out::{DOOR, Reach, Route, Secret, Tools, WayOut, allows, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -114,7 +114,7 @@ impl AgentRoom {
 
     /// Whether a room can reach a server that is there. `own` is the port of the Host.
     pub fn allows_server(server: &str, reach: Reach, own: u16) -> Result<()> {
-        allows(server, reach, own)
+        allows(server, &Route::Direct(reach), own)
     }
 
     /// Looks at everything again and starts the room. `helper` is how to run
@@ -199,13 +199,14 @@ fn not_in_a_room(error: NoAnswer) -> Error {
 }
 
 /// Every server of the plan with where it may lead.
-fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
+fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {
     let one = |server: &str| {
         let Some(&reach) = needs.reach.get(server) else {
             return refused(format!("The owner did not confirm where {server} is"));
         };
-        allows(server, reach, needs.tools.port)?;
-        Ok((server.to_owned(), reach))
+        let route = Route::Direct(reach);
+        allows(server, &route, needs.tools.port)?;
+        Ok((server.to_owned(), route))
     };
     let servers = needs.plan.servers.iter();
     servers.map(|server| one(server)).collect()

@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, SuggestedAccept, WaitsThere } from "../api/types.ts";
+import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, SuggestedAccept, Thread, WaitsThere, Weight } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -53,6 +53,10 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   dropped: "Dropped",
 };
 
+/** What a thread is at, if there is anything to say. */
+export const threadWord = ({ status, waits, unread }: Pick<Thread, "status" | "waits" | "unread">): string | undefined =>
+  (waits ? "Your message waits" : status === "working" ? "At work" : unread ? "New answer" : undefined);
+
 const INITIATIVE: Record<InitiativeState, string> = {
   empty: "No tasks yet",
   under_way: "Under way",
@@ -86,6 +90,13 @@ export const checkWord: Record<Check["state"], string> = {
   cancelled: "Cancelled",
   skipped: "Skipped",
   unknown: "Result unknown",
+};
+
+/** How much something weighs that the review of a pull request found. */
+export const weightWord: Record<Weight, string> = {
+  blocks: "Blocks: it must not be taken like this",
+  matters: "Matters: it should be repaired",
+  small: "Small: it can stay",
 };
 
 /** Whose words a pack is made of. */

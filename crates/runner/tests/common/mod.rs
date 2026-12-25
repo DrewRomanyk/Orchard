@@ -4,6 +4,8 @@
 pub mod alone;
 #[cfg(target_os = "linux")]
 pub mod comes_first;
+#[cfg(target_os = "linux")]
+pub mod lookups;
 pub mod own_program;
 pub mod room;
 
