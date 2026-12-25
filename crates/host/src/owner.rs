@@ -116,12 +116,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/kinds/{kind}/people", choose_person),
         tap!("/api/kinds/{kind}/override", set_override),
         tap!("/api/kinds/{kind}/override/remove", remove_override),
-        change(
-            "/api/kinds/{kind}/override/look",
-            async |State(app): Host<D>, Path(kind): Given, Sent(look)| {
-                app.desk.look_at_override(&kind, look).await.map(Json)
-            },
-        ),
+        tap!("/api/kinds/{kind}/override/look", look_at_override),
         show!("/api/artifacts", artifacts),
         read(
             "/api/artifacts/find",

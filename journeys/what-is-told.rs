@@ -1827,6 +1827,16 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         let hangs = "\n  if (input.percent === 66) return { unsure: \"It hung up.\" };";
         text.replace(begins, &format!("{begins}{hangs}"))
     });
+    outside.rewrite("kind.json", |text| {
+        let place = r#""place": { "title": "Shop", "example": "cafe" }, "finds""#;
+        text.replacen("\"finds\"", place, 1)
+    });
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "title: own.title,",
+            "title: own.title, place: own.place ?? \"cafe\",",
+        )
+    });
     outside.switch("other", 1, "Kim");
     let propose = |percent: u32| {
         json!({"artifact": "$artifact", "action": "set_percent", "reading": "$reading",
@@ -1849,18 +1859,45 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let task = orchard.add_task(&project, "New menu");
     let files = switch::shown(&orchard)["shown"].clone();
     let path = format!("{}/agree", switch::KIND);
-    taps.tap(
-        "POST /api/kinds/:kind/agree",
-        &path,
-        &json!({"shown": files}),
-    );
+    orchard.tap(&path, &json!({"shown": files}));
     let kim = json!({"person": "kim", "name": "Kim", "choose": true});
     let path = format!("{}/people", switch::KIND);
     taps.tap("POST /api/kinds/:kind/people", &path, &kim);
+    let title = json!({"actions": {"set_percent": {"title": "Turn it up"}}});
+    let mine = json!({"format": 1, "kind": "example/switch-file", "defaults": title});
+    let mine = mine.to_string();
+    let path = format!("{}/override", switch::KIND);
+    let set = json!({"text": mine, "after": 0, "files": files});
+    let look = json!({ "text": mine });
+    let changes = taps.tap(
+        "POST /api/kinds/:kind/override/look",
+        &format!("{path}/look"),
+        &look,
+    );
+    assert_eq!(changes["problems"], json!([]));
+    taps.tap("POST /api/kinds/:kind/override", &path, &set);
+    let both = json!({"shown": files, "override": 1});
+    taps.tap(
+        "POST /api/kinds/:kind/agree",
+        &format!("{}/agree", switch::KIND),
+        &both,
+    );
+    let all = taps.tap(
+        "POST /api/kinds/:kind/override/remove",
+        &format!("{path}/remove"),
+        &json!({"after": 1}),
+    );
+    assert_eq!(all["attached"][0].get("override"), None);
     let new = switch::to_link(&outside, "other", &task);
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
+    outside.change("other", |switch| switch["place"] = "bakery".into());
+    let moved = switch::look(&orchard, &other);
+    assert_eq!(moved["placeBefore"], "cafe");
+    let path = switch::at(&other, "/place");
+    let there = json!({"place": "bakery"});
+    taps.tap("POST /api/artifacts/:id/place", &path, &there);
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
 

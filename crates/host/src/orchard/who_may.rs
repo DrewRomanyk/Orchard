@@ -430,7 +430,8 @@ pub(super) fn who(who: Who) -> WhoMay {
     }
 }
 
-const CHANGED: &str = "What this does has changed since. Save it again to say yes to that.";
+const CHANGED: &str = "The files of its kind, or what you changed about it, have changed. Save it again to say yes to \
+                       that.";
 const PAUSED: &str = "The project is paused.";
 
 /// Why a rule does nothing here now, although all of its conditions may hold.

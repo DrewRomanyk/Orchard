@@ -256,6 +256,10 @@ impl OwnerDesk for Desk {
         tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
         tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
         tap take_back_kind(TakeBackKind) -> Kinds = samples::kinds();
+        tap look_at_override(LookAtOverride) -> OverrideLook = samples::override_look();
+        tap set_override(SetOverride) -> Kinds = samples::kinds();
+        tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
+        tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
         tap see_news(SeeNews) -> Artifact = samples::artifact();
         tap look_again(LookAgain) -> Artifact = samples::artifact();

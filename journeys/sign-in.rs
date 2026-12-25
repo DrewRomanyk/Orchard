@@ -732,12 +732,22 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/kinds/:kind/agree", "Drew agree_to_kind x 1"),
     ("POST /api/kinds/:kind/take-back", "Drew take_back_kind x 1"),
     ("POST /api/kinds/:kind/people", "Drew choose_person x 1"),
+    ("POST /api/kinds/:kind/override", "Drew set_override x 1"),
+    (
+        "POST /api/kinds/:kind/override/remove",
+        "Drew remove_override x 1",
+    ),
+    (
+        "POST /api/kinds/:kind/override/look",
+        "Drew look_at_override x 1",
+    ),
     ("GET /api/artifacts", ""),
     ("GET /api/artifacts/find", "find_artifact c1"),
     ("POST /api/artifacts", "Drew link_artifact 1"),
     ("GET /api/artifacts/:id", "artifact x"),
     ("POST /api/artifacts/:id/seen", "Drew see_news x 1"),
     ("POST /api/artifacts/:id/look", "Drew look_again x 1"),
+    ("POST /api/artifacts/:id/place", "Drew confirm_place x 1"),
     ("POST /api/artifacts/:id/act", "Drew act x 1"),
     ("POST /api/links/:id", "Drew change_link x 1"),
     ("POST /api/links/:id/unlink", "Drew unlink x 1"),
@@ -1078,6 +1088,8 @@ fn every_tap_says_what_it_is_compared_with() {
             // The person or the artifact is named by the ID that its source gave it, and a second time
             // changes nothing.
             "POST /api/kinds/:kind/people",
+            // It keeps nothing, and what it shows is compared once the owner says yes to it.
+            "POST /api/kinds/:kind/override/look",
             "POST /api/artifacts",
             // The same as for a thread, and a look changes nothing outside.
             "POST /api/artifacts/:id/seen",

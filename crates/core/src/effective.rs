@@ -626,19 +626,26 @@ pub fn orders(kind: &[Action], over: &Override, place: Place<'_>, runs: &str) ->
     orders
 }
 
-/// How to recognize an order: by each mention in it, or else by how it begins, up to the version. One
-/// that begins with the version could be anything, so its sign is in every text.
+/// How to recognize an order: by how it begins, and by each mention in it, up to the version. One that
+/// begins with the version and mentions nobody could be anything, so its sign is in every text.
 fn signs(order: &str) -> Vec<String> {
     let until = |text: &str| {
         let before = text.split(VERSION).next().unwrap_or_default();
         before.trim().to_owned()
     };
-    let mentions = order.match_indices('@').map(|(at, _)| until(&order[at..]));
-    let mentions: Vec<_> = mentions.filter(|one| one.len() > 1).collect();
-    match mentions.is_empty() {
-        true => vec![until(order)],
-        false => mentions,
+    let mut begins = until(order.split('@').next().unwrap_or_default());
+    // Without its options a command such as `/merge` can do the same.
+    if let Some((command, _)) = begins.split_once(' ')
+        && begins.starts_with('/')
+    {
+        begins = command.into();
     }
+    let mentions = order.match_indices('@').map(|(at, _)| until(&order[at..]));
+    let mut signs: Vec<_> = mentions.filter(|one| one.len() > 1).collect();
+    if signs.is_empty() || !begins.is_empty() {
+        signs.push(begins);
+    }
+    signs
 }
 
 /// Whether a line of it is like one of these. Bots hear a mention anywhere in a line.
@@ -1077,6 +1084,11 @@ mod tests {
         let mentions = fixed("{version} @one @two merge");
         assert!(says(&mentions, site, "@two merge"));
         assert!(!says(&mentions, site, "@one is here"));
+        for text in ["/merge {version} @team", "/merge cc @team"] {
+            let both = fixed(text);
+            assert!(says(&both, site, "/merge"), "{text}");
+            assert!(says(&both, site, "Look, @team"), "{text}");
+        }
     }
 
     #[test]

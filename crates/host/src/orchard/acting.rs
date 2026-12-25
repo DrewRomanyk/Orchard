@@ -59,6 +59,9 @@ impl Orchard {
         artifact: &str,
         new: ActOnArtifact,
     ) -> Reply<ArtifactAction> {
+        // Nobody looks and nobody else acts until it is known how this one ended. Where it is can change
+        // with a look, and with that what the action does.
+        let turn = self.artifacts.turn(artifact).await;
         let all = self.all_kinds().await?;
         let there = self.store.artifact(SPACE, artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
@@ -77,8 +80,6 @@ impl Orchard {
         can_happen(&action)?;
         let given = read_values(new.input)?;
         let input = sent(&action, &given, &new.version)?;
-        // Nobody looks and nobody else acts until it is known how this one ended.
-        let turn = self.artifacts.turn(artifact).await;
         if !again {
             self.still_named(artifact, &action, &given).await?;
         }

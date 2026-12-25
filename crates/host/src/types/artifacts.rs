@@ -634,7 +634,7 @@ received! {
         over: Option<i64>,
     }
 
-    struct LookAtOverride { text: String, }
+    struct LookAtOverride { request_id: RequestId, text: String, }
 
     /// The owner's yes to exactly this text.
     struct SetOverride {

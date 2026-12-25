@@ -590,7 +590,12 @@ impl OwnerDesk for Orchard {
         self.take_back_files(owner, kind, back).await
     }
 
-    async fn look_at_override(&self, kind: &str, look: LookAtOverride) -> Reply<OverrideLook> {
+    async fn look_at_override(
+        &self,
+        _: &str,
+        kind: &str,
+        look: LookAtOverride,
+    ) -> Reply<OverrideLook> {
         self.would_change(kind, &look.text).await
     }
 
