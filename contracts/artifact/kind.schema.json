@@ -222,7 +222,19 @@
         ],
         "properties": {
           "name": {
-            "$ref": "#/$defs/name"
+            "allOf": [
+              {
+                "$ref": "#/$defs/name"
+              },
+              {
+                "not": {
+                  "enum": [
+                    "gone",
+                    "gap"
+                  ]
+                }
+              }
+            ]
           },
           "says": {
             "$ref": "#/$defs/text",

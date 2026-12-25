@@ -1,0 +1,484 @@
+use serde_json::Value as Json;
+
+use super::*;
+
+const NEWS: &str = include_str!("../../../../contracts/artifact/news.json");
+
+fn value(json: &Json) -> Value {
+    match json {
+        Json::Bool(yes) => Value::YesNo(*yes),
+        Json::Number(n) => Value::Number(n.as_f64().unwrap()),
+        text => Value::Text(text.as_str().unwrap().into()),
+    }
+}
+
+fn text(json: &Json) -> String {
+    json.as_str().unwrap().into()
+}
+
+fn values(json: &Json) -> Values {
+    let all = json.as_object().into_iter().flatten();
+    all.map(|(name, one)| (name.clone(), value(one))).collect()
+}
+
+fn field(json: &Json) -> Field {
+    Field {
+        name: text(&json["name"]),
+        of: match json["type"].as_str().unwrap() {
+            "number" => Type::Number,
+            "choice" => Type::Choice,
+            _ => Type::Text,
+        },
+        per_version: json["perVersion"] == true,
+    }
+}
+
+fn event(json: &Json) -> Event {
+    let when = &json["when"];
+    let name = || text(&when["field"]);
+    Event {
+        name: text(&json["name"]),
+        when: match when {
+            when if when["entry"].is_string() => When::Entry(text(&when["entry"])),
+            when if when["changes"] == true => When::Changes(name()),
+            when if when["risesTo"].is_number() => {
+                When::RisesTo(name(), when["risesTo"].as_f64().unwrap())
+            }
+            when if when["fallsTo"].is_number() => {
+                When::FallsTo(name(), when["fallsTo"].as_f64().unwrap())
+            }
+            when => When::Becomes(name(), value(&when["becomes"])),
+        },
+    }
+}
+
+fn reading(json: &Json) -> Reading {
+    let entries = json["entries"].as_object().into_iter().flatten();
+    Reading {
+        version: text(&json["version"]),
+        fields: values(&json["fields"]),
+        entries: entries
+            .map(|(id, one)| Entry {
+                id: id.clone(),
+                sort: one["sort"].as_str().unwrap_or("comment").into(),
+                text: one
+                    .as_str()
+                    .unwrap_or(one["text"].as_str().unwrap_or(""))
+                    .into(),
+                about: one["about"].as_str().map(Into::into),
+            })
+            .collect(),
+        more: json["more"] == true,
+    }
+}
+
+fn in_words(news: &News) -> String {
+    let mut words = vec![news.event.clone()];
+    if let Some(entry) = &news.entry {
+        words.push(entry.id.clone());
+        words.extend(entry.edited.then(|| "edited".into()));
+        words.extend(entry.older.then(|| "older".into()));
+    }
+    words.extend((!news.closed).then(|| "held".into()));
+    words.join(" ")
+}
+
+#[test]
+fn two_looks_make_the_news_that_the_contract_says() {
+    let all: Json = serde_json::from_str(NEWS).unwrap();
+    let list = |of: &str| all[of].as_array().unwrap().clone();
+    let fields: Vec<_> = list("fields").iter().map(field).collect();
+    let events: Vec<_> = list("events").iter().map(event).collect();
+    for case in list("cases") {
+        let mut known: Option<Known> = None;
+        let mut news = vec![];
+        for look in case["looks"].as_array().unwrap() {
+            let (now, anew) = (reading(look), look["newStart"] == true);
+            let (next, brought) = Known::compare(known.as_ref(), anew, &fields, &events, &now);
+            (known, news) = (Some(next), brought);
+        }
+        let said: Vec<_> = news.iter().map(in_words).collect();
+        let wanted: Vec<_> = case["news"].as_array().unwrap().iter().map(text).collect();
+        assert_eq!(said, wanted, "{}", case["why"]);
+    }
+}
+
+#[test]
+fn a_wait_ends_when_it_gets_quiet_and_five_minutes_after_the_first_news_at_the_latest() {
+    for (first, last, ends) in [
+        (0, 0, 30_000),
+        (0, 20_000, 50_000),
+        (0, 269_000, 299_000),
+        (0, 299_000, 300_000),
+        (0, 3_000_000, 300_000),
+    ] {
+        assert_eq!(ends_at(first, last), ends, "{first} {last}");
+    }
+}
+
+fn number(n: f64) -> Value {
+    Value::Number(n)
+}
+
+fn word(word: &str) -> Value {
+    Value::Text(word.into())
+}
+
+fn of<const N: usize>(all: [(&str, Value); N]) -> Values {
+    all.map(|(name, value)| (name.to_owned(), value)).into()
+}
+
+/// One step up, if the test passed.
+fn steps(who: Who, every_hours: Option<i64>) -> Choice {
+    Choice {
+        who,
+        conditions: vec![Condition {
+            field: "test".into(),
+            test: Test::Is(word("passed")),
+        }],
+        input: [(
+            "percent".to_owned(),
+            Limit::Step {
+                from: "percent".into(),
+                step: 10.0,
+                at_least: None,
+                at_most: Some(50.0),
+            },
+        )]
+        .into(),
+        every_hours,
+    }
+}
+
+const GOOD: Standing = Standing {
+    confirmed: true,
+    paused: false,
+    rests: false,
+    acted_on_version: false,
+    same_grounds: false,
+    last_ago: None,
+    in_a_row: 0,
+};
+
+#[test]
+fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
+    let now = of([("test", word("passed")), ("percent", number(20.0))]);
+    let rule = steps(Who::ByItself, None);
+    let asks = |now: &Values, standing| rule.allows(Asker::Orchard, &Values::new(), now, standing);
+    assert_eq!(asks(&now, GOOD), Ok(of([("percent", number(30.0))])));
+    let without = |name: &str| {
+        let mut now = now.clone();
+        now.remove(name);
+        now
+    };
+    assert_eq!(asks(&without("test"), GOOD), Err(No::Condition(0)));
+    assert_eq!(
+        asks(&without("percent"), GOOD),
+        Err(No::Input("percent".into()))
+    );
+    let failed = of([("test", word("failed")), ("percent", number(20.0))]);
+    assert_eq!(asks(&failed, GOOD), Err(No::Condition(0)));
+    let full = of([("test", word("passed")), ("percent", number(50.0))]);
+    assert_eq!(asks(&full, GOOD), Err(No::NothingLeft));
+    let past = of([("test", word("passed")), ("percent", number(80.0))]);
+    assert_eq!(
+        asks(&past, GOOD),
+        Err(No::NothingLeft),
+        "it takes nothing back"
+    );
+    for (standing, no) in [
+        (
+            Standing {
+                confirmed: false,
+                ..GOOD
+            },
+            No::NotConfirmed,
+        ),
+        (
+            Standing {
+                paused: true,
+                ..GOOD
+            },
+            No::Paused,
+        ),
+        (
+            Standing {
+                rests: true,
+                ..GOOD
+            },
+            No::Rests,
+        ),
+        (
+            Standing {
+                acted_on_version: true,
+                ..GOOD
+            },
+            No::Already,
+        ),
+        (
+            Standing {
+                same_grounds: true,
+                ..GOOD
+            },
+            No::Already,
+        ),
+        (
+            Standing {
+                in_a_row: IN_A_ROW,
+                ..GOOD
+            },
+            No::TooOften,
+        ),
+    ] {
+        assert_eq!(asks(&now, standing), Err(no), "{standing:?}");
+    }
+    assert!(
+        asks(
+            &now,
+            Standing {
+                in_a_row: IN_A_ROW - 1,
+                ..GOOD
+            }
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn steps_wait_for_their_hours_and_then_go_on_from_what_they_made() {
+    let now = of([("test", word("passed")), ("percent", number(20.0))]);
+    let rule = steps(Who::ByItself, Some(24));
+    let made = |ago| Standing {
+        same_grounds: true,
+        last_ago: Some(ago),
+        ..GOOD
+    };
+    let asks = |standing| rule.allows(Asker::Orchard, &Values::new(), &now, standing);
+    assert_eq!(asks(made(24 * HOUR - 1)), Err(No::TooSoon));
+    assert!(asks(made(24 * HOUR)).is_ok());
+    let same = Standing {
+        acted_on_version: true,
+        last_ago: Some(48 * HOUR),
+        ..GOOD
+    };
+    assert_eq!(asks(same), Err(No::Already));
+}
+
+#[test]
+fn only_whom_the_owner_chose_may_and_only_within_the_limits() {
+    let now = of([("test", word("passed")), ("percent", number(20.0))]);
+    let wants = |n| of([("percent", number(n))]);
+    for who in [Who::Owner, Who::Lead, Who::Worker, Who::ByItself] {
+        for asker in [Asker::Lead, Asker::Worker, Asker::Orchard] {
+            let said = steps(who, None).allows(asker, &wants(25.0), &now, GOOD);
+            let fits = matches!(
+                (who, asker),
+                (Who::Lead, Asker::Lead)
+                    | (Who::Worker, Asker::Worker)
+                    | (Who::ByItself, Asker::Orchard)
+            );
+            assert_eq!(said.is_ok(), fits, "{who:?} {asker:?}");
+            assert!(fits || said == Err(No::NotTheirs));
+        }
+    }
+    let worker = steps(Who::Worker, None);
+    let asks = |n| worker.allows(Asker::Worker, &wants(n), &now, GOOD);
+    assert!(asks(30.0).is_ok());
+    for n in [20.0, 19.0, 31.0, 100.0] {
+        assert_eq!(asks(n), Err(No::Input("percent".into())), "{n}");
+    }
+    let other = of([("percent", number(25.0)), ("force", Value::YesNo(true))]);
+    let said = worker.allows(Asker::Worker, &other, &now, GOOD);
+    assert_eq!(said, Err(No::Input("force".into())));
+    let open = Choice {
+        input: [("text".to_owned(), Limit::Open)].into(),
+        ..steps(Who::Worker, None)
+    };
+    let comment = of([("text", word("Done."))]);
+    // A comment makes no new version, so a second one for the same version is allowed.
+    let again = Standing {
+        acted_on_version: true,
+        ..GOOD
+    };
+    assert_eq!(
+        open.allows(Asker::Worker, &comment, &now, again),
+        Ok(comment)
+    );
+}
+
+/// Two switches in one file share a version. Somebody who edits the other one must not set off a rule.
+#[test]
+fn a_new_version_alone_is_no_new_reason() {
+    let field = |name: &str, per_version| Field {
+        name: name.into(),
+        of: Type::Choice,
+        per_version,
+    };
+    let fields = [
+        field("state", false),
+        field("test", true),
+        field("percent", false),
+    ];
+    let rule = Choice {
+        conditions: ["state", "test"]
+            .map(|name| Condition {
+                field: name.into(),
+                test: Test::Is(word("good")),
+            })
+            .to_vec(),
+        ..steps(Who::ByItself, None)
+    };
+    let grounds = |rule: &Choice, version: &str, values: Values| {
+        let now = Reading {
+            version: version.into(),
+            fields: values,
+            ..Reading::default()
+        };
+        rule.grounds(&fields, &now)
+    };
+    let of_state = Choice {
+        conditions: rule.conditions[..1].to_vec(),
+        ..rule.clone()
+    };
+    let good = |percent| {
+        of([
+            ("state", word("good")),
+            ("percent", number(percent)),
+            ("owner", word("Kim")),
+        ])
+    };
+
+    let before = grounds(&of_state, "v1", good(10.0));
+    assert!(!grounds(&of_state, "v2", good(10.0)).differ_from(&before));
+    assert!(grounds(&of_state, "v1", good(20.0)).differ_from(&before));
+    let unknown = of([("percent", number(10.0))]);
+    assert!(!grounds(&of_state, "v2", unknown).differ_from(&before));
+
+    // Its own step is what counts from then on, so only somebody else's change is a new reason.
+    let after = before.after_own(&grounds(&of_state, "v2", good(20.0)), Some("v2"));
+    assert!(!grounds(&of_state, "v3", good(20.0)).differ_from(&after));
+    assert!(grounds(&of_state, "v3", good(10.0)).differ_from(&after));
+
+    // A test is about its version, so the next version has a test of its own.
+    let tested = |version| {
+        let mut values = good(10.0);
+        values.insert("test".into(), word("good"));
+        grounds(&rule, version, values)
+    };
+    assert!(tested("v2").differ_from(&tested("v1")));
+    assert!(tested("v2").differ_from(&tested("v1").after_own(&tested("v2"), None)));
+    assert!(!tested("v2").differ_from(&tested("v1").after_own(&tested("v2"), Some("v2"))));
+}
+
+fn percent() -> Input {
+    Input {
+        name: "percent".into(),
+        title: "Percent".into(),
+        of: Type::Number,
+        values: vec![],
+        at_least: Some(0.0),
+        at_most: Some(100.0),
+        optional: false,
+    }
+}
+
+fn titled() -> Vec<Titled> {
+    let one = |name: &str, title: &str, of, values: &[&str]| Titled {
+        field: Field {
+            name: name.into(),
+            of,
+            per_version: false,
+        },
+        title: title.into(),
+        values: values.iter().map(|value| (*value).into()).collect(),
+    };
+    vec![
+        one("test", "Test", Type::Choice, &["passed", "failed"]),
+        one("percent", "People who get it", Type::Number, &[]),
+        one("label", "Label", Type::Text, &[]),
+        one("since", "Since", Type::Time, &[]),
+    ]
+}
+
+#[test]
+fn a_choice_that_makes_no_sense_is_not_saved() {
+    let check = |choice: &Choice| check_choice(choice, &[percent()], &titled());
+    let good = steps(Who::ByItself, Some(24));
+    assert_eq!(check(&good), Ok(()));
+    let with = |change: &dyn Fn(&mut Choice)| {
+        let mut choice = good.clone();
+        change(&mut choice);
+        choice
+    };
+    let test = |field: &str, test: Test| Condition {
+        field: field.into(),
+        test,
+    };
+    let input = |limit| [("percent".to_owned(), limit)].into();
+    let bad = [
+        with(&|c| c.conditions.clear()),
+        with(&|c| c.every_hours = Some(0)),
+        with(&|c| c.conditions = vec![test("label", Test::Is(word("ok")))]),
+        with(&|c| c.conditions = vec![test("since", Test::Is(word("2026-12-25T08:00:00Z")))]),
+        with(&|c| c.conditions = vec![test("test", Test::Is(word("great")))]),
+        with(&|c| c.conditions = vec![test("test", Test::AtLeast(1.0))]),
+        with(&|c| c.conditions = vec![test("other", Test::AtLeast(1.0))]),
+        with(&|c| c.input = input(Limit::Open)),
+        with(&|c| {
+            c.input = input(Limit::Within {
+                at_least: None,
+                at_most: Some(5.0),
+            })
+        }),
+        with(&|c| c.input = input(Limit::Is(number(101.0)))),
+        with(&|c| c.input = input(Limit::Is(word("25")))),
+        with(&|c| c.input.clear()),
+        with(&|c| {
+            c.input
+                .insert("force".into(), Limit::Is(Value::YesNo(true)));
+        }),
+    ];
+    for choice in &bad {
+        assert!(check(choice).is_err(), "{choice:?}");
+    }
+    let agent = with(&|c| {
+        c.who = Who::Worker;
+        c.conditions.clear();
+        c.input = input(Limit::Open);
+    });
+    assert_eq!(check(&agent), Ok(()));
+}
+
+#[test]
+fn a_choice_and_an_action_read_as_sentences() {
+    let says = |choice: &Choice| says(choice, "Change how many", &[percent()], &titled());
+    assert_eq!(
+        says(&steps(Who::ByItself, Some(24))),
+        "By itself: Change how many (Percent: 10 more than People who get it, at most 50), \
+         if Test is passed. Once in 24 hours at most."
+    );
+    let any = Choice {
+        conditions: vec![],
+        input: [("percent".to_owned(), Limit::Open)].into(),
+        ..steps(Who::Worker, None)
+    };
+    assert_eq!(
+        says(&any),
+        "The worker may: Change how many (Percent: open)."
+    );
+    let sentence = "{percent} % get {it}, {percent} %.";
+    let given = of([("percent", number(25.0))]);
+    assert_eq!(
+        filled(sentence, &[percent()], &given),
+        "25 % get {it}, 25 %."
+    );
+    let input = Input {
+        of: Type::Text,
+        ..percent()
+    };
+    let given = of([("percent", word("{percent}"))]);
+    assert_eq!(
+        filled("Writes {percent}.", &[input], &given),
+        "Writes {percent}."
+    );
+}
