@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     effective::{Again, Part, PartState},
-    request::Last,
+    request::{Last, Unmet, unmet},
     wait::and,
 };
 
@@ -608,6 +608,18 @@ impl Choice {
             true => once_more && next_in.is_none(),
             false => tried,
         };
+        // What the first ask made of its own part says nothing about the next one.
+        let is_its_own = |of: &Of| matches!(of, Of::Part(name) if Some(&**name) == part);
+        let is_unmet = |condition: &Condition| {
+            condition.holds(now) != Some(true) && !(once_more && is_its_own(&condition.of))
+        };
+        // Nobody waits for a try that cannot come any more, whatever else is in its way.
+        if theirs && once_more && next_in == Some(0) {
+            let real = |one: &Condition| is_unmet(one) && unmet(one, now) == Unmet::Real;
+            if let Some(at) = self.conditions.iter().position(real) {
+                return Err(No::Condition(at));
+            }
+        }
         let no = [
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
@@ -624,12 +636,7 @@ impl Choice {
         if let Some((_, no)) = no.into_iter().find(|(is, _)| *is) {
             return Err(no);
         }
-        // What the first ask made of its own part says nothing about the next one.
-        let is_its_own = |of: &Of| matches!(of, Of::Part(name) if Some(&**name) == part);
-        let unmet = |condition: &Condition| {
-            condition.holds(now) != Some(true) && !(once_more && is_its_own(&condition.of))
-        };
-        if let Some(at) = self.conditions.iter().position(unmet) {
+        if let Some(at) = self.conditions.iter().position(is_unmet) {
             return Err(No::Condition(at));
         }
         if by_itself {

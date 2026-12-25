@@ -298,11 +298,18 @@ pub enum Unmet {
     Real,
 }
 
-/// What is in the way of a next try. `None` if this rule is not about it, because another one may ask.
-pub fn in_the_way(choice: &Choice, no: &No, now: &Values) -> Option<Unmet> {
-    match no {
-        No::NotTheirs => None,
-        No::Condition(which) => Some(unmet(&choice.conditions[*which], now)),
+/// What is in the way of a next try that is due. `None` if nothing is, or if this rule is not about it,
+/// because another one may ask. `impossible` is what keeps the action itself from working.
+pub fn in_the_way(
+    choice: &Choice,
+    no: Option<&No>,
+    impossible: Option<&Condition>,
+    now: &Values,
+) -> Option<Unmet> {
+    match (no, impossible) {
+        (Some(No::NotTheirs), _) | (None, None) => None,
+        (_, Some(condition)) => Some(unmet(condition, now)),
+        (Some(No::Condition(which)), _) => Some(unmet(&choice.conditions[*which], now)),
         _ => Some(Unmet::Passes),
     }
 }

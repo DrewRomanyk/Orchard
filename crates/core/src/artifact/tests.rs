@@ -1,6 +1,7 @@
 use serde_json::Value as Json;
 
 use super::*;
+use crate::request::in_the_way;
 
 const NEWS: &str = include_str!("../../../../contracts/artifact/news.json");
 
@@ -638,6 +639,50 @@ fn only_a_failed_request_is_asked_for_once_more_and_only_within_its_limit() {
     assert_eq!(asks(&now, at_work), Err(No::AtWork));
     let lint = of([("part acme/lint", word("running"))]);
     assert_eq!(asks(&lint, again(failed)), Err(No::Condition(1)));
+
+    // A test that failed ends it, wherever it stands and whatever else only holds the try up.
+    let mut orders = rule.clone();
+    orders.conditions = vec![
+        part_is("acme/e2e", "missing"),
+        part_is("acme/lint", "passed"),
+        part_is("acme/docs", "passed"),
+        part_is("acme/unit", "passed"),
+    ];
+    let mixed = of([
+        ("part acme/e2e", word("failed")),
+        ("part acme/lint", word("running")),
+        ("part acme/unit", word("failed")),
+    ]);
+    let paused = Standing {
+        paused: true,
+        ..again(failed)
+    };
+    for turn in 0..4 {
+        let all = &orders.conditions;
+        let real = all
+            .iter()
+            .position(|one| *one == part_is("acme/unit", "passed"));
+        for standing in [again(failed), at_work, paused] {
+            let no = orders.allows(
+                Asker::Orchard,
+                &Values::new(),
+                &mixed,
+                standing,
+                Some("acme/e2e"),
+            );
+            let no = no.unwrap_err();
+            assert_eq!(no, No::Condition(real.unwrap()), "{turn}");
+            let why = in_the_way(&orders, Some(&no), None, &mixed);
+            assert_eq!(why, Some(Unmet::Real));
+        }
+        // The pause is over first, because what a failure stirs up can settle in it.
+        let no = orders.allows(Asker::Orchard, &Values::new(), &mixed, too_soon, None);
+        assert_eq!(no, Err(No::Pause));
+        orders.conditions.rotate_left(1);
+    }
+    let not_possible = part_is("acme/unit", "passed");
+    let why = in_the_way(&orders, Some(&No::AtWork), Some(&not_possible), &mixed);
+    assert_eq!(why, Some(Unmet::Real));
 
     // After a failure other content is a new reason, although nothing that the rule names is new.
     let fresh = of([

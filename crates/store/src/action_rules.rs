@@ -76,6 +76,8 @@ pub struct RuleHere {
     pub standing: Standing,
     /// What is known now, so nothing if nobody could read it.
     pub fields: Values,
+    /// The request that failed and is due for its next try by this rule.
+    pub next_try: Option<String>,
 }
 
 /// Something that nobody taps now.
@@ -593,7 +595,12 @@ impl Store {
                 continue;
             }
             let standing = standing(&mut tx, place, &rule, &there, kind, now).await?;
+            let next_try = match standing.last.and_then(|last| last.next_in) {
+                Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
+                _ => None,
+            };
             all.push(RuleHere {
+                next_try,
                 rule,
                 task: task.clone(),
                 standing,
@@ -628,7 +635,11 @@ impl Store {
             Err(why) => {
                 if wanted.what.draft.is_none() && why.passes() {
                     let place = (space, wanted.what.artifact, wanted.what.action);
-                    requests_outside::cannot_ask(&mut tx, place, Unmet::Passes, now).await?;
+                    if let Some(one) = requests_outside::due(&mut tx, place, now).await? {
+                        let here = (space, wanted.what.artifact);
+                        requests_outside::cannot_ask(&mut tx, here, &one, Unmet::Passes, now)
+                            .await?;
+                    }
                 }
                 tx.commit().await?;
                 return Ok(Allowed::No(why));
@@ -708,8 +719,8 @@ impl Store {
         Ok(Allowed::Now { id, version, input })
     }
 
-    /// Its next try may be due, and this is in its way. That passes, or it is the end. Says whether
-    /// anything is different now.
+    /// Its next try is due, and this is in its way. That passes, or it is the end. Says whether
+    /// anything is different now, so not if somebody else said it or another request took its place.
     pub async fn next_try_waits(
         &self,
         space: &str,
@@ -718,12 +729,16 @@ impl Store {
         unmet: Unmet,
         now: i64,
     ) -> Result<bool> {
+        let Some(request) = &here.next_try else {
+            return Ok(false);
+        };
         let mut tx = self.write().await?;
         let there = known(&mut tx, space, artifact).await?;
         // Whatever is different since then, the next look sees it.
         let is_same = there.is_some_and(|there| there.reading.fields == here.fields);
-        let place = (space, artifact, &*here.rule.action);
-        let changed = is_same && requests_outside::cannot_ask(&mut tx, place, unmet, now).await?;
+        let place = (space, artifact);
+        let changed =
+            is_same && requests_outside::cannot_ask(&mut tx, place, request, unmet, now).await?;
         tx.commit().await?;
         Ok(changed)
     }
