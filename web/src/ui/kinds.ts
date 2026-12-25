@@ -58,26 +58,30 @@ export type Scope = "project" | "task" | "one";
 export const scopeWord: Record<Scope, string> = { project: "In the whole project", task: "Only for this task", one: "Only for this one" };
 const WHERE: Record<Scope, string> = { project: "", task: " for this task", one: " for this one" };
 
-const limitSaid = ({ input, fields }: { input: KindInput[]; fields: KindField[] }, { name, is, from, step, atLeast, atMost }: InputLimit): string => {
-  const of = input.find((one) => one.name === name);
-  const title = of?.title ?? name;
+const limitSaid = (of: KindInput, fields: KindField[], { is, from, step, atLeast, atMost }: Omit<InputLimit, "name">): string => {
+  const { title } = of;
   if (is !== undefined) return `“${within(of, is)}” as “${title}”`;
   const ends = [atLeast !== undefined && `at least ${atLeast}`, atMost !== undefined && `at most ${atMost}`].filter(Boolean).join(" and ");
   if (from !== undefined) return `“${title}” ${Math.abs(Number(step))} ${Number(step) < 0 ? "below" : "above"} “${fields.find((one) => one.name === from)?.title ?? from}”${ends && `, ${ends}`}`;
-  return `“${title}” ${ends}`;
+  return ends ? `“${title}” ${ends}` : `any “${title}”`;
 };
 
-/** The whole rule read aloud, while the owner chooses it. What is saved has the Host's own sentence. */
+/** The whole rule read aloud, while the owner chooses it. The Host saves the same words: `says` in `crates/core/src/artifact.rs`. */
 export function ruleSaid(kind: Pick<Kind, "fields">, action: Pick<KindAction, "title" | "input">, { who, conditions, input, everyHours, scope }: Choosing): string {
   const what = `“${action.title}”`;
   if (who === "owner") return `${what} waits for you each time${WHERE[scope]}.`;
-  const how = list(input.map((one) => limitSaid({ input: action.input, fields: kind.fields }, one)));
+  // What the owner says nothing about is up to an agent, and by itself it is left out.
+  const how = list(action.input.flatMap((one) => {
+    const limit = input.find(({ name }) => name === one.name);
+    return limit || who !== "by_itself" ? [limitSaid(one, kind.fields, limit ?? {})] : [];
+  }));
   const only = conditions.length ? list(conditions.map((one) => conditionSaid(kind.fields, one))) : "";
+  const every = everyHours ? `, at most every ${everyHours === 1 ? "hour" : `${everyHours} hours`}` : "";
   if (who === "by_itself") {
-    return `Orchard does ${what} by itself${WHERE[scope]}${how && `, with ${how},`} as soon as ${only || "something that you choose is true"}. It does it for exactly the version that it checked, and once for each version${everyHours ? `, at most every ${everyHours} hours` : ""}.`;
+    return `Orchard does ${what} by itself${WHERE[scope]}${how && `, with ${how},`} as soon as ${only || "something that you choose is true"}. It does it for exactly the version that it checked, and once for each version${every}.`;
   }
   const whom = who === "lead" ? "The Lead" : scope === "project" ? "The worker of a linked task" : "The worker";
-  return `${whom} may do ${what}${WHERE[scope]} without asking you${how && `, with ${how}`}${only && `, if ${only}`}. Otherwise it is a draft for you.`;
+  return `${whom} may do ${what}${WHERE[scope]} without asking you${how && `, with ${how}`}${only && `, if ${only}`}${every}. Otherwise it is a draft for you.`;
 }
 
 /** A sentence of the kind with the inputs in it. None as long as one of them is missing. */

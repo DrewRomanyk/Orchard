@@ -400,6 +400,9 @@ test("what a kind always wants checked stands in a rule, and nobody can take it 
   await orchard.open(PULL);
   await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
   const ask = question(page);
+  // An agent may fill in what the owner says nothing about, and the rule says so.
+  await ask.getByRole("radio", { name: /Lead/ }).check();
+  await expect(ask.getByLabel("The whole rule")).toContainText("with any “How”");
   await ask.getByRole("radio", { name: "By itself" }).check();
   const fixed = ask.getByRole("checkbox", { name: "“Can it be merged” is “yes” Always checked" });
   await expect(fixed).toBeChecked();
