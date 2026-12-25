@@ -111,6 +111,28 @@ test("what the Lead may accept ends with its account, and never comes back by it
   expect(orchard.sent().at(-1)).toMatchObject({ path: PATH, body: { was: { number: 3, ended: true }, leadAccountId: "acc-codex", fingerprint: "flow-build-1", phases: BOTH } });
 });
 
+test("a Lead that the owner saved themselves is no news on the next page, however late that hears of it", async ({ page, orchard }) => {
+  give(orchard);
+  await orchard.open("projects/prj-orchard");
+  await leadOn(page, orchard, "Stand-in", true);
+  let hear = () => {};
+  const late = new Promise<void>((done) => (hear = done));
+  await page.route("**/api/projects", async (route) => { await late; await route.continue(); });
+  await leadOn(page, orchard, "Codex", false);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/accepts`);
+  const build = flow(page, "Build and review");
+  // Until then it shows what was before the save, and nobody can decide on that.
+  await expect(build.getByRole("button", { name: "Allow the same for Stand-in" })).toHaveAttribute("aria-disabled", "true");
+  await expect(build).toContainText("Off until everything has loaded.");
+  hear();
+  const again = build.getByRole("button", { name: "Allow the same again" });
+  await expect(again).toBeEnabled();
+  await expect(page.getByText("Changed while you were here")).toHaveCount(0);
+  await again.click();
+  await expect(build).toContainText("You chose this");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: PATH, body: { leadAccountId: "acc-codex" } });
+});
+
 test("a choice from before it was taken back does not return, not even after leaving with Back", async ({ page, orchard }) => {
   give(orchard);
   await orchard.open("projects/prj-orchard");

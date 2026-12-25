@@ -137,6 +137,9 @@ export class Host {
   #busy = new Set<string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. */
   #unsure = new Map<string, { body: string; requestId: string }>();
+  /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
+  #changes = 0;
+  #renewed = 0;
   /** Aborted when the session ends. Its identity also tells old answers from new ones. */
   #life = new AbortController();
   /** One event stream and every read made under it. Aborted when the stream is lost. */
@@ -359,21 +362,24 @@ export class Host {
         if (life !== this.#life) return { kind: "ignored" };
         this.#unsure.delete(at);
         if (refusal.error === "signed_out") this.#end("itself");
-        else void this.#reload(true);
+        else void this.#changed();
         return { kind: "refused", refusal };
       }
       const value = (await answer.json()) as T;
       if (life !== this.#life) return { kind: "ignored" };
       this.#unsure.delete(at);
-      void this.#reload(true);
+      void this.#changed();
       if (shows !== undefined) this.#entry(shows).loaded = { value };
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
       this.#unsure.set(at, { body: text, requestId });
       // It can be GitHub that took so long, and that says nothing about the Host.
-      if (outside && patience.signal.aborted) void this.#reload(true);
-      else this.#lost();
+      if (outside && patience.signal.aborted) void this.#changed();
+      else {
+        this.#changes += 1;
+        this.#lost();
+      }
       return { kind: "unknown" };
     } finally {
       clearTimeout(timer);
@@ -563,6 +569,28 @@ export class Host {
   }
 
   /**
+   * True from a change of the owner's until everything on screen was loaded after it. What still stands there can be from
+   * before, so nobody begins to decide on that.
+   */
+  isRenewing = (): boolean => this.#renewed < this.#changes;
+
+  #changed(): Promise<boolean> {
+    this.#changes += 1;
+    return this.#renewAll();
+  }
+
+  /** After a change, or once the connection is back. */
+  async #renewAll(): Promise<boolean> {
+    const upTo = this.#changes;
+    const all = await this.#reload(true);
+    if (all && this.#renewed < upTo) {
+      this.#renewed = upTo;
+      this.#tell();
+    }
+    return all;
+  }
+
+  /**
    * Loads everything on screen again, and says whether all of it arrived that the Host knows itself. Nothing waits
    * for the rest, or a tool that hangs would turn every button off. After a change, answers already on their way are too old.
    */
@@ -579,6 +607,8 @@ export class Host {
         if (!asksTool(path)) loads.push(load);
       }
       else if (!entry.loading) this.#entries.delete(path);
+      // Its load goes on for nobody. Whoever comes next must not get what was here before.
+      else if (discard) entry.loaded = NOTHING;
     }
     return (await Promise.all(loads)).every(Boolean);
   }
@@ -629,7 +659,7 @@ export class Host {
         opened = true;
         failures = 0;
         heard();
-        if (!(await Promise.race([this.#reload(true), lost]))) throw new Error("Not everything was loaded");
+        if (!(await Promise.race([this.#renewAll(), lost]))) throw new Error("Not everything was loaded");
         if (life !== this.#life) return;
         this.#set({ ...this.#status, online: true });
         const read = eventReader();
@@ -695,6 +725,7 @@ export class Host {
     this.#ends.clear();
     this.#busy.clear();
     this.#unsure.clear();
+    this.#renewed = this.#changes;
     life.abort();
     line.abort();
   }
