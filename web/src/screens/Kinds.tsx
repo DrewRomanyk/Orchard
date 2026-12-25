@@ -10,6 +10,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { KindIcon, Trust } from "./Artifact.tsx";
+import { Different, DifferentNow } from "./Different.tsx";
 import { BringIn, CopyAgain, LeaveNewer, TakeOut } from "./KindFolder.tsx";
 
 // Sorts of artifacts, each from one folder with a program. Its program runs with the owner's rights, so the owner reads
@@ -77,6 +78,7 @@ function One({ kind }: { kind: Kind }) {
           <What kind={kind} />
           <p className="font-semibold">Its program runs with your rights on this computer, also when it only looks. Orchard cannot see what it really does.</p>
           {kind.hasPanel && <p>{PANEL}</p>}
+          {kind.override && <DifferentNow of={kind.override} />}
           <Agree key={yesAt} kind={kind} />
         </>
       ) : (
@@ -92,6 +94,8 @@ function One({ kind }: { kind: Kind }) {
               </>
             )}</More>
           )}
+          {kind.override && kind.override.rests.length > 0 && <p className="note bad"><b>Something that you changed does not fit any more, so it does nothing.</b> It stands under “What is different for you”.</p>}
+          <More title="What is different for you">{() => <Different kind={kind} />}</More>
           <More title="Take back your yes">{() => <Back kind={kind} at={yesAt ?? agreedAt} />}</More>
         </>
       )}
@@ -119,6 +123,7 @@ function Newer({ id, newer }: { id: string; newer: Kind }) {
       </div>
       <What kind={newer} />
       {hasPanel && <p>{PANEL}</p>}
+      {newer.override && <DifferentNow of={newer.override} />}
       <p>After your yes, your rules for its actions rest until you save each of them again.</p>
       <Agree key={newer.shown} kind={newer} update />
       <LeaveNewer id={id} title={title} newer={newer} />
@@ -140,11 +145,11 @@ function What({ kind: { folder, command, reaches, token, finds, actions } }: { k
 }
 
 function Agree({ kind, update = false }: { kind: Kind; update?: boolean }) {
-  const { id, title, shown: files, command, reaches, folder, token } = kind;
+  const { id, title, shown: files, command, reaches, folder, token, override } = kind;
   const change = useChange();
-  const shown = useShown({ files, about: { command, reaches, folder, token } }, { files: "its files", about: "what it runs or reaches" });
+  const shown = useShown({ files, about: { command, reaches, folder, token }, override: override?.number }, { files: "its files", about: "what it runs or reaches", override: "what is different for you" });
   return (
-    <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Kinds, AgreeToKind>(`${paths.kind(id)}/agree`, { shown: was.files }, { say: `Orchard may run “${title}” now`, shows: paths.read.kinds, focus: `kind-${id}` })}>
+    <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Kinds, AgreeToKind>(`${paths.kind(id)}/agree`, { shown: was.files, ...(was.override !== undefined && { override: was.override }) }, { say: `Orchard may run “${title}” now`, shows: paths.read.kinds, focus: `kind-${id}` })}>
       {update ? <span>Let Orchard run the update</span> : <span>Let Orchard run “<Inert text={title} />”</span>}
     </Act>
   );

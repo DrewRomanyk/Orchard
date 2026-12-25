@@ -156,6 +156,7 @@ export class Mock {
     this.world = options.world ?? story();
     this.threads = new Threads(this.world.threads, this.world.owner);
     this.artifacts = new Artifacts((error, message) => new Refused(error, message), ({ tasks, projects, artifacts }) => this.changed(tasks, projects, [], artifacts), (task) => this.world.tasks.find((one) => one.id === task)?.projectId ?? "");
+    this.artifacts.titleOf = (task) => this.task(task).title;
   }
 
   task(id: string): T.Task {
