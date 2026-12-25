@@ -201,11 +201,13 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 with: With::Lead,
                 because: None,
                 note: None,
+                repair: None,
             }),
             Some(ResultVerdict::SentBack) => Some(LeadOffer {
                 with: With::Owner,
                 because: Some(s("The Lead leaves it to you.")),
                 note: Some(s("The words on the button are a matter of taste.")),
+                repair: Some(s("Test the alarm at 23:00.")),
             }),
             Some(ResultVerdict::Accepted) => None,
         },

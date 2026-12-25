@@ -170,12 +170,14 @@ function WhyYours({ offer }: { offer: PhaseResult["offer"] }) {
     <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>Why you have this, and not the Lead:</b> <Inert text={offer.because} /></p>
       {offer.note && <Said by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
+      {offer.repair && <Said by="What the Lead would ask the worker to change"><Doc text={offer.repair} top={5} /></Said>}
     </div>
   );
 }
 
 function Decided({ result, phase, view: { task, open, accounts } }: { result: PhaseResult; phase: Phase; view: TaskView }) {
   const d = result.decision!;
+  const repair = result.offer?.repair;
   const next = nextOf(task);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
@@ -183,7 +185,8 @@ function Decided({ result, phase, view: { task, open, accounts } }: { result: Ph
       {d.leadSaid !== undefined && <Said by="Why the Lead accepted it"><Doc text={d.leadSaid} top={5} /></Said>}
       {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
       {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
-      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : "With the note"}><Doc text={d.note} top={5} /></Said>)}
+      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={5} /></Said>)}
+      {repair && d.note !== repair && <Said by="What the Lead would have asked the worker to change"><Doc text={repair} top={5} /></Said>}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
       {/* What a worker of this phase does now stands right below. */}
       {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
@@ -239,6 +242,10 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const key = `back ${phase.id}`;
   const [words, set] = useWords(key, result.id);
   const [returning, setReturning] = useState<string>();
+  // The Lead's words are for this result only, so they are no draft. What the owner makes of them is one.
+  const repair = result.offer?.repair ?? "";
+  const [changed, setChanged] = useState<string>();
+  const note = words.text || (changed === result.id ? "" : repair);
   const testedKey = `tested ${phase.id}`;
   const [tested, setTested] = useWords(testedKey, result.id);
   const [tells, setTells] = useState(false);
@@ -281,12 +288,12 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       <div className={PART}>
         <p id={`d-${phase.id}`} tabIndex={-1}><b>Send it back with a note.</b> The next worker gets the note. Nothing starts until you continue.</p>
         <OldWords words={words} set={set} />
-        <Field label="What should change?">
-          {(ids) => <Textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+        <Field label="What should change?" hint={!repair ? undefined : note === repair ? "The Lead wrote this. You can change it. The worker gets what stands here when you send it." : "The worker gets your words. Those of the Lead stay with the result."}>
+          {(ids) => <Textarea {...ids} rows={repair ? 6 : 4} value={note} onChange={(e) => { setChanged(result.id); set({ text: e.target.value }); }} />}
         </Field>
         <div className="btns">
-          <Act look="go" change={change} shown={shown} off={!words.text.trim() && "Write the note first."}
-            onAct={(was) => send(was, { decision: "send_back", note: words.text.trim() }, "Sent back. Nothing has started.")}>Send back</Act>
+          <Act look="go" change={change} shown={shown} off={!note.trim() && "Write the note first."}
+            onAct={(was) => send(was, { decision: "send_back", note: note.trim() }, "Sent back. Nothing has started.")}>Send back</Act>
           <Button variant="outline" onClick={leave}>Go back</Button>
         </div>
       </div>

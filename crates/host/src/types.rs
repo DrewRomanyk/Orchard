@@ -971,6 +971,8 @@ sent! {
         because: String,
         /// What the Lead wrote when it left it to the owner.
         note: String,
+        /// What the Lead would ask the worker to change. The worker gets only what the owner sends.
+        repair: String,
     }
 
     /// What one worker says, and never a check that passed. So show who said it.

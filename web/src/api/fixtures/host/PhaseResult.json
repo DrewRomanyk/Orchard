@@ -70,6 +70,7 @@
     "offer": {
       "because": "The Lead leaves it to you.",
       "note": "The words on the button are a matter of taste.",
+      "repair": "Test the alarm at 23:00.",
       "with": "owner"
     },
     "publication": 3,

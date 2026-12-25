@@ -927,6 +927,8 @@ export type LeadOffer = {
   because?: string,
   /** What the Lead wrote when it left it to the owner. */
   note?: string,
+  /** What the Lead would ask the worker to change. The worker gets only what the owner sends. */
+  repair?: string,
 };
 
 export type LeadShown = {
