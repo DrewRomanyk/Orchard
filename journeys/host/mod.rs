@@ -401,6 +401,17 @@ impl WorkerDesk for Desk {
         Err(Refusal::new(Problem::NotFound, "There is none."))
     }
 
+    async fn part_of(
+        &self,
+        _: &Worker,
+        _: Tool,
+        text: Option<&str>,
+        part: usize,
+    ) -> Reply<AnswerPart> {
+        let text = text.unwrap_or_default().into();
+        Ok(AnswerPart { text, part, of: 1 })
+    }
+
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {
         self.note(format!("brief {:?}", worker.role));
         Ok(Brief {

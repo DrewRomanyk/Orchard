@@ -32,7 +32,7 @@ use rustix::{
 };
 
 use crate::{
-    adapter::{LineKind, LogLine},
+    adapter::{LineKind, LogLine, WhyNot},
     error::{Result, refused},
 };
 
@@ -99,6 +99,26 @@ pub struct Tools {
     /// Gets each connection. It must not wait, must answer nothing but the tools of this one run, and
     /// holds at most [`MOST_TO_TOOLS`] of them.
     pub take: Arc<dyn Fn(TcpStream) + Send + Sync>,
+}
+
+/// The variable with the secret of a room. Only the first program in there gets it.
+pub(crate) const SECRET: &str = "ORCHARD_ROOM_SECRET";
+
+/// What the Host and the first program of one room know and nobody else, so that no other program
+/// gets the way out by coming first. Not in the arguments, because everybody can read those.
+#[derive(Clone)]
+pub(crate) struct Secret(String);
+
+impl Secret {
+    pub(crate) fn new() -> Result<Self> {
+        let mut random = [0; 32];
+        fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+        Ok(Self(random.iter().map(|b| format!("{b:02x}")).collect()))
+    }
+
+    pub(crate) fn variable(&self) -> (String, String) {
+        (SECRET.into(), self.0.clone())
+    }
 }
 
 /// Dropping this closes it, with all that is open.
@@ -173,6 +193,7 @@ impl WayOut {
         servers: BTreeMap<String, Reach>,
         tools: Option<Tools>,
         files: Files,
+        secret: Secret,
     ) -> Result<Self> {
         let ports = ports(&servers, tools.as_ref());
         // What is there already is somebody else's.
@@ -195,7 +216,7 @@ impl WayOut {
         };
         let socket = folder.join(SOCKET);
         thread::Builder::new().spawn(move || {
-            if let Err(why) = shared.answer(&door, &socket, ports)
+            if let Err(why) = shared.answer(&door, &socket, ports, &secret)
                 && !shared.state().is_closed
             {
                 shared.say_once(format!("The room did not hand over its ports: {why}"));
@@ -226,6 +247,26 @@ impl Drop for WayOut {
 /// The ports that the room has to hand over besides the last one, in this order.
 pub(crate) fn local(servers: &BTreeMap<String, Reach>, tools: Option<&Tools>) -> Vec<u16> {
     ports(servers, tools).into_keys().collect()
+}
+
+/// Whether a room can reach a server that is there. `tools` is the port of the Host.
+pub(crate) fn allows(server: &str, reach: Reach, tools: u16) -> Result<()> {
+    let port: Option<u16> = server
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok());
+    if let Some(port) = port.filter(|_| reach == Reach::ThisComputer) {
+        if port == tools {
+            return refused(format!(
+                "{server} is Orchard itself. A room reaches only its tools"
+            ));
+        }
+        if port < 1024 {
+            return refused(format!(
+                "{server} has a number below 1024, which no program in a room can have"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn ports(servers: &BTreeMap<String, Reach>, tools: Option<&Tools>) -> BTreeMap<u16, To> {
@@ -301,13 +342,14 @@ impl Shared {
         door: &UnixListener,
         socket: &Path,
         ports: BTreeMap<u16, To>,
+        secret: &Secret,
     ) -> io::Result<()> {
         let room = door.accept();
         fs::remove_file(socket)?;
         self.state().door = None;
         let (room, _) = room?;
         let numbers: Vec<_> = ports.keys().copied().collect();
-        let taken = hand_over::take(&room, &numbers)?;
+        let (taken, answer) = hand_over::take(&room, &numbers, &secret.0)?;
         for (port, to) in taken
             .into_iter()
             .zip(ports.into_values().chain([To::Asked]))
@@ -322,7 +364,7 @@ impl Shared {
             let shared = Arc::clone(self);
             thread::Builder::new().spawn(move || shared.listen(&port, &to))?;
         }
-        hand_over::done(room)
+        hand_over::done(room, &answer)
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -331,6 +373,7 @@ impl Shared {
         _: &UnixListener,
         _: &Path,
         _: BTreeMap<u16, To>,
+        _: &Secret,
     ) -> io::Result<()> {
         let _ = (Self::listen, To::Asked);
         Err(io::ErrorKind::Unsupported.into())
@@ -571,11 +614,7 @@ impl Placed {
         };
         let found = here.only(confirmed, all);
         if found.is_empty() {
-            let what = match confirmed {
-                Reach::Outside => "a server on the internet",
-                Reach::OwnNetwork => "a server in your own network",
-                Reach::ThisComputer => "a server on this computer",
-            };
+            let what = confirmed.shown();
             shared.say_once(format!(
                 "You confirmed {server} as {what}. It leads elsewhere now, so Orchard did not connect."
             ));
@@ -678,6 +717,37 @@ fn stands(to: &TcpStream, end: Instant) -> io::Result<()> {
         None => to.peer_addr()?,
     };
     to.set_nonblocking(false)
+}
+
+/// Why a room could not get to this server now. Whoever asks before a start costs no run. The room
+/// looks again at each connection.
+pub(crate) fn why_not_there(server: &str, confirmed: Reach, limit: Duration) -> Option<WhyNot> {
+    let Some(kinds) = Reach::all_within(limit, server) else {
+        let what = format!("was not found within {} seconds", limit.as_secs());
+        let needs_a_proxy = confirmed == Reach::Outside && behind_a_proxy();
+        let text = no_answer(server, &what, needs_a_proxy);
+        return Some(WhyNot {
+            text: text.trim_end_matches('.').into(),
+            passing: true,
+        });
+    };
+    elsewhere(server, confirmed, &kinds)
+}
+
+/// One address of the confirmed kind is enough, because the room uses only that one.
+fn elsewhere(server: &str, confirmed: Reach, kinds: &[Option<Reach>]) -> Option<WhyNot> {
+    if kinds.contains(&Some(confirmed)) {
+        return None;
+    }
+    let now = kinds.iter().flatten().next();
+    let now = now.map_or("nothing that a run may reach", |now| now.shown());
+    Some(WhyNot {
+        text: format!(
+            "You confirmed {server} as {}. Now it leads to {now}",
+            confirmed.shown()
+        ),
+        passing: false,
+    })
 }
 
 fn no_answer(server: &str, what: &str, needs_a_proxy: bool) -> String {
@@ -801,6 +871,24 @@ mod tests {
         ] {
             assert_eq!(name(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn of_several_addresses_one_at_the_confirmed_place_is_enough() {
+        let why = |confirmed, kinds: &[Option<Reach>]| {
+            elsewhere("a.example:443", confirmed, kinds).map(|why| (why.text, why.passing))
+        };
+        let (far, near) = (Some(Reach::Outside), Some(Reach::OwnNetwork));
+        assert_eq!(why(Reach::OwnNetwork, &[None, far, near]), None);
+        let moved = "You confirmed a.example:443 as a server in your own network. Now it leads to";
+        assert_eq!(
+            why(Reach::OwnNetwork, &[None, far]),
+            Some((format!("{moved} a server on the internet"), false))
+        );
+        assert_eq!(
+            why(Reach::OwnNetwork, &[None]),
+            Some((format!("{moved} nothing that a run may reach"), false))
+        );
     }
 
     #[test]

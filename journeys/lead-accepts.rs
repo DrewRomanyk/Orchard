@@ -24,6 +24,9 @@ use sqlx::Result;
 
 const DESIGN: &str = "# Louder\n\n## Money\n\n## Release\n";
 const PAID: &str = "# Louder\n\n## Money\n\nIt costs more.\n";
+/// It looks like the one above, and has a hidden character in its second heading.
+const DISGUISED: &str = "# Louder\n\n## Mon\u{200d}ey\n\nIt costs more.\n";
+const WITH_CODE: &str = "# Louder\n\n## How\n\nA `Vec<T>` of Größen.\n";
 const YES: &str = "It does what the design says.";
 
 struct Trial {
@@ -599,6 +602,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             CheckState::Pass,
             "The design says something under Money.",
         ),
+        (
+            DISGUISED,
+            &[],
+            CheckState::Pass,
+            "A heading of the design cannot be read for certain. It holds a hidden character, a \
+             letter that is not a plain one, such as an umlaut, or marks that hide a word.",
+        ),
     ] {
         let task = trial.task(design).await?;
         let worker = trial.start(&task, 0).await?;
@@ -607,13 +617,21 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
         to_owner(&result, &nothing(), why).await?;
     }
 
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    // What stands below a heading is no reason, however odd it is.
+    let task = trial.task(WITH_CODE).await?;
+    let worker = trial.start(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    assert!(trial.offer(&result, &nothing()).await?);
+    done(trial.decide(&result, &task, accept).await?);
+
     // The review found something. A second one of the same commit that finds nothing changes that
     // for nobody but the owner.
     let (task, result) = trial.built().await?;
     assert!(trial.offer(&result, &nothing()).await?);
-    let accept = Verdict::Accept {
-        despite_checks: false,
-    };
     done(trial.decide(&result, &task, accept).await?);
     let worker = trial.start(&task, 1).await?;
     let found = trial.end(&worker, &task, &["Too loud"], Word::Findings);

@@ -53,15 +53,33 @@ impl Sandbox {
 
     /// See [`crate::AgentRoom::try_out`].
     pub(crate) fn for_agents(private: &Path, helper: &GuardCommand) -> Result<Self> {
+        let what = "Orchard cannot give an agent a closed room";
+        Self::that(private, what, |sandbox| system::try_agent(sandbox, helper))
+    }
+
+    /// See [`crate::OnlyGateway::try_out`].
+    pub(crate) fn for_tools(private: &Path, helper: &GuardCommand) -> Result<Self> {
+        let what = "Orchard cannot give a tool a network of its own";
+        Self::that(private, what, |sandbox| system::try_tool(sandbox, helper))
+    }
+
+    fn that(private: &Path, what: &str, works: impl Fn(&Self) -> Result<()>) -> Result<Self> {
         let tried = Self::try_out(private).and_then(|sandbox| {
-            system::try_agent(&sandbox, helper)?;
+            works(&sandbox)?;
             Ok(sandbox)
         });
         tried.or_else(|error| {
             let why = error.to_string();
             let why = why.strip_prefix("Checks cannot run: ").unwrap_or(&why);
-            refused(format!("Orchard cannot give an agent a closed room: {why}"))
+            refused(format!("{what}: {why}"))
         })
+    }
+
+    /// Bubblewrap with everything up to the program in a network of its own.
+    pub(crate) fn around_tool(&self, folder: &Path) -> Result<(PathBuf, Vec<String>)> {
+        let (program, args) = system::tool_command(self, folder);
+        let args: Result<_> = args.iter().map(|path| text(path)).collect();
+        Ok((program, args?))
     }
 
     /// Bubblewrap with everything up to the program in the room. Each of `shown` is there at its
