@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 use super::{
     Options, Orchard, Reply, SPACE, Store,
     accounts::LISTED,
-    blocking, lock, nothing_here,
+    blocking, fault, lock, nothing_here,
     places::Places,
     plugins::{self, said},
     rooms,
@@ -502,6 +502,7 @@ impl Attached {
         let Found {
             plugin, command, ..
         } = self.look(purpose)?;
+        fault::point("plugin compared");
         let env = plugin.env(&self.path, |name| std::env::var(name).ok());
         Ok(Bridge {
             command,
@@ -513,7 +514,7 @@ impl Attached {
 
     /// Whether it answered a moment ago.
     pub(super) fn is_fresh(&self) -> bool {
-        !self.is_due(None) && !super::fault::answers_age()
+        !self.is_due(None) && !fault::answers_age()
     }
 
     /// Whether its last answer is too old. Somebody who wants to know it anew takes only one to a
