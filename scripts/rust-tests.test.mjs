@@ -8,8 +8,9 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-let root;
+let root, atMetadata;
 beforeEach(() => {
+  atMetadata = "true";
   root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-rust-tests-")));
   mkdirSync(join(root, "bin"));
 });
@@ -39,7 +40,8 @@ function run(programs, ...more) {
     built.push({ executable, profile: { test: true }, target: { name, src_path: join(root, name + ".rs") }, manifest_path: join(root, "Cargo.toml") });
   }
   writeFileSync(join(root, "built"), built.map(one => JSON.stringify(one)).join("\n"));
-  program(join(root, "bin/cargo"), `case "$1" in metadata) echo '{"target_directory": "${root}/target"}' ;; test) cat "${root}/built" ;; esac`);
+  program(join(root, "bin/cargo"), `case "$1" in metadata) ${atMetadata}
+ echo '{"target_directory": "${root}/target"}' ;; test) cat "${root}/built" ;; esac`);
   const args = [fileURLToPath(new URL("rust-tests.mjs", import.meta.url)), ...more, "--", "--workspace"];
   const env = { ...process.env, HOME: root, PATH: join(root, "bin") + delimiter + process.env.PATH };
   const { status, stdout, stderr } = spawnSync(process.execPath, args, { env, encoding: "utf8" });
@@ -91,4 +93,32 @@ test("something that a test leaves behind holds nothing up, and the programs are
 
 test("no test at all is no pass", () => {
   assert.equal(run({}).status, 1);
+});
+
+test("whoever stops it reads which ones still ran, and nothing of them goes on", () => {
+  const hangs = `echo so far; sleep 60 & echo $! > "${root}/pid"; kill -TERM $PPID; wait`;
+  const { status, said } = run({ one: { hangs, never: "true" } }, "--at-once", "1");
+  assert.equal(status, 1);
+  assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
+  assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
+  assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
+  assert.throws(() => process.kill(Number(readFileSync(join(root, "pid"), "utf8")), 0), { code: "ESRCH" });
+});
+
+test("the times of last time can be missing, empty or impossible to keep", () => {
+  const cache = join(root, ".cache/orchard");
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(join(cache, "rust-tests.json"), "null");
+  assert.equal(run({ one: { good: "true", fine: "true" } }).status, 0);
+  rmSync(join(root, ".cache"), { recursive: true });
+  writeFileSync(join(root, ".cache"), "");
+  const { status, said } = run({ one: { good: "true", bad: "false" } });
+  assert.equal(status, 1);
+  assert.match(said, /^test result: FAILED\. 1 passed; 1 failed/m);
+  assert.match(said, /could not be kept for the next time/);
+});
+
+test("a program that another build replaces is waited for", () => {
+  atMetadata = `mv "${root}/orchard" "${root}/away"; (sleep 0.3; mv "${root}/away" "${root}/orchard") > /dev/null 2>&1 &`;
+  assert.equal(run({ one: { good: '[ -x "$ORCHARD_OWN_PROGRAMS/orchard" ]' } }).status, 0);
 });
