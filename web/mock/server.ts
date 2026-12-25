@@ -8,7 +8,7 @@ import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Threads, type KeptThread } from "./threads.ts";
-import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, type World } from "./story.ts";
 
 const STATUS: Record<T.Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -244,6 +244,7 @@ export class Mock {
   /** The Lead sends a list of new tasks, which takes the place of the one before. */
   proposes(more: Partial<T.Proposal> = {}): T.Proposal {
     const list = { ...newTasks(this.project("prj-orchard"), this.world.packs[0]!), ...more };
+    list.tasks = list.tasks.map((line) => ({ ...line, ...untouchedOf(this.#template(({ id }) => id === line.workflow.id), line.design) }));
     const { proposals } = this.world;
     list.number = Math.max(list.number, ...proposals.map(({ number }) => number + 1));
     proposals.unshift(list);
@@ -2224,7 +2225,12 @@ export class Mock {
   #full(task: T.Task): T.Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
-    return { ...task, ...summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+    const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
+    return { ...task, ...summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+  }
+
+  #template(is: (flow: T.Workflow) => boolean): string {
+    return this.world.packs.flatMap(({ workflows }) => workflows).find(is)?.designTemplate ?? "";
   }
 
   #toTest(task: T.Task, phase: T.Phase, result: T.PhaseResult): T.PhaseResult {

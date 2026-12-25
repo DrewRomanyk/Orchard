@@ -30,7 +30,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   onAct: (was: T) => void;
   change: Change;
   off?: string | false | undefined;
-  about?: string;
+  about?: string | undefined;
   look?: "go" | "plain" | "stop";
   sending?: string | undefined;
   late?: string | undefined;

@@ -324,6 +324,14 @@ pub fn design() -> Design {
         latest: revision(),
         publication: None,
         edit: None,
+        untouched: None,
+    }
+}
+
+pub fn untouched() -> Untouched {
+    Untouched {
+        sections: vec![s("Scope")],
+        all: false,
     }
 }
 
@@ -347,6 +355,7 @@ pub fn full_design() -> Design {
             other_sections: vec![s("Notes")],
             closes: vec![s("q-1")],
         }),
+        untouched: Some(untouched()),
         ..design()
     }
 }
@@ -1563,6 +1572,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
             thread_id: s("h1"),
             begins: s("Why is the export slow?"),
         }),
+        untouched: full.then(untouched),
     }
 }
 

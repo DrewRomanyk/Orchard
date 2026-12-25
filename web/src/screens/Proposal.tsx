@@ -11,7 +11,7 @@ import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/p
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
-import { accountName, count, list as both } from "../ui/words.ts";
+import { accountName, count, list as both, stillTemplate } from "../ui/words.ts";
 import { Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { whyNotItself } from "./ByItself.tsx";
@@ -172,7 +172,7 @@ const Awaited = ({ flag }: { flag: string | undefined }) => flag !== undefined &
 const MOST = 2000;
 
 /** Accepting the list approves some of the designs, so those are open. A draft is for later. */
-function Design({ line: { design, approves }, cut, open, showAll }: { line: ProposalLine; cut: boolean; open: boolean; showAll: () => void }) {
+function Design({ line: { design, approves, untouched }, cut, open, showAll }: { line: ProposalLine; cut: boolean; open: boolean; showAll: () => void }) {
   const own = open && approves;
   const box = useRef<HTMLDivElement>(null);
   const text = <div className="rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={cut ? design.split("\n", MOST).join("\n") : design} top={own ? 4 : 3} /></div>;
@@ -180,6 +180,7 @@ function Design({ line: { design, approves }, cut, open, showAll }: { line: Prop
   return (
     <div ref={box} tabIndex={-1} role="group" aria-label="Its design" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
       <h3 className="font-semibold">Its design, which you approve with this list</h3>
+      {untouched && <p><Inert text={stillTemplate(untouched)} /></p>}
       {text}
       {cut && (
         <div className="note">
@@ -307,7 +308,12 @@ function Decide({ list, project, accounts, starter, unread, change }: {
       })}
       {used.length === 0 ? <p>Nothing starts. Each task asks you first.</p>
         : <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
-      <Act look="go" change={change} shown={shown} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
+      {approved.some(({ untouched }) => untouched) && (
+        <div id="untouched" className="grid gap-1">
+          {approved.map(({ key, title, untouched }) => untouched && <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched)} /></p>)}
+        </div>
+      )}
+      <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
         void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
           proposal: was.list.number, base: was.base, flags: was.flags,
           starts: lines.flatMap(({ line, accountId }) => {

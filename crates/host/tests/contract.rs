@@ -445,6 +445,7 @@ const PARTS: &[&str] = &[
     "ReviewThen",
     "Preparing",
     "TheirFile",
+    "Untouched",
     "VersionOf",
     "CompletionWarning",
     "Corrected",

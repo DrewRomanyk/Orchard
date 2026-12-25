@@ -57,6 +57,12 @@
     },
     "taskId": "t-1",
     "title": "Export button",
+    "untouched": {
+      "all": false,
+      "sections": [
+        "Scope"
+      ]
+    },
     "waits": [
       {
         "onNew": "format",
