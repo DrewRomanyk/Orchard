@@ -10,8 +10,8 @@ use std::{
 };
 
 use orchard_core::artifact::{
-    Condition, Entry, Event, Field, Input, OWN_EVENTS, Reading, Test, Titled, Type, VERSION, Value,
-    Values, When, check_input,
+    Condition, Entry, Event, Field, How, Input, Look, OWN_EVENTS, Reading, Signed, Test, Titled,
+    Type, VERSION, Value, Values, When, check_input,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -51,14 +51,6 @@ pub enum Tone {
     Good,
     Warn,
     Bad,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum How {
-    Observe,
-    Batch,
-    Wake,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -189,32 +181,6 @@ pub enum Seen {
     Gone(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Look {
-    pub title: String,
-    pub link: Option<String>,
-    pub acts_as: Option<String>,
-    /// What counts for news.
-    pub reading: Reading,
-    /// Who wrote each of its entries, in the same order.
-    pub signed: Vec<Signed>,
-    /// For the panel, as JSON.
-    pub data: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Signed {
-    /// The account, as the source knows it. Without one nobody knows who wrote it.
-    pub by_id: Option<String>,
-    pub by: Option<String>,
-    pub at: Option<String>,
-    pub link: Option<String>,
-    /// Where in the artifact it stands, such as a file and a line.
-    pub place: Option<String>,
-    /// The entry that it answers.
-    pub reply_to: Option<String>,
-}
-
 /// One action on one artifact, as somebody allowed it.
 #[derive(Clone, Debug)]
 pub struct Act<'a> {
@@ -339,7 +305,7 @@ struct EventFile {
     name: String,
     says: String,
     when: WhenFile,
-    suggests: How,
+    suggests: String,
 }
 
 #[derive(Deserialize)]
@@ -1183,7 +1149,7 @@ fn event(
             when,
         },
         says: file.says,
-        suggests: file.suggests,
+        suggests: How::named(&file.suggests).ok_or("suggests has to be observe, batch or wake")?,
     })
 }
 

@@ -58,6 +58,42 @@ pub struct Field {
     pub per_version: bool,
 }
 
+/// How a task gets an event of an artifact that is linked to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// It is on the page and goes to nobody.
+    Observe,
+    /// It goes along with the next messages of the task's agent.
+    Batch,
+    /// It also ends a wait.
+    Wake,
+}
+
+impl How {
+    pub const ALL: [Self; 3] = [Self::Observe, Self::Batch, Self::Wake];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Observe => "observe",
+            Self::Batch => "batch",
+            Self::Wake => "wake",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|how| how.name() == name)
+    }
+
+    /// For one of [`OWN_EVENTS`], which no kind suggests.
+    pub fn of_own(event: &str) -> Option<Self> {
+        match event {
+            GONE => Some(Self::Wake),
+            GAP => Some(Self::Batch),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum When {
     Changes(String),
@@ -92,6 +128,32 @@ pub struct Entry {
     pub text: String,
     /// The version that it is about.
     pub about: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub title: String,
+    pub link: Option<String>,
+    pub acts_as: Option<String>,
+    /// What counts for news.
+    pub reading: Reading,
+    /// Who wrote each of its entries, in the same order.
+    pub signed: Vec<Signed>,
+    /// For the panel, as JSON.
+    pub data: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signed {
+    /// The account, as the source knows it. Without one nobody knows who wrote it.
+    pub by_id: Option<String>,
+    pub by: Option<String>,
+    pub at: Option<String>,
+    pub link: Option<String>,
+    /// Where in the artifact it stands, such as a file and a line.
+    pub place: Option<String>,
+    /// The entry that it answers.
+    pub reply_to: Option<String>,
 }
 
 /// What Orchard remembers for the next comparison.

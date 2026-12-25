@@ -1,6 +1,5 @@
 use std::{ffi::OsString, path::Path, sync::atomic::AtomicBool, time::Duration};
 
-use orchard_core::delivery::is_result;
 use serde::Deserialize;
 
 use crate::{
@@ -8,8 +7,9 @@ use crate::{
     program::{Call, Log, Problem, Why, inert},
 };
 
-/// The one kind whose reports count as facts.
+/// The one kind whose reports mean something to Orchard.
 pub const CHECK_CHANGED: &str = "check_changed";
+const RESULTS: [&str; 6] = ["queued", "running", "pass", "fail", "cancelled", "skipped"];
 
 const LONGEST_CHECK_OUTPUT: usize = 16_000;
 
@@ -196,7 +196,7 @@ impl<'a> Reports<'a> {
             self.ready.push(new);
             return Ok(());
         }
-        ensure(is_result(value), || {
+        ensure(RESULTS.contains(&&**value), || {
             format!("{value:?} is not the result of a check")
         })?;
         let length = output.as_ref().map_or(0, |text| text.chars().count());

@@ -18,7 +18,7 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Act, Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
+    Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
     CheckView, Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus,
     LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask,
     Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
@@ -671,7 +671,7 @@ async fn of_two_answers_one_counts_and_nothing_starts() -> Result<()> {
     }
     let next = team.resume(build).await?;
     let batch = team.two.lease(&next.worker, OPEN).await?.unwrap();
-    assert_eq!(batch.digest[0].values, [&*receipt.label]);
+    assert_eq!(batch.messages[0].value, receipt.label);
     assert_eq!(batch.outdated, [0_i64; 0]);
     Ok(())
 }
@@ -899,7 +899,7 @@ async fn an_answer_to_an_earlier_approval_is_marked_as_outdated() -> Result<()> 
     done(team.approve(tap(), &team.task, 1, 1, &[]).await?);
     let next = team.resume(build).await?;
     let batch = team.one.lease(&next.worker, OPEN).await?.unwrap();
-    let kinds: Vec<_> = batch.digest.iter().map(|line| &*line.kind).collect();
+    let kinds: Vec<_> = batch.messages.iter().map(|line| &*line.kind).collect();
     assert_eq!(kinds, ["decision", "design"]);
     assert_eq!(batch.outdated, batch.ids[..1]);
 
@@ -996,18 +996,10 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
         let saved = team.one.save(&saver, saving(after, files)).await?;
         assert_eq!(saved, Progress::Saved(after + 1));
     }
-    team.one.grant(tap(), other, "comment").await?;
-    for (after, why) in [
-        (0, Progress::OutOfOrder),
-        (1, Progress::OutOfOrder),
-        (2, Progress::UnknownOutcome),
-    ] {
-        if after == 2 {
-            team.one.act(&saver, "comment", "Hi").await?;
-        }
-        let old = saving(after, ["c1", "c2", "c3"][after as usize]);
+    for after in [0, 1] {
+        let old = saving(after, ["c1", "c2"][after as usize]);
         let finished = team.one.finish(&saver, old, "", &[], None).await?;
-        assert_eq!(finished, Finished::NotSaved(why));
+        assert_eq!(finished, Finished::NotSaved(Progress::OutOfOrder));
         let asked = team.one.ask(&saver, old, &asking("A?"), OPEN).await?;
         assert!(matches!(asked, Asked::NotSaved(_)), "{asked:?}");
     }
@@ -2265,7 +2257,7 @@ async fn a_lead_settles_a_routine_question_and_the_owner_can_replace_that() -> R
     );
     // The worker gets each with the option that it chose.
     let next = team.resume(build).await?.worker;
-    let digest = team.one.lease(&next, OPEN).await?.unwrap().digest;
+    let digest = team.one.lease(&next, OPEN).await?.unwrap().messages;
     let chosen = digest.iter().map(|line| line.chosen.as_ref().unwrap());
     let chosen: Vec<_> = chosen.map(|c| c.consequence.as_deref().unwrap()).collect();
     assert_eq!(chosen, ["Louder", "Quieter"]);
@@ -2380,10 +2372,6 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
     assert_eq!(finished, Finished::NotSaved(Progress::WrongRole));
     let attached = team.one.attach(&lead, "", "", "").await?;
     assert_eq!(attached, Attached::WrongRole);
-    let granted = team.one.grant(tap(), &lead.phase, "comment").await?;
-    assert_eq!(granted, refused(Refusal::Missing));
-    let act = team.one.act(&lead, "comment", "Hi").await?;
-    assert_eq!(act, Act::NoGrant, "a Lead acts nowhere outside");
     for tapped in [
         team.one.note_now(tap(), &lead.phase, "Hi", 0, None).await?,
         team.one.rerun_now(tap(), &lead.phase, "x").await?,
@@ -2834,7 +2822,7 @@ async fn a_question_that_came_while_the_lead_was_busy_waits_for_its_turn() -> Re
     };
     assert_eq!((next.after, &*next.files), (1, "notes"));
     let batch = team.one.lease(&next.worker, OPEN).await?.unwrap();
-    let asked: Vec<_> = batch.digest.iter().map(|line| &*line.artifact).collect();
+    let asked: Vec<_> = batch.messages.iter().map(|line| &*line.about).collect();
     assert_eq!(asked, [&*late], "nothing it no longer has to answer");
     Ok(())
 }
@@ -2885,7 +2873,7 @@ async fn a_lead_that_dies_leaves_its_questions_to_the_owner_and_stays_down() -> 
     assert_eq!(team.with(&next).await?, WITH_LEAD);
     assert_eq!(status().await?, (LeadStatus::Working, None));
     let batch = team.one.lease(&lead, OPEN).await?.unwrap();
-    assert_eq!(batch.digest.len(), 1);
+    assert_eq!(batch.messages.len(), 1);
     // While it works, the owner can hand it one more without starting another.
     let more = team.ask_lead(&waiting, 2, on("codex", 0));
     assert_eq!(done(more.await?), None);
@@ -4147,7 +4135,7 @@ async fn what_the_owner_says_outdates_a_result_that_nobody_decided() -> Result<(
         // The worker handles it and proposes again, and that can be accepted.
         let next = team.resume(build).await?.worker;
         let batch = team.one.lease(&next, OPEN).await?.unwrap();
-        assert_eq!(batch.digest[0].kind, message.0);
+        assert_eq!(batch.messages[0].kind, message.0);
         let again = team.finish(&next, 2, "quiet").await?;
         done(team.decide(&again, "quiet", ACCEPT, "").await?);
     }
@@ -4396,7 +4384,7 @@ async fn a_question_that_waited_too_long_never_reaches_the_lead() -> Result<()> 
     // When it reads.
     late(&third).await?;
     let batch = team.one.lease(&lead, OPEN).await?.unwrap();
-    let asked: Vec<_> = batch.digest.iter().map(|line| &*line.artifact).collect();
+    let asked: Vec<_> = batch.messages.iter().map(|line| &*line.about).collect();
     assert_eq!(asked, [&*kept]);
     assert_eq!(team.with(&third).await?, skipped(Skip::TooLate));
     // When it answers. The owner has the question after that, and not the answer.
@@ -4488,7 +4476,7 @@ async fn an_account_that_may_not_answer_any_more_is_not_asked() -> Result<()> {
                     assert_eq!(said, Answered::Refused(Refused::NotWithLead));
                 } else {
                     let batch = team.one.lease(&lead, policy).await?.unwrap();
-                    let has = batch.digest.iter().any(|line| line.artifact == id);
+                    let has = batch.messages.iter().any(|line| line.about == id);
                     assert!(!has, "{host}");
                 }
                 assert_eq!(team.with(&id).await?, skipped(Skip::Denied), "{host}");
@@ -4523,11 +4511,11 @@ async fn the_worker_learns_which_option_was_chosen_and_what_it_means() -> Result
             response: option.map(|option| question.worded.responses[option].clone()),
             consequence: option.map(|option| twins.wording.options[option].1.clone()),
         };
-        assert_eq!(batch.digest[0].chosen.as_ref(), Some(&expected));
+        assert_eq!(batch.messages[0].chosen.as_ref(), Some(&expected));
         let note = team.one.note_now(tap(), build, "Hi", 1, None).await?;
         done(note);
         let batch = team.two.lease(&next, OPEN).await?.unwrap();
-        assert_eq!(batch.digest[1].chosen, None, "a note chooses nothing");
+        assert_eq!(batch.messages[1].chosen, None, "a note chooses nothing");
     }
     Ok(())
 }
@@ -4655,8 +4643,8 @@ async fn reopening_leaves_nothing_of_the_work_it_discards_to_answer() -> Result<
             let next = team.resume(review).await?;
             assert_eq!(next.files, "c2");
             let batch = team.one.lease(&next.worker, OPEN).await?.unwrap();
-            let answers = batch.digest.iter().filter(|line| line.kind == "decision");
-            let answers: Vec<_> = answers.flat_map(|line| line.ids.clone()).collect();
+            let answers = batch.messages.iter().filter(|line| line.kind == "decision");
+            let answers: Vec<_> = answers.map(|line| line.id).collect();
             assert_eq!(answers.len(), usize::from(answered), "it still reads it");
             assert_eq!(batch.outdated, answers, "but nothing is decided by it");
 

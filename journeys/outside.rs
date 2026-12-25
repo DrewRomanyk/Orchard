@@ -1,0 +1,208 @@
+//! A kind of artifact that exists only in these journeys: a letter that people correct and sign. No
+//! program runs. The case itself says what a look saw.
+
+use orchard_core::{
+    RunFor,
+    artifact::{Entry, Event, Field, How, Look, Reading, Signed, Type, Value, When},
+};
+use orchard_store::{
+    About, Kept, LinkIds, NewLink, OfEvent, OfKind, Seen, Store, Tap, Tapped, TaskNews,
+};
+use sqlx::Result;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TAPS: AtomicU64 = AtomicU64::new(0);
+
+/// What a remark says, who wrote it, and the draft it is about.
+#[derive(Clone, Debug)]
+pub struct Remark {
+    pub id: String,
+    pub by: Option<&'static str>,
+    pub text: String,
+    pub draft: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Letter {
+    pub draft: i64,
+    pub signed: bool,
+    /// Nobody may have counted them yet.
+    pub mistakes: Option<i64>,
+    pub pages: i64,
+    pub remarks: Vec<Remark>,
+    pub more: bool,
+}
+
+impl Letter {
+    pub fn remark(mut self, id: &str, by: &'static str, text: &str) -> Self {
+        self.remarks.push(Remark {
+            id: id.into(),
+            by: Some(by),
+            text: text.into(),
+            draft: None,
+        });
+        self
+    }
+
+    pub fn look(&self) -> Look {
+        let entry = |one: &Remark| Entry {
+            id: one.id.clone(),
+            sort: "remark".into(),
+            text: one.text.clone(),
+            about: one.draft.map(|draft| format!("draft-{draft}")),
+        };
+        let signed = |one: &Remark| Signed {
+            by_id: one.by.map(Into::into),
+            by: one.by.map(Into::into),
+            ..Signed::default()
+        };
+        let mut fields = vec![
+            ("signed", Value::YesNo(self.signed)),
+            ("pages", Value::Number(self.pages as f64)),
+        ];
+        fields.extend((self.mistakes).map(|n| ("mistakes", Value::Number(n as f64))));
+        Look {
+            title: "A letter".into(),
+            link: None,
+            acts_as: None,
+            reading: Reading {
+                version: format!("draft-{}", self.draft),
+                fields: (fields.into_iter())
+                    .map(|(name, value)| (name.to_owned(), value))
+                    .collect(),
+                entries: self.remarks.iter().map(entry).collect(),
+                more: self.more,
+            },
+            signed: self.remarks.iter().map(signed).collect(),
+            data: "null".into(),
+        }
+    }
+}
+
+/// `digest` stands for the files of the kind.
+pub fn letters(digest: &str) -> OfKind {
+    let field = |name: &str, of, per_version| Field {
+        name: name.into(),
+        of,
+        per_version,
+    };
+    let event = |name: &str, when, suggests| OfEvent {
+        event: Event {
+            name: name.into(),
+            when,
+        },
+        says: format!("It is {name}"),
+        suggests,
+    };
+    OfKind {
+        digest: digest.into(),
+        fields: vec![
+            field("signed", Type::YesNo, false),
+            field("pages", Type::Number, false),
+            field("mistakes", Type::Number, true),
+        ],
+        events: vec![
+            event(
+                "signed",
+                When::Becomes("signed".into(), Value::YesNo(true)),
+                How::Wake,
+            ),
+            event("wrong", When::RisesTo("mistakes".into(), 1.0), How::Wake),
+            event("drafted", When::Changes("version".into()), How::Batch),
+            event("longer", When::Changes("pages".into()), How::Observe),
+            event("remarked", When::Entry("remark".into()), How::Wake),
+        ],
+    }
+}
+
+/// A tap of the owner that nobody made before.
+pub fn tap(space: &str) -> Tap<'_> {
+    Tap {
+        space,
+        owner: "drew",
+        request: Box::leak(request().into_boxed_str()),
+    }
+}
+
+pub fn request() -> String {
+    let number = TAPS.fetch_add(1, Ordering::Relaxed);
+    format!("outside {} {number}", std::process::id())
+}
+
+pub fn letter<'a>(theirs: &'a str, task: &'a str) -> NewLink<'a> {
+    NewLink {
+        kind: "letter",
+        theirs,
+        title: "A letter",
+        link: None,
+        task,
+        about: About {
+            role: "What this task writes",
+            wants: &[],
+            phase: None,
+        },
+    }
+}
+
+pub async fn task_of(store: &Store, space: &str, phase: &str) -> Result<String> {
+    match store.place(space, phase).await? {
+        Some(RunFor::Task { task, .. }) => Ok(task),
+        other => panic!("{phase} is of no task: {other:?}"),
+    }
+}
+
+/// The owner links it to a task.
+pub async fn link(store: &Store, space: &str, new: NewLink<'_>) -> Result<LinkIds> {
+    match store.link_artifact(tap(space), new, 1).await? {
+        Tapped::Done(ids) => Ok(ids),
+        other => panic!("not linked: {other:?}"),
+    }
+}
+
+/// One whole look at it. How much news that made.
+pub async fn see(store: &Store, space: &str, id: &str, now: i64, letter: &Letter) -> Result<usize> {
+    let look = store.begin_look(space, id, now).await?.unwrap();
+    let kind = letters("files");
+    let said = letter.look();
+    match (store.keep_look(space, id, look, &kind, Seen::Reading(&said), now)).await? {
+        Kept::Kept { news, .. } => Ok(news),
+        Kept::Late => panic!("nobody else looked"),
+    }
+}
+
+/// The next free letter for this phase, linked to its task and read once.
+pub async fn followed(store: &Store, space: &str, phase: &str, first: &Letter) -> Result<LinkIds> {
+    let task = task_of(store, space, phase).await?;
+    let ids = link(store, space, letter(&request(), &task)).await?;
+    let news = see(store, space, &ids.artifact, 1, first).await?;
+    assert_eq!(news, 0, "the first look is no news");
+    Ok(ids)
+}
+
+/// One more draft of a letter that only this phase has. It is linked the first time.
+pub async fn draft(store: &Store, space: &str, phase: &str) -> Result<()> {
+    let task = task_of(store, space, phase).await?;
+    let theirs = format!("of {phase}");
+    let mut new = letter(&theirs, &task);
+    new.about.phase = Some(phase);
+    let id = link(store, space, new).await?.artifact;
+    let reading = store.artifact(space, &id).await?.unwrap().artifact.reading;
+    let one = |draft| Letter {
+        draft,
+        ..Letter::default()
+    };
+    if reading == 0 {
+        see(store, space, &id, 1, &one(1)).await?;
+    }
+    let news = see(store, space, &id, 1, &one(reading.max(1) + 1)).await?;
+    assert_eq!(news, 1);
+    Ok(())
+}
+
+/// The only thing that is linked to the task of this phase.
+pub async fn news(store: &Store, space: &str, phase: &str) -> Result<TaskNews> {
+    let task = task_of(store, space, phase).await?;
+    let mut all = store.news_of_task(space, &task).await?;
+    assert_eq!(all.len(), 1);
+    Ok(all.remove(0))
+}

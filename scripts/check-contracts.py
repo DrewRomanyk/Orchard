@@ -193,26 +193,6 @@ class ContractTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertFalse(feedback.is_valid({**report, field: value}))
 
-    def test_subscription_events_match_the_artifact_type(self):
-        schema = validator("subscribe")
-        request = load("subscribe", "example.json")
-        schema.validate(request)
-        for field, value in [
-            ("events", [{"kind": "guardrail_changed"}]),
-            ("events", [{"kind": "head_changed", "requiredOnly": True}]),
-            ("events", []),
-            ("artifactType", "design"),
-            ("artifactRef", "https://example.org"),
-            ("delivery", "interrupt"),
-            ("phase", "someone-elses-phase"),
-            ("recipient", "owner"),
-        ]:
-            with self.subTest(field=field, value=value):
-                self.assertFalse(schema.is_valid({**request, field: value}))
-        self.assertFalse(schema.is_valid({k: v for k, v in request.items() if k != "cursor"}))
-        issue = {"artifactType": "jira_issue", "events": [{"kind": "status_changed"}]}
-        schema.validate({**request, **issue})
-
     def test_waits(self):
         plan = validator("waits", "plan.schema.json")
         example = load("waits", "example.json")
