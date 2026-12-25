@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, folded, installed,
+    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, folded, installed,
     instructions_stay_inside, probe, ran, reached_out, spellings,
     steers::{ANTIGRAVITY, CUSTOM, GEMINI},
     text,
@@ -525,6 +525,9 @@ impl Reader for AntigravityReader {
 impl AntigravityReader {
     fn step(&mut self, step: &Value) -> Vec<LogLine> {
         let active = step["state"] == "ACTIVE";
+        if step["state"] == "DONE" {
+            self.trouble.went_on();
+        }
         match at(step, "/step_type") {
             "agent_response" => {
                 self.saying.push_str(at(step, "/text_delta"));
@@ -629,7 +632,7 @@ fn result(result: &Value) -> Ending {
             "" => at(result, "/status"),
             error => error,
         };
-        return Ending::failed(failure(detail), detail);
+        return Ending::said(detail);
     }
     // A denied action ends the turn at once, and it still calls that a success. What it said
     // before proves nothing.
@@ -638,7 +641,7 @@ fn result(result: &Value) -> Ending {
         .is_some_and(|d| !d.is_empty());
     if denied {
         let action = at(result, "/denied_actions/0/action");
-        let detail = format!("It stopped because an action is not allowed: {action}");
+        let detail = format!("Denied action: {action}");
         return Ending::failed(Failure::PermissionDenied, &detail);
     }
     Ending::Finished

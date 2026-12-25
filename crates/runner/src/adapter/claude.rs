@@ -477,6 +477,7 @@ impl Reader for ClaudeReader {
                 if self.category.is_empty() {
                     // It recovered, so an earlier limit does not explain what comes later.
                     self.resets = None;
+                    self.trouble.went_on();
                 }
                 self.name(at(&event, "/message/model"));
                 blocks(&event).filter_map(did).collect()
@@ -541,25 +542,21 @@ impl ClaudeReader {
             "" => at(event, "/subtype"),
             said => said,
         };
-        Ending::failed(self.failure(detail), detail)
-    }
-
-    fn failure(&mut self, said: &str) -> Failure {
-        let guess = failure(said);
-        match self.category.as_str() {
+        let failure = match self.category.as_str() {
             // A 429 can also be a short pause. Only a limit has a reset time or says so.
-            "rate_limit" => match (self.resets.take(), guess) {
+            "rate_limit" => match (self.resets.take(), failure(detail)) {
                 (Some(at), _) => Failure::UsageLimit { resets: Some(at) },
-                (None, limit @ Failure::UsageLimit { .. }) => limit,
-                (None, _) => Failure::Connection,
+                (None, Failure::UsageLimit { .. }) => return Ending::said(detail),
+                (None, _) => return Ending::unsure(Failure::Connection, detail),
             },
             "billing_error" => Failure::UsageLimit { resets: None },
-            "authentication_failed" | "oauth_org_not_allowed" | "account_on_hold" => {
-                Failure::SignedOut
-            }
+            "authentication_failed" => Failure::SignedOut,
+            // Signing in again changes neither. Its own words say more.
+            "oauth_org_not_allowed" | "account_on_hold" => Failure::Unknown,
             "overloaded" | "server_error" => Failure::Connection,
-            _ => guess,
-        }
+            _ => return Ending::said(detail),
+        };
+        Ending::failed(failure, detail)
     }
 }
 

@@ -348,6 +348,7 @@ impl Watcher {
         let ending = match asked {
             _ if self.log.overrun => Ending::Failed {
                 failure: Failure::Unknown,
+                sure: false,
                 detail: "It sent out more than the log can hold, so Orchard stopped it".into(),
             },
             Some(_) => Ending::Stopped,

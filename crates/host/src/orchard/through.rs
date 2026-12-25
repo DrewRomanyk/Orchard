@@ -665,8 +665,10 @@ fn local(assignment: &Assignment, readable: &Path) -> Reply<Local> {
 
 /// The same as for a tool that Orchard starts itself, so that it means the same.
 fn exit(plugin: &str, end: &contract::End) -> Exit {
+    // A plugin does not say whether its tool gave a code for it.
     let failed = |failure, detail: &str| Exit::Failed {
         failure,
+        sure: false,
         detail: format!(
             "The plugin {plugin} says: {}",
             super::sentence(&said(detail))
@@ -674,6 +676,7 @@ fn exit(plugin: &str, end: &contract::End) -> Exit {
     };
     let unknown = |detail: String| Exit::Failed {
         failure: Failure::Unknown,
+        sure: false,
         detail,
     };
     use contract::Failed;

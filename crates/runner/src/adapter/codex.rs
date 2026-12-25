@@ -9,8 +9,8 @@ use serde_json::Value;
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind,
     LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at,
-    check, environment, failure, for_commands, gateway, installed, instructions_stay_inside,
-    models, probe, ran, started_by, steers, text,
+    check, environment, for_commands, gateway, installed, instructions_stay_inside, models, probe,
+    ran, started_by, steers, text,
 };
 use crate::{
     error::{Result, refused},
@@ -361,6 +361,8 @@ impl Reader for CodexReader {
                 let item = &event["item"];
                 if at(item, "/type") == "error" {
                     self.model = rerouted(at(item, "/message"));
+                } else {
+                    self.trouble.went_on();
                 }
                 did(item)
             }
@@ -370,12 +372,13 @@ impl Reader for CodexReader {
             }
             "turn.failed" => {
                 let mut said = at(&event, "/error/message");
-                let mut failure = failure(said);
+                let mut ending = Ending::said(said);
                 // It goes on about files of this run.
                 if said.contains("provider auth command") {
-                    (failure, said) = (Failure::SignedOut, "Codex got no token");
+                    said = "Codex got no token";
+                    ending = Ending::failed(Failure::SignedOut, said);
                 }
-                self.ending = Some(Ending::failed(failure, said));
+                self.ending = Some(ending);
                 vec![LogLine::new(LineKind::Problem, said)]
             }
             // Codex repeats the last one in `turn.failed`. Earlier ones are its own retries.

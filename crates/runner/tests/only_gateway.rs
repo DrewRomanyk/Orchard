@@ -44,6 +44,7 @@ impl Reader for Plain {
             Some(0) => Ending::Finished,
             _ => Ending::Failed {
                 failure: Failure::Unknown,
+                sure: false,
                 detail: format!("{:?}", exit.code),
             },
         }

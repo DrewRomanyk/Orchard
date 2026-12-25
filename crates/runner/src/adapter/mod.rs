@@ -39,6 +39,18 @@ pub enum Kind {
     Claude,
 }
 
+impl Kind {
+    /// The command with which the owner signs in to it.
+    pub fn sign_in(self) -> Option<&'static str> {
+        match self {
+            Self::StandIn => None,
+            Self::Codex => Some("codex login"),
+            Self::Antigravity => Some("agy login"),
+            Self::Claude => Some("claude auth login"),
+        }
+    }
+}
+
 /// One agent tool. It only describes how to start the tool and how to read it. It never starts
 /// or repeats a run: the Host does that, and the tool does its own retries.
 pub trait Adapter: Send + Sync {
@@ -276,7 +288,13 @@ pub struct Exit {
 pub enum Ending {
     Finished,
     Stopped,
-    Failed { failure: Failure, detail: String },
+    Failed {
+        failure: Failure,
+        /// The tool gave a code for it. Otherwise only its words sound like it.
+        sure: bool,
+        /// The tool's own words, if it said any.
+        detail: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,9 +346,24 @@ pub trait Reader: Send {
 }
 
 impl Ending {
+    /// The tool gave a code for it.
     fn failed(failure: Failure, detail: &str) -> Self {
         Self::Failed {
             failure,
+            sure: true,
+            detail: one_line(detail, 300),
+        }
+    }
+
+    /// Only the words say what it was.
+    fn said(detail: &str) -> Self {
+        Self::unsure(failure(detail), detail)
+    }
+
+    fn unsure(failure: Failure, detail: &str) -> Self {
+        Self::Failed {
+            failure,
+            sure: false,
             detail: one_line(detail, 300),
         }
     }
@@ -341,19 +374,23 @@ impl Ending {
             true => how(exit),
             false => format!("{}: {last_error}", how(exit)),
         };
-        Self::failed(Failure::Unknown, &detail)
+        Self::unsure(Failure::Unknown, &detail)
     }
 
     /// For a program that is no agent. What it printed is not Orchard's word.
     pub(crate) fn with_last_line(exit: Exit, last: &str) -> Self {
         match last.is_empty() {
             true => Self::unexplained(exit, ""),
-            false => Self::failed(
+            false => Self::unsure(
                 Failure::Unknown,
                 &format!("{}. Its last line was: {last}", how(exit)),
             ),
         }
     }
+}
+
+fn by_a_signal(exit: Exit) -> bool {
+    exit.signal.is_some() || matches!(exit.code, Some(129..=159))
 }
 
 fn how(exit: Exit) -> String {
@@ -368,7 +405,11 @@ fn how(exit: Exit) -> String {
 
 /// What a tool said about its own trouble, for a run that ends without a clear result.
 #[derive(Default)]
-struct Trouble(String);
+struct Trouble {
+    line: String,
+    /// The tool went on working after it, so it does not explain the end.
+    over: bool,
+}
 
 impl Trouble {
     /// Keeps the last line that explains something. Tools say more after the real reason.
@@ -376,70 +417,151 @@ impl Trouble {
         let line = String::from_utf8_lossy(line);
         let line = line.trim();
         let explains = |text: &str| failure(text) != Failure::Unknown;
-        if !line.is_empty() && (explains(line) || !explains(&self.0)) {
-            self.0 = line.into();
+        if !line.is_empty() && (self.over || explains(line) || !explains(&self.line)) {
+            (self.line, self.over) = (line.into(), false);
         }
+    }
+
+    fn went_on(&mut self) {
+        self.over = true;
     }
 
     /// The ending of a run. A finish counts only if the tool then also ended well.
     fn end(&self, result: Option<Ending>, exit: Exit) -> Ending {
-        match (result, failure(&self.0)) {
-            (Some(Ending::Finished), _) if exit.code == Some(0) => Ending::Finished,
-            (Some(ending @ Ending::Failed { .. }), _) => ending,
-            (None, known) if known != Failure::Unknown => Ending::failed(known, &self.0),
-            _ => Ending::unexplained(exit, &self.0),
+        // A signal came from somebody else, whatever the tool had complained about before.
+        let explains = !self.over && !by_a_signal(exit) && failure(&self.line) != Failure::Unknown;
+        match result {
+            Some(Ending::Finished) if exit.code == Some(0) => Ending::Finished,
+            Some(ending @ Ending::Failed { .. }) => ending,
+            None if explains => Ending::said(&self.line),
+            _ => Ending::unexplained(exit, &self.line),
         }
     }
 }
 
-/// Sorts a tool's error text. Only used where the tool gives no error code of its own.
+/// Sorts a tool's error text. Only used where the tool gives no error code of its own. A wrong
+/// reason sends the owner the wrong way, so a text that fits none or more than one is `Unknown`.
 fn failure(text: &str) -> Failure {
     let lower = text.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
-    if has(&["usage limit", "quota", "hit your", "out of credits"]) {
-        return Failure::UsageLimit {
-            resets: reset(text),
-        };
+    let says = |words: &[&str]| words.iter().any(|words| has(&lower, words));
+    // An MCP server has a connection and a sign-in of its own.
+    let of_the_provider = !says(&["mcp"]);
+
+    let limit = says(&["usage limit", "out of credits"])
+        || says(&["hit your"]) && says(&["limit"])
+        || says(&["quota"]) && !says(&["disk quota", "disc quota"]);
+    let signed_out = of_the_provider
+        && !says(&["proxy"])
+        && says(&[
+            "not logged in",
+            "not signed in",
+            "please sign in",
+            "please log in",
+            "sign in again",
+            "log in again",
+            "please run /login",
+            "codex login",
+            "claude auth login",
+            "agy login",
+            "authentication required",
+            "unauthorized",
+            "token expired",
+            "refresh token",
+        ]);
+    // A file or a server of somebody else can deny something too: "<path>: Permission denied".
+    let not_allowed = says(&["auto-denied", "permission check failed"])
+        || says(&["permission denied"])
+            && !lower.contains(": permission denied")
+            && !says(&["os error", "eacces", "publickey"]);
+    let refusal = says(&[
+        "refusal",
+        "model refused",
+        "refused to answer",
+        "content policy",
+        "usage policy",
+        "content filter",
+        "content_filter",
+    ]) || says(&["flagged"]) && !says(&["account"]);
+
+    let known = [
+        (
+            limit,
+            Failure::UsageLimit {
+                resets: reset(text),
+            },
+        ),
+        (signed_out, Failure::SignedOut),
+        (not_allowed, Failure::PermissionDenied),
+        (refusal, Failure::Refusal),
+    ];
+    let mut known = known
+        .into_iter()
+        .filter_map(|(is, failure)| is.then_some(failure));
+    match (known.next(), known.next()) {
+        (Some(only), None) => only,
+        (None, _) if of_the_provider && no_answer(&lower) => Failure::Connection,
+        _ => Failure::Unknown,
     }
-    if has(&[
-        "not logged in",
-        "not signed in",
-        "sign in",
-        "log in again",
-        "please run /login",
-        "authentication required",
-        "unauthorized",
-        "token expired",
-        "refresh token",
-    ]) {
-        return Failure::SignedOut;
+}
+
+/// Whether the provider could not be reached or was too busy. `lower` is the tool's text.
+fn no_answer(lower: &str) -> bool {
+    // Something on this computer did not answer, such as a part of the tool.
+    if ["127.0.0.1", "localhost", "::1"]
+        .iter()
+        .any(|here| lower.contains(here))
+    {
+        return false;
     }
-    if has(&[
-        "permission denied",
-        "auto-denied",
-        "permission check failed",
-    ]) {
-        return Failure::PermissionDenied;
-    }
-    if has(&["refus", "content policy", "usage policy", "flagged"]) {
-        return Failure::Refusal;
-    }
-    if has(&[
+    [
+        "connection refused",
+        "connection reset",
+        "connection closed",
+        "connection error",
+        "connection failed",
+        "connection lost",
+        "connection was lost",
+        "connection timed out",
+        "connection timeout",
+        "request timed out",
+        "econnrefused",
+        "econnreset",
+        "etimedout",
+        "enotfound",
+        "eai_again",
+        "failed to lookup address",
+        "could not resolve host",
+        "no such host",
+        "nodename nor servname",
+        "error sending request",
+        "stream disconnected",
+        "dial tcp",
+        "network error",
+        "network is unreachable",
+        "internal server error",
+        "bad gateway",
+        "gateway timeout",
+        "service unavailable",
+        "service is currently unavailable",
         "overloaded",
         "at capacity",
         "high load",
-        "disconnected",
-        "connection",
-        "timed out",
-        "timeout",
-        "network",
-        "server error",
-        "unavailable",
+        "high demand",
         "too many requests",
-    ]) {
-        return Failure::Connection;
-    }
-    Failure::Unknown
+        "rate limit reached",
+        "rate limit exceeded",
+        "rate_limit_exceeded",
+    ]
+    .iter()
+    .any(|words| has(lower, words))
+}
+
+/// Whole words only: "sign in" is not in "design index".
+fn has(text: &str, words: &str) -> bool {
+    text.match_indices(words).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + words.len()..]);
+        !before.ends_with(char::is_alphanumeric) && !after.starts_with(char::is_alphanumeric)
+    })
 }
 
 /// "… try again at 11:08 PM." and "… · resets 3:45pm".

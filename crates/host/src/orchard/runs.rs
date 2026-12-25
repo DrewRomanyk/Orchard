@@ -940,8 +940,12 @@ impl Orchard {
                 Ending::Failed,
                 "It ended its turn without a result or a question.",
             ),
-            Exit::Failed { failure, detail } => {
-                let (detail, limited_until) = self.failure(worker, failure, &detail).await;
+            Exit::Failed {
+                failure,
+                sure,
+                detail,
+            } => {
+                let (detail, limited_until) = self.failure(worker, failure, sure, &detail).await;
                 End {
                     ending: Ending::Failed,
                     detail,
@@ -951,39 +955,33 @@ impl Orchard {
         }
     }
 
+    /// The sentence for the owner, and until when the account is at its limit. Nothing starts again
+    /// because of it.
     async fn failure(
         &self,
         worker: &Worker,
         failure: Failure,
+        sure: bool,
         said: &str,
     ) -> (String, Option<i64>) {
-        let what = match failure {
-            Failure::UsageLimit { resets } => {
-                return match resets {
-                    Some(Reset::At(at)) => {
-                        let clock = self.store.clock(at).await.unwrap_or_default();
-                        (format!("Usage limit reached until {clock}."), Some(at))
-                    }
-                    Some(Reset::Said(when)) => {
-                        let detail =
-                            format!("Usage limit reached. The tool says it resets {when}.");
-                        (detail, Some(NO_RESET))
-                    }
-                    None => ("Usage limit reached.".into(), Some(NO_RESET)),
-                };
-            }
-            Failure::SignedOut => match self.standing(worker).await {
-                Ok(standing) if self.tools.token(&standing.account).is_some() => {
-                    "This account's token was missing or refused."
-                }
-                _ => "The tool is signed out.",
-            },
-            Failure::PermissionDenied => "The tool stopped because an action was not allowed.",
-            Failure::Refusal => "The model refused the work.",
-            Failure::Connection => "The connection to the provider failed.",
-            Failure::Unknown => return (sentence(said), None),
+        let (until, limited_until) = match &failure {
+            Failure::UsageLimit {
+                resets: Some(Reset::At(at)),
+            } => (self.store.clock(*at).await.unwrap_or_default(), Some(*at)),
+            Failure::UsageLimit { .. } => (String::new(), Some(NO_RESET)),
+            _ => (String::new(), None),
         };
-        (format!("{what} {}", sentence(said)), None)
+        let account = self.standing(worker).await.map(|standing| standing.account);
+        let account = account.unwrap_or_default();
+        let whose = Whose {
+            plugin: !self.tools.knows(&account),
+            by_use: self.tools.token(&account).is_some(),
+            sign_in: self.tools.sign_in(&account),
+        };
+        (
+            explained(&failure, &until, sure, &whose, said),
+            limited_until,
+        )
     }
 
     /// Everything after a run, in the order that [`super::repair`] can take up at any point.
@@ -1330,6 +1328,70 @@ impl Told {
     }
 }
 
+/// Whose account a run was on, as far as that changes what helps.
+struct Whose {
+    plugin: bool,
+    by_use: bool,
+    /// The command for it.
+    sign_in: Option<&'static str>,
+}
+
+/// What went wrong, what the owner can do, and the tool's own words. `until` is when a limit resets,
+/// if the tool gave a time.
+fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &str) -> String {
+    let (what, helps) = match failure {
+        Failure::UsageLimit { resets } => {
+            let when = match resets {
+                Some(Reset::At(_)) => format!(" until {until}"),
+                Some(Reset::Said(when)) => format!(", and the tool says it resets {when}"),
+                None => String::new(),
+            };
+            let helps = match resets {
+                Some(_) => "Wait for that, or choose another account.",
+                None => "Look at the account at its provider, or choose another one.",
+            };
+            (format!("The usage limit is reached{when}"), helps.into())
+        }
+        Failure::SignedOut if whose.by_use => (
+            "This account's token was missing or refused".into(),
+            "`orchard account list` shows the command for it. Run that in a terminal and see what it \
+             says."
+                .into(),
+        ),
+        Failure::SignedOut => {
+            let helps = match whose.sign_in {
+                Some(command) => format!("Run `{command}` in a terminal, then try again."),
+                None => "Sign in where the plugin gets its agents, then try again.".into(),
+            };
+            ("The tool is signed out".into(), helps)
+        }
+        Failure::PermissionDenied => (
+            "The tool stopped because an action was not allowed".into(),
+            "The end of its log shows what it was doing.".into(),
+        ),
+        Failure::Refusal => (
+            "The model refused the work".into(),
+            "Ask for it in other words, or choose another account.".into(),
+        ),
+        Failure::Connection => (
+            "The provider could not be reached or was too busy".into(),
+            "That often passes, so try again later.".into(),
+        ),
+        Failure::Unknown => return sentence(said),
+    };
+    let what = match sure {
+        true => what,
+        false => format!("It looks like {}{}", what[..1].to_lowercase(), &what[1..]),
+    };
+    let said = match said {
+        "" => String::new(),
+        // Its text already names the plugin.
+        said if whose.plugin => format!(" {}", sentence(said)),
+        said => format!(" It said: {}", sentence(said)),
+    };
+    format!("{what}. {helps}{said}")
+}
+
 fn still_running(strange: &[u32]) -> String {
     if strange.is_empty() {
         return "Something of this agent is still running. Orchard keeps trying to stop it, and no \
@@ -1473,4 +1535,115 @@ async fn a_refused_call_still_reached_orchard() {
         host.meaning(&worker, Exit::Finished, None).await.detail,
         "It ended its turn without a result or a question."
     );
+}
+
+#[test]
+fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
+    let codex = Whose {
+        plugin: false,
+        by_use: false,
+        sign_in: Some("codex login"),
+    };
+    let by_use = Whose {
+        by_use: true,
+        ..codex
+    };
+    let plugin = Whose {
+        plugin: true,
+        by_use: false,
+        sign_in: None,
+    };
+    let limit = |resets| Failure::UsageLimit { resets };
+    let said_when = Reset::Said("at 11:08 PM".into());
+    for (failure, sure, whose, said, expected) in [
+        (
+            Failure::Connection,
+            false,
+            &codex,
+            "Connection refused",
+            "It looks like the provider could not be reached or was too busy. That often passes, so \
+             try again later. It said: Connection refused.",
+        ),
+        (
+            Failure::Connection,
+            true,
+            &codex,
+            "",
+            "The provider could not be reached or was too busy. That often passes, so try again \
+             later.",
+        ),
+        (
+            limit(Some(Reset::At(5))),
+            true,
+            &codex,
+            "No more today",
+            "The usage limit is reached until 23:08. Wait for that, or choose another account. It \
+             said: No more today.",
+        ),
+        (
+            limit(Some(said_when)),
+            false,
+            &codex,
+            "Try again at 11:08 PM.",
+            "It looks like the usage limit is reached, and the tool says it resets at 11:08 PM. Wait \
+             for that, or choose another account. It said: Try again at 11:08 PM.",
+        ),
+        (
+            limit(None),
+            true,
+            &codex,
+            "Credit balance is too low",
+            "The usage limit is reached. Look at the account at its provider, or choose another one. \
+             It said: Credit balance is too low.",
+        ),
+        (
+            Failure::SignedOut,
+            false,
+            &codex,
+            "Not logged in",
+            "It looks like the tool is signed out. Run `codex login` in a terminal, then try again. \
+             It said: Not logged in.",
+        ),
+        (
+            Failure::SignedOut,
+            true,
+            &by_use,
+            "Codex got no token",
+            "This account's token was missing or refused. `orchard account list` shows the command \
+             for it. Run that in a terminal and see what it says. It said: Codex got no token.",
+        ),
+        (
+            Failure::SignedOut,
+            false,
+            &plugin,
+            "The plugin t3 says: 401.",
+            "It looks like the tool is signed out. Sign in where the plugin gets its agents, then \
+             try again. The plugin t3 says: 401.",
+        ),
+        (
+            Failure::PermissionDenied,
+            true,
+            &codex,
+            "Denied action: read_file",
+            "The tool stopped because an action was not allowed. The end of its log shows what it \
+             was doing. It said: Denied action: read_file.",
+        ),
+        (
+            Failure::Refusal,
+            true,
+            &codex,
+            "I cannot do that",
+            "The model refused the work. Ask for it in other words, or choose another account. It \
+             said: I cannot do that.",
+        ),
+        (
+            Failure::Unknown,
+            false,
+            &codex,
+            "It was ended by signal 9",
+            "It was ended by signal 9.",
+        ),
+    ] {
+        assert_eq!(explained(&failure, "23:08", sure, whose, said), expected);
+    }
 }
