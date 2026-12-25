@@ -93,7 +93,7 @@ export class Threads {
 
   /** With a message to the Lead of this project. */
   handOver(one: KeptThread, projectId: string, newest: number): No | undefined {
-    if (!one.talk.some(({ n }) => n === newest)) return ["not_found", "Orchard has no such thing."];
+    if (!one.talk.some(({ n }) => n === newest)) return ["not_found", "Orchard has no such thing any more, or it does not belong here."];
     one.handedTo = [...(one.handedTo ?? []).filter((to) => to.projectId !== projectId), { projectId, newest, at: new Date().toISOString() }];
     return undefined;
   }
