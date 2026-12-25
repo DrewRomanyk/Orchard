@@ -1548,6 +1548,83 @@ fn accepts_it(place: &Place, lead: &Value, result: &Value) {
     assert_eq!(done["with"], "lead", "{done}");
 }
 
+/// The Lead leaves a result to the owner with words for the worker. They wait for the owner's tap, and
+/// the worker gets what the owner made of them.
+#[test]
+fn the_owner_sends_what_the_lead_would_ask_the_worker_to_change() {
+    let place = Place::new();
+    let (orchard, project, task) = lets_the_lead_accept(&place);
+    orchard.start_phase(&task, "Implement");
+    let first = until_result(&orchard, &place, &task, "Implement");
+    let lead = lead_at_work(&place);
+    reads_it(&place, &lead, &first);
+    let (reason, repair) = ("I would send it back.", "Nothing shows the *morning*.");
+    let both = |answer: &str| json!({ "resultId": first, "answer": answer, "reason": reason, "repair": repair });
+    let refused = call(&place, &lead, "answer_result", &both("accept")).unwrap_err();
+    assert!(refused.contains("nothing was accepted"), "{refused}");
+    let mut long = both("leave_to_owner");
+    long["repair"] = json!("a".repeat(1_201));
+    call(&place, &lead, "answer_result", &long).unwrap_err();
+    let now = orchard.task(&task);
+    let expected = json!({ "with": "lead" });
+    assert_eq!(phase(&now, "Implement")["result"]["offer"], expected);
+    for _ in 0..2 {
+        let left = call(&place, &lead, "answer_result", &both("leave_to_owner")).unwrap();
+        assert_eq!(left["with"], "owner", "{left}");
+    }
+
+    // The owner sees the words, and nothing was sent.
+    let offer = json!({
+        "with": "owner", "because": "The Lead leaves it to you.", "note": reason, "repair": repair,
+    });
+    let now = orchard.task(&task);
+    let implement = phase(&now, "Implement");
+    assert_eq!(implement["status"], "result");
+    assert_eq!(implement["result"]["offer"], offer);
+    assert_eq!(implement["result"]["decision"], Value::Null);
+    assert_eq!(implement["waiting"], json!([]));
+    assert_eq!(place.rows("SELECT result FROM result_decisions"), [""; 0]);
+
+    // An empty field is an empty note, also here.
+    let (path, mut back) = decide(&now, "Implement", "send_back");
+    for empty in [json!(" "), Value::Null] {
+        back["note"] = empty;
+        let (status, why) = orchard.refused(&path, &back);
+        assert_eq!(status, 400, "{why}");
+    }
+    let words = "Show the morning in the test.";
+    back["note"] = json!(words);
+    orchard.tap(&path, &back);
+    let sent = orchard.until_status(&task, "Implement", "continue");
+    let implement = phase(&sent, "Implement");
+    let waiting = implement["waiting"].to_string();
+    assert!(
+        waiting.contains(words) && !waiting.contains(repair),
+        "{waiting}"
+    );
+    let result = &implement["result"];
+    let kept = json!([result["decision"]["note"], result["offer"]["repair"]]);
+    assert_eq!(kept, json!([words, repair]));
+
+    // The next result has none of it.
+    let reads = "call get_brief {}\ncall take_messages {}";
+    place.script(
+        "implement",
+        &HAS_CHECKED.replace("call get_brief {}", reads),
+    );
+    orchard.resume(&task, "Implement");
+    let second = until_result(&orchard, &place, &task, "Implement");
+    assert_ne!(first, second);
+    let now = orchard.task(&task);
+    let offer = &phase(&now, "Implement")["result"]["offer"];
+    assert_eq!(
+        (&offer["note"], &offer["repair"]),
+        (&Value::Null, &Value::Null)
+    );
+    let ours = &orchard.get(&format!("/api/projects/{project}/accepts"))["settings"];
+    assert_eq!(ours.as_array().unwrap().len(), 1, "no right came or went");
+}
+
 /// The Lead accepts what passed the checks and a review, also after Orchard started again. Once the
 /// owner took that back, the same case is theirs, also after another start.
 #[test]

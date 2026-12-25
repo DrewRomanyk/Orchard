@@ -201,11 +201,13 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 with: With::Lead,
                 because: None,
                 note: None,
+                repair: None,
             }),
             Some(ResultVerdict::SentBack) => Some(LeadOffer {
                 with: With::Owner,
                 because: Some(s("The Lead leaves it to you.")),
                 note: Some(s("The words on the button are a matter of taste.")),
+                repair: Some(s("Test the alarm at 23:00.")),
             }),
             Some(ResultVerdict::Accepted) => None,
         },
@@ -1003,6 +1005,38 @@ pub fn missing_plugin() -> MissingPlugin {
     }
 }
 
+pub fn thread(status: LeadStatus) -> Thread {
+    let stopped = status == LeadStatus::Stopped;
+    Thread {
+        id: s("h1"),
+        begins: s("Why is the export slow?"),
+        newest: 4,
+        at: s(AT),
+        status,
+        waits: stopped.then(|| s(AT)),
+        is_ending: false,
+        needs_review: stopped,
+        unread: !stopped,
+        run: run(),
+    }
+}
+
+/// One of the owner in this state, or one of the agent.
+pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
+    let (from, by) = match state {
+        Some(_) => (Speaker::Owner, "Drew"),
+        None => (Speaker::Agent, "codex"),
+    };
+    ThreadMessage {
+        n: 2,
+        from,
+        by: s(by),
+        at: s(AT),
+        text: s("Why is the export slow?"),
+        state,
+    }
+}
+
 pub fn reader() -> Reader {
     Reader {
         id: s("e1"),
@@ -1145,6 +1179,16 @@ fn new_wait() -> Value {
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
+        (
+            "StartThread",
+            json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks()}),
+        ),
+        (
+            "WriteInThread",
+            json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
+            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+        ),
+        ("SeeThread", json!({"requestId": "1", "newest": 4})),
         (
             "AllowReader",
             json!({"requestId": "1", "name": "Claude Code"}),

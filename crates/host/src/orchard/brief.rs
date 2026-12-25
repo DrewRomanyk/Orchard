@@ -27,6 +27,34 @@ const LEAD_PURPOSE: &str = "Workers' questions reach you before the owner. Settl
 const LEAD_PROOF: &str = "Every question you took is answered with its basis, or passed up. \
     Every message of the owner has your answer.";
 
+const THREAD_PURPOSE: &str = "Answer what the owner writes. They think something over that is no \
+    task yet. Say plainly what you know, what you only assume and what you cannot see from here: \
+    you have no project, no files and nothing of what goes on in Orchard. If work comes out of it, \
+    say so. Only the owner can make a task of it, and nothing that you write starts one.";
+const THREAD_PROOF: &str = "Every message of the owner has your answer.";
+
+fn in_a_thread() -> Brief {
+    Brief {
+        returned: None,
+        project: None,
+        task: None,
+        phase: "Thread".into(),
+        purpose: THREAD_PURPOSE.into(),
+        proof: THREAD_PROOF.into(),
+        read_only: true,
+        review: None,
+        design: None,
+        last_save: None,
+        base_commit: None,
+        newer_base: None,
+        earlier: vec![],
+        taken_up: vec![],
+        commands: None,
+        project_files: None,
+        skills: vec![],
+    }
+}
+
 /// What a worker has to know before everything else: this phase had a result, and the owner wants
 /// it changed. Nothing is said if a new approval or the reopening of earlier work overtook that.
 fn returned(phase: &PhaseView) -> Option<String> {
@@ -379,7 +407,7 @@ impl Orchard {
         let (project, task) = match &standing.is_for {
             RunFor::Task { project, task } => (project, Some(task)),
             RunFor::Lead { project } => (project, None),
-            RunFor::Thread => return Err(super::no_threads_yet()),
+            RunFor::Thread => return Ok(in_a_thread()),
         };
         let project = self.project_view(project).await?;
         let last_save = self.store.save_view(SPACE, &worker.phase).await?;
@@ -395,7 +423,7 @@ impl Orchard {
             let files = self.places.readable(worker);
             return Ok(Brief {
                 returned: None,
-                project: project.name,
+                project: Some(project.name),
                 task: None,
                 phase: "Lead".into(),
                 purpose: LEAD_PURPOSE.into(),
@@ -428,7 +456,7 @@ impl Orchard {
             .chain(others.map(|skill| to_read(skill, &snapshot.pack)));
         Ok(Brief {
             returned: returned(phase),
-            project: project.name,
+            project: Some(project.name),
             task: Some(BriefTask {
                 title: view.summary.title.clone(),
                 outcome: view.outcome.clone(),

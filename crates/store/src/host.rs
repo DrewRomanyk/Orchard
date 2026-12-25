@@ -14,7 +14,7 @@ use crate::{
     projects::kind_name,
     read::{JoinedView, SaveView},
     sessions::{Admitted, Role, admitted},
-    values::{is_for, json, new_id},
+    values::{PhaseFacts, is_for, json, new_id},
     who_accepts::end_with_account,
     workers::{Asks, Worker},
 };
@@ -145,6 +145,8 @@ pub enum Reported {
     Kept(String),
     /// This run has reported as much as it may.
     TooMany,
+    /// It belongs to no project, and feedback is shown with one.
+    WrongRole,
     Fenced,
 }
 
@@ -566,6 +568,10 @@ impl Store {
         if !may_act(&mut tx, worker).await? {
             tx.commit().await?;
             return Ok(Reported::Fenced);
+        }
+        let facts = PhaseFacts::read(&mut tx, &worker.space, &worker.phase).await?;
+        if facts.is_some_and(|facts| facts.is_for == RunFor::Thread) {
+            return Ok(Reported::WrongRole);
         }
         let earlier: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM feedback WHERE space=? AND phase=? AND generation=?",

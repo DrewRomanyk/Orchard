@@ -199,7 +199,7 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
 }
 
 /** A page about one thing. If that cannot be shown, the page says so in its heading and has a way back. */
-export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative"; children: (value: T) => ReactNode }) {
+export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread"; children: (value: T) => ReactNode }) {
   if (of.value === undefined && of.refusal) {
     const { error, message } = of.refusal;
     return error === "not_found" ? <Missing title={`This ${name} does not exist`} /> : <Missing title={`This ${name} cannot be shown`} why={message} />;

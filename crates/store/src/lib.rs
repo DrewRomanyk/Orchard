@@ -27,6 +27,7 @@ mod sendings;
 mod sessions;
 mod talk;
 mod tasks;
+mod threads;
 mod values;
 mod waits;
 mod who_accepts;
@@ -73,6 +74,7 @@ pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
+pub use threads::ThreadView;
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
@@ -134,7 +136,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = FOUND;
+const VERSION: i64 = 32;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -144,10 +146,6 @@ const OFFERED: i64 = 27;
 
 /// The version that brought reviews of pull requests.
 const REVIEWS: i64 = 28;
-
-/// The version that brought the list of what a review found. An older Orchard would show such a
-/// review as if it had found nothing.
-const FOUND: i64 = 33;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -429,6 +427,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (may_draft IN (0, 1))",
         ),
         ("readers", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        // Only a build that was never merged has threads without it.
+        ("threads", "seen", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "result_offers",
+            "repair",
+            "TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> '')",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -445,6 +450,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
     }
     rebuild::phases(&mut tx).await?;
+    // The view says whether it is the old one, because data can have this number from another build.
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
+        AND sql NOT LIKE '%threads%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP VIEW phase_owners").await?;
+    }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;

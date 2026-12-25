@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -660,6 +660,20 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/readers/:id/take-back",
         "Drew take_back_reader x 1",
     ),
+    ("GET /api/threads", ""),
+    ("GET /api/threads/:id", "thread x"),
+    (
+        "GET /api/threads/:id/messages",
+        "thread_talk x LogPart { after: None, before: Some(7) }",
+    ),
+    (
+        "GET /api/threads/:id/log",
+        "thread_log x LogPart { after: None, before: None }",
+    ),
+    ("POST /api/threads", "Drew start_thread 1"),
+    ("POST /api/threads/:id/messages", "Drew write_in_thread x 1"),
+    ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
+    ("POST /api/threads/:id/seen", "Drew see_thread x 1"),
     ("POST /api/readers/:id/drafts", "Drew let_draft x 1"),
     ("GET /api/drafts", ""),
     ("POST /api/drafts/:id/opened", "Drew opened_draft x 1"),
@@ -831,7 +845,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
             json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "proposals": [], "drafts": [], "paused": []})
+                "proposals": [], "threads": [], "drafts": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
         "Project" => json!(samples::project(None)),
@@ -859,6 +873,8 @@ fn sample_of(answer: &str) -> Value {
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
         "Reader" => json!(samples::reader()),
+        "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
+        "ThreadMessage" => json!(samples::thread_message(None)),
         "Draft" => json!(samples::draft()),
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
@@ -944,6 +960,8 @@ fn every_tap_says_what_it_is_compared_with() {
             // One more tool may read, or this one may not any more. Nothing else can change under it.
             "POST /api/readers",
             "POST /api/readers/:id/take-back",
+            // It starts and decides nothing, and an old page cannot take back what a newer one said.
+            "POST /api/threads/:id/seen",
             // It is about one draft, which nobody can change.
             "POST /api/drafts/:id/opened",
             "POST /api/drafts/:id/throw-away",
@@ -1273,10 +1291,11 @@ fn task(id: &str) -> Changed {
     Changed {
         tasks: vec![id.into()],
         projects: vec![],
+        threads: vec![],
     }
 }
 
-const EVERYTHING: &str = r#"{"tasks":[],"projects":[]}"#;
+const EVERYTHING: &str = r#"{"tasks":[],"projects":[],"threads":[]}"#;
 
 #[tokio::test]
 async fn a_page_follows_changes_and_resumes_where_it_was() {
@@ -1287,7 +1306,7 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     assert_eq!(first, EVERYTHING);
     host.feed.changed(task("a"));
     let (cursor, data) = events.next().await;
-    assert_eq!(data, r#"{"tasks":["a"],"projects":[]}"#);
+    assert_eq!(data, r#"{"tasks":["a"],"projects":[],"threads":[]}"#);
     drop(events);
 
     host.feed.changed(task("b"));
@@ -1295,12 +1314,12 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     let mut events = Events::open(&host, &signed, Some(&cursor)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["b","c"],"projects":[]}"#
+        r#"{"tasks":["b","c"],"projects":[],"threads":[]}"#
     );
     let mut events = Events::open(&host, &signed, Some(&start)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["a","b","c"],"projects":[]}"#
+        r#"{"tasks":["a","b","c"],"projects":[],"threads":[]}"#
     );
     // From before a restart, or made up.
     let other = Running::start(Limits::default());

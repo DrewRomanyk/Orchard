@@ -126,19 +126,18 @@ fn holder(worker: &Worker) -> Holder {
     }
 }
 
-/// A thread's run has no tools yet, so its token opens nothing.
-fn role(holds: Holds) -> Option<Role> {
+fn role(holds: Holds) -> Role {
     match holds {
-        Holds::Phase => Some(Role::Worker),
-        Holds::Lead => Some(Role::Lead),
-        Holds::Thread => None,
+        Holds::Phase => Role::Worker,
+        Holds::Lead => Role::Lead,
+        Holds::Thread => Role::Thread,
     }
 }
 
-/// The project of a worker or a Lead.
+/// The project of a worker or a Lead. An agent of a thread has no tool that needs one.
 fn project_of(standing: &Standing) -> Reply<&str> {
     let project = standing.is_for.project();
-    project.ok_or_else(super::no_threads_yet)
+    project.ok_or_else(|| super::nothing_here("project"))
 }
 
 fn over() -> Refusal {
@@ -343,8 +342,9 @@ impl Orchard {
     async fn write(&self, worker: &Holder, note: &str, handled: &[Id]) -> Reply<Written> {
         let standing = self.standing(worker).await?;
         let handled = self.unhandled(worker, handled).await?;
-        // A read-only phase keeps its files as they are. Its edits are set aside at the end.
-        if standing.is_for.task().is_some() && standing.read_only {
+        // A read-only phase keeps its files as they are, and so does a thread. Edits are set aside
+        // at the end. A Lead saves its notes.
+        if !matches!(standing.is_for, RunFor::Lead { .. }) && standing.read_only {
             return Ok(Written {
                 commit: standing.files.clone(),
                 standing,
@@ -630,20 +630,17 @@ fn lead_refused(why: Refused) -> Refusal {
 impl WorkerDesk for Orchard {
     async fn admitted(&self, token_hash: &str) -> Reply<Option<Worker>> {
         let found = self.store.admitted(token_hash).await?;
-        Ok(found.and_then(|(worker, holds)| {
-            Some(Worker {
-                space: worker.space,
-                phase: worker.phase,
-                generation: worker.generation,
-                role: role(holds)?,
-            })
+        Ok(found.map(|(worker, holds)| Worker {
+            space: worker.space,
+            phase: worker.phase,
+            generation: worker.generation,
+            role: role(holds),
         }))
     }
 
     async fn receipt(&self, token_hash: &str, call: &str) -> Reply<Option<Receipt>> {
         let found = self.store.once_admitted(token_hash).await?;
-        let Some((worker, role)) = found.and_then(|(worker, holds)| Some((worker, role(holds)?)))
-        else {
+        let Some((worker, role)) = found.map(|(worker, holds)| (worker, role(holds))) else {
             return Ok(None);
         };
         let Some(made) = self.made(&worker, call).await? else {
@@ -731,6 +728,9 @@ impl WorkerDesk for Orchard {
                 conversation_left_out: talk.left_out,
                 conversation_more: talk.more,
             });
+        }
+        if worker.role == Role::Thread {
+            return self.whole_talk(&holder).await?.ok_or_else(over);
         }
         let standing = self.standing(&holder).await?;
         let task = self.task_view(standing.is_for.task().unwrap_or_default());
@@ -905,6 +905,7 @@ impl WorkerDesk for Orchard {
         match self.store.keep_feedback(&worker, call, &content).await? {
             Reported::Kept(_) => {}
             Reported::Fenced => return Err(over()),
+            Reported::WrongRole => return Err(not_saved(&Progress::WrongRole)),
             Reported::TooMany => {
                 let why =
                     "This run has sent as much feedback as one run may. Go on with your work.";
@@ -1170,13 +1171,25 @@ impl WorkerDesk for Orchard {
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let policy = self.policy(&self.account_of(&worker).await?);
         let (id, reason) = (&answer.result_id, &answer.reason);
+        let repair = answer.repair.as_deref().unwrap_or_default();
         let accepts = answer.answer == LeadWord::Accept;
+        if accepts && !repair.trim().is_empty() {
+            let why = "You accept this result and also name something to repair, so nothing was \
+                       accepted. Say leave_to_owner if the worker should change something. If \
+                       not, accept it without `repair`.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
         if accepts && let Some(why) = self.has_not_read(&worker, id).await? {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let said = match accepts {
             true => (self.store.accept_as_lead(&worker, id, reason, policy)).await?,
-            false => (self.store.hand_up_result(&worker, id, reason, policy)).await?,
+            false => {
+                (self
+                    .store
+                    .hand_up_result(&worker, id, reason, repair, policy))
+                .await?
+            }
         };
         let mut accepted = accepts;
         let because = match said {
@@ -1234,8 +1247,8 @@ impl WorkerDesk for Orchard {
                 return Err(refuse(
                     Problem::Blocked,
                     "`answers` names no message of the owner that waits. Nothing was sent. Call \
-                     take_messages and use the `n` of the last one you answer. If the owner wrote \
-                     nothing, pass up the question that needs them.",
+                     take_messages and use the `n` of the last one you answer. If a question of a \
+                     worker needs the owner, use pass_up.",
                 ));
             }
             LeadSaid::TooMany => {

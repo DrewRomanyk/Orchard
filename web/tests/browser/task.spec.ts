@@ -696,6 +696,67 @@ test("a result that is with the Lead asks for nothing, and the owner can still h
   await audit(page);
 });
 
+test("what the Lead would ask for waits in the field until the owner sends it", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-late-build");
+  const repair = "Line 52 also mutes alarms. <b>Let</b> an alarm ring at night.";
+  build.result!.offer = { with: "owner", because: "The Lead leaves it to you.", note: "I would send it back.", repair };
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const wrote = result.getByRole("group", { name: "What the Lead wrote" });
+  const asks = result.getByRole("group", { name: "What the Lead would ask the worker to change" });
+  const field = result.getByLabel("What should change?");
+  const send = result.getByRole("button", { name: "Send back", exact: true });
+  const open = () => result.getByRole("button", { name: "Send back…" }).click();
+  await expect(asks).toContainText("<b>Let</b>");
+
+  // Once on the screen: in the field while it is open, and in the box after that.
+  await open();
+  await expect(field).toHaveValue(repair);
+  await expect(field).toHaveAccessibleDescription(/^The Lead wrote this\. You can change it\./);
+  await expect(asks).toHaveCount(0);
+  await expect(wrote).toBeVisible();
+  await audit(page);
+  await result.getByRole("button", { name: "Go back" }).click();
+  await expect(asks).toBeVisible();
+
+  // Emptied, it is an empty note, also after another look.
+  await open();
+  await field.fill("");
+  await expect(result.getByText("Write the note first.")).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAccessibleDescription(/Those of the Lead stay with the result/);
+  await expect(send).toBeDisabled();
+  await send.click({ force: true });
+  await expect(field).toBeVisible();
+  await result.getByRole("button", { name: "Go back" }).click();
+  await open();
+  await expect(field).toHaveValue("");
+  expect(orchard.sent()).toEqual([]);
+
+  // A newer result has none of these words, neither in the box nor in the field.
+  orchard.mock.finish(build, task);
+  orchard.mock.changed([task.id], []);
+  await expect(result.getByRole("button", { name: "Send back…" })).toBeVisible();
+  await expect(asks).toHaveCount(0);
+  await open();
+  await expect(field).toHaveValue("");
+  await expect(result).not.toContainText("Line 52");
+
+  // The owner sends their own, and both can be seen after it.
+  build.result!.offer = { with: "owner", because: "The Lead leaves it to you.", note: "Once more.", repair };
+  orchard.mock.changed([task.id], []);
+  await expect(field).toHaveValue(repair);
+  await field.fill("Let an alarm ring at night, with a test.");
+  await expect(field).toHaveAccessibleDescription(/^The worker gets your words\./);
+  await result.getByRole("group", { name: "What changed, for: Send back" }).getByRole("button").click();
+  await send.click();
+  await expect(page.getByRole("button", { name: /Build Ready to continue/ })).toBeVisible();
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note: "Let an alarm ring at night, with a test." });
+  await expect(result.getByRole("group", { name: "What the Lead would have asked the worker to change" })).toContainText("Line 52");
+  await audit(page);
+});
+
 test("what the Lead accepted says so, with its reason and its account", async ({ page, orchard }) => {
   const [build, task] = orchard.mock.phase("t-late-build");
   await orchard.open("tasks/t-late");

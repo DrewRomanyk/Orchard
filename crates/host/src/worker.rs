@@ -185,6 +185,9 @@ pub(crate) fn tell<T: Serialize>(answer: Reply<T>) -> Reply<String> {
 fn next_step(tool: Tool, role: Role) -> &'static str {
     match (tool, role) {
         (Tool::GetBrief, _) => "Next: call take_messages.",
+        (Tool::TakeMessages, Role::Thread) => {
+            "Next: answer with reply_to_owner what has the state `with_lead`. That is you here."
+        }
         (Tool::TakeMessages, _) => {
             "Next: deal with these, then name their IDs in `handled` when you save."
         }
@@ -194,7 +197,7 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
              New results come with take_messages. Finish when your own proof is complete. If a \
              check fails after that, the owner sees it beside your result and can send it back."
         }
-        (Tool::SaveProgress, Role::Lead) => "Saved.",
+        (Tool::SaveProgress, Role::Lead | Role::Thread) => "Saved.",
         (Tool::ReadPlan, _) => {
             "This was true a moment ago. Next: go on with what you needed it for."
         }
@@ -217,6 +220,7 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         (Tool::FinishPhase, _) => {
             "Your work is saved and proposed. This run has ended. End your turn now."
         }
+        (Tool::Finish, Role::Thread) => "This run has ended. End your turn now.",
         (Tool::Finish, _) => "Your notes are saved. This run has ended. End your turn now.",
     }
 }
@@ -389,7 +393,10 @@ mod tests {
         fits::<ReadResult>(Tool::ReadResult, json!({"resultId": "r-1", "part": 1}));
         fits::<AnswerResult>(
             Tool::AnswerResult,
-            json!({"resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear."}),
+            json!({
+                "resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear.",
+                "repair": "Case 2 has no test.",
+            }),
         );
         fits::<ReplyToOwner>(
             Tool::ReplyToOwner,

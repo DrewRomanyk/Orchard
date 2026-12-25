@@ -40,6 +40,7 @@ mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod threads;
 mod through;
 mod tool_logs;
 mod trials;
@@ -67,8 +68,8 @@ pub use previews::PREVIEW_PORTS;
 pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
-    Feed, HostKey,
-    by_use::{BY_USE, Kept, Tokens},
+    Feed, HostKey, RoomTools,
+    by_use::{All, BY_USE, Is, Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
 };
@@ -178,6 +179,8 @@ struct Outside {
     port: u16,
     key: HostKey,
     feed: Arc<Feed>,
+    /// For runs whose own network leads only here and to their gateway.
+    tools: RoomTools,
 }
 
 impl Deref for Orchard {
@@ -256,22 +259,49 @@ impl Orchard {
         store.stopped_sending().await?;
         let stand_in = options.stand_in.as_deref();
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
+        // Only then it is certain that the owner took away every account that is not there.
+        let mut knows_all = true;
         let tools = match stand_in.filter(|_| options.demo.is_some()) {
             Some((program, scripts)) => Tools::of_demo(program, scripts),
             None => {
-                // One that does not fit takes none of the other accounts away.
                 let kept = Kept::of(&options.data).and_then(|kept| kept.read());
-                let by_use = kept.unwrap_or_else(|error| {
-                    eprintln!("Orchard starts without the accounts that are paid by use. {error}");
-                    Vec::new()
-                });
-                Tools::new(&options.path, &options.data, stand_in, &by_use)
+                let (by_use, unread) = match kept {
+                    Ok(all) => (all, None),
+                    Err(error) => (All::default(), Some(sentence(&error.to_string()))),
+                };
+                if let Some(why) = &unread {
+                    eprintln!("Orchard starts without the accounts that are paid by use. {why}");
+                }
+                for one in &by_use.unusable {
+                    eprintln!("Nothing starts on the account {}. {}", one.name, one.why);
+                }
+                let is_unknown = by_use.unusable.iter().any(|one| one.is == Is::Unknown);
+                knows_all = unread.is_none() && !is_unknown;
+                let mut tools = Tools::new(
+                    &options.path,
+                    &options.data,
+                    stand_in,
+                    &options.program,
+                    &by_use,
+                );
+                tools.unread = unread;
+                tools
             }
         };
-        let by_use = tools.all().filter(|one| one.by_use.is_some());
-        let by_use: Vec<_> = by_use.map(|one| one.id).collect();
-        store.forget_by_use(SPACE, BY_USE, &by_use).await?;
-        for one in tools.all() {
+        if knows_all {
+            let by_use = tools.all().map(|one| one.id);
+            let by_use: Vec<_> = by_use.filter(|id| id.starts_with(BY_USE)).collect();
+            store.forget_by_use(SPACE, BY_USE, &by_use).await?;
+        }
+        let there = store.accounts(SPACE).await?;
+        for mut one in tools.all() {
+            if one.is_unread {
+                // What the owner allowed waits until its settings can be compared again.
+                if there.iter().any(|known| known.id == one.id) {
+                    continue;
+                }
+                one.by_use = Some("");
+            }
             let known =
                 store.know_account(SPACE, one.id, one.name, one.kind, one.itself, one.by_use);
             known.await?;
@@ -327,11 +357,23 @@ impl Orchard {
     }
 
     /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
-    pub async fn begin(&self, port: u16, key: HostKey, feed: Arc<Feed>) -> Reply<()> {
-        let outside = Outside { port, key, feed };
+    pub async fn begin(
+        &self,
+        port: u16,
+        key: HostKey,
+        feed: Arc<Feed>,
+        tools: RoomTools,
+    ) -> Reply<()> {
+        let outside = Outside {
+            port,
+            key,
+            feed,
+            tools,
+        };
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }
+        self.tools.listens_at(port);
         self.tell_readers().await?;
         self.store.end_old_drafts().await?;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
@@ -406,14 +448,16 @@ impl Orchard {
             }
             cursor = changes.cursor;
             self.maybe_free.notify_one();
-            let nothing = changes.tasks.is_empty() && changes.projects.is_empty();
-            // Two empty lists mean everything, so an empty change must not be sent.
+            let lists = [&changes.tasks, &changes.projects, &changes.threads];
+            let nothing = lists.iter().all(|list| list.is_empty());
+            // Empty lists only mean everything, so an empty change must not be sent.
             if changes.everything {
                 self.everything_changed();
             } else if !nothing && let Some(outside) = self.outside.get() {
                 outside.feed.changed(Changed {
                     tasks: changes.tasks,
                     projects: changes.projects,
+                    threads: changes.threads,
                 });
             }
             // Agents can write many lines in a moment.
@@ -427,6 +471,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![],
                 projects: vec![project.into()],
+                threads: vec![],
             });
         }
     }
@@ -436,6 +481,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![],
                 projects: vec![],
+                threads: vec![],
             });
         }
     }
@@ -573,11 +619,6 @@ impl Orchard {
         let accounts = self.store.accounts(SPACE).await?.into_iter();
         Ok(accounts.map(|account| (account.id, account.name)).collect())
     }
-}
-
-/// Nothing makes a run for one, so nobody sees this before the first step that does.
-fn no_threads_yet() -> Refusal {
-    Refusal::new(Problem::Failed, "This Orchard cannot run a thread yet.")
 }
 
 fn nothing_here(what: &str) -> Refusal {

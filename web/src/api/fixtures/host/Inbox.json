@@ -215,6 +215,9 @@
     "plugins": 1,
     "proposals": [
       "project-1"
+    ],
+    "threads": [
+      "h1"
     ]
   }
 ]

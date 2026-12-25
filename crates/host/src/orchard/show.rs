@@ -786,6 +786,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             },
             because: some(&offer.because),
             note: some(&offer.note),
+            repair: some(&offer.repair),
         }),
         test_it: None,
         findings: (!result.findings.is_empty())
@@ -1450,6 +1451,7 @@ pub struct More {
     pub proposals: Vec<Id>,
     pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
+    pub threads: Vec<Id>,
 }
 
 /// Everything that needs the owner. What a paused project would ask is only counted.
@@ -1496,6 +1498,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         plugins: count(more.plugins),
         leads: more.leads,
         proposals: more.proposals,
+        threads: more.threads,
         drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
     }

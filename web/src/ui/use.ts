@@ -30,6 +30,12 @@ export function useDemo(): boolean {
   return phase.kind === "signed_in" && phase.demo;
 }
 
+/** True while what stands here can be from before the owner's own last change. */
+export function useRenewing(): boolean {
+  const host = useHost();
+  return useSyncExternalStore(host.subscribe, host.isRenewing, host.isRenewing);
+}
+
 export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   const host = useHost();
   const snapshot = () => host.peek(path);

@@ -432,7 +432,7 @@ impl Orchard {
         }
     }
 
-    async fn log_of(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+    pub(super) async fn log_of(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         let lines = match part.after {
             Some(after) => self.store.log_after(SPACE, phase, after, LOG_LINES).await?,
             None => {
@@ -1707,6 +1707,43 @@ impl OwnerDesk for Orchard {
         self.plugins.look_again();
         self.everything_changed();
         Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn threads(&self) -> Reply<Vec<Thread>> {
+        self.all_threads().await
+    }
+
+    async fn thread(&self, thread: &str) -> Reply<Thread> {
+        self.show_thread(thread).await
+    }
+
+    async fn thread_talk(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
+        self.talk_in(thread, part).await
+    }
+
+    async fn thread_log(&self, thread: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        self.log_in(thread, part).await
+    }
+
+    async fn start_thread(&self, owner: &str, start: StartThread) -> Reply<Thread> {
+        self.begin_thread(owner, start).await
+    }
+
+    async fn write_in_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        write: WriteInThread,
+    ) -> Reply<Thread> {
+        self.write_there(owner, thread, write).await
+    }
+
+    async fn stop_thread(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
+        self.stop_there(owner, thread, stop).await
+    }
+
+    async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {
+        self.see_there(thread, see.newest).await
     }
 
     async fn readers(&self) -> Reply<Vec<Reader>> {

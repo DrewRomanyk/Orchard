@@ -144,7 +144,7 @@ impl Orchard {
             RunFor::Lead { project } => {
                 format!("Lead of {}", self.project_view(project).await?.name)
             }
-            RunFor::Thread => return Err(super::no_threads_yet()),
+            RunFor::Thread => "Thread".into(),
         };
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
