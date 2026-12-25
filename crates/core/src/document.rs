@@ -281,9 +281,9 @@ fn has_odd_heading(text: &str) -> bool {
                 return true;
             }
             above = None;
-        } else if has_heading_tag(line) && is_odd(line) {
-            return true;
-        } else if above == Some(true) && is_underline(line) {
+        } else if (above == Some(true) && is_underline(line))
+            || (has_heading_tag(line) && is_odd(line))
+        {
             return true;
         } else if line.trim().is_empty() {
             above = None;
