@@ -367,19 +367,15 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
 /// It ends between the two looks of Orchard at it. That is what the owner wanted.
 #[test]
 fn a_stop_that_comes_after_the_end_is_not_refused() {
-    let checks = json!([{ "name": "Hangs", "command": ["sleep", "600"] }]);
-    let mut hold = None;
-    let story = Checked::on(&checks, |place| {
-        let (host, its) = Orchard::start_and_hold_at(place, "check to stop read");
-        hold = Some(its);
-        host
-    });
-    let hold = hold.unwrap();
+    let checks = json!([{ "name": "Hangs", "command": ["sh", "-c", "echo Here; sleep 600"] }]);
+    let (story, hold) = Checked::and_hold_at("check printed|check to stop read", &checks);
     let host = story.host();
     host.until_status(&story.task, BUILD, "result");
-    let shown = || phase(&host.task(&story.task), BUILD).clone();
-    wait_for("it runs", || !shown()["checks"][0]["startedAt"].is_null());
-    let shown = shown();
+    // One that has not begun yet can end without anybody knowing what it left.
+    hold.until_there();
+    hold.go_on();
+    let task = host.task(&story.task);
+    let shown = phase(&task, BUILD);
     let check = &shown["checks"][0];
     let path = format!("/api/phases/{}/checks/stop", text(&shown["id"]));
     let stop = || {
@@ -397,7 +393,8 @@ fn a_stop_that_comes_after_the_end_is_not_refused() {
         host.until_checked(&story.task, BUILD);
         hold.go_on();
         let told = late.join().unwrap();
-        assert_eq!(phase(&told, BUILD)["checks"][0]["state"], "cancelled");
+        let check = &phase(&told, BUILD)["checks"][0];
+        assert_eq!(check["state"], "cancelled", "{check:#}");
     });
 }
 
