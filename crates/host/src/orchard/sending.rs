@@ -31,7 +31,7 @@ use super::{
     fault,
     fits::Sides,
     kinds::{self, AllKinds, Known},
-    lock,
+    lock, may_create,
     merges::COMPARING,
     newer,
     owner::{Did, did, outdated, tap},
@@ -42,8 +42,13 @@ use super::{
 };
 use crate::types::{
     Becomes, FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal,
-    SendPullRequest, Sends, StaysThere,
+    SendPullRequest, Sends, StaysThere, WishToSend,
 };
+
+/// What Orchard writes below the words of somebody else, too.
+pub(super) fn signed(credit: &str) -> String {
+    format!("{credit}.\n")
+}
 
 /// How long something can still arrive after its answer was lost. GitHub ends its own work on a
 /// question after ten seconds. A `gh` or a push that an ended Host left behind can wait for a
@@ -52,13 +57,13 @@ use crate::types::{
 const SETTLES: Duration = Duration::from_secs(600);
 
 /// GitHub takes no longer ones.
-const LONGEST_TITLE: usize = 256;
-const LONGEST_TEXT: usize = 65_536;
+pub(super) const LONGEST_TITLE: usize = 256;
+pub(super) const LONGEST_TEXT: usize = 65_536;
 
 /// Where the owner's git keeps its settings.
 const SETTINGS: [&str; 2] = ["HOME", "XDG_CONFIG_HOME"];
 
-fn blocked(why: impl Into<String>) -> Refusal {
+pub(super) fn blocked(why: impl Into<String>) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
 
@@ -70,7 +75,7 @@ const ALL: Has = Has {
 const OR_GH: &str = "GitHub's program gh can open it instead, if you choose that in the project's settings under \
                      “On GitHub” and look again at what would be sent.";
 
-fn place_of_kinds(host: &str, repository: &str) -> String {
+pub(super) fn place_of_kinds(host: &str, repository: &str) -> String {
     format!("{host}/{repository}")
 }
 
@@ -80,14 +85,14 @@ pub(super) fn address(host: &str, repository: &str, number: i64) -> String {
 }
 
 /// Whose artifact a new pull request there becomes, and how that kind opens it, if it does.
-struct New {
-    known: Arc<Known>,
-    creates: Option<Effective>,
+pub(super) struct New {
+    pub known: Arc<Known>,
+    pub creates: Option<Effective>,
 }
 
 /// The one that the owner chose opens it, or the only kind that can, or `gh`. If the owner hid it at the
 /// kind, nobody else does it by themselves: what they forbid there could be just that.
-fn becomes(all: &AllKinds, to: &UpstreamView) -> Reply<Option<New>> {
+pub(super) fn becomes(all: &AllKinds, to: &UpstreamView) -> Reply<Option<New>> {
     let place = place_of_kinds(&to.host, &to.repository);
     let address = address(&to.host, &to.repository, 1);
     let new = |known: &Arc<Known>, creates| New {
@@ -130,17 +135,22 @@ fn opening(known: &Known, place: &str) -> Reply<Effective> {
     known.opens_at(place).map_err(|why| or_gh(&why))
 }
 
-/// What the owner sends, as the kind gets it.
+/// What the pull request is called. Its commit can have another first line.
+pub(super) fn titled(what: &NewSending) -> &String {
+    what.request_title.as_ref().unwrap_or(&what.title)
+}
+
+/// What is sent, as the kind gets it.
 fn input_of(what: &NewSending) -> Values {
     Values::from([
-        ("title".into(), Value::Text(what.title.clone())),
+        ("title".into(), Value::Text(titled(what).clone())),
         ("text".into(), Value::Text(what.text.clone())),
         ("draft".into(), Value::YesNo(what.draft)),
     ])
 }
 
 /// What an input is there, and whether the owner fixed that.
-fn begins<'a>(creates: Option<&'a Effective>, name: &str) -> Option<(&'a Value, bool)> {
+pub(super) fn begins<'a>(creates: Option<&'a Effective>, name: &str) -> Option<(&'a Value, bool)> {
     let creates = creates?;
     let mut fixed = creates.fixed.iter();
     let fixed = fixed.find(|(input, _)| input.name == name);
@@ -218,7 +228,6 @@ impl<'a> Finished<'a> {
 
     /// What the owner starts from. No word in it does anything on GitHub.
     fn text(&self, outcome: &str, made: &[Vec<Worked>], credit: &str) -> String {
-        let checks = self.checks;
         let mut text = format!("{}\n\n", outcome.trim());
         for ((name, _, result), made) in self.worked.iter().zip(made) {
             if self.worked.len() > 1 {
@@ -258,6 +267,27 @@ impl<'a> Finished<'a> {
             }
             let _ = writeln!(text, "{note}\n");
         }
+        self.facts(&mut text);
+        apart(&(text + &signed(credit)))
+    }
+
+    /// The same without a word of an agent, for one that the owner does not read before it is opened.
+    fn plain(&self, outcome: &str, credit: &str) -> String {
+        let mut text = format!("{}\n\n", outcome.trim());
+        if self.worked.len() > 1 {
+            text += "**Done in these phases**\n\n";
+            for (name, ..) in &self.worked {
+                let _ = writeln!(text, "- {name}");
+            }
+            text += "\n";
+        }
+        self.facts(&mut text);
+        apart(&(text + &signed(credit)))
+    }
+
+    /// What Orchard itself knows of it.
+    fn facts(&self, text: &mut String) {
+        let checks = self.checks;
         if !self.without.is_empty() {
             let _ = writeln!(
                 text,
@@ -267,15 +297,14 @@ impl<'a> Finished<'a> {
             );
         }
         if checks.is_empty() {
-            text += "No checks ran.\n\n";
+            *text += "No checks ran.\n\n";
         } else {
-            text += "**Checks when it was accepted**\n\n";
+            *text += "**Checks when it was accepted**\n\n";
             for check in checks {
                 let _ = writeln!(text, "- {}: {}", check.name, said(check.state));
             }
-            text += "\n";
+            *text += "\n";
         }
-        apart(&(text + credit + ".\n"))
     }
 }
 
@@ -290,7 +319,7 @@ fn said(state: CheckState) -> &'static str {
 }
 
 /// On one line, because it becomes the first one of the commit.
-fn one_line(title: &str) -> String {
+pub(super) fn one_line(title: &str) -> String {
     let words = title.split(|c: char| c.is_whitespace() || c.is_control());
     let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
     words.join(" ")
@@ -387,6 +416,50 @@ pub(super) fn opened(one: orchard_runner::Opened) -> SendingState {
     }
 }
 
+pub(super) fn new_sending(
+    sends: &Sends,
+    (title, request_title): (String, Option<String>),
+    text: String,
+    draft: bool,
+) -> NewSending {
+    let becomes = sends.becomes.clone();
+    NewSending {
+        result: sends.result_id.clone(),
+        host: sends.host.clone(),
+        repository: sends.repository.clone(),
+        public: sends.public,
+        internal: sends.internal,
+        base: sends.base.clone(),
+        branch: sends.branch.clone(),
+        parent: sends.parent.clone(),
+        author: sends.author.clone(),
+        credit: sends.credit.clone(),
+        title,
+        request_title,
+        text,
+        files: String::new(),
+        at: now() / 1000,
+        commit: String::new(),
+        onto: sends.onto,
+        joined: sends.joined.clone(),
+        draft,
+        chose: None,
+        opens: (becomes.as_ref().filter(|one| one.opens)).map(|one| one.kind_id.clone()),
+        shown: becomes.as_ref().and_then(|one| one.shown.clone()),
+        confirms: becomes.map(|one| one.kind_id),
+        operation: operation(),
+    }
+}
+
+/// Whose name git would write in the owner's own folder.
+pub(super) async fn author_of(project: &ProjectView) -> Reply<String> {
+    let git = PathBuf::from(&project.git);
+    let env = SETTINGS.iter();
+    let env = env.filter_map(|name| Some(((*name).to_owned(), env::var(name).ok()?)));
+    let env: Vec<_> = env.collect();
+    runner(move || author(&git, &env)).await
+}
+
 /// Where the owner sent it, and who opens it there.
 fn went_to(what: &NewSending) -> UpstreamView {
     UpstreamView {
@@ -444,11 +517,16 @@ fn stored(got: Got) -> Has {
 }
 
 /// A pull request that can be sent now.
-struct Ready {
-    shown: PullRequest,
-    files: Commit,
-    chose: Option<String>,
-    creates: Option<Effective>,
+pub(super) struct Ready {
+    pub shown: PullRequest,
+    pub files: Commit,
+    pub chose: Option<String>,
+    pub creates: Option<Effective>,
+    /// What it starts from without a word of an agent. What the owner chose for the place comes first.
+    pub title: String,
+    pub plain: String,
+    /// The changed files that GitHub can run, also those that are gone.
+    pub programs: Vec<String>,
 }
 
 /// The place of a project, as it is now.
@@ -611,7 +689,7 @@ impl Orchard {
         })
     }
 
-    async fn ready_to_send(&self, task: &str) -> Reply<Ready> {
+    pub(super) async fn ready_to_send(&self, task: &str) -> Reply<Ready> {
         let mut view = self.task_view(task).await?;
         if let Some(one) = &view.sending
             && let SendingState::Half { .. } = one.state
@@ -680,11 +758,7 @@ impl Orchard {
             ..
         } = &there;
         let copy = self.copy_of(&project.id).await?;
-        let git = PathBuf::from(&project.git);
-        let env = SETTINGS.iter();
-        let env = env.filter_map(|name| Some(((*name).to_owned(), env::var(name).ok()?)));
-        let env: Vec<_> = env.collect();
-        let author = runner(move || author(&git, &env)).await?;
+        let author = author_of(&project).await?;
 
         let branch = match &onto {
             Some(one) => one.what.branch.clone(),
@@ -733,12 +807,13 @@ impl Orchard {
             (Some(one), _) => (self.counts_for(&view, one.what, one.named, one.artifact)).await?,
             (None, Some(New { known, creates })) => {
                 let place = place_of_kinds(&upstream.host, &upstream.repository);
+                let of = (&*project.id, Some(&*view.summary.id));
                 Some(Becomes {
                     kind_id: known.kind.name.clone(),
                     title: known.kind.title.clone(),
                     opens: creates.is_some(),
                     shown: creates.as_ref().map(|one| known.shown(one)),
-                    by_itself: self.without_a_tap(known, &place, &view, None).await?,
+                    by_itself: self.new_without_a_tap(known, &place, of).await?,
                 })
             }
             (None, None) => None,
@@ -762,10 +837,13 @@ impl Orchard {
         let below = below.find(|one| one.commit == parent.as_str());
         let made = (self.made_by(&finished, below.map(|one| &*one.files))).await?;
         let credit = format!("Made with Orchard by {}", self.who_worked(&made).await?);
-        // What they wrote for the one before is still theirs, as long as it is about the same.
-        let before = view.sending.as_ref().map(|old| &old.what);
+        // What they wrote for the one before is still theirs, as long as it is about the same. Of one that
+        // a right of theirs sent they wrote nothing.
+        let before = view.sending.as_ref().filter(|old| old.allowed.is_none());
         let before = before
+            .map(|old| &old.what)
             .filter(|old| old.result == finished.last.id && old.onto.is_some() == onto.is_some());
+        let plain = finished.plain(&view.outcome, &credit);
         let title = one_line(&seen(&view.summary.title));
         let (title, mut text) = match (before, &onto) {
             (Some(old), _) => (old.title.clone(), old.text.clone()),
@@ -786,20 +864,57 @@ impl Orchard {
             _ => false,
         };
         let over = over.filter(|_| !is_fixed);
-        if let Some(one) = over.filter(|one| one.what.repository == upstream.repository) {
-            let says = format!(
-                "It comes after #{}, which was {}.",
-                one.number,
-                one.became()
-            );
-            if !text.contains(&says) {
-                text = format!("{says}\n\n{text}");
+        let over = over.filter(|one| one.what.repository == upstream.repository);
+        let after = |text: String| match &over {
+            Some(one) => {
+                let says = format!(
+                    "It comes after #{}, which was {}.",
+                    one.number,
+                    one.became()
+                );
+                match text.contains(&says) {
+                    true => text,
+                    false => format!("{says}\n\n{text}"),
+                }
             }
+            None => text,
+        };
+        let own = Words {
+            title: title.clone(),
+            text: after(text),
+        };
+        let own_draft = matches!(begins("draft"), Some((Value::YesNo(true), _)));
+        let wish = self.wish_to_send(&view, &project).await?;
+        let mut words = own.clone();
+        let (mut draft, mut gave) = (own_draft, Vec::new());
+        // Words of the owner stay, and what is open already keeps its text.
+        let input = wish.iter().filter(|_| before.is_none());
+        for (name, value) in input.flat_map(|wish| &wish.input) {
+            match (&**name, value) {
+                ("title", Value::Text(theirs)) => words.title.clone_from(theirs),
+                ("text", Value::Text(theirs)) if onto.is_none() => {
+                    words.text = after(format!("{theirs}\n\n{}", signed(&credit)));
+                }
+                ("draft", Value::YesNo(theirs)) if onto.is_none() => draft = *theirs,
+                _ => continue,
+            }
+            gave.push(name.clone());
         }
+        let Words { title, text } = words;
+        let wish = wish.map(|wish| WishToSend {
+            id: wish.id,
+            by: may_create::by(wish.by),
+            gave,
+            why: Some(wish.why).filter(|why| !why.is_empty()),
+            problem: Some(wish.problem).filter(|why| !why.is_empty()),
+            own_title: own.title.clone(),
+            own_text: own.text,
+            own_draft,
+        });
         self.still_the_same(&view, &project).await?;
         let Programs { run, removed } = there.programs.clone();
-        let changed = !run.is_empty() || !removed.is_empty();
-        let unsure = changed && there.said.takes_workflows.is_none();
+        let programs = [&run[..], &removed].concat();
+        let unsure = !programs.is_empty() && there.said.takes_workflows.is_none();
         let chose = upstream.opens.clone();
         let shown = PullRequest {
             sends: Sends {
@@ -837,14 +952,18 @@ impl Orchard {
                 title: one.says.title.clone(),
                 text: one.says.text.clone(),
             }),
-            draft: matches!(begins("draft"), Some((Value::YesNo(true), _))).then_some(true),
+            draft: draft.then_some(true),
             create,
             title_problem: title_problem(&title),
             title,
+            wish,
             instead,
             leaves,
         };
         Ok(Ready {
+            title: own.title,
+            plain,
+            programs,
             shown,
             files: finished.files,
             chose,
@@ -896,8 +1015,8 @@ impl Orchard {
         view: &TaskView,
         artifact: Option<&str>,
     ) -> Reply<Vec<String>> {
-        let mut titles = BTreeSet::new();
         if let Some(id) = artifact {
+            let mut titles = BTreeSet::new();
             let Some(there) = self.store.artifact(SPACE, id).await? else {
                 return Ok(vec![]);
             };
@@ -911,10 +1030,21 @@ impl Orchard {
             }
             return Ok(titles.into_iter().collect());
         }
-        let task = Some(&view.summary.id);
-        let mut rules = self.store.rules(SPACE, &view.summary.project).await?;
+        let of = (&*view.summary.project, Some(&*view.summary.id));
+        self.new_without_a_tap(known, place, of).await
+    }
+
+    /// The same for one that is not there yet, of a project or of one of its tasks.
+    pub(super) async fn new_without_a_tap(
+        &self,
+        known: &Known,
+        place: &str,
+        (project, task): (&str, Option<&str>),
+    ) -> Reply<Vec<String>> {
+        let mut titles = BTreeSet::new();
+        let mut rules = self.store.rules(SPACE, project).await?;
         rules.retain(|rule| {
-            let here = rule.task.is_none() || rule.task.as_ref() == task;
+            let here = rule.task.is_none() || rule.task.as_deref() == task;
             rule.kind == known.kind.name && rule.artifact.is_none() && here
         });
         // One for the task counts in place of the one for its project, and that in place of an override.
@@ -936,33 +1066,14 @@ impl Orchard {
     /// The owner sends what was on screen. The answer comes before anything has left.
     pub(super) async fn send(&self, owner: &str, task: &str, send: SendPullRequest) -> Reply<()> {
         let tap = tap(owner, &send.request_id);
-        let instead = send.instead.as_ref().map(|old| (&*old.id, old.tries));
-        let becomes = send.sends.becomes.clone();
-        let mut new = NewSending {
-            result: send.sends.result_id.clone(),
-            host: send.sends.host.clone(),
-            repository: send.sends.repository.clone(),
-            public: send.sends.public,
-            internal: send.sends.internal,
-            base: send.sends.base.clone(),
-            branch: send.sends.branch.clone(),
-            parent: send.sends.parent.clone(),
-            author: send.sends.author.clone(),
-            credit: send.sends.credit.clone(),
-            title: send.title.clone(),
-            text: send.text.clone(),
-            files: String::new(),
-            at: now() / 1000,
-            commit: String::new(),
-            onto: send.sends.onto,
-            joined: send.sends.joined.clone(),
-            draft: send.draft.unwrap_or_default(),
-            chose: None,
-            opens: (becomes.as_ref().filter(|one| one.opens)).map(|one| one.kind_id.clone()),
-            shown: becomes.as_ref().and_then(|one| one.shown.clone()),
-            confirms: becomes.map(|one| one.kind_id),
-            operation: operation(),
-        };
+        let old = send.instead.as_ref().map(|old| (&*old.id, old.tries));
+        let instead = (old, send.wish.as_deref());
+        let mut new = new_sending(
+            &send.sends,
+            (send.title.clone(), None),
+            send.text.clone(),
+            send.draft.unwrap_or_default(),
+        );
         if self.store.was_made(tap).await? {
             // It only says whether that was the same one.
             did(self.store.send(tap, task, &new, instead).await?)?;
@@ -993,7 +1104,10 @@ impl Orchard {
         fault::point("send asked");
         // All of this can take long, so no other tap waits for it. The store looks again.
         let ready = self.ready_to_send(task).await.and_then(|ready| {
-            let same = ready.shown.sends == send.sends && ready.shown.instead == send.instead;
+            let wish = ready.shown.wish.as_ref().map(|wish| &wish.id);
+            let same = ready.shown.sends == send.sends
+                && ready.shown.instead == send.instead
+                && wish == send.wish.as_ref();
             same.then_some(ready)
                 .ok_or_else(|| outdated("What would be sent has changed."))
         });
@@ -1025,7 +1139,8 @@ impl Orchard {
         let (owner, task) = (owner.to_owned(), task.to_owned());
         self.to_the_end(|orchard| async move {
             let tap = self::tap(&owner, &send.request_id);
-            let instead = send.instead.as_ref().map(|old| (&*old.id, old.tries));
+            let old = send.instead.as_ref().map(|old| (&*old.id, old.tries));
+            let instead = (old, send.wish.as_deref());
             let sent = orchard.store.send(tap, &task, &new, instead).await?;
             if let Did::Now(one) = did(sent)? {
                 fault::point("send recorded");
@@ -1103,7 +1218,7 @@ impl Orchard {
         Ok(())
     }
 
-    async fn may_finish(&self, view: &TaskView, shown: &str) -> Reply<()> {
+    pub(super) async fn may_finish(&self, view: &TaskView, shown: &str) -> Reply<()> {
         let project = self.project_view(&view.summary.project).await?;
         let Some(one) = view.sending.as_ref().filter(|one| one.id == shown) else {
             return Err(outdated("This was replaced by another one."));
@@ -1174,7 +1289,7 @@ impl Orchard {
 
     /// How long what was sent can still arrive, so that it turns out well without the owner. The first
     /// question about a try begins the time, so that nobody has to have seen its end.
-    fn can_arrive_for(&self, one: &SendingView) -> Duration {
+    pub(super) fn can_arrive_for(&self, one: &SendingView) -> Duration {
         if !one.there.is_unsure() || fault::waited() {
             return Duration::ZERO;
         }
@@ -1322,6 +1437,8 @@ impl Orchard {
     pub(super) async fn half_sent(&self) -> Reply<Vec<(String, SendingView)>> {
         let mut all = self.store.half_sendings(SPACE).await?;
         let unsure = lock(&self.unsure).clone();
+        // Orchard itself goes on with one that a right of theirs sent, once.
+        all.retain(|(_, one)| !one.allowed.as_ref().is_some_and(|by| by.goes_on));
         all.retain(|(_, one)| {
             let settled = self.can_arrive_for(one).is_zero();
             !one.there.is_unsure() || settled && unsure.get(&one.id) == Some(&one.tries)
@@ -1343,7 +1460,7 @@ impl Orchard {
         }
     }
 
-    async fn commit_of(&self, project: &str, what: &NewSending) -> Reply<Commit> {
+    pub(super) async fn commit_of(&self, project: &str, what: &NewSending) -> Reply<Commit> {
         let one = OneCommit {
             parent: Commit::parse(&what.parent)?,
             joined: what.joined.as_deref().map(Commit::parse).transpose()?,
@@ -1364,7 +1481,7 @@ impl Orchard {
             sign_in: sign_in.ok_or_else(|| blocked("GitHub's program gh is not installed."))?,
             branch: what.branch.clone(),
             commit: Commit::parse(&what.commit)?,
-            title: what.title.clone(),
+            title: titled(what).clone(),
             text: what.text.clone(),
             draft: what.draft,
             onto: match what.onto {
@@ -1378,7 +1495,7 @@ impl Orchard {
     }
 
     /// Sends what is written down, after the tap was answered.
-    fn go_on_sending(&self, project: String, one: SendingView) {
+    pub(super) fn go_on_sending(&self, project: String, one: SendingView) {
         self.changed();
         self.spawn(|orchard| async move {
             let (state, there) = match orchard.bring(&project, &one).await {

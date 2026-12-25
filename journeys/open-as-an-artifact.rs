@@ -2,267 +2,18 @@
 //! whatever stops on the way, and never something that belongs to somebody else. A folder stands in for
 //! GitHub, and the kind is a small one of a stranger that reads and writes there.
 
+#[allow(dead_code)]
+mod opening;
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
 
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::fs;
 
+use opening::*;
 use program::*;
 use sending::*;
 use serde_json::{Value, json};
-
-const KIND: &str = "cafe/pull";
-
-/// The files in the folder of [`GH`] whose names begin with `kind-` change how it answers: `more` is a
-/// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`, and
-/// `job` is a check that passed. It writes down every question.
-const PROGRAM: &str = r#"
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-const here = (name) => new URL(name, HERE);
-const is = (mode) => existsSync(here(`kind-${mode}`));
-const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
-const asked = JSON.parse(readFileSync(0, "utf8"));
-appendFileSync(here("kind-asked"), JSON.stringify(asked) + "\n");
-if (asked.question === "create") writeFileSync(here("kind-login"), process.env.GH_CONFIG_DIR ?? "");
-const place = is("no-place") ? undefined : "github.com/tide/timer";
-const all = () => JSON.parse(readFileSync(here("all"), "utf8"));
-const link = ({ number }) => `https://github.com/tide/timer/pull/${number}`;
-const look = ({ id, follow = [] }) => {
-  const one = all().find(({ number }) => id === `node-${number}`);
-  if (!one) return { id, gone: "It is not there." };
-  const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
-  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft }, entries: [], data: {} } };
-};
-switch (asked.question) {
-  case "find": {
-    const one = all().find((each) => link(each) === asked.text);
-    const found = is("finds-another") ? { number: 8, title: "Of somebody else" } : one;
-    say(one && !is("finds-nothing") ? { found: { id: `node-${is("wrong-id") ? 8 : found.number}`, title: found.title, link: link(found), place } } : { failed: "GitHub does not answer." });
-    break;
-  }
-  case "look":
-    for (const one of asked.artifacts) say(look(one));
-    break;
-  case "act":
-    appendFileSync(here(`${asked.action}s`), asked.artifact.id + "\n");
-    say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
-    break;
-  case "create": {
-    const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
-    if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
-    const repo = { full_name: "tide/timer" };
-    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
-    if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
-    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
-    if (is("dies")) process.kill(process.pid, "SIGKILL");
-    say({ did: { says: "It is open.", made: { id: "node-7", title, link: link(one), place: at } } });
-  }
-}
-say({ done: true });
-"#;
-
-struct Desk {
-    place: Place,
-    /// The repository there, and the folder of [`GH`].
-    there: PathBuf,
-    github: PathBuf,
-}
-
-impl Desk {
-    fn new() -> Self {
-        let place = Place::new();
-        let (there, github) = made_up_github(&place);
-        let kind = place.data().join("kinds/pull");
-        fs::create_dir_all(&kind).unwrap();
-        for folder in [place.data(), place.data().join("kinds")] {
-            fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        let says = json!({
-            "format": 1, "name": KIND, "version": "1.0.0", "title": "Pull request",
-            "description": "A pull request.", "command": ["node", "./main.mjs"],
-            "finds": [{"says": "Its address", "example": "https://github.com/cafe/shop/pull/1",
-                "starts": ["https://github.com/"]}],
-            "fields": [
-                {"name": "state", "title": "State", "type": "choice", "values": ["open", "closed"]},
-                {"name": "draft", "title": "Draft", "type": "yes_no"}],
-            "place": {"title": "Repository", "example": "github.com/cafe/shop"},
-            "settings": [{"name": "team", "title": "Team", "type": "text", "value": "nobody"}],
-            "events": [{"name": "changed", "says": "It has other commits", "suggests": "batch",
-                "when": {"field": "version", "changes": true}}],
-            "creates": {"from": "commit", "title": "Open", "says": "Opens it.",
-                "input": [{"name": "title", "title": "Title", "type": "text"},
-                    {"name": "text", "title": "Text", "type": "long_text"},
-                    {"name": "draft", "title": "As a draft", "type": "yes_no"}],
-                "changes": "It is open.", "seenByOthers": true, "canBeUndone": false},
-            "actions": [{"name": "merge", "title": "Merge", "says": "Merges it.", "input": [],
-                "changes": "It is merged.", "protects": "Its commit is the one you saw.",
-                "seenByOthers": true, "canBeUndone": false},
-                {"name": "comment", "title": "Comment", "says": "Writes a comment.",
-                "input": [{"name": "text", "title": "Text", "type": "long_text"}],
-                "changes": "It has your comment.", "protects": "Nothing.", "canAsk": true,
-                "seenByOthers": true, "canBeUndone": false}],
-            "parts": {"title": "Check", "outcomes": {"timed_out": "ran out of time"}},
-            "reaches": ["Only a folder."],
-        });
-        fs::write(kind.join("kind.json"), says.to_string()).unwrap();
-        let here = json!(format!(
-            "file://{}/",
-            github.canonicalize().unwrap().display()
-        ));
-        let program = PROGRAM.replace("HERE", &here.to_string());
-        fs::write(kind.join("main.mjs"), program).unwrap();
-        Self {
-            place,
-            there,
-            github,
-        }
-    }
-
-    fn set(&self, name: &str, there: bool) {
-        let file = self.github.join(name);
-        match there {
-            true => fs::write(file, "").unwrap(),
-            false => fs::remove_file(file).unwrap(),
-        }
-    }
-
-    fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.github.join(name)).unwrap_or_default()
-    }
-
-    /// What the kind was asked with this question.
-    fn asked(&self, question: &str) -> Vec<Value> {
-        let all = self.read("kind-asked");
-        let all = all.lines().map(|line| serde_json::from_str(line).unwrap());
-        all.filter(|one: &Value| one["question"] == question)
-            .collect()
-    }
-
-    fn by_gh(&self) -> usize {
-        self.read("asked").matches("POST").count()
-    }
-
-    fn head(&self, branch: &str) -> String {
-        let named = format!("refs/heads/{branch}");
-        git(&self.there, &["rev-parse", &named]).trim().to_owned()
-    }
-
-    fn branches(&self) -> usize {
-        let of_orchard = ["for-each-ref", "refs/heads/orchard"];
-        git(&self.there, &of_orchard).lines().count()
-    }
-
-    fn merges(&self) -> usize {
-        self.read("merges").lines().count()
-    }
-
-    fn comments(&self) -> usize {
-        self.read("comments").lines().count()
-    }
-
-    /// Everything that is linked or opened of this task, once.
-    fn is_there_once(&self, orchard: &Orchard, task: &str) -> Value {
-        until("it is linked", || {
-            !orchard.task(task)["pullRequest"]["artifactId"].is_null()
-        });
-        let task = orchard.task(task);
-        let sent = task["pullRequest"].clone();
-        assert_eq!(sent["state"], "opened", "{sent}");
-        assert_eq!(sent["notLinked"], false, "{sent}");
-        let artifacts = task["artifacts"].as_array().unwrap();
-        assert_eq!(artifacts.len(), 1, "{artifacts:?}");
-        assert_eq!(artifacts[0]["artifact"]["id"], sent["artifactId"]);
-        assert_eq!(self.branches(), 1);
-        assert_eq!(self.head(text(&sent["branch"])), sent["commit"]);
-        sent
-    }
-}
-
-fn pull_request(task: &str) -> String {
-    format!("/api/tasks/{task}/pull-request")
-}
-
-fn kind(orchard: &Orchard, kind: &str) -> Value {
-    let all = orchard.get("/api/kinds");
-    let mut all = all["attached"].as_array().unwrap().iter();
-    let one = all.find(|one| one["id"] == kind);
-    one.expect("it is there").clone()
-}
-
-fn shown(orchard: &Orchard, of: &str) -> Value {
-    kind(orchard, of)["shown"].clone()
-}
-
-/// What the owner wants to be different, everywhere and at places.
-fn differs(orchard: &Orchard, defaults: Value, places: Value) {
-    let text =
-        json!({"format": 1, "kind": KIND, "defaults": {"actions": defaults}, "places": places});
-    let now = kind(orchard, KIND);
-    let after = now.pointer("/override/number").cloned();
-    let new = json!({
-        "text": text.to_string(), "after": after.unwrap_or(json!(0)), "files": now["shown"],
-    });
-    let path = format!("/api/kinds/{}/override", KIND.replace('/', "%2F"));
-    orchard.tap(&path, &new);
-}
-
-fn agree(orchard: &Orchard) {
-    agree_to(orchard, KIND);
-}
-
-fn agree_to(orchard: &Orchard, kind: &str) {
-    let now = self::kind(orchard, kind);
-    let mut shown = json!({ "shown": now["shown"] });
-    if let Some(number) = now.pointer("/override/number") {
-        shown["override"] = number.clone();
-    }
-    let kind = kind.replace('/', "%2F");
-    orchard.tap(&format!("/api/kinds/{kind}/agree"), &shown);
-}
-
-/// The owner lets the project merge by itself.
-fn merges_by_itself(orchard: &Orchard, project: &str) {
-    let kind = kind(orchard, KIND);
-    let mut all = kind["actions"].as_array().unwrap().iter();
-    let merge = all.find(|one| one["name"] == "merge").unwrap();
-    let rule = json!({"kindId": KIND, "action": "merge", "who": "by_itself", "input": [],
-        "conditions": [{"field": "state", "is": "open"}], "shown": merge["shown"], "number": 0});
-    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
-}
-
-/// The only link of what was sent.
-fn link(orchard: &Orchard, sent: &Value) -> Value {
-    let one = orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
-    assert_eq!(one["links"].as_array().unwrap().len(), 1, "{one}");
-    one["links"][0].clone()
-}
-
-fn draft(would: &Value) -> Value {
-    let mut send = send_all(would);
-    send["title"] = "Ring at eight".into();
-    send["text"] = "Mine".into();
-    send["draft"] = true.into();
-    send
-}
-
-fn opens(orchard: &Orchard, project: &str, was: &Value, kind: &str) -> Value {
-    let mut next = was.clone();
-    next["opens"] = kind.into();
-    let path = format!("/api/projects/{project}/upstream");
-    let mut tap = with_id(&json!({ "upstream": next, "was": was }));
-    orchard.tap(&path, &tap);
-    // The same tap says one thing only.
-    tap["upstream"]["opens"] = "another/one".into();
-    let (_, why) = orchard.refused(&path, &tap);
-    assert!(why.contains("already sent with something else"), "{why}");
-    next
-}
-
-fn take_off(orchard: &Orchard, link: &Value) {
-    let off = json!({ "number": link["number"] });
-    orchard.tap(&format!("/api/links/{}/unlink", text(&link["id"])), &off);
-}
 
 fn at_github() -> Value {
     json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" })
@@ -356,23 +107,6 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     assert_eq!(desk.asked("find").len(), found);
 }
 
-/// Data that an older program wrote. What was sent there is open as #7. Gives the task and its project.
-fn from_before(desk: &Desk, dump: &str) -> (&'static str, String) {
-    let private = desk.place.data().join("private");
-    fs::create_dir(&private).unwrap();
-    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
-    let folder = desk.place.path("").display().to_string();
-    let dump = dump.replace("{place}", folder.trim_end_matches('/'));
-    desk.place.new_database(&dump);
-    let one = |question: &str| desk.place.rows(question).remove(0);
-    let repo = json!({"full_name": "tide/timer"});
-    let there = json!([{"number": 7, "title": "Ring at eight", "body": "Mine", "draft": false,
-        "state": "open", "merged_at": null, "base": {"ref": "main", "repo": repo},
-        "head": {"sha": one("SELECT commit_id FROM sendings"), "repo": repo}}]);
-    fs::write(desk.github.join("all"), there.to_string()).unwrap();
-    ("t2", one("SELECT id FROM projects"))
-}
-
 #[test]
 fn what_gh_opened_becomes_one_too_but_no_older_rule_acts_on_it() {
     for dump in [include_str!("from-41.sql"), include_str!("from-42.sql")] {
@@ -406,12 +140,6 @@ fn what_gh_opened_becomes_one_too_but_no_older_rule_acts_on_it() {
         orchard.tap(&look, &json!({}));
         until("the rule acts", || desk.merges() == 1);
     }
-}
-
-/// How the newest action at what was sent went, after another look there.
-fn request(orchard: &Orchard, sent: &Value) -> Value {
-    let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
-    orchard.tap(&look, &json!({}))["actions"][0].clone()
 }
 
 #[test]
@@ -525,12 +253,6 @@ fn stops(point: &str, kind_dies: bool) {
     assert_eq!(link(&orchard, &sent)["confirmed"], true, "{point}");
     assert_eq!(sent["draft"], true, "{point}");
     assert_eq!(desk.by_gh(), 0, "{point}");
-}
-
-fn with_id(tap: &Value) -> Value {
-    let mut tap = tap.clone();
-    tap["requestId"] = new_id().into();
-    tap
 }
 
 #[test]
@@ -1098,8 +820,6 @@ fn a_title_with_signs_that_nobody_sees_is_refused() {
     assert!(orchard.task(&task)["pullRequest"].is_null());
 }
 
-const HERE: &str = "github.com/Tide/Timer";
-
 #[test]
 fn what_is_different_at_one_repository_counts_there_and_nowhere_else() {
     let desk = Desk::new();
@@ -1357,11 +1077,6 @@ fn changes_on_the_way(
     assert_eq!((desk.by_gh(), desk.asked("create").len()), (0, 0), "{says}");
     assert_eq!(desk.branches(), 1);
     (desk, orchard, task)
-}
-
-fn hides(orchard: &Orchard) {
-    let hide = json!({ HERE: {"actions": {"create": {"hide": true}}} });
-    differs(orchard, json!({}), hide);
 }
 
 #[test]

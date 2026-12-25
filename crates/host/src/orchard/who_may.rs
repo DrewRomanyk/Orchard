@@ -11,6 +11,7 @@ use orchard_core::{
     effective::{Again as OfCoreAgain, Place},
     request::in_the_way,
 };
+use orchard_packs::CREATE;
 use orchard_store::{
     self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
 };
@@ -28,6 +29,15 @@ use super::{
     show::moment,
 };
 use crate::types::*;
+
+pub(super) fn of_core(who: WhoMay) -> Who {
+    match who {
+        WhoMay::Owner => Who::Owner,
+        WhoMay::Lead => Who::Lead,
+        WhoMay::Worker => Who::Worker,
+        WhoMay::ByItself => Who::ByItself,
+    }
+}
 
 impl Orchard {
     pub(super) async fn show_rules(&self, project: &str) -> Reply<Rules> {
@@ -59,6 +69,13 @@ impl Orchard {
             (None, Some(artifact)) => RulePlace::Artifact(artifact),
             _ => return refuse("An exception is for a task or for an artifact.".into()),
         };
+        if new.action == CREATE {
+            return refuse(
+                "Who may open something new has its own setting, because that names the place and the \
+                 author."
+                    .into(),
+            );
+        }
         let reach = match place {
             RulePlace::Project => Reach::Project,
             RulePlace::Task(_) => Reach::Task,
@@ -96,12 +113,7 @@ impl Orchard {
         let choice = match new.who {
             None => None,
             Some(who) => Some(Choice {
-                who: match who {
-                    WhoMay::Owner => Who::Owner,
-                    WhoMay::Lead => Who::Lead,
-                    WhoMay::Worker => Who::Worker,
-                    WhoMay::ByItself => Who::ByItself,
-                },
+                who: of_core(who),
                 conditions: match loosens {
                     true => new.conditions.iter().map(condition).collect::<Reply<_>>()?,
                     false => vec![],

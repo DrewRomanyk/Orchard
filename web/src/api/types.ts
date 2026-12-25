@@ -65,6 +65,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer
  * POST   /api/tasks/:id/pull-request/finish FinishPullRequest → Task  Goes on with one that is half there
+ * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for. The same work is not asked for again
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
@@ -140,6 +141,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/actions/:id/settle SettleAction → ArtifactAction   Whether an unsure one happened
  * GET    /api/projects/:id/rules           Rules       Who may trigger which action. Without a rule only the owner
  * POST   /api/projects/:id/rules SetRule → Rules   For the project, or an exception for one task or one artifact
+ * GET    /api/projects/:id/may-create      MayCreate   Who may open a pull request besides the owner, and a sentence for each choice. Asks GitHub
+ * POST   /api/projects/:id/may-create SetMayCreate → MayCreate  Gives that right, or takes it back
  * POST   /api/projects/:id/rules/end EndRules → Rules   Only the owner may again, for all actions
  * GET    /api/threads                      Thread[]    Talks that belong to no project. The one with the newest message comes first
  * POST   /api/threads            StartThread → Thread  Also starts its agent

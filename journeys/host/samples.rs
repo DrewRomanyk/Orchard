@@ -586,6 +586,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         starts_itself: None,
         starts_before: None,
         pull_request: None,
+        wish: None,
         left_out: None,
         rest: None,
         drafted_by: None,
@@ -1345,6 +1346,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "when": "when_tested", "again": {"tries": 3, "minutes": 5}, "shown": "f1", "number": 0}),
         ),
         ("EndRules", json!({"requestId": "1"})),
+        (
+            "SetMayCreate",
+            json!({"requestId": "1", "number": 0, "who": "worker", "draft": true, "words": false, "says": "s"}),
+        ),
+        ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
         ("DeclineAction", json!({"requestId": "1"})),
         ("SettleAction", json!({"requestId": "1", "happened": true})),
         ("Unlink", json!({"requestId": "1", "number": 1})),
@@ -1518,7 +1524,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SendPullRequest",
             json!({"requestId": "1", "sends": pull_request().sends, "instead": {"id": "s", "tries": 1},
-            "title": "t", "text": "x", "draft": true}),
+            "title": "t", "text": "x", "draft": true, "wish": "w"}),
         ),
         (
             "FinishPullRequest",
@@ -1835,6 +1841,16 @@ pub fn pull_request() -> PullRequest {
         text_does: Some(s("On GitHub, “@kim” would call them.")),
         programs_unsure: Some(true),
         merged_unsure: Some(true),
+        wish: Some(WishToSend {
+            id: s("w1"),
+            by: WishBy::Agent,
+            gave: vec![s("title")],
+            own_title: s("Alarms"),
+            own_text: s("Alarms ring."),
+            own_draft: false,
+            why: Some(s("The team reads it there.")),
+            problem: Some(s("No check ran on it.")),
+        }),
         instead: Some(sending_shown()),
         leaves: vec![left_branch()],
         create: Some(kind_action()),
@@ -1877,6 +1893,7 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         onto: false,
         draft: open,
         not_linked: false,
+        allowed_by: open.then(|| s("Orchard opens a pull request by itself.")),
         artifact_id: open.then(|| s("a1")),
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
@@ -1915,6 +1932,15 @@ pub fn full_task() -> Task {
             holds: true,
         }),
         pull_request: Some(sent(SendingState::Half)),
+        wish: Some(Wish {
+            id: s("w1"),
+            by: WishBy::Lead,
+            state: WishState::Asks,
+            at: s(AT),
+            why: Some(s("The team reads it there.")),
+            problem: Some(s("No check ran on it.")),
+            allowed: Some(true),
+        }),
         left_out: Some(LeftOut {
             id: s("l-1"),
             phase_ids: vec![s("p-2")],
@@ -2379,6 +2405,29 @@ pub fn action_rule() -> ActionRule {
             minutes: 5,
         }),
         rests: Some(s("The files of its kind have changed.")),
+    }
+}
+
+pub fn may_create() -> MayCreate {
+    MayCreate {
+        number: 2,
+        choices: vec![CreateChoice {
+            who: WhoMay::Worker,
+            draft: true,
+            words: false,
+            says: s("If the worker of a task asks for it, Orchard opens its pull request."),
+        }],
+        now: Some(MayCreateNow {
+            number: 2,
+            who: WhoMay::Worker,
+            draft: true,
+            words: false,
+            says: s("If the worker of a task asks for it, Orchard opens its pull request."),
+            by: s("Kim"),
+            at: s(AT),
+            rests: Some(s("This project is paused.")),
+        }),
+        why: Some(s("Nobody opens anything there.")),
     }
 }
 

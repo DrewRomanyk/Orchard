@@ -148,6 +148,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/downloads", downloads, id),
         show!("/api/projects/{id}/accepts", who_accepts, id),
         show!("/api/projects/{id}/rules", rules, id),
+        show!("/api/projects/{id}/may-create", may_create, id),
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
@@ -282,6 +283,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/accepts/take-back", take_back_accepts),
         tap!("/api/projects/{id}/rules", set_rule),
         tap!("/api/projects/{id}/rules/end", end_rules),
+        tap!("/api/projects/{id}/may-create", set_may_create),
         tap!("/api/projects/{id}/pause", pause),
         tap!("/api/projects/{id}/go-on", go_on),
         tap!("/api/tasks/{id}/go-on", choose_task),
@@ -336,6 +338,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/pull-request", send_pull_request),
         tap!("/api/tasks/{id}/pull-request/finish", finish_pull_request),
         tap!("/api/tasks/{id}/pull-request/leave", leave_pull_request),
+        tap!("/api/tasks/{id}/wish/decline", decline_wish),
     ]
 }
 

@@ -199,7 +199,8 @@ async fn a_worker_reads_saves_and_asks_and_then_its_run_is_over() {
             "read_artifact",
             "link_artifact",
             "wait_for",
-            "propose_action"
+            "propose_action",
+            "create_artifact"
         ]
     );
     let (brief, problem) = bridge.call("get_brief", json!({})).await;
@@ -277,6 +278,7 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "read_artifact",
             "link_artifact",
             "propose_action",
+            "create_artifact",
             "finish"
         ]
     );

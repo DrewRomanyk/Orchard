@@ -180,12 +180,13 @@ words! {
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+    /// `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
     /// `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
     /// it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
     /// it.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Unseen, Action, News,
+        Done, Branch, PullRequest, Unseen, Action, News, Wish,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -197,6 +198,13 @@ words! {
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
     enum Stands { Open, Closed, Merged, }
+    /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
+    /// happen by itself, and something spoke against it.
+    enum WishBy { Agent, Lead, Rule, }
+    /// - `waits`: not all of the task is accepted yet.
+    /// - `asks`: the owner can send it now, or decline it.
+    /// - `old`: the work or the way it is opened is another one since. Nobody can send it.
+    enum WishState { Waits, Asks, Old, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
     /// Whose repository the branch of a pull request is in. In the project's `place` only people
@@ -582,6 +590,25 @@ sent! {
         came_from: CameFrom,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
+        /// What somebody else wants to open for this work. Absent once it was sent or declined.
+        wish: Wish,
+    }
+
+    /// Nothing of it happens before the owner sends it, or a right of theirs covers it.
+    struct Wish {
+        /// Send it back to decline it.
+        id: Id,
+        by: WishBy,
+        state: WishState,
+        at: String,
+        ;
+        /// The words of the agent.
+        why: String,
+        /// Why nobody can send it any more, or why it waits for the owner although they gave a right
+        /// for it.
+        problem: String,
+        /// It happens without a tap as soon as everything is accepted, unless something speaks against it.
+        allowed: bool,
     }
 
     /// The last phases of a task, if each of them only reads and nobody works on one or waits for an
@@ -642,6 +669,8 @@ sent! {
         /// It is open, and a kind that the owner allowed did not find it yet. Orchard tries again.
         not_linked: bool,
         ;
+        /// The right of the owner that sent it without a tap, in the words that they said yes to.
+        allowed_by: String,
         /// What it became, also if the owner took that off the task since.
         artifact_id: Id,
         /// Whose choices of the owner count once it got to the end. Only present if it did not yet.
@@ -1968,6 +1997,9 @@ sent! {
         title_problem: String,
         /// What words in this text would do on GitHub, such as call somebody.
         text_does: String,
+        /// What somebody else wants to open for this work. `title`, `text` and `draft` are theirs then, as
+        /// far as they said something, and no word of them does anything on GitHub.
+        wish: WishToSend,
         /// The one that was sent before: one that did not get to the end and that this one would
         /// replace, or one that was opened and that this one comes after. Send it back too.
         instead: SendingShown,
@@ -1981,6 +2013,55 @@ sent! {
         /// decide what becomes of them before a merge. It refuses nothing. Absent if git could not
         /// tell, or not in time: then nobody knows.
         conflicts: Vec<String>,
+    }
+
+    struct WishToSend {
+        /// Send it back.
+        id: Id,
+        by: WishBy,
+        /// Which of `title`, `text` and `draft` are theirs. The owner sees them marked as such.
+        gave: Vec<String>,
+        /// What Orchard proposes without it.
+        own_title: String,
+        own_text: String,
+        own_draft: bool,
+        ;
+        why: String,
+        /// Why it waits for the owner although they gave a right for it.
+        problem: String,
+    }
+
+    /// Who may open a pull request of a project. The start is only the owner.
+    struct MayCreate {
+        /// `MayCreateNow.number`, and 0 if it is only the owner. Send it back.
+        number: i64,
+        /// Each choice of `who`, `draft` and `words` with the whole sentence for it. Empty if nobody else
+        /// can have the right, and `why` says why.
+        choices: Vec<CreateChoice>,
+        ;
+        now: MayCreateNow,
+        why: String,
+    }
+
+    struct CreateChoice {
+        who: WhoMay,
+        draft: bool,
+        /// Title and text can be words of an agent that the owner did not read.
+        words: bool,
+        says: String,
+    }
+
+    struct MayCreateNow {
+        number: i64,
+        who: WhoMay,
+        draft: bool,
+        words: bool,
+        says: String,
+        by: String,
+        at: String,
+        ;
+        /// Why it does nothing now.
+        rests: String,
     }
 
     /// What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
@@ -2299,6 +2380,22 @@ received! {
         text: String,
         /// Only for one that this opens. Say it as it was on screen, also if it was fixed.
         draft: Option<bool>,
+        /// `PullRequest.wish.id`, if there was one on screen.
+        wish: Option<Id>,
+    }
+
+    /// Nobody asks again for the same work.
+    struct DeclineWish { request_id: RequestId, wish: Id, }
+
+    /// `who`, `draft`, `words` and `says` are one of `MayCreate.choices`. Without them only the owner
+    /// opens one again.
+    struct SetMayCreate {
+        request_id: RequestId,
+        number: i64,
+        who: Option<WhoMay>,
+        draft: Option<bool>,
+        words: Option<bool>,
+        says: Option<String>,
     }
 
     struct FinishPullRequest { request_id: RequestId, shown: SendingShown, }

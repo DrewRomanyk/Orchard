@@ -98,5 +98,6 @@ export const read = {
   find: (text: string) => `${artifacts}/find?text=${encodeURIComponent(text)}` as Read<T.Found>,
   artifact: (id: T.Id) => artifact(id) as Read<T.Artifact>,
   /** Who may trigger which action in a project. */
+  mayCreate: (id: T.Id) => `${project(id)}/may-create` as Read<T.MayCreate>,
   rules: (id: T.Id) => `${project(id)}/rules` as Read<T.Rules>,
 };

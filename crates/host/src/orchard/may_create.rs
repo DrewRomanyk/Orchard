@@ -1,0 +1,716 @@
+//! Pull requests that somebody besides the owner wants to open: what an agent asks for, and the right that
+//! the owner can give for it. Everything goes the way of the owner's own tap in [`super::sending`], which
+//! says what would be sent. See decision 014.
+
+use std::collections::{BTreeMap, HashMap};
+
+use orchard_core::{
+    artifact::{Value, Values, Who, shown as in_words},
+    effective::Effective,
+    loose_words::{apart, seen},
+    may_create::{Bound, Right, Work},
+    point::Stage,
+};
+use orchard_store::{
+    self as store, CreateRule, GH, Holds, NewWish, Old, ProjectView, SendingState, TaskView,
+    ToCreate, WishState, WishView, Wished,
+};
+
+use super::{
+    Orchard, Reply, SPACE,
+    agents_outside::NOT_YOURS,
+    fault,
+    kinds::Known,
+    owner::{did, outdated, tap},
+    runner,
+    runs::now,
+    sending::{
+        LONGEST_TEXT, LONGEST_TITLE, New, Ready, address, author_of, becomes, begins, blocked,
+        named, new_sending, one_line, place_of_kinds, signed, title_problem,
+    },
+    show,
+    who_may::{of_core, who},
+    worker::{holder, over},
+};
+use crate::{
+    desk::{CreateAnswer, CreateArtifact, InputAsText, Worker},
+    types::{WishState as WishIs, *},
+};
+
+/// How often Orchard tries before the owner hears why it does not work. It tries about once a minute.
+const TRIES: u32 = 3;
+
+/// How often each accepted result was tried in vain, by its ID. Whoever holds it is the only one that
+/// opens anything without a tap.
+pub(super) type Tries = tokio::sync::Mutex<HashMap<String, u32>>;
+
+pub(super) fn by(by: store::WishBy) -> WishBy {
+    match by {
+        store::WishBy::Agent => WishBy::Agent,
+        store::WishBy::Lead => WishBy::Lead,
+        store::WishBy::Rule => WishBy::Rule,
+    }
+}
+
+/// Stands for the place and for how it is opened there.
+fn how(to: &store::UpstreamView, new: Option<&New>) -> String {
+    let opens = new.and_then(|new| Some((&new.known, new.creates.as_ref()?)));
+    let opens = opens.map(|(known, creates)| (&known.kind.name, known.shown(creates)));
+    let at = (&to.host, &to.repository, &to.branch);
+    serde_json::json!([at, to.opens, opens]).to_string()
+}
+
+fn because(old: Old) -> &'static str {
+    match old {
+        Old::Dropped => "The task was dropped since.",
+        Old::NotAccepted => "The result that it was for was sent back or taken back.",
+        Old::OtherRun => "Somebody worked on it since.",
+        Old::OtherCommit => "What was accepted in the end has another commit.",
+    }
+}
+
+const OTHER_WAY: &str = "Where it goes or how it is opened there is different since.";
+
+/// The words of an agent, as they can be sent. None of them does anything on GitHub.
+fn read(input: &[InputAsText], creates: Option<&Effective>) -> Reply<Values> {
+    let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
+    let mut all = Values::new();
+    for InputAsText { name, value } in input {
+        if let Some((fixed, true)) = begins(creates, name) {
+            let title = creates.and_then(|one| one.fixed.iter().find(|(it, _)| it.name == *name));
+            let titles = title.map(|(it, _)| &it.value_titles);
+            let fixed = titles.map_or_else(String::new, |titles| in_words(fixed, titles));
+            return refuse(format!(
+                "The owner chose that `{name}` is always “{fixed}” there. Leave it out."
+            ));
+        }
+        let of_agent = apart(&seen(value));
+        let (value, most) = match &**name {
+            "title" => (Value::Text(one_line(&of_agent)), LONGEST_TITLE),
+            "text" => (Value::Text(of_agent.trim().to_owned()), LONGEST_TEXT),
+            "draft" => match value.trim().parse() {
+                Ok(draft) => (Value::YesNo(draft), 0),
+                Err(_) => return refuse("`draft` has to be `true` or `false`.".into()),
+            },
+            _ => return refuse(format!("There is no input `{name}`.")),
+        };
+        if let Value::Text(text) = &value {
+            if text.is_empty() {
+                return refuse(format!("`{name}` is empty. Leave it out if Orchard's own is fine."));
+            }
+            if text.chars().count() > most {
+                return refuse(format!("`{name}` can have {most} characters at most."));
+            }
+        }
+        if all.insert(name.clone(), value).is_some() {
+            return refuse(format!("`{name}` is there twice."));
+        }
+    }
+    Ok(all)
+}
+
+fn text<'a>(input: &'a Values, name: &str) -> Option<&'a String> {
+    match input.get(name) {
+        Some(Value::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+fn bound_of(sends: &Sends) -> Bound {
+    let becomes = sends.becomes.as_ref();
+    Bound {
+        host: sends.host.clone(),
+        repository: sends.repository.clone(),
+        base: sends.base.clone(),
+        public: sends.public,
+        internal: sends.internal,
+        author: sends.author.clone(),
+        by_itself: becomes.map_or_else(Vec::new, |one| one.by_itself.clone()),
+    }
+}
+
+/// Each right that fits this place. What the owner fixed at the kind is no choice here.
+fn choices(bound: &Bound, creates: &Effective) -> Vec<Right> {
+    let fixed = |name| begins(Some(creates), name).filter(|(_, fixed)| *fixed);
+    let draft = fixed("draft").map(|(value, _)| *value == Value::YesNo(true));
+    let no_words = fixed("title").is_some() && fixed("text").is_some();
+    let mut all = Vec::new();
+    for who in [Who::Lead, Who::Worker, Who::ByItself] {
+        for draft_is in [true, false] {
+            for words in [false, true] {
+                if draft.is_none_or(|fixed| fixed == draft_is) && !(words && no_words) {
+                    all.push(Right {
+                        who,
+                        draft: draft_is,
+                        words,
+                        bound: bound.clone(),
+                    });
+                }
+            }
+        }
+    }
+    all
+}
+
+/// How a kind opens a new one in a project now, with everything that a right is bound to.
+struct Opens {
+    kind: String,
+    digest: String,
+    creates: Effective,
+    bound: Bound,
+}
+
+impl Opens {
+    /// Why the right of the owner is about something else, if it is.
+    fn differs_from(&self, rule: &CreateRule) -> Option<String> {
+        ((&self.kind, &self.digest) != (&rule.kind, &rule.digest)).then(|| {
+            "How a pull request is opened there has changed since you allowed this.".to_owned()
+        })
+    }
+}
+
+impl Orchard {
+    /// Who opens one in this project now, and what stands for that in a wish.
+    async fn how_now(&self, project: &ProjectView) -> Reply<(String, Option<New>)> {
+        let to = named(project)?;
+        let new = becomes(&self.all_kinds().await?, to)?;
+        Ok((how(to, new.as_ref()), new))
+    }
+
+    /// Keeps what an agent wants to open. Nothing leaves here.
+    pub(super) async fn wish_for(
+        &self,
+        worker: &Worker,
+        wanted: CreateArtifact,
+    ) -> Reply<CreateAnswer> {
+        let worker = holder(worker);
+        let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        let task = self.task_for(&worker, wanted.task).await?;
+        let view = self.task_view(&task).await?;
+        if view.review.is_some() {
+            return Err(blocked(
+                "This task only reads what somebody else wrote, so nothing of it can be opened.",
+            ));
+        }
+        let project = self.project_view(&view.summary.project).await?;
+        let (how, new) = self.how_now(&project).await?;
+        let creates = new.as_ref().and_then(|new| new.creates.as_ref());
+        let input = read(&wanted.input, creates)?;
+        let why = seen(wanted.why.trim());
+        let new = NewWish {
+            task: &task,
+            input: &input,
+            why: &why,
+            how: &how,
+        };
+        let wish = match self.store.wish_to_create(&worker, new, now()).await? {
+            Wished::There(wish) => *wish,
+            Wished::Fenced => return Err(over()),
+            Wished::NotTheirs => return Err(Refusal::new(Problem::Invalid, NOT_YOURS)),
+            Wished::NoResult => {
+                return Err(blocked(
+                    "Nobody handed in anything for this task yet, so there is nothing to open.",
+                ));
+            }
+            Wished::IsSent => return self.how_it_went(task).await,
+            Wished::Refused(_) => {
+                return Err(blocked(
+                    "This task takes nothing any more, so nobody was asked.",
+                ));
+            }
+        };
+        fault::point("wish kept");
+        self.changed();
+        self.create_soon();
+        let (state, why) = match wish.state {
+            WishState::Sent => return self.how_it_went(task).await,
+            WishState::Declined => ("declined", Some("The owner does not want it.")),
+            WishState::Old(old) => ("old", Some(because(old))),
+            WishState::Waits => ("waits", None),
+            WishState::Asks => ("asks", None),
+        };
+        Ok(CreateAnswer {
+            task,
+            state: state.into(),
+            why: why.map(str::to_owned),
+            artifact: None,
+            link: None,
+        })
+    }
+
+    /// For an agent that asks for what was sent already. What GitHub said about a failure is for the
+    /// owner, because those are words of others.
+    async fn how_it_went(&self, task: String) -> Reply<CreateAnswer> {
+        let sending = self.task_view(&task).await?.sending;
+        let what = sending.as_ref().map(|one| &one.what);
+        let number = match sending.as_ref().map(|one| &one.state) {
+            Some(SendingState::Opened { number, .. }) => Some(*number),
+            _ => None,
+        };
+        let half = matches!(
+            sending.as_ref().map(|one| &one.state),
+            Some(SendingState::Half { .. })
+        );
+        let link = number.zip(what);
+        Ok(CreateAnswer {
+            task,
+            state: number.map_or("sending", |_| "opened").into(),
+            why: half.then(|| "It stopped halfway. Orchard or the owner goes on with it.".into()),
+            artifact: sending.as_ref().and_then(|one| one.artifact.clone()),
+            link: link.map(|(number, what)| address(&what.host, &what.repository, number)),
+        })
+    }
+
+    /// Why nobody can send this one any more. The store knows about the work, and the Host about the way.
+    async fn is_old(&self, wish: &WishView, project: &ProjectView) -> Reply<Option<String>> {
+        if let WishState::Old(old) = wish.state {
+            return Ok(Some(because(old).into()));
+        }
+        Ok(match self.how_now(project).await {
+            Ok((how, _)) => (how != wish.how).then(|| OTHER_WAY.into()),
+            Err(refusal) => Some(refusal.message),
+        })
+    }
+
+    /// The one that the owner can send now with their own tap.
+    pub(super) async fn wish_to_send(
+        &self,
+        view: &TaskView,
+        project: &ProjectView,
+    ) -> Reply<Option<WishView>> {
+        let wish = self.store.wish(SPACE, &view.summary.id).await?;
+        let Some(wish) = wish.filter(|wish| wish.state == WishState::Asks) else {
+            return Ok(None);
+        };
+        let old = self.is_old(&wish, project).await?;
+        Ok(old.is_none().then_some(wish))
+    }
+
+    /// The same for the page of the task, also if it only waits or is out of date.
+    pub(super) async fn wish_on_page(
+        &self,
+        view: &TaskView,
+        project: &ProjectView,
+    ) -> Reply<Option<Wish>> {
+        let Some(wish) = self.store.wish(SPACE, &view.summary.id).await? else {
+            return Ok(None);
+        };
+        if let WishState::Sent | WishState::Declined = wish.state {
+            return Ok(None);
+        }
+        let old = self.is_old(&wish, project).await?;
+        let state = match (&old, wish.state) {
+            (Some(_), _) => WishIs::Old,
+            (None, WishState::Waits) => WishIs::Waits,
+            (None, _) => WishIs::Asks,
+        };
+        let allowed = match state {
+            WishIs::Old => false,
+            WishIs::Asks => self.is_covered(&view.summary.id).await?,
+            WishIs::Waits => {
+                let rule = self.store.create_rule(SPACE, &project.id).await?;
+                wish.problem.is_empty() && rule.is_some_and(|rule| wish.by.may(rule.right.who))
+            }
+        };
+        Ok(Some(Wish {
+            id: wish.id,
+            by: by(wish.by),
+            state,
+            at: show::moment(wish.at),
+            why: Some(wish.why).filter(|why| !why.is_empty()),
+            problem: old.or(Some(wish.problem)).filter(|why| !why.is_empty()),
+            allowed: allowed.then_some(true),
+        }))
+    }
+
+    async fn is_covered(&self, task: &str) -> Reply<bool> {
+        let due = self.store.to_create(SPACE).await?;
+        Ok(due.iter().any(|one| one.task == task))
+    }
+
+    /// Those that wait for a decision of the owner. One that a right covers does not, and one that is out
+    /// of date only says so on the page of its task.
+    pub(super) async fn wishes_for_owner(&self) -> Reply<Vec<WishView>> {
+        let mut all = self.store.wishes_that_ask(SPACE).await?;
+        if all.is_empty() {
+            return Ok(all);
+        }
+        let due = self.store.to_create(SPACE).await?;
+        all.retain(|wish| !due.iter().any(|one| one.task == wish.task));
+        let mut fresh = Vec::new();
+        let mut projects = BTreeMap::new();
+        for wish in all {
+            let project = self.task_view(&wish.task).await?.summary.project;
+            if !projects.contains_key(&project) {
+                let view = self.project_view(&project).await?;
+                let how = self.how_now(&view).await.ok().map(|(how, _)| how);
+                projects.insert(project.clone(), how);
+            }
+            if projects[&project].as_ref() == Some(&wish.how) {
+                fresh.push(wish);
+            }
+        }
+        Ok(fresh)
+    }
+
+    pub(super) async fn decline_a_wish(&self, owner: &str, task: &str, no: DeclineWish) -> Reply<()> {
+        let tap = tap(owner, &no.request_id);
+        did(self.store.decline_wish(tap, task, &no.wish).await?)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// How one is opened in this project now. It asks GitHub who can read it there.
+    async fn opens_now(&self, project: &ProjectView) -> Reply<Opens> {
+        let to = named(project)?;
+        let of_kind = |new: New| new.creates.map(|creates| (new.known, creates));
+        let new = becomes(&self.all_kinds().await?, to)?.and_then(of_kind);
+        let Some((known, creates)) = new else {
+            return Err(blocked(match to.opens.as_deref() {
+                Some(GH) => {
+                    "GitHub's program gh opens pull requests here, as you chose it. Only a kind of \
+                     artifact can do it without your tap, because you agreed to what its program does."
+                }
+                _ => {
+                    "No kind of artifact opens pull requests here. Only one that you agreed to can do \
+                     it without your tap."
+                }
+            }));
+        };
+        let place = self.place_of(to)?;
+        let Some(sign_in) = self.sign_in_for(&to.host) else {
+            return Err(blocked("GitHub's program gh is not installed."));
+        };
+        let said = runner(move || sign_in.look_at(&place)).await?;
+        let there = place_of_kinds(&to.host, &to.repository);
+        let known: &Known = &known;
+        let by_itself = self.new_without_a_tap(known, &there, (&project.id, None));
+        Ok(Opens {
+            kind: known.kind.name.clone(),
+            digest: known.shown(&creates),
+            bound: Bound {
+                host: to.host.clone(),
+                repository: to.repository.clone(),
+                base: to.branch.clone(),
+                public: said.public,
+                internal: said.internal,
+                author: author_of(project).await?,
+                by_itself: by_itself.await?,
+            },
+            creates,
+        })
+    }
+
+    pub(super) async fn show_may_create(&self, project: &str) -> Reply<MayCreate> {
+        let view = self.project_view(project).await?;
+        let rule = self.store.create_rule(SPACE, project).await?;
+        let opens = self.opens_now(&view).await;
+        let paused = view.pause.now.is_some();
+        let now = rule.as_ref().map(|rule| {
+            let rests = match &opens {
+                Err(refusal) => Some(refusal.message.clone()),
+                Ok(opens) => (opens.differs_from(rule)).or_else(|| {
+                    rule.right.speaks_against(nothing_against(&opens.bound))
+                }),
+            };
+            MayCreateNow {
+                number: rule.number,
+                who: who(rule.right.who),
+                draft: rule.right.draft,
+                words: rule.right.words,
+                says: rule.says.clone(),
+                by: rule.by.clone(),
+                at: show::moment(rule.at),
+                rests: rests.or_else(|| paused.then(|| "This project is paused.".into())),
+            }
+        });
+        let (choices, why) = match opens {
+            Ok(opens) => (choices(&opens.bound, &opens.creates), None),
+            Err(refusal) => (vec![], Some(refusal.message)),
+        };
+        let has_lead = view.lead.is_some();
+        let choices = choices.into_iter().filter(|one| has_lead || one.who != Who::Lead);
+        Ok(MayCreate {
+            number: rule.map_or(0, |rule| rule.number),
+            choices: choices
+                .map(|one| CreateChoice {
+                    says: one.says(),
+                    who: who(one.who),
+                    draft: one.draft,
+                    words: one.words,
+                })
+                .collect(),
+            now,
+            why,
+        })
+    }
+
+    /// The owner gives the right or takes it back. What they say yes to is made here again, so that it is
+    /// about the place, its readers and the author of now.
+    pub(super) async fn keep_may_create(
+        &self,
+        owner: &str,
+        project: &str,
+        set: SetMayCreate,
+    ) -> Reply<MayCreate> {
+        let tap = tap(owner, &set.request_id);
+        let chosen = set.who.filter(|who| *who != WhoMay::Owner);
+        let Some(chosen) = chosen else {
+            // This always works, also if nobody can ask GitHub.
+            let ended = self.store.set_create_rule(tap, project, None, set.number, now());
+            did(ended.await?)?;
+            self.changed();
+            return self.show_may_create(project).await;
+        };
+        let (Some(draft), Some(words), Some(says)) = (set.draft, set.words, set.says) else {
+            let why = "`draft`, `words` and `says` belong to this choice.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        };
+        let mut right = Right {
+            who: of_core(chosen),
+            draft,
+            words,
+            bound: Bound::default(),
+        };
+        let (mut kind, mut digest) = Default::default();
+        if !self.store.was_made(tap).await? {
+            let view = self.project_view(project).await?;
+            let opens = self.opens_now(&view).await?;
+            let same = |one: &Right| {
+                (one.who, one.draft, one.words) == (right.who, draft, words) && one.says() == says
+            };
+            let all = choices(&opens.bound, &opens.creates);
+            right = (all.into_iter().find(same))
+                .ok_or_else(|| outdated("What this allows has changed since."))?;
+            (kind, digest) = (opens.kind, opens.digest);
+        }
+        fault::point("create right ready");
+        let new = Some((&right, &*says, &*kind, &*digest));
+        let set = self.store.set_create_rule(tap, project, new, set.number, now());
+        did(set.await?)?;
+        self.changed();
+        self.create_soon();
+        self.show_may_create(project).await
+    }
+
+    /// Opens what a right of the owner covers. This keeps nobody waiting.
+    pub(super) fn create_soon(&self) {
+        self.spawn(|orchard| async move { orchard.create_by_rules().await });
+    }
+
+    pub(super) async fn create_by_rules(&self) {
+        let mut tries = self.creating.lock().await;
+        let due = match self.store.to_create(SPACE).await {
+            Ok(due) => due,
+            Err(error) => {
+                eprintln!("Nobody looked for pull requests to open: {error}");
+                return;
+            }
+        };
+        tries.retain(|result, _| due.iter().any(|one| one.result == *result));
+        for one in due {
+            if self.is_closing() {
+                return;
+            }
+            let Err(refusal) = self.create_one(&one).await else {
+                tries.remove(&one.result);
+                continue;
+            };
+            let count = tries.entry(one.result.clone()).or_default();
+            *count += 1;
+            if *count >= TRIES || fault::waited() {
+                if let Err(no) = self.ask_owner(&one, &refusal.message).await {
+                    eprintln!("Nobody asked about a pull request: {}", no.message);
+                }
+            }
+        }
+        if let Err(refusal) = self.go_on_by_rules().await {
+            eprintln!("A pull request did not go on: {}", refusal.message);
+        }
+    }
+
+    /// It waits for the owner from now on, with the reason.
+    async fn ask_owner(&self, one: &ToCreate, why: &str) -> Reply<()> {
+        let project = self.project_view(&one.project).await?;
+        let Ok((how, _)) = self.how_now(&project).await else {
+            return Ok(());
+        };
+        let wish = self.store.wish(SPACE, &one.task).await?;
+        let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
+        let id = wish.as_ref().map(|wish| &*wish.id);
+        let asked = self.store.wait_for_owner(SPACE, one, id, (&how, why), now());
+        if asked.await? {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Everything that the owner's own form compares, compared by the right that they gave.
+    async fn create_one(&self, one: &ToCreate) -> Reply<()> {
+        let Some(rule) = self.store.create_rule(SPACE, &one.project).await? else {
+            return Ok(());
+        };
+        let view = self.task_view(&one.task).await?;
+        if view.summary.plan.stage != Stage::OnItsWay {
+            return Ok(());
+        }
+        let project = self.project_view(&one.project).await?;
+        // They hid it, or have to agree to the kind again. Both say so elsewhere.
+        let Ok((how, _)) = self.how_now(&project).await else {
+            return Ok(());
+        };
+        let wish = self.store.wish(SPACE, &one.task).await?;
+        let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
+        if wish.is_none() && rule.right.who != Who::ByItself {
+            return Ok(());
+        }
+        let ready = self.ready_to_send(&one.task).await?;
+        let becomes = ready.shown.sends.becomes.as_ref();
+        let becomes = becomes.map(|one| (&one.kind_id, one.shown.as_ref()));
+        if becomes != Some((&rule.kind, Some(&rule.digest))) {
+            let why = "How a pull request is opened there has changed since you allowed this.";
+            return self.ask_owner(one, why).await;
+        }
+        let what = to_send(&rule.right, wish.as_ref(), &ready);
+        let problem = title_problem(&what.title);
+        let problem = problem.or_else(|| title_problem(what.request_title.as_ref()?));
+        if let Some(why) = speaks_against(&rule.right, &view, &ready, problem.as_deref()) {
+            return self.ask_owner(one, &why).await;
+        }
+        let mut new = what;
+        new.files = ready.files.as_str().into();
+        new.chose = ready.chose;
+        new.commit = self.commit_of(&one.project, &new).await?.as_str().into();
+        fault::point("create ready");
+        let held = Holds {
+            rule: rule.number,
+            digest: &rule.digest,
+            wish: wish.as_ref().map(|wish| &*wish.id),
+        };
+        let sent = self.store.send_by_rule(SPACE, &one.task, &new, held);
+        // Without one, something is different since. The next look sees it.
+        if let Some(sent) = sent.await? {
+            fault::point("create recorded");
+            self.go_on_sending(one.project.clone(), sent);
+        }
+        Ok(())
+    }
+
+    /// Tries once more with each that a right sent and that did not get to the end. Whatever speaks
+    /// against that is for the owner.
+    async fn go_on_by_rules(&self) -> Reply<()> {
+        for (task, one) in self.store.half_sendings(SPACE).await? {
+            let goes_on = one.allowed.as_ref().is_some_and(|by| by.goes_on);
+            if !goes_on || !self.can_arrive_for(&one).is_zero() {
+                continue;
+            }
+            let view = self.task_view(&task).await?;
+            let shown = (&*one.id, one.tries);
+            let may = match self.still_allowed(&view).await {
+                Ok(()) => self.may_finish(&view, &one.id).await,
+                no => no,
+            };
+            if let Err(refusal) = may {
+                let ended = self.store.rule_ended(SPACE, shown, &refusal.message);
+                ended.await?;
+            } else if let Some(sent) = self.store.send_on_by_rule(SPACE, &task, shown).await? {
+                self.go_on_sending(view.summary.project, sent);
+            }
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// The right is still about the same place, readers, author and what then happens by itself.
+    async fn still_allowed(&self, view: &TaskView) -> Reply<()> {
+        let project = self.project_view(&view.summary.project).await?;
+        let Some(rule) = self.store.create_rule(SPACE, &project.id).await? else {
+            return Err(blocked("You took back the right that sent it."));
+        };
+        let to = named(&project)?;
+        let place = place_of_kinds(&to.host, &to.repository);
+        let opens = self.opens_now(&project).await?;
+        let mut now = opens.bound.clone();
+        let all = self.all_kinds().await?;
+        let of = (&*project.id, Some(&*view.summary.id));
+        now.by_itself = (self.new_without_a_tap(all.usable(&opens.kind)?, &place, of)).await?;
+        let against = opens.differs_from(&rule).or_else(|| {
+            rule.right.speaks_against(nothing_against(&now))
+        });
+        against.map_or(Ok(()), |why| Err(blocked(why)))
+    }
+}
+
+/// Of the work itself, for a question that is only about the place.
+fn nothing_against(now: &Bound) -> Work<'_> {
+    Work {
+        lead_accepted: false,
+        any_check: true,
+        all_passed: true,
+        programs: &[],
+        programs_unsure: false,
+        other_branch: false,
+        title_problem: None,
+        now,
+    }
+}
+
+/// What leaves by a right. The commit never has a word of an agent, and the rest only if the owner said
+/// yes to words that they did not read.
+fn to_send(right: &Right, wish: Option<&WishView>, ready: &Ready) -> store::NewSending {
+    let sends = &ready.shown.sends;
+    let creates = ready.creates.as_ref();
+    let theirs = |name| {
+        let input = &wish.filter(|_| right.words)?.input;
+        text(input, name)
+    };
+    let own = |name| match begins(creates, name) {
+        Some((Value::Text(own), _)) => Some(own.clone()),
+        _ => None,
+    };
+    let title = theirs("title").filter(|title| **title != ready.title);
+    let words = theirs("text").map(|text| format!("{text}\n\n{}", signed(&sends.credit)));
+    let words = words.or_else(|| own("text"));
+    // Nobody read it yet, so whoever wants a draft gets one.
+    let wants = wish.and_then(|wish| wish.input.get("draft")) == Some(&Value::YesNo(true));
+    let draft = match begins(creates, "draft") {
+        Some((Value::YesNo(fixed), true)) => *fixed,
+        starts => {
+            let starts = matches!(starts, Some((Value::YesNo(true), _)));
+            right.draft || wants || starts
+        }
+    };
+    new_sending(
+        sends,
+        (ready.title.clone(), title.cloned()),
+        words.unwrap_or_else(|| ready.plain.clone()),
+        draft,
+    )
+}
+
+fn speaks_against(
+    right: &Right,
+    view: &TaskView,
+    ready: &Ready,
+    title_problem: Option<&str>,
+) -> Option<String> {
+    let phases = view.summary.phases.iter().zip(&view.phases);
+    let results: Vec<_> = phases
+        .filter_map(|(phase, full)| Some((phase.result.as_ref()?.decision.as_ref()?, full)))
+        .collect();
+    // The last one is about the files that would be sent.
+    let checks = results.last().map_or(&[][..], |(_, full)| &full.checks);
+    let shown = &ready.shown;
+    let now = bound_of(&shown.sends);
+    right.speaks_against(Work {
+        lead_accepted: results.iter().any(|(said, _)| said.lead_said.is_some()),
+        any_check: !checks.is_empty(),
+        all_passed: shown.sends.not_passed.is_empty()
+            && !results.iter().any(|(said, _)| said.despite_checks),
+        programs: &ready.programs,
+        programs_unsure: shown.programs_unsure == Some(true),
+        other_branch: shown.sends.branch != show::task_branch(&view.summary),
+        title_problem,
+        now: &now,
+    })
+}

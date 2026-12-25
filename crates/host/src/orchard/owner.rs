@@ -445,6 +445,7 @@ impl Orchard {
                 ..becomes
             });
         }
+        shown.wish = self.wish_on_page(&view, &project).await?;
         self.with_artifacts(shown).await
     }
 
@@ -739,6 +740,19 @@ impl OwnerDesk for Orchard {
 
     async fn end_rules(&self, owner: &str, project: &str, end: EndRules) -> Reply<Rules> {
         self.stop_rules(owner, project, end).await
+    }
+
+    async fn may_create(&self, project: &str) -> Reply<MayCreate> {
+        self.show_may_create(project).await
+    }
+
+    async fn set_may_create(
+        &self,
+        owner: &str,
+        project: &str,
+        set: SetMayCreate,
+    ) -> Reply<MayCreate> {
+        self.keep_may_create(owner, project, set).await
     }
 
     async fn panel(&self, address: &str) -> Reply<String> {
@@ -1216,6 +1230,7 @@ impl OwnerDesk for Orchard {
         };
         // This also wakes what starts by itself.
         self.changed();
+        self.create_soon();
         self.full_project(project).await
     }
 
@@ -1827,6 +1842,7 @@ impl OwnerDesk for Orchard {
             fault::point("accept recorded");
             // Before anyone hears of it, because the page then says that the branch is there.
             self.give_result(&decision.result_id).await;
+            self.create_soon();
         }
         self.changed();
         self.full_task(&view.summary.id).await
@@ -2361,6 +2377,11 @@ impl OwnerDesk for Orchard {
         leave: LeavePullRequest,
     ) -> Reply<Task> {
         self.leave(owner, task, leave).await?;
+        self.full_task(task).await
+    }
+
+    async fn decline_wish(&self, owner: &str, task: &str, no: DeclineWish) -> Reply<Task> {
+        self.decline_a_wish(owner, task, no).await?;
         self.full_task(task).await
     }
 

@@ -537,6 +537,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("PhaseWait", vec![json(&phase_wait()), json(&wait)]),
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),
+        ("MayCreate", vec![json(&may_create())]),
         ("ActionRule", vec![json(&action_rule()), json(&rule)]),
     ]
 }
@@ -828,6 +829,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeeNews" => reads::<SeeNews>(name, &body, required),
             "HandleNews" => reads::<HandleNews>(name, &body, required),
             "SetRule" => reads::<SetRule>(name, &body, required),
+            "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
+            "DeclineWish" => reads::<DeclineWish>(name, &body, required),
             "EndRules" => reads::<EndRules>(name, &body, required),
             other => panic!("{other} is not read"),
         }
