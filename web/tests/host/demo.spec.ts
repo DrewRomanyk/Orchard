@@ -28,7 +28,18 @@ const task = async (page: Page, project: string, name: string) => {
 };
 
 test("the first page is whole from the start and stays as it is", async ({ page, start }) => {
+  // Whatever the heading and the first table ever say, from their first moment on.
+  await page.addInitScript(() => {
+    const shown: string[] = [];
+    Object.assign(window, { shown });
+    new MutationObserver(() => {
+      const table = document.querySelector("main table");
+      const now = `${document.querySelector("main h1")?.textContent} ${table?.textContent}`;
+      if (location.hash.endsWith("/needs-you") && table && shown.at(-1) !== now) shown.push(now);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
   const go = await open(page, start);
+  await go("needs-you");
   await expect(heading(page)).toHaveText("5 things need you", { timeout: 1000 });
   const main = page.getByRole("main");
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("row");
@@ -41,6 +52,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   await go("needs-you");
   await expect(heading(page)).toHaveText("5 things need you");
   await expect(rows).toHaveText(first);
+  expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
 
   await go("accounts");
   const second = main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Second stand-in" }) });
@@ -76,6 +88,20 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
 });
 
+/** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. */
+async function lookNow(page: Page, waiting: string) {
+  const [asked] = await Promise.all([page.waitForRequest((one) => one.url().endsWith("/api/tasks")), page.reload()]);
+  const headers = { ...await asked.allHeaders(), origin: new URL(asked.url()).origin };
+  const read = async (path: string) => (await page.request.get(asked.url() + path, { headers })).json();
+  const { id } = (await read("")).find(({ title }: { title: string }) => title === waiting);
+  await expect(async () => {
+    const { design, plan, phases: [first] } = await read(`/${id}`);
+    const data = { requestId: crypto.randomUUID(), accountId: "stand-in", signedIn: "stand-in", publication: design.publication.number, plan: plan.version, generation: 1, baseCommit: "0".repeat(40), earlier: [], waiting: [] };
+    const tried = await page.request.post(new URL(`/api/phases/${first.id}/start`, asked.url()).href, { headers, data });
+    expect(await tried.json()).toMatchObject({ message: expect.stringContaining("has had a worker") });
+  }).toPass({ timeout: 30_000, intervals: [1000] });
+}
+
 test("a pull request goes out and is merged, and what waited for it has a page to try", async ({ page, start, wrong }) => {
   test.setTimeout(180_000);
   const go = await open(page, start, "projects");
@@ -91,13 +117,16 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.
-  await tap(page, "Look at it…");
-  await page.getByRole("dialog").getByRole("button", { name: "Merge", exact: true }).click();
+  const look = page.getByRole("button", { name: "Look at it…" });
+  const merge = page.getByRole("dialog").getByRole("button", { name: "Merge", exact: true });
+  await expect(look.or(merge)).toBeVisible();
+  if (await look.isVisible()) await look.click();
+  await merge.click();
   await expect(panel.getByText("Merged into main")).toBeVisible();
-  // Orchard asks the repository once a minute whether it has the work.
   await go("needs-you");
+  await lookNow(page, "Round to what a scale shows");
   const next = main.getByRole("link", { name: "Start Implement" });
-  await expect(next).toBeVisible({ timeout: 75_000 });
+  await expect(next).toBeVisible();
   await next.click();
   await page.getByRole("region", { name: "Start Implement" }).getByRole("radio", { name: /^Stand-in/ }).check();
   await tap(page, "Start with Stand-in");

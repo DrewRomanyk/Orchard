@@ -429,9 +429,8 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
 fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
     let place = Place::new();
     let temporary = place.path("temporary");
-    let temporary = temporary.to_str().unwrap();
-    fs::create_dir(temporary).unwrap();
-    let start = || Orchard::demo_with(&[("TMPDIR", temporary)]);
+    fs::create_dir(&temporary).unwrap();
+    let start = || Orchard::demo_in(&temporary);
     let folder = |demo: &Orchard| {
         let repo = demo.get("/api/projects")[0]["repo"].clone();
         Path::new(text(&repo)).parent().unwrap().to_owned()
@@ -441,24 +440,32 @@ fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
     killed.signal("-KILL");
     killed.died();
     assert!(left.join("data").is_dir());
-    let [starting, similar, elsewhere] = ["orchard-demo-starting", "orchard-demo-starts", "mine"]
-        .map(|name| Path::new(temporary).join(name));
-    // Private and with a lock that nobody holds, but no Host wrote its key yet.
-    fs::create_dir_all(starting.join("data/private")).unwrap();
-    fs::write(starting.join("data/host.lock"), "").unwrap();
-    for (path, mode) in [("", 0o700), ("data", 0o700), ("data/host.lock", 0o600)] {
-        let mode = fs::Permissions::from_mode(mode);
-        fs::set_permissions(starting.join(path), mode).unwrap();
-    }
-    // Everything of a demo, but by another name.
-    for name in [&similar, &elsewhere] {
-        let copied = Command::new("cp").arg("-a").args([&left, name]).status();
+    // Everything of a demo, each time without one thing that proves it.
+    let copy = |name: &str, without: &str| {
+        let copy = temporary.join(name);
+        let copied = Command::new("cp").arg("-a").args([&left, &copy]).status();
         assert!(copied.unwrap().success());
-    }
+        match without {
+            "" => {}
+            "data/private/host.key" => fs::remove_file(copy.join(without)).unwrap(),
+            folder => fs::remove_dir_all(copy.join(folder)).unwrap(),
+        }
+        copy
+    };
+    let others = [
+        copy("mine", ""),
+        copy("orchard-demo-prepared", ""),
+        copy("orchard-demo-0A1B2C3D", ""),
+        copy("orchard-demo-0a1b2c3", ""),
+        copy("orchard-demo-00000001", "tide"),
+        copy("orchard-demo-00000002", "scripts"),
+        // It only starts.
+        copy("orchard-demo-00000003", "data/private/host.key"),
+    ];
 
     let next = start();
     assert!(!left.exists());
-    for folder in [&kept, &starting, &similar, &elsewhere, &folder(&next)] {
+    for folder in others.iter().chain([&kept, &folder(&next)]) {
         assert!(folder.join("data").is_dir(), "{folder:?}");
     }
     assert!(next.stop().success());

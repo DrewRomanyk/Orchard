@@ -58,9 +58,9 @@ const SCRIPTS: &[(&str, &str)] = files!("scripts":
     "sort-timers-by-their-end.implement.txt" "sort-timers-by-their-end.implement.own-words.txt"
     "lead.txt" "thread.txt" "verify.txt" "review.txt" "default.txt");
 
-/// What the name of a demo's folder begins with, before some letters by chance.
+/// What the name of a demo's folder begins with, before some digits by chance.
 const NAME: &str = "orchard-demo-";
-const LETTERS: usize = 8;
+const DIGITS: usize = 8;
 
 /// Where the demo lives. Dropping it removes everything, unless it was made to stay.
 pub struct Demo {
@@ -73,10 +73,8 @@ impl Demo {
     /// killed could not remove theirs, so this does it.
     pub fn new(path: &str) -> io::Result<Self> {
         let temporary = std::env::temp_dir().canonicalize()?;
-        for left in left_behind(&temporary)? {
-            let _ = orchard_runner::remove(&left);
-        }
-        let name = format!("{NAME}{}", &secret::random::<LETTERS>()[..LETTERS]);
+        remove_left_behind(&temporary)?;
+        let name = format!("{NAME}{}", &secret::random::<DIGITS>()[..DIGITS]);
         Self::make(temporary.join(name), false, path)
     }
 
@@ -157,17 +155,34 @@ impl Drop for Demo {
     }
 }
 
-/// The folders of demos that surely run no more. Nobody else's name for a folder is taken for one of
-/// them, and one that shows no proof stays.
-fn left_behind(temporary: &Path) -> io::Result<Vec<PathBuf>> {
-    let is_named = |folder: &Path| {
+/// Removes the folders of demos that surely run no more. One that shows no proof stays, because an
+/// ordinary Host can have its data under a similar name.
+fn remove_left_behind(temporary: &Path) -> io::Result<()> {
+    let is_demo = |folder: &Path| {
         let name = folder.file_name().and_then(|name| name.to_str());
-        let letters = name.and_then(|name| name.strip_prefix(NAME));
-        letters.is_some_and(|letters| letters.len() == LETTERS)
+        let digits = name.and_then(|name| name.strip_prefix(NAME));
+        let by_chance = |digits: &str| {
+            digits.len() == DIGITS
+                && digits
+                    .bytes()
+                    .all(|one| matches!(one, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        digits.is_some_and(by_chance)
+            && ["tide", "scripts"]
+                .iter()
+                .all(|own| folder.join(own).is_dir())
     };
-    let all = fs::read_dir(temporary)?.filter_map(|entry| Some(entry.ok()?.path()));
-    let ended = |folder: &PathBuf| is_named(folder) && data::is_left_behind(folder);
-    Ok(all.filter(ended).collect())
+    for entry in fs::read_dir(temporary)? {
+        let Ok(folder) = entry.map(|entry| entry.path()) else {
+            continue;
+        };
+        if is_demo(&folder)
+            && let Some(_lock) = data::hold_left_behind(&folder)
+        {
+            let _ = orchard_runner::remove(&folder);
+        }
+    }
+    Ok(())
 }
 
 /// Git without the settings of whoever starts the demo.
@@ -616,7 +631,9 @@ mod tests {
     /// The demo has its own part in one of them, so a change of the kind could leave it behind.
     #[test]
     fn both_kinds_of_the_demo_answer() {
-        let demo = Demo::new(&std::env::var("PATH").unwrap()).unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let path = std::env::var("PATH").unwrap();
+        let demo = Demo::at(&temporary.path().join("demo"), &path).unwrap();
         let loaded = orchard_packs::load_kinds(&demo.kinds());
         assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
