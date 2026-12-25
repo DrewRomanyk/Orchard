@@ -49,8 +49,16 @@ export type AcceptSetting = {
   changes: Array<WorkflowChange>,
   /** The account that the Lead has to work on. Absent if it accepts nothing. */
   leadAccountId?: string,
-  /** The owner took it back. It counts for nothing. */
+  /**
+   * Since then it counts for nothing: the owner took it back, gave the project another Lead
+   * or none, or the Lead's account is gone or has other settings.
+   */
   endedAt?: string,
+  /**
+   * `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
+   * again sends it. Absent if the workflow is gone.
+   */
+  fingerprint?: string,
 };
 
 /** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
@@ -1987,6 +1995,12 @@ export type SeenSave = {
   number: number,
 };
 
+/** Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there. */
+export type SeenSetting = {
+  number: number,
+  ended: boolean,
+};
+
 export type SeenStart = {
   phaseId: string,
   approval: number,
@@ -2141,8 +2155,8 @@ export type SetAccepts = {
   phases: Array<AcceptBy>,
   /** The account of the project's Lead on screen, if the Lead accepts anything. */
   leadAccountId?: string,
-  /** The number of the workflow's newest setting on screen, also if it was taken back. */
-  was?: number,
+  /** The workflow's newest setting on screen, also if it had ended. */
+  was?: SeenSetting,
 };
 
 export type SetAside = {
@@ -2762,8 +2776,8 @@ export type WorkflowPhase = {
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
   /**
-   * Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
-   * acts on it: the owner accepts every result.
+   * Whom the workflow suggests to accept its result. Absent if that is the owner. It
+   * counts only once the owner chose it for a project.
    */
   accept?: SuggestedAccept,
 };

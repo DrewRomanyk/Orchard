@@ -20,15 +20,17 @@ const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
  * A button that asks the Host for something, with everything that belongs to it: what changed since
  * the owner read it, why it cannot be used, and what the Host said. It hands over the facts the
  * owner read, and nothing newer. It stays focusable while it cannot be used, so the reason can be
- * read. `off` is that reason. `sending` is what it says meanwhile, and `late` what it says instead after a
+ * read. `off` is that reason. `about` is the ID of a heading
+ * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
  * few seconds, for something that can take long.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, look = "plain", sending = "Sending…", late }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", sending = "Sending…", late }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
   off?: string | false | undefined;
+  about?: string;
   look?: "go" | "plain" | "stop";
   sending?: string | undefined;
   late?: string | undefined;
@@ -57,7 +59,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
         type="button"
         className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
-        aria-describedby={reason ? id : undefined}
+        aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
         // A key that is still held down was meant for whatever had the focus before.
         onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
         onPointerDown={() => { early.current = moved(); }}

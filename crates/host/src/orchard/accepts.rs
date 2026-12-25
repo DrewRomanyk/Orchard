@@ -17,8 +17,8 @@ use super::{
     show::accept_need,
 };
 use crate::types::{
-    AcceptBy, AcceptNeed, AcceptSetting, AcceptWho, OnlyByTap, Problem, Refusal, SetAccepts,
-    SinceSet, TakeBackAccepts, WhoAccepts, WorkflowChange,
+    AcceptBy, AcceptNeed, AcceptSetting, AcceptWho, OnlyByTap, Problem, Refusal, SeenSetting,
+    SetAccepts, SinceSet, TakeBackAccepts, WhoAccepts, WorkflowChange,
 };
 
 impl Orchard {
@@ -75,11 +75,10 @@ impl Orchard {
             phases: &phases,
             lead: set.lead_account_id.as_deref(),
         };
+        let was = (set.was)
+            .map(|SeenSetting { number, ended }| orchard_store::SeenSetting { number, ended });
         let turn = self.owner_turn.lock().await;
-        let done = did(self
-            .store
-            .set_who_accepts(tap, project, new, set.was)
-            .await?)?;
+        let done = did(self.store.set_who_accepts(tap, project, new, was).await?)?;
         drop(turn);
         if let Did::Now(SetNow::Misfit(misfit)) = done {
             let why = misfit_words(misfit, |place| &phases[place].accepts.phase);
@@ -141,7 +140,7 @@ fn stored(one: AcceptBy) -> Accepts {
 fn shown(one: WhoAcceptsView, packs: &[Pack], own: &Pack) -> AcceptSetting {
     let mut packs = packs.iter();
     let kept = packs.find_map(|pack| brief::kept(pack, &one.workflow, own));
-    let (since, changes) = match kept {
+    let (since, changes) = match &kept {
         None => (SinceSet::Gone, vec![]),
         Some(kept) if kept.text == one.snapshot => (SinceSet::Same, vec![]),
         Some(kept) => (SinceSet::Changed, changes(&one.snapshot, &kept.text)),
@@ -163,6 +162,7 @@ fn shown(one: WhoAcceptsView, packs: &[Pack], own: &Pack) -> AcceptSetting {
         changes,
         lead_account_id: one.lead,
         ended_at: one.ended_at,
+        fingerprint: kept.map(|kept| kept.fingerprint),
     }
 }
 

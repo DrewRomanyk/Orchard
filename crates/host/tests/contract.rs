@@ -563,6 +563,7 @@ fn the_host_reads_what_the_client_sends() {
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
+            "SeenSetting" => reads::<SeenSetting>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),
             "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),

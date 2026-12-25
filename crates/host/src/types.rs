@@ -1551,8 +1551,8 @@ sent! {
         ;
         /// Present if it is the independent review, which ends with a word.
         review: bool,
-        /// Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
-        /// acts on it: the owner accepts every result.
+        /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
+        /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
     }
 
@@ -1585,8 +1585,12 @@ sent! {
         ;
         /// The account that the Lead has to work on. Absent if it accepts nothing.
         lead_account_id: Id,
-        /// The owner took it back. It counts for nothing.
+        /// Since then it counts for nothing: the owner took it back, gave the project another Lead
+        /// or none, or the Lead's account is gone or has other settings.
         ended_at: String,
+        /// `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
+        /// again sends it. Absent if the workflow is gone.
+        fingerprint: String,
     }
 
     /// One text, or one list of names, of a workflow or of a skill that it names.
@@ -1965,9 +1969,12 @@ received! {
         phases: Vec<AcceptBy>,
         /// The account of the project's Lead on screen, if the Lead accepts anything.
         lead_account_id: Option<Id>,
-        /// The number of the workflow's newest setting on screen, also if it was taken back.
-        was: Option<i64>,
+        /// The workflow's newest setting on screen, also if it had ended.
+        was: Option<SeenSetting>,
     }
+
+    /// Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there.
+    struct SeenSetting { number: i64, ended: bool, }
 
     /// The owner accepts everything again. What the Lead accepted before stays.
     struct TakeBackAccepts {

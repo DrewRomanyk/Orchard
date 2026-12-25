@@ -1802,7 +1802,7 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
     });
     let path = format!("/api/projects/{project}/accepts");
     orchard.tap(&path, &set);
-    set["was"] = json!(1);
+    set["was"] = json!({ "number": 1, "ended": false });
     let accepts = taps.tap("POST /api/projects/:id/accepts", &path, &set);
     let number = &accepts["settings"][0]["number"];
     assert_eq!(number, 2, "sent twice, it is one setting");
