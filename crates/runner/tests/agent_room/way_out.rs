@@ -243,6 +243,7 @@ def tries(size):
     try: back.append([size, sent, int(one.recv(99) or 0)])
     except OSError as why: back.append([size, sent, str(why)])
 all = [threading.Thread(target=tries, args=(size,)) for size in sizes]
+print("The wait begins", flush=True)
 for one in all: one.start()
 for one in all: one.join()
 print(json.dumps(sorted(back)), flush=True)

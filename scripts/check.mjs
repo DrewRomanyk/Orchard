@@ -79,8 +79,8 @@ if (need.rust.length > 0) {
   const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, "--all-features", ...args];
   step("Rust: build the tests", cargo("test", "--no-run"));
   const after = ["Rust: build the tests"];
-  // Many tests start whole programs and then wait for them, so more run at once than there are cores.
-  const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? Math.ceil(1.5 * availableParallelism()) : 9;
+  // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
+  const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? availableParallelism() : 9;
   step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]),
     ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, "--all-features"], { after });
   step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
