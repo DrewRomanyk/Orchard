@@ -1119,8 +1119,65 @@ class Accounts(Case):
             ("what Omnigent takes for Codex's by its text", self.writes(is_meta=True)),
             ("Orchard's own words with an image", does("message", role="user", content=image)),
             ("a call, marked as a person's", does("function_call", name="x", arguments="{}", user_authored=True)),
-            ("a shorter conversation, which a person can order", does("compaction", summary="All.")),
             ("an order of a strange form", does("slash_command", name=["tidy"])),
+        )))
+
+    def shortens(self, *kept):
+        """As Codex 0.180.0 wrote it in a run by hand, and as Omnigent hands it on."""
+        return lambda: self.server.does(self.session, "compaction", summary="[Codex compaction]", last_item_id="i-1",
+                                        model="unknown", token_count=0, compacted_messages=list(kept))
+
+    @staticmethod
+    def kept(text, *kinds, role="user"):
+        return {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}],
+                "internal_chat_message_metadata_passthrough": {"turn_id": "t", "content_item_kinds": list(kinds)}}
+
+    def test_a_shorter_conversation_alone_is_no_word_of_a_person(self):
+        kept, orchards = self.kept, self.kept("works", "user.text")
+        codexs = [
+            {"type": "additional_tools", "role": "developer", "tools": []},
+            kept("You are Codex.", "model.base_instructions", role="developer"),
+            kept("# AGENTS.md", "agents_md.instructions"), kept("<cwd>", "environments.environment_context"),
+        ]
+        end = {"type": "compaction", "encrypted_content": "x"}
+        summary = kept("Another model began.", "compaction.summary")
+        once, before = self.shortens(*codexs, orchards, end), self.writes()
+        self.says_who_wrote(
+            ("alone", once, None, False),
+            ("twice", lambda: (once(), self.long_talk(), once()), None, False),
+            ("with a summary to read", self.shortens(orchards, *codexs, summary), None, False),
+            ("a person before it", lambda: (before(), once()), True, True),
+            ("a person before it, whom Codex kept", lambda: (
+                before(), self.shortens(orchards, kept("Leave it.", "user.text"), end)()), True, True),
+            ("a person after it", lambda: (once(), before()), True, True),
+        )
+
+    def test_nobody_says_no_for_a_shorter_conversation_that_holds_more(self):
+        kept, orchards = self.kept, self.kept("works", "user.text")
+        end = {"type": "compaction", "encrypted_content": "x"}
+        does = lambda **more: lambda: self.server.does(self.session, "compaction", summary="All.", **more)  # noqa: E731
+        self.says_who_wrote(*((name, act, None, None) for name, act in (
+            ("a person who is in no item any more", self.shortens(orchards, kept("Leave it.", "user.text"), end)),
+            ("the same words once more", self.shortens(orchards, orchards, end)),
+            ("only a person", self.shortens(kept("Leave it.", "user.text"), end)),
+            ("a picture", self.shortens(orchards, kept("", "user.image"), end)),
+            ("a picture that Codex replaced", self.shortens(orchards, kept("[image]", "images.unsupported"), end)),
+            ("a source that Codex does not know", self.shortens(orchards, kept("Leave it.", "unknown"), end)),
+            ("no source", self.shortens(orchards, kept("Leave it."), end)),
+            ("a source for one of two parts", self.shortens(orchards, {
+                **kept("", "compaction.summary"), "content": [{"text": "All."}, {"text": "Leave it."}]}, end)),
+            ("two parts, one of a person", self.shortens(orchards, {
+                **kept("", "environments.x", "user.text"), "content": [{"text": "<cwd>"}, {"text": "Leave it."}]}, end)),
+            ("a message without a part", self.shortens(orchards, {**kept(""), "content": []}, end)),
+            ("Orchard's words in a role that nobody knows", self.shortens(kept("works", "user.text", role="human"), end)),
+            ("a role that nobody knows", self.shortens(orchards, kept("Leave it.", "user.text", role="human"), end)),
+            ("another kind of a person", self.shortens(orchards, {"type": "note", "role": "user"}, end)),
+            ("something of a strange form", self.shortens(orchards, None, end)),
+            ("Orchard's message cut", self.shortens(kept("wor", "user.text"), end)),
+            ("nothing that was sent", self.shortens(end)),
+            ("no word of what was kept", does()),
+            ("a strange word of it", does(compacted_messages={"0": orchards})),
+            ("marked as a person's", does(compacted_messages=[orchards, end], user_authored=True)),
         )))
 
     def test_nobody_says_no_after_a_look_that_saw_or_missed_something(self):
