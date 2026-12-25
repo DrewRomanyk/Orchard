@@ -613,6 +613,10 @@ fn show(
             title: place.title.clone(),
             example: place.example.clone(),
         }),
+        parts: kind.parts.as_ref().map(|parts| KindParts {
+            title: parts.title.clone(),
+            outcomes: parts.outcomes.clone(),
+        }),
     }
 }
 

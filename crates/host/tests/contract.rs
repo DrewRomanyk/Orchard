@@ -422,6 +422,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         copied_from: None,
         over: None,
         place: None,
+        parts: None,
         ..kind()
     };
     let updated = kinds().attached.remove(0);
@@ -466,6 +467,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         is: None,
         entry: None,
         action_id: None,
+        request: None,
         ..artifact_news()
     };
     let link = ArtifactLink {
@@ -490,6 +492,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         says: None,
         made: None,
         again_of: None,
+        request: None,
         ..artifact_action(ActionState::Asks)
     };
     let actions = all(ActionState::ALL, |state| json(&artifact_action(state)));
@@ -502,6 +505,8 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         task_id: None,
         artifact_id: None,
         every_hours: None,
+        when: None,
+        again: None,
         rests: None,
         ..action_rule()
     };
@@ -584,7 +589,11 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "AcceptBy",
+    "Again",
     "Answered",
+    "AskedNews",
+    "AskedOnce",
+    "AskedOutside",
     "ChosenPerson",
     "Condition",
     "ConditionHere",
@@ -592,15 +601,19 @@ const PARTS: &[&str] = &[
     "InputLimit",
     "InputValue",
     "KindAction",
+    "KindChoice",
     "KindEntry",
     "KindEvent",
     "KindField",
     "KindFinds",
     "KindInput",
+    "KindLater",
     "KindOverride",
+    "KindParts",
     "KindPlace",
     "KindSetting",
     "KindUse",
+    "NeededHere",
     "OverrideProblem",
     "PanelAt",
     "RuleEverywhere",

@@ -11,6 +11,19 @@
         "canAsk": true,
         "canBeUndone": true,
         "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
         "fixed": [
           {
             "name": "why",
@@ -37,6 +50,10 @@
             "values": []
           }
         ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
         "name": "set_percent",
         "possibleIf": [
           {
@@ -137,6 +154,19 @@
           "canAsk": true,
           "canBeUndone": true,
           "changes": "{percent} % of the people get it.",
+          "choices": [
+            {
+              "conditions": [
+                {
+                  "field": "test",
+                  "is": "passed"
+                }
+              ],
+              "name": "when_tested",
+              "says": "Once the test passed.",
+              "title": "When it is tested"
+            }
+          ],
           "fixed": [
             {
               "name": "why",
@@ -163,6 +193,10 @@
               "values": []
             }
           ],
+          "later": {
+            "minutes": 60,
+            "part": "roll-out"
+          },
           "name": "set_percent",
           "possibleIf": [
             {
@@ -270,6 +304,12 @@
         ]
       },
       "own": false,
+      "parts": {
+        "outcomes": {
+          "timed_out": "ran out of time"
+        },
+        "title": "Check"
+      },
       "people": [
         {
           "id": "kim",
@@ -324,6 +364,12 @@
       ]
     },
     "own": false,
+    "parts": {
+      "outcomes": {
+        "timed_out": "ran out of time"
+      },
+      "title": "Check"
+    },
     "people": [
       {
         "id": "kim",
@@ -371,6 +417,19 @@
         "canAsk": true,
         "canBeUndone": true,
         "changes": "{percent} % of the people get it.",
+        "choices": [
+          {
+            "conditions": [
+              {
+                "field": "test",
+                "is": "passed"
+              }
+            ],
+            "name": "when_tested",
+            "says": "Once the test passed.",
+            "title": "When it is tested"
+          }
+        ],
         "fixed": [
           {
             "name": "why",
@@ -397,6 +456,10 @@
             "values": []
           }
         ],
+        "later": {
+          "minutes": 60,
+          "part": "roll-out"
+        },
         "name": "set_percent",
         "possibleIf": [
           {

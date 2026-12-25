@@ -1338,7 +1338,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "kindId": "example/switch-file", "action": "set_percent", "taskId": "t-1",
             "artifactId": "artifact-1", "who": "by_itself", "conditions": [{"field": "test", "is": "passed"}],
             "input": [{"name": "percent", "from": "percent", "step": 10, "atMost": 50}], "everyHours": 24,
-            "shown": "f1", "number": 0}),
+            "when": "when_tested", "again": {"tries": 3, "minutes": 5}, "shown": "f1", "number": 0}),
         ),
         ("EndRules", json!({"requestId": "1"})),
         ("DeclineAction", json!({"requestId": "1"})),
@@ -2017,6 +2017,10 @@ pub fn kind() -> Kind {
             unused_places: vec![s("shop/old")],
             by: s("Drew"),
             at: s(AT),
+        }),
+        parts: Some(KindParts {
+            title: s("Check"),
+            outcomes: [(s("timed_out"), s("ran out of time"))].into(),
         }),
         place: Some(KindPlace {
             title: s("Folder"),

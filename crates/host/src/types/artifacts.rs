@@ -185,6 +185,8 @@ sent! {
         over: KindOverride,
         /// The kind says of each artifact where it is, and something can be different there.
         place: KindPlace,
+        /// It can follow named parts, such as automatic checks.
+        parts: KindParts,
         /// The folder that the owner named. Orchard runs a copy of its own, in `folder`.
         copied_from: String,
         /// A newer copy, which runs only once the owner agrees to it. Until then this one stays in
@@ -203,6 +205,13 @@ sent! {
     }
 
     struct KindPlace { title: String, example: String, }
+
+    struct KindParts {
+        /// What it calls one of them.
+        title: String,
+        /// The kind's words for `AskedOutside.outcome`.
+        outcomes: BTreeMap<String, String>,
+    }
 
     struct KindSetting {
         name: String,

@@ -203,6 +203,14 @@ export type AddBranch = {
   branch: string,
 };
 
+/** How often a rule asks once more after a failure. */
+export type Again = {
+  /** 1 to 10, for one version together. */
+  tries: number,
+  /** 1 to 1440, before the second one. Each later pause is three times as long. */
+  minutes: number,
+};
+
 export type AgreeToKind = {
   requestId: string,
   /** `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`. */
@@ -1492,6 +1500,8 @@ export type Kind = {
   override?: KindOverride,
   /** The kind says of each artifact where it is, and something can be different there. */
   place?: KindPlace,
+  /** It can follow named parts, such as automatic checks. */
+  parts?: KindParts,
   /** The folder that the owner named. Orchard runs a copy of its own, in `folder`. */
   copiedFrom?: string,
   /**
@@ -1638,6 +1648,14 @@ export type KindOverride = {
   unusedPlaces: Array<string>,
   by: string,
   at: string,
+};
+
+export type KindParts = {
+  /** What it calls one of them. */
+  title: string,
+  /** The kind's words for `AskedOutside.outcome`. */
+  outcomes: {
+  [key in string]: string },
 };
 
 export type KindPlace = {
@@ -4216,7 +4234,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
-  Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", newer: "Kind" },
+  Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
   KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition", choices: "KindChoice", fixed: "FixedInput", starts: "InputValue", later: "KindLater" },
   KindChoice: { conditions: "Condition" },
   KindEvent: { suggests: "How" },
