@@ -9,7 +9,7 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 ## What it reaches
 
 - **At first only the talk,** in an empty folder.
-- **Then also one folder to read,** which the owner names at the start and cannot change later. It has to be the top folder of a repository. The agent gets a copy of the last commit of its branch, without the history, and the talk names that commit. Before the first start the page says that everything in it goes to the company behind the account. If the folder is another repository by now, nothing starts.
+- **Then also one folder to read,** which the owner names at the start and cannot change later. It has to be the top folder of a repository. The agent gets a copy of the last commit of its branch, without the history, and the talk names that commit. Orchard's own copy has the whole history, and stays on this computer after the threads have ended. Before the first start the page says that everything in it goes to the company behind the account. If the folder is another repository by now, nothing starts.
 - **Nothing in the folder becomes an instruction.** Orchard starts the agent in another, empty folder.
 - **No tool of Orchard that shows or changes a project.** An agent that reads a stranger's text could otherwise carry it into every project.
 - **The page says what the tool itself can do as the owner,** as at every start.
