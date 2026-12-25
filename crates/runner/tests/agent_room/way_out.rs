@@ -549,6 +549,23 @@ print(json.dumps({{"stuck": code, "sent": sent > 100000, "beside": beside, "clos
     assert_eq!(full.count(), 1, "{lines:?}");
 }
 
+/// Or the place of a program that left would stay taken if the word of that never comes.
+#[test]
+fn the_system_keeps_asking_whether_a_program_in_the_room_is_still_there() {
+    let stage = Stage::new();
+    // The end of Orchard is in the network of the room, so its timers are to be read in there.
+    let program = "one = socket.create_connection(PROXY, 5)\ntime.sleep(0.3)\n\
+        lines = [line.split() for line in open('/proc/net/tcp').readlines()[1:]]\n\
+        print(json.dumps([line[5] for line in lines\n\
+        \x20   if line[1].endswith(f':{PROXY[1]:04X}') and line[3] == '01']), flush=True)";
+    let (_run, events) = play(&stage, program);
+    let (timers, _) = told(&events);
+    let timers = timers.as_array().unwrap();
+    // 02 is the one for such a question.
+    let asks = |timer: &Value| timer.as_str().unwrap().starts_with("02:");
+    assert!(!timers.is_empty() && timers.iter().all(asks), "{timers:?}");
+}
+
 /// Also if a little more of it comes again and again.
 #[test]
 fn a_question_that_never_ends_is_cut_off() {
