@@ -31,11 +31,11 @@ const TONES: Record<Tone, string> = { good: "bg-done", warn: "bg-foreground", ba
 
 /** A field in a few words. The dot repeats what the kind thinks of it, and the word says it. */
 export function FieldValue({ field }: { field: ArtifactField }) {
-  const { tone, value, valueTitle } = field;
+  const { tone, value, valueTitle, type } = field;
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      {tone && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", TONES[tone])} />}
-      <span className={cn("min-w-0 truncate", tone === "bad" && "text-destructive", value === undefined && "text-muted-foreground")}><Inert text={valueTitle ?? valueSaid(field, value)} /></span>
+    <span className="inline-flex min-w-0 items-start gap-1.5">
+      {tone && <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", TONES[tone])} />}
+      <span className={cn("min-w-0 truncate", tone === "bad" && "text-destructive", value === undefined && "text-muted-foreground")}><Inert text={valueSaid({ type, ...(valueTitle !== undefined && { valueTitles: { [String(value)]: valueTitle } }) }, value)} /></span>
     </span>
   );
 }
@@ -137,7 +137,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
 
       {kind && artifact.panel && <Panel artifact={artifact} kind={kind} asks={asks} />}
 
-      <Happened artifact={artifact} newest={newest} of={of} />
+      <Happened artifact={artifact} newest={newest} of={of} again={kind?.agreedAt === undefined || artifact.state === "gone" ? undefined : ask} />
       {artifact.entries.length > 0 && (
         <More title={<>What people wrote there <span className="font-normal text-muted-foreground">({artifact.entries.length}{artifact.more && " of more"})</span></>}>{() => (
           <ul className="grid w-full list-none gap-3">{artifact.entries.map((one) => <li key={one.id}><Entry entry={one} open={open} /></li>)}</ul>
@@ -152,7 +152,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h4 className="font-semibold"><Inert text={action.title} /></h4>
-                    <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>
+                    {action.says !== action.title && <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>}
                   </div>
                   <Button variant="outline" className="shrink-0" aria-label={`${action.title}…`} disabled={kind.agreedAt === undefined || artifact.state === "gone"} focusableWhenDisabled onClick={() => ask({ action, input: starts(action, artifact.fields), from: "you" })}>Do it…</Button>
                 </div>
@@ -269,18 +269,23 @@ export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, 
   );
 }
 
-const changed = ({ was, is }: ArtifactNews) => (was === undefined || is === undefined ? undefined : `${valueSaid(undefined, was)} → ${valueSaid(undefined, is)}`);
+const changed = ({ was, is, version }: ArtifactNews) => {
+  if (was === undefined || is === undefined) return undefined;
+  const said = (one: string | number | boolean) => (is === version ? versionSaid(String(one)) : valueSaid(undefined, one));
+  return `${said(was)} → ${said(is)}`;
+};
 
 type Line = { key: string; at: string; news?: ArtifactNews; action?: ArtifactAction };
 const AT_FIRST = 4;
 
 /** What happened outside and what Orchard did there, with whose yes it was. */
-function Happened({ artifact, newest, of }: { artifact: Artifact; newest: number; of: (name: string) => KindAction | undefined }) {
+function Happened({ artifact, newest, of, again }: { artifact: Artifact; newest: number; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined }) {
   const [most, setMost] = useState(AT_FIRST);
   const lines: Line[] = [
     ...artifact.news.map((news) => ({ key: `n${news.id}`, at: news.at, news })),
     ...artifact.actions.filter(({ state }) => state !== "asks").map((action) => ({ key: action.id, at: action.endedAt ?? action.decidedAt ?? action.at, action })),
   ].sort((a, b) => b.at.localeCompare(a.at));
+  const last = lines.find(({ action }) => action)?.action;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <h3 id="happened" tabIndex={-1} className="text-lg font-semibold">What happened</h3>
@@ -291,7 +296,7 @@ function Happened({ artifact, newest, of }: { artifact: Artifact; newest: number
             <li key={key} className="grid grid-cols-[.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1">
               <span aria-hidden="true" className={cn("size-2 rounded-full", action ? action.state === "did" ? "bg-primary" : "bg-destructive" : news!.id > newest ? "bg-working" : "bg-border")} />
               <div className="grid min-w-0 gap-1">
-                {action ? <Did action={action} of={of(action.action)} artifact={artifact} /> : (
+                {action ? <Did action={action} of={of(action.action)} artifact={artifact} again={action === last ? again : undefined} /> : (
                   <p><b className="font-semibold"><Inert text={news!.says} /></b>{news!.id > newest && <span className="ml-2 rounded-full bg-working-soft px-1.75 text-xs font-semibold text-working">New</span>}{changed(news!) && <span className="text-muted-foreground"> · <Inert text={changed(news!)!} /></span>}</p>
                 )}
                 {news?.entry && <p className="line-clamp-2 text-muted-foreground">{news.entry.by && <><Inert text={news.entry.by} />: </>}<Quote text={news.entry.text} /></p>}
@@ -310,7 +315,7 @@ const ENDED: Record<Exclude<ArtifactAction["state"], "asks">, string> = {
   running: "is at work", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
 };
 
-function Did({ action, of, artifact }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact }) {
+function Did({ action, of, artifact, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; again: ((question: Question) => void) | undefined }) {
   const { state, title, says, why } = action;
   const by = state === "did" || state === "unsure" || state === "running" ? allowedBy(action) : "";
   const input = inputSaid(action.input, of, artifact);
@@ -321,6 +326,8 @@ function Did({ action, of, artifact }: { action: ArtifactAction; of: KindAction 
       {(state === "outdated" || state === "refused") && why && <p className="text-muted-foreground"><Inert text={why} /></p>}
       {action.rule && <p className="text-sm text-muted-foreground">Your rule: <Inert text={action.rule} /></p>}
       {input && state !== "did" && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={input} /></p>}
+      {/* Often only the version was another one. What the owner wrote for it is not lost. */}
+      {of && again && !action.rule && (state === "refused" || state === "outdated" || state === "did_not") && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
     </>
   );
 }

@@ -39,7 +39,7 @@ function kinds(): T.Kind[] {
     id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
     shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
-    fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "To do", doing: "In work", done: "Done" } }], entries: [], events: [],
+    fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
     actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, startsWith: "column" }] }],
   }];
 }
@@ -80,7 +80,7 @@ function pullRequest(): Kept {
     news: [
       { id: 5, event: "line_comment_written", says: "Somebody wrote about a line", at: at(31), reading: 14, entry: nit },
       { id: 4, event: "review_written", says: "Somebody reviewed it, or a review was dismissed", at: at(38), reading: 13, entry: review },
-      { id: 3, event: "new_commits", says: "It has other commits", at: at(55), reading: 11, version: VERSION },
+      { id: 3, event: "new_commits", says: "It has other commits", at: at(55), reading: 11, version: VERSION, was: OLDER, is: VERSION },
       { id: 2, event: "checks_failed", says: "A check failed", at: at(180), reading: 8, version: OLDER, was: "waiting", is: "failed" },
     ],
     actions: [{
@@ -373,8 +373,9 @@ export class Artifacts {
         const next = rules.filter((rule) => !mine(rule));
         const action = this.#found(of.actions.find((each) => each.name === name));
         const scope: Scope = artifactId !== undefined ? "one" : taskId !== undefined ? "task" : "project";
-        if (who === "by_itself" && !conditions.length) throw this.#refuse("invalid", "Choose at least one condition.");
-        if (who) next.push({ kindId, action: name, title: action.title, who, conditions, input, says: ruleSaid(of, action, { who, conditions, input, everyHours, scope }), by: this.owner, at: at(0), number: ++this.#number, ...(taskId !== undefined && { taskId }), ...(artifactId !== undefined && { artifactId }), ...(everyHours !== undefined && { everyHours }) });
+        const every = [...action.always, ...conditions.filter((one) => !action.always.some((other) => JSON.stringify(other) === JSON.stringify(one)))];
+        if (who === "by_itself" && !every.length) throw this.#refuse("invalid", "Choose at least one condition.");
+        if (who) next.push({ kindId, action: name, title: action.title, who, conditions: every, input, says: ruleSaid(of, action, { who, conditions: every, input, everyHours, scope }), by: this.owner, at: at(0), number: ++this.#number, ...(taskId !== undefined && { taskId }), ...(artifactId !== undefined && { artifactId }), ...(everyHours !== undefined && { everyHours }) });
         this.#rules.set(project!, next);
       }
       for (const one of this.all.values()) {

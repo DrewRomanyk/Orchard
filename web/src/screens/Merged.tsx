@@ -19,7 +19,7 @@ const TITLE: Record<Outside, string> = { merged: "Merged", flag_some: "On for so
 const NOTED = "Orchard has noted it";
 
 /** Who said it, as the start of a sentence. */
-const Who = ({ word: { by, name } }: { word: Word }) => (by === "repository" ? "The base branch" : by === "owner" && name === undefined ? "You" : <Inert text={name ?? "A connector"} />);
+const Who = ({ word: { by, name } }: { word: Word }) => (by === "repository" ? "The base branch" : by === "owner" && name === undefined ? "You" : <Inert text={name ?? "Something outside"} />);
 
 /** The proof of the base branch names whole commits. */
 const brief = ({ by, proof }: Word) => (by === "repository" ? proof.replace(/\b[0-9a-f]{40,64}\b/g, short) : proof);
@@ -147,7 +147,7 @@ function Say({ task, resultId, focus, done }: { task: Task; resultId: string; fo
       {means && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           {also.length > 0 && <p>With this you also say that it is {list(also.map((point) => (chosen!.reached ? IS : NOT)[point]))}.</p>}
-          <p>{chosen!.reached ? "It holds until you, the base branch or a connector says no after this." : "It holds until you say yes here, also if the base branch or a connector says yes."}</p>
+          <p>{chosen!.reached ? "It holds until you or the base branch says no after this." : "It holds until you say yes here, also if the base branch says yes."}</p>
           {means.overrules.length > 0 && (
             <div className="note">
               <p><b>This overrules:</b></p>

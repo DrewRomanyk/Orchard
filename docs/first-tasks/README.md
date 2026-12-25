@@ -6,7 +6,6 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 |---|---|---|---|
 | 1 | [Say what a new visitor should do first](first-run.md) | Build a change | Small and visible. A good first real run. |
 | 2 | [Compare design sections safely](compare-sections.md) | Build a change | Needed before the Lead may pass small edits |
-| 3 | [Bring in pull request comments](pull-request-comments.md) | Decide a design | Your comment rules are built in the store and wait for a connector |
 
 ## Orchard's own checks, inside Orchard
 

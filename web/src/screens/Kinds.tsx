@@ -101,7 +101,7 @@ function What({ kind: { folder, command, reaches, token, finds, actions } }: { k
       ["Orchard runs", <Mono key="r" text={command} />],
       ...(token !== undefined ? [["Its sign-in", <span key="t">What <Mono text={token} /> prints</span>] as [string, ReactNode]] : []),
       ["It says it reaches", <ul key="e" className="grid list-none gap-1">{reaches.map((one) => <li key={one}><Inert text={one} /></li>)}</ul>],
-      ["It knows", <ul key="k" className="grid list-none gap-1">{finds.map(({ says, example }) => <li key={says}><Inert text={says} />, such as <Mono text={example} /></li>)}</ul>],
+      ["It knows", <ul key="k" className="grid list-none gap-1">{finds.map(({ says, example }) => <li key={says}><Inert text={says} /> <span className="block text-muted-foreground">For example <Mono text={example} /></span></li>)}</ul>],
       ["It can", actions.length ? <Inert key="a" text={list(actions.map(({ title }) => title))} /> : "Only read"],
     ]} />
   );

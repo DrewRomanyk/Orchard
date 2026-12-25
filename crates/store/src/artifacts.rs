@@ -365,15 +365,17 @@ async fn keep_reading(
     now: i64,
 ) -> Result<(i64, Vec<News>)> {
     let Before { row, number, .. } = before;
-    let known = match number {
-        0 => None,
-        _ => Some(Known {
+    // One that was gone at each look so far has a number, but nobody ever read it.
+    let first = before.digest.is_empty();
+    let known = match first {
+        true => None,
+        false => Some(Known {
             version: before.version.clone(),
             fields: before.known.clone(),
             entries: texts(tx, space, id).await?,
         }),
     };
-    let anew = *number > 0 && before.digest != kind.digest;
+    let anew = !first && before.digest != kind.digest;
     let events: Vec<Event> = kind.events.iter().map(|one| one.event.clone()).collect();
     let reading = &look.reading;
     let (next, news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);

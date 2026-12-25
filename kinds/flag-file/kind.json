@@ -10,9 +10,9 @@
     { "says": "Full file path, then # and the flag name. Write %23 for a # in the name.", "example": "/home/kim/flags.json#menu", "starts": ["/"] }
   ],
   "fields": [
-    { "name": "state", "title": "Switch", "type": "choice", "values": ["on", "off"], "valueTitles": { "on": "On", "off": "Off" }, "tones": { "on": "good" } },
+    { "name": "state", "title": "Switch", "type": "choice", "values": ["on", "off"], "tones": { "on": "good" } },
     { "name": "default_variant", "title": "Default variant", "type": "text" },
-    { "name": "targeting", "title": "Who gets what", "type": "choice", "values": ["static", "fractional", "more_complex"], "valueTitles": { "static": "The same for everyone", "fractional": "By share", "more_complex": "By other rules" } },
+    { "name": "targeting", "title": "Who gets what", "type": "choice", "values": ["static", "fractional", "more_complex"], "valueTitles": { "static": "the same for everyone", "fractional": "by share", "more_complex": "by other rules" } },
     { "name": "variant", "title": "First variant in the rule", "type": "text" },
     { "name": "percent", "title": "Share that gets this variant (%)", "type": "number" }
   ],
@@ -29,7 +29,7 @@
       "name": "switch",
       "title": "Switch the flag",
       "says": "When off, everyone gets the app’s own default.",
-      "input": [{ "name": "state", "title": "State", "type": "choice", "values": ["on", "off"], "valueTitles": { "on": "On", "off": "Off" } }],
+      "input": [{ "name": "state", "title": "State", "type": "choice", "values": ["on", "off"] }],
       "changes": "The flag is {state}.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",

@@ -32,7 +32,7 @@ const LOUD = 60;
 const CLOSED = {
   left: "This page ended while the panel was open, so Orchard does not open it by itself again.",
   silent: "The panel did not answer.",
-  took: "The panel took the keyboard while you were typing somewhere else, so Orchard closed it. What you typed is still there.",
+  took: "The panel took the keyboard while you were typing somewhere else, so Orchard closed it. What you typed is still there, but one letter may be missing.",
   loud: "The panel sent more messages than anybody can read, so Orchard closed it.",
   closed: "You closed the panel.",
 } as const;
@@ -119,6 +119,9 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
     let looked = 0;
     let settled = false;
     let settles: ReturnType<typeof setTimeout> | undefined;
+    // Browsers draw nothing in a frame that is out of sight, so a panel that measures itself while it is drawn cannot say
+    // its height there. It gets its time once it is in sight, and one that said its height does not need that.
+    let [begun, said, inSight] = [false, false, false];
     // Without a tap in it, a panel could put one question after the other before the owner. So then it only says what it wants.
     const want = (what: string, id: string | number, look: () => void) => {
       if (offered.current) return send(refuse(id, BUSY));
@@ -126,6 +129,13 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
       offer({ what, look, no: () => send(answer(id, { state: "declined", says: "" })) });
     };
     const settle = (): void => { settled = true; setReady(true); };
+    const next = () => {
+      if (settled || !begun) return;
+      if (said || inSight) settles ??= setTimeout(settle, SETTLES);
+      else { clearTimeout(settles); settles = undefined; }
+    };
+    const sight = new IntersectionObserver((all) => { inSight = all.at(-1)!.isIntersecting; next(); });
+    sight.observe(frame.current!);
     const listen = ({ source, data }: MessageEvent) => {
       if (!frame.current || source !== frame.current.contentWindow) return;
       const at = performance.now();
@@ -139,13 +149,15 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
         case "ready":
           now.current.ready = true;
           words.current.ready += 1;
-          settles ??= setTimeout(settle, SETTLES);
+          begun = true;
+          next();
           send(input);
           return send(result(of));
         case "size":
           if (!settled) setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height))));
           setWanted(Math.ceil(asked.height));
-          return undefined;
+          said = true;
+          return next();
         case "ping": return send(answer(asked.id));
         case "look":
           // Whoever looks all the time would run the kind's program all the time.
@@ -171,7 +183,7 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
       }
     };
     addEventListener("message", listen);
-    return () => { removeEventListener("message", listen); clearTimeout(settles); };
+    return () => { removeEventListener("message", listen); sight.disconnect(); clearTimeout(settles); };
   }, [send, close, tap, offer]);
 
   // Everything it shows can be old now.
@@ -243,7 +255,8 @@ function useTap() {
 /**
  * Once somebody tapped in a panel, no browser keeps it from taking the keyboard later, and what the owner types
  * somewhere else would go to it. So while they type, an invisible pane lies over the panel. Moving the mouse onto it, or a
- * tap, takes it away. If the keyboard goes into the panel although it is there, the panel took it.
+ * tap, takes it away. If the keyboard goes into the panel although it is there, the panel took it. A key that falls into
+ * the moment before the page takes it back goes to the panel. No browser lets a page prevent that, also not with `inert`.
  */
 function useShield(frame: RefObject<HTMLIFrameElement | null>, took: () => void) {
   const pane = useRef<HTMLDivElement>(null);

@@ -214,12 +214,12 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 |---|---|---|---|
 | 4 | Wait for a list of needs? | No, a first version gives it something to compare with | Yes |
 | 5 | How do they come in? | One folder with a manifest, a "bundle", on an unchanged Orchard. [Decision 010](decisions/010-private-extensions.md) has ten smaller choices. | A private fork |
-| 6 | Do they run once attached? | Text at once. Programs after a tap that shows what they read, change and reach. | Yes |
-| 7 | May they draw a page? | No, only descriptions. Foreign code could draw a false approval. | Yes |
+| 6 | Do they run once attached? | Text at once. Programs after a tap that shows what they say they read, change and reach, and again after each changed file. | Yes |
+| 7 | May they draw a page? | Yes, a panel in a [closed frame](decisions/018-artifacts.md#a-panel-of-its-own) that can only suggest. At first the answer was no. | Only descriptions, which Orchard draws |
 | 20 | A part of a bundle is wrong | All of it is refused, with one sentence. Orchard starts without it. | Load what fits |
 | 21 | Two bundles have the same name | The later one is refused | Both are |
 | 22 | How is a bundle checked in its repository? | `orchard check-bundle` | A second set of rules in Python |
-| 24 | How is a connector held to the allowed addresses? | A tunnel that opens only to named hosts. If a trial fails, the page says so and asks after each change of the code. | Orchard fetches for it, or only words |
+| 24 | How is a program held to the addresses it names? | Not at all so far, and the page says so. A [tunnel to named hosts](decisions/010-private-extensions.md#if-programs-get-a-closed-room) once there is a closed room for programs. | Orchard fetches for it |
 | 25 | May a private skill have the name of an engineering skill? | Yes, always shown with its pack | No |
 
 ## Data, upgrades and projects

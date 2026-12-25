@@ -382,7 +382,7 @@ fn nobody_else_acts_between_the_look_and_the_action() {
     hold.until_there();
     std::thread::scope(|scope| {
         let taps = scope.spawn(|| host.refused(&at(&artifact, "/act"), &to(host, &shown, 20)));
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
         assert_eq!(desk.acts(), 0, "the tap came in between");
         hold.go_on();
         assert_eq!(taps.join().unwrap().0, 409);
@@ -392,19 +392,23 @@ fn nobody_else_acts_between_the_look_and_the_action() {
     assert_eq!(desk.outside.says("new-menu")["percent"], 50);
 }
 
-/// The look is cut off, so nobody knows whether it is still right.
+/// The look that the rule itself makes is cut off, so nobody knows whether it is still right. The one
+/// before that is the look at a new rule.
 #[test]
 fn nothing_begins_while_orchard_stops() {
     let outside = Outside::new();
-    let slow = outside.place.path("slow");
-    let here = outside.place.path("slow.here");
+    let [slow, first, here] =
+        ["slow", "slow.first", "slow.here"].map(|name| outside.place.path(name));
     outside.rewrite("main.mjs", |text| {
         let waits = format!(
-            "if (asked.question === \"look\" && (await import(\"node:fs\")).existsSync({})) {{\n\
-             writeFileSync({}, \"\");\nawait new Promise((go) => setTimeout(go, 20000));\n}}\n\
-             switch (asked.question) {{",
-            json!(slow),
-            json!(here)
+            "const {{ existsSync }} = await import(\"node:fs\");\n\
+             if (asked.question === \"look\" && existsSync({slow})) {{\n\
+             if (existsSync({first})) {{\nwriteFileSync({here}, \"\");\n\
+             await new Promise((go) => setTimeout(go, 20000));\n}}\n\
+             writeFileSync({first}, \"\");\n}}\nswitch (asked.question) {{",
+            slow = json!(slow),
+            first = json!(first),
+            here = json!(here)
         );
         text.replace("switch (asked.question) {", &waits)
     });
