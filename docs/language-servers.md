@@ -8,7 +8,7 @@ Recommended, not required. A language server knows which function a name means. 
 | The bridge | [mcpls](https://github.com/bug-ops/mcpls) (MIT or Apache 2.0) in `~/.local/bin` |
 | Claude Code | `claude mcp add -s user mcpls -- ~/.local/bin/mcpls`, then start a new session |
 | Codex | `codex mcp add mcpls -- ~/.local/bin/mcpls` |
-| Antigravity | `agy mcp add mcpls ~/.local/bin/mcpls`. A run without a screen also needs the permission `mcp(mcpls/*)`. |
+| Antigravity | `agy mcp add mcpls ~/.local/bin/mcpls`. A run without a screen also needs the permission `mcp(mcpls/*)`. Orchard does not use Antigravity while this entry is there, also if it is disabled. |
 
 The bridge offers 31 tools. These four are enough and keep its descriptions short. On a Mac, save this as `~/Library/Application Support/mcpls/mcpls.toml`:
 

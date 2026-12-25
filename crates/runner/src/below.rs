@@ -55,6 +55,10 @@ const ASKS: usize = 20;
 pub(crate) struct Record {
     /// What stood above the guard. One of these takes over if the guard is ended by force.
     above: Vec<u32>,
+    /// The control groups of the guard, as Linux lists them. Whatever starts below it is in the same
+    /// ones. `None` if nobody could read them.
+    #[serde(default)]
+    groups: Option<String>,
     /// The agent's exit code, if it has ended but something that it left has not.
     pub agent: Option<u8>,
 }
@@ -97,6 +101,7 @@ pub(crate) fn run(
     set_child_subreaper(Some(getpid()))?;
     let mut record = Record {
         above: Table::read()?.above(std::process::id()),
+        groups: groups_of(Path::new("/proc/self")),
         agent: None,
     };
     record.write(path, true)?;
@@ -293,7 +298,7 @@ pub(crate) fn finish(
             break;
         }
         let mut may = strangers(&table, &recorded.started, &record.above);
-        may.retain(|id| !stopped.left.contains(id));
+        may.retain(|id| !stopped.left.contains(id) && !is_elsewhere(&record, *id));
         stopped.left.extend(may);
         stopped.confirmed &= stopped.left.is_empty() && !table.is_incomplete();
         if !stopped.confirmed {
@@ -302,6 +307,20 @@ pub(crate) fn finish(
         thread::sleep(TICK);
     }
     Ok(stopped)
+}
+
+fn groups_of(process: &Path) -> Option<String> {
+    let groups = fs::read_to_string(process.join("cgroup")).ok()?;
+    (!groups.is_empty()).then_some(groups)
+}
+
+/// Whether a process is in another control group than the guard was. A desktop gives each program
+/// that the owner opens one of its own. If nobody can read either of them, it is not elsewhere.
+///
+/// Known limit: a program can move itself to another one that the owner may write to.
+fn is_elsewhere(record: &Record, id: u32) -> bool {
+    let its = groups_of(Path::new(&format!("/proc/{id}")));
+    record.groups.is_some() && its.is_some() && its != record.groups
 }
 
 /// Whether this process gets what loses its parent. In a container the Host can be the first one.
@@ -343,6 +362,29 @@ pub(crate) fn stop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_another_control_group_that_can_be_read_is_elsewhere() {
+        let own = std::process::id();
+        let elsewhere = |groups: Option<&str>, id| {
+            let groups = groups.map(str::to_owned);
+            let record = Record {
+                above: vec![],
+                groups,
+                agent: None,
+            };
+            is_elsewhere(&record, id)
+        };
+        let here = groups_of(Path::new("/proc/self")).unwrap();
+        assert!(!elsewhere(Some(&here), own));
+        assert!(elsewhere(Some("0::/user.slice/an-app.scope\n"), own));
+        assert!(!elsewhere(None, own));
+        // No process ever has this number.
+        assert!(!elsewhere(Some(&here), u32::MAX));
+        // What an earlier Orchard wrote.
+        let old: Record = serde_json::from_str(r#"{"above":[1],"agent":null}"#).unwrap();
+        assert_eq!(old.groups, None);
+    }
 
     #[test]
     fn a_guard_that_finished_leaves_nothing_to_stop() {

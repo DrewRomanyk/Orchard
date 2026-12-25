@@ -1435,6 +1435,11 @@ export type PhaseResult = {
   review?: Reviewed,
   /** What the review of a pull request found, the heaviest first. Absent if it has no such list. */
   findings?: Array<Finding>,
+  /**
+   * Whether somebody wrote to its agents outside of Orchard. Absent if nobody did, and if
+   * Orchard ran them itself. It blocks nothing.
+   */
+  steered?: Steered,
 };
 
 /**
@@ -2555,6 +2560,24 @@ export type StaysThere = {
   text: string,
 };
 
+export type Steered = {
+  word: SteeredWord,
+  /** The names of the products that this is about. */
+  products: Array<string>,
+  /**
+   * The plugins that this is about. One of them can change the name of its product, or Orchard
+   * cannot ask for it, and that is no news.
+   */
+  plugins: Array<string>,
+};
+
+/**
+ * - `yes`: somebody did.
+ * - `unknown`: Orchard cannot tell.
+ * - `not_yet`: Orchard cannot tell before the run is closed.
+ */
+export type SteeredWord = "yes" | "unknown" | "not_yet";
+
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
 export type StepKind = "designing" | "phase" | "merging";
 
@@ -3215,7 +3238,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pausing: { running: "RunsNow", starts: "StartsThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
-  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out"],
   Plugin: { accounts: "PluginAccount" },
   PluginAccount: { room: "ClosedRoom" },
@@ -3270,6 +3293,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   StartThread: { asks: "Asks" },
   Starts: ["ask", "balanced"],
   StartsItself: { asks: "Asks" },
+  Steered: { word: "SteeredWord" },
+  SteeredWord: ["yes", "unknown", "not_yet"],
   StepKind: ["designing", "phase", "merging"],
   SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
   SuggestedWho: ["lead_when_sure", "lead"],

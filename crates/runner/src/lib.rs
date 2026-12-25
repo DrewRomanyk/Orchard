@@ -14,6 +14,7 @@ mod error;
 mod git;
 mod group;
 pub mod guard;
+mod hidden;
 pub mod in_room;
 pub mod leash;
 pub mod limits;
@@ -27,6 +28,8 @@ mod serve;
 pub mod stand_in;
 mod text;
 mod toolbox;
+#[cfg(target_os = "linux")]
+mod way_in;
 mod way_out;
 
 pub use adapter::{
@@ -46,6 +49,7 @@ pub use git::{
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
 pub use guard::stop_guarded;
+pub use hidden::{Traces, stop_hidden};
 pub use only_gateway::{Goal, OnlyGateway};
 pub use port::{Listening, free_port};
 pub use private::{RunFolder, TOOL_LOG};
@@ -56,4 +60,6 @@ pub use text::plain;
 pub use toolbox::{
     Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust, small_file, try_programs,
 };
+#[cfg(target_os = "linux")]
+pub use way_in::WayIn;
 pub use way_out::{LeadsTo, MOST_TO_TOOLS, Reach, Route, Tools};

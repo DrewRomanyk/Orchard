@@ -1,4 +1,7 @@
-use std::{borrow::Cow, collections::BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use serde::Serialize;
 use sqlx::{Result, SqliteConnection, SqliteExecutor};
@@ -43,6 +46,71 @@ pub struct Named {
 
 /// How many models of one run are kept. A tool could name another one with each look.
 const MOST_MODELS: i64 = 10;
+
+/// What Orchard knows of somebody who wrote to the agents of a result in the product of a plugin.
+/// That nobody did is no news, so it has no word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Steered {
+    pub wrote: Wrote,
+    /// The IDs of the plugins that this is about, each once.
+    pub plugins: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Wrote {
+    Yes,
+    Unknown,
+    /// Its agent is not closed yet, so its plugin can still say it.
+    NotYet,
+}
+
+/// The same for each result of a space, of one task, or just one, by its ID. The next run of a phase
+/// goes on with the files of the one before, so they all count, up to the run that handed it in. A
+/// run whose agent was never told to go has none to write to.
+pub(crate) async fn steered(
+    db: impl SqliteExecutor<'_>,
+    space: &str,
+    task: Option<&str>,
+    result: Option<&str>,
+) -> Result<BTreeMap<String, Steered>> {
+    let runs: Vec<(String, String, Option<bool>, bool)> = sqlx::query_as(
+        "SELECT r.id, u.plugin, u.steered, w.stopped FROM results r
+        JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN plugin_runs u ON u.space=r.space AND u.phase=r.phase
+            AND u.generation>p.redo_after AND u.generation<=r.generation
+        JOIN workers w ON w.space=u.space AND w.phase=u.phase AND w.generation=u.generation
+        WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND (?3 IS NULL OR r.id=?3)
+            AND r.superseded=0 AND u.go_at IS NOT NULL
+            AND NOT (u.steered IS 0 AND w.stopped) ORDER BY u.generation",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(result)
+    .fetch_all(db)
+    .await?;
+    let mut all: BTreeMap<String, Steered> = BTreeMap::new();
+    for (result, plugin, steered, stopped) in runs {
+        let wrote = match (steered, stopped) {
+            (Some(true), _) => Wrote::Yes,
+            // Its plugin can still say something else.
+            (_, false) => Wrote::NotYet,
+            (_, true) => Wrote::Unknown,
+        };
+        let new = Steered {
+            wrote,
+            plugins: vec![],
+        };
+        let one = all.entry(result).or_insert_with(|| new.clone());
+        // What is certain says more than what is not.
+        if wrote < one.wrote {
+            *one = new;
+        }
+        if wrote == one.wrote && !one.plugins.contains(&plugin) {
+            one.plugins.push(plugin);
+        }
+    }
+    Ok(all)
+}
 
 /// A plugin that was attached before, or is now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -616,6 +684,13 @@ impl Store {
             .bind(worker.generation)
             .bind(steered);
         Ok(self.change(change).await?.rows_affected() == 1)
+    }
+
+    /// What is known now about the agents of this result, see [`Steered`].
+    pub async fn steered(&self, space: &str, result: &str) -> Result<Option<Steered>> {
+        Ok(steered(&self.0, space, None, Some(result))
+            .await?
+            .remove(result))
     }
 
     /// Add what a plugin said since `after` to the log, together with the place to go on from. So

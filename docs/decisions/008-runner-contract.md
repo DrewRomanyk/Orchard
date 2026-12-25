@@ -77,7 +77,7 @@ A stop by the owner does not wait. The same rule holds for the answer of a Lead.
 
 ## 2. What the built-in runner can promise
 
-`nothing` is a promise about every process, and today's guard cannot give it. It looks every two seconds and once more at the stop. A process that detaches itself in between is not found. Today's code calls that `confirmed`. In this contract it is `unknown`, because `detached`: all that was ever seen has ended, no start can follow, and something could have got away. While anything is known to live, `detached` is not allowed.
+`nothing` is a promise about every process, and today's guard cannot give it. On a Mac it looks every two seconds and once more at the stop, and a process that hides from that is not found. Today's code calls that `confirmed`. In this contract it is `unknown`, because `detached`: all that was ever seen has ended, no start can follow, and something could have got away. While anything is known to live, `detached` is not allowed.
 
 [Issue 36](https://github.com/DrewRomanyk/Orchard/issues/36) makes the gap smaller.
 
@@ -89,7 +89,15 @@ A stop by the owner does not wait. The same rule holds for the answer of a Lead.
 
 A cgroup for each run closes the first two gaps as well, where the system lets Orchard make one.
 
-**Mac.** A mark in the environment finds programs, but not Apple's own. The working folder finds those inside the run's folders. Neither finds a program that hides from both, so `detached` stays. Only a virtual machine for each run would end that.
+**Mac.** Three traces lead to a program that detached itself. **The first two are sure, so Orchard ends it. The third one is not, because the program can be the owner's, so the run's log only names it.**
+
+- It is in the session of a guard that still lives, or that this Host started. Once Host and guard are both gone, nothing holds the guard's number, and a later program can have had it. Then the log only names who is in that session.
+- `TMPDIR` in its environment is the run's own folder. macOS hides the environment of its own programs, such as `sleep`.
+- It began after the run started and works in the run's folders.
+
+Known limit: a program that the agent started and that the owner then uses, such as a `tmux` server or an app through `open`, has the run's `TMPDIR` too and ends with the run.
+
+A program without any of these traces is not found, so `detached` stays. **On a Mac the end of a run means: Orchard found nothing more of it.** The Accounts page says so. Only a virtual machine for each run would end that.
 
 Nowhere does this undo what a tool started on another computer.
 
