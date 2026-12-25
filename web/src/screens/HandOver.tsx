@@ -152,7 +152,7 @@ function NoLead({ project, accounts }: { project: Project; accounts: Account[] |
   );
 }
 
-/** On the page of a thread: what the owner made of it, and the way to make something of it. */
+/** On the page of a thread: which tasks came from it, where the owner handed it, and the way to make something of it. */
 export function Became({ thread: { id, became, handedTo, newest } }: { thread: Thread }) {
   const projects = useRead(handedTo.length ? paths.read.projects : undefined).value;
   return (
@@ -160,7 +160,7 @@ export function Became({ thread: { id, became, handedTo, newest } }: { thread: T
       {became.length > 0 && <p>Became {became.map(({ taskId, title }, i) => <span key={taskId}>{i > 0 && ", "}<a className={LINK} href={href(["tasks", taskId])}><Inert text={title} /></a></span>)}.</p>}
       {handedTo.map((to) => {
         const project = projects?.find((one) => one.id === to.projectId);
-        return <p key={to.projectId} className="text-muted-foreground"><a className={LINK} href={href(["projects", to.projectId, "lead"])}>The Lead of {project ? <Inert text={project.name} /> : "a project"}</a> got it at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
+        return <p key={to.projectId} className="text-muted-foreground">Handed to <a className={LINK} href={href(["projects", to.projectId, "lead"])}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</a> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
       })}
       <p><a className={LINK} href={href(["threads", id, "task"])}>{became.length || handedTo.length ? "Turn it into another task" : "Turn into a task"}</a></p>
     </>
