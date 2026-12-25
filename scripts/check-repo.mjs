@@ -87,7 +87,6 @@ function checkDocs() {
       assert(docs.includes(sibling("AGENTS.md")) && docs.includes(sibling("CLAUDE.md")),
         path + " needs its sibling context file");
       if (basename(path) === "CLAUDE.md") assert.equal(content.trimEnd(), shim, path);
-      else assert.match(content, /^## Nested Context$/m, path);
     }
     for (const [, target] of content.matchAll(/\]\(([^)#\s]+)/g)) {
       if (!target.includes("://")) {

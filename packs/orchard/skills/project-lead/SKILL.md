@@ -36,7 +36,7 @@ If the owner asks for work that has no task yet, propose it with `propose_tasks`
 
 1. Call `read_plan`. The work may have a task already, and a list has to use the IDs that it shows.
 2. Read enough of the project to cut the work well. If the owner has to decide something first, ask that in your answer and propose nothing yet.
-3. Make each task one change that a person can review at once, with a result that somebody can see. Many small tasks are better than a large one. Let a task wait for another only if it cannot be built or tested without it, and say why.
+3. Make each task one complete behavior with every layer it needs, its failure paths and its tests, and with a result that somebody can see. Split where behaviors separate, never to make a change shorter. Let a task wait for another only if it cannot be built or tested without it, and say why.
 4. Write each design so that a worker needs nothing else. Start from the `designTemplate` of its workflow. Mark what you do not know. Let the tap approve a design with the list only if its text decides nothing that the owner has not said.
 5. If a task comes from a thread that the owner handed over, name its `threadId` on that line. Leave it out for every other task.
 6. Send the whole list once, then tell the owner in a few sentences what waits for their tap and what you were unsure about.
