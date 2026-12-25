@@ -3,7 +3,7 @@ import { read } from "../api/paths.ts";
 import { needsOf } from "../ui/notices.ts";
 import { useSettings } from "../ui/settings.ts";
 import { isSeen, permission, tellEnd, Teller, usePermission } from "../ui/teller.ts";
-import { useRead, useStatus } from "../ui/use.ts";
+import { useHost, useRead, useStatus } from "../ui/use.ts";
 import type { Work } from "./Sidebar.tsx";
 
 /** Tells the owner what newly needs them while they look at something else, if they want that. */
@@ -40,24 +40,28 @@ export function Ended({ byItself }: { byItself: boolean }) {
 const AWAY = 180_000;
 const LOOK = 15_000;
 /** A page in the background gets its turn once a minute. After a longer gap the computer slept. */
-const SLEPT = 150_000;
+const SLEPT = 90_000;
 
-/** Whether Orchard has been away for so long. The time that the computer slept does not count, and starts the wait anew. */
+/**
+ * Whether the page still failed to reach Orchard so long after it lost it. The clock alone does not say that: it also
+ * goes on while the computer sleeps, and nobody tries then. So the wait starts anew after sleeping.
+ */
 function useAway(online: boolean): boolean {
+  const host = useHost();
   const [away, setAway] = useState(false);
   useEffect(() => {
     setAway(false);
     if (online) return undefined;
-    let waited = 0;
-    let last = Date.now();
+    let since = Date.now();
+    let last = since;
     const timer = setInterval(() => {
-      const gap = Date.now() - last;
-      last += gap;
-      waited = gap < 0 || gap > SLEPT ? 0 : waited + gap;
-      if (waited >= AWAY) setAway(true);
+      const now = Date.now();
+      if (now < last || now - last > SLEPT) since = now;
+      last = now;
+      if (Number(host.status().failedAt ?? 0) - since >= AWAY) setAway(true);
     }, LOOK);
     return () => clearInterval(timer);
-  }, [online]);
+  }, [host, online]);
   return away && !online;
 }
 

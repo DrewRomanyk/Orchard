@@ -74,6 +74,7 @@ class Runner:
             first = first or now
             if now != first or now["is"] != "seen" or now["lines"] or time.monotonic() >= end:
                 return now
+            self.product.waits.touch()
             time.sleep(0.02)
 
     @contextmanager

@@ -48,6 +48,11 @@ pub(crate) struct Held {
 /// Lets the inner half see when this one is gone, and sets what it cannot set itself.
 pub(crate) fn hold(command: &mut Command) -> io::Result<Held> {
     without_copies_of_memory()?;
+    lifeline(command)
+}
+
+/// Only the first of these.
+pub(crate) fn lifeline(command: &mut Command) -> io::Result<Held> {
     let (end, alive) = io::pipe()?;
     // Above the numbers that a shell uses for itself, and the 9 of the filter.
     let end = fcntl_dupfd_cloexec(&end, 10)?;

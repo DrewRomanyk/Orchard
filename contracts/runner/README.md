@@ -73,9 +73,9 @@ All text is untrusted, also a reason or a model's name.
 
 ## A room that Orchard holds
 
-Some products cannot promise `nothing`, because what they started can outlive them. Such a runner lists `room`. Then Orchard builds a closed room, starts the runner's own `program` in it and guards it. The runner only says what has to be in there. **Orchard does not do this yet.** Until then it never sends the call and starts nothing on such an account. The call, its rules and a [fake](fake/roomy.py) that needs a room are here to be judged first.
+Some products cannot promise `nothing`, because what they started can outlive them. Such a runner lists `room`. Then Orchard builds a closed room, starts the runner's own `program` in it and guards it. The runner only says what has to be in there. **Orchard does not start such a room yet.** It asks for the room each time it asks about the account, shows it to the owner and keeps their yes, but starts nothing there. A [fake](fake/roomy.py) needs a room too.
 
-**It is asked about an account, not about a run.** The owner confirms the account together with its room: the program and its arguments, each path and each server. Orchard asks again before each start. If anything differs, nothing starts until the owner confirms it. The order of paths and servers means nothing, the order of arguments does. An account that begins or ceases to need a room is confirmed again too.
+**It is asked about an account, not about a run.** The owner confirms the account together with its room: the program and its arguments, each path and each server. Orchard asks again before each start. If anything differs, also where a server is, nothing starts until the owner confirms it. On a computer that cannot build a room the call is not sent, and nobody can confirm the account. The order of paths and servers means nothing, the order of arguments does. The owner has to be able to read all of it. So Orchard refuses a room with an argument or a path that has anything but printable ASCII or two spaces in a row, and one whose command as a line for a shell, or one of whose paths, has more than 1,000 characters. An account that begins or ceases to need a room is confirmed again too.
 
 ### From the start to the end
 
@@ -102,7 +102,7 @@ Some products cannot promise `nothing`, because what they started can outlive th
 
 **Always, and never the owner's own:** a network with nothing but itself, terminals, devices, a temporary folder and the home folder above. Beside them are the system's programs, the run's own folders and Orchard's tools. Where a computer cannot give that, nothing starts. A runner that needs a program of the system, such as `tmux`, looks for it in `describe` and says in `ready` that it is missing.
 
-**No way out but the servers.** Each is one name with one port.
+**No way out but the servers.** Each is one name with one port. The owner also confirms where it is: on the internet, in their own network, or on this computer. If the name leads elsewhere later, Orchard does not connect. Programs in the room find the way out through the usual variables for a proxy, such as `HTTPS_PROXY`. A program that ignores them reaches nothing.
 
 **Nothing of the owner's can be written to.** That holds for a sign-in too, and a runner has to keep to two rules about it. A program that renews a sign-in uses up the old one, puts a new file in its place, and fails at that in a room. Then the owner has to sign in again. So a runner names the file only to read, and never the server that renews it. Orchard cannot know which server that is, so nothing here checks it. Before a start it makes sure that the sign-in still lasts. [Decision 008](../../docs/decisions/008-runner-contract.md#a-room-that-the-host-holds) has what was tried.
 

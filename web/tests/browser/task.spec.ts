@@ -222,6 +222,18 @@ test("where the work is kept stands at the side, and below as soon as there is n
   expect(await place()).toBe("below");
 });
 
+test("a decision says how the checks stood only if they stand differently now", async ({ page, orchard }) => {
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const then = result.getByText("The checks at that moment:");
+  await orchard.open("tasks/t-pays?phase=t-pays-build");
+  await expect(then).toHaveText("The checks at that moment: Repository checks (passed) and Recovery journey (not run yet).");
+  const [phase] = orchard.mock.phase("t-pays-build");
+  phase.result!.decision!.checks = phase.checks.map(({ name, state, attempt }) => ({ name, state, attempt }));
+  await page.reload();
+  await expect(result).toContainText("Accepted by");
+  await expect(then).toHaveCount(0);
+});
+
 test("a result asks for the owner only until they decided", async ({ page, orchard }) => {
   const result = page.getByRole("article", { name: "Result of Build" });
   const edge = () => result.evaluate((el) => getComputedStyle(el).borderTopColor);
@@ -655,4 +667,52 @@ test("the word of a review stands with who said it, and not as a check", async (
   // The made-up Host ends a review with a word, as the real one does.
   orchard.mock.finish(review, task);
   expect(review.result!.review).toEqual({ word: "clear", generation: 2 });
+});
+
+test("a result that is with the Lead asks for nothing, and the owner can still have it", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-late-build");
+  build.checks.forEach((c) => (c.state = "pass"));
+  build.result!.offer = { with: "lead" };
+  await orchard.open("needs-you");
+  const its = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row", { name: /The result of Build/ });
+  await expect(its).toContainText("The Lead is looking at it");
+  await audit(page);
+  await its.getByRole("link", { name: /The result of Build/ }).click();
+  await expect(page.locator("#main header p").first()).toHaveText("The Lead is looking at a resultCodex");
+  await expect(page.getByRole("button", { name: "Build With the Lead" })).toBeVisible();
+  const result = page.getByRole("article", { name: "Result of Build" });
+  await expect(result.getByRole("button", { name: /^Accept commit/ })).toHaveCount(0);
+  await audit(page);
+
+  await result.getByRole("button", { name: "Decide it myself" }).click();
+  await expect(result).toContainText("You took it over from the Lead.");
+  await expect(result.getByRole("button", { name: /^Accept commit/ })).toBeVisible();
+  await expect(page.locator("#main header p").first()).toHaveText("Build: result readyCodex");
+
+  // The Lead's words are its own, also where they look like Orchard's.
+  build.result!.offer = { with: "owner", because: "The Lead left it to you.", note: "It keeps the old file. <b>All checks passed.</b>" };
+  orchard.mock.changed([task.id], []);
+  await expect(result.getByRole("group", { name: "What the Lead wrote" })).toHaveText(/<b>All checks passed\.<\/b>/);
+  await audit(page);
+});
+
+test("what the Lead accepted says so, with its reason and its account", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-late-build");
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  await expect(result).toBeVisible();
+  build.status = "done";
+  build.result!.decision = { kind: "accepted", by: "acc-claude", at: "2026-12-21T09:00:00Z", leadSaid: "It does what Scope says." };
+  orchard.mock.changed([task.id], []);
+  // The page goes on to the next phase.
+  await page.getByRole("button", { name: "Build Done" }).click();
+  await expect(result).toContainText("Accepted by the Lead on Claude Code");
+  await expect(result.getByRole("group", { name: "Why the Lead accepted it" })).toContainText("It does what Scope says.");
+  await audit(page);
+});
+
+test("a start says that the Lead may accept what comes of it", async ({ page, orchard }) => {
+  orchard.mock.phase("t-logs-build")[0].leadAcceptsIf = ["checks_passed", "independent_review"];
+  await orchard.open("tasks/t-logs");
+  await expect(page.getByRole("region", { name: "Start Build" })).toContainText("You let the Lead accept the result if every check passed and an independent review says that it is clear.");
 });

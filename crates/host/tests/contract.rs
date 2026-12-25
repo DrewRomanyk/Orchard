@@ -66,6 +66,15 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..how_to_try()
     };
     add("HowToTry", vec![json(&how_to_try()), json(&silent)]);
+    let nothing_set = WhoAccepts {
+        settings: vec![],
+        only_by_tap: None,
+    };
+    let reasons = all(OnlyByTap::ALL, |why| json(&who_accepts(why)));
+    add("WhoAccepts", [vec![json(&nothing_set)], reasons].concat());
+    let settings = SinceSet::ALL.iter();
+    let settings = settings.map(|since| json(&accept_setting(*since)));
+    add("AcceptSetting", settings.collect());
     let previews = all(PreviewState::ALL, |state| json(&preview(state)));
     add("Preview", previews);
     add("OlderChecks", vec![json(&older_checks())]);
@@ -81,8 +90,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let unknown = Incoming {
         author: None,
         copy: None,
+        earlier: None,
         ..incoming()
     };
+    let alone = Review {
+        author: None,
+        copy: None,
+        follows: None,
+        ..review()
+    };
+    add("EarlierReview", vec![json(&incoming().earlier)]);
+    add("Review", vec![json(&review()), json(&alone)]);
     add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
@@ -181,6 +199,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             plugins: 1,
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
+            drafts: vec![7],
             paused: vec![waits_there()],
         })],
     );
@@ -266,6 +285,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..reader()
     };
     add("Reader", vec![json(&reader()), json(&unused)]);
+    let short = Draft {
+        design: None,
+        ..draft()
+    };
+    add("Draft", vec![json(&draft()), json(&short)]);
+    add("Mentions", vec![json(&draft().mentions)]);
     add("Plugin", vec![json(&plugin()), json(&silent)]);
     add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
@@ -274,10 +299,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         account: None,
         confirmed_at: None,
         changed: None,
+        room: None,
         ..plugin().accounts.remove(0)
     };
     let known = json(&plugin().accounts[0]);
     add("PluginAccount", vec![known, json(&unknown)]);
+    let mut bare = closed_room();
+    bare.readable[0].sign_in = None;
+    let rooms = [closed_room(), bare];
+    add("ClosedRoom", vec![json(&rooms[0])]);
+    let paths = rooms.iter().map(|room| json(&room.readable[0]));
+    add("RoomPath", paths.collect());
+    add("RoomServer", vec![json(&rooms[0].servers[0])]);
     add("Bundle", vec![json(&bundle())]);
     add(
         "BundlePart",
@@ -388,7 +421,9 @@ fn interfaces() -> BTreeMap<String, Fields> {
 
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
+    "AcceptBy",
     "Answered",
+    "CheckThen",
     "Preparing",
     "TheirFile",
     "VersionOf",
@@ -396,6 +431,7 @@ const PARTS: &[&str] = &[
     "Corrected",
     "Decided",
     "HelpOption",
+    "LeadOffer",
     "LeadShown",
     "NotPassed",
     "Reviewed",
@@ -412,6 +448,8 @@ const PARTS: &[&str] = &[
     "SetAside",
     "SettingsShown",
     "Skill",
+    "SuggestedAccept",
+    "WorkflowChange",
     "WorkflowPhase",
     "SignIn",
     "Stop",
@@ -480,11 +518,15 @@ fn the_host_reads_what_the_client_sends() {
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
             "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
+            "SetAccepts" => reads::<SetAccepts>(name, &body, required),
+            "TakeBackAccepts" => reads::<TakeBackAccepts>(name, &body, required),
+            "TakeResult" => reads::<TakeResult>(name, &body, required),
             "StartPreview" => reads::<StartPreview>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
+            "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
@@ -512,6 +554,9 @@ fn the_host_reads_what_the_client_sends() {
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "AllowReader" => reads::<AllowReader>(name, &body, required),
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
+            "LetDraft" => reads::<LetDraft>(name, &body, required),
+            "OpenedDraft" => reads::<OpenedDraft>(name, &body, required),
+            "ThrowAwayDraft" => reads::<ThrowAwayDraft>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),

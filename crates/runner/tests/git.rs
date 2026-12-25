@@ -637,6 +637,29 @@ fn changes_are_counted_and_bounded() {
     assert_eq!(last.becomes, Some(Becomes::Program));
 }
 
+/// Whoever decides about a change has to see all of it, or be told that they do not.
+#[test]
+fn no_attribute_of_a_change_hides_what_it_changes() {
+    let desk = Desk::new();
+    desk.write(".gitattributes", "*.txt -diff\n* binary\n");
+    desk.write("a.txt", "changed\n");
+    fs::write(desk.folder.join("real.bin"), b"\0changed").unwrap();
+    let hidden = desk.save();
+    // Also if the attributes were there before.
+    desk.write("a.txt", "changed again\n");
+    let later = desk.save();
+    let patch = |from, to, path: &str| {
+        let changes = desk.project.changes(from, to).unwrap();
+        let file = changes.files.into_iter().find(|file| file.path == path);
+        file.unwrap().patch
+    };
+    let first = patch(&desk.base, &hidden, "a.txt").expect("a text is shown");
+    assert!(first.contains("+changed\n"), "{first}");
+    let second = patch(&hidden, &later, "a.txt").expect("a text is shown");
+    assert!(second.contains("+changed again\n"), "{second}");
+    assert_eq!(patch(&desk.base, &hidden, "real.bin"), None);
+}
+
 #[test]
 fn a_file_that_becomes_a_link_does_not_shift_other_patches() {
     let desk = Desk::with(|owner| {

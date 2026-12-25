@@ -12,8 +12,8 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, Tool, by_use::Token, desk::*,
-    hash, own_name, types::*,
+    Door, Feed, Files, Host, HostKey, Limits, RoomTools, RunFile, Settings, Tool, by_use::Token,
+    desk::*, hash, own_name, types::*,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -178,7 +178,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], paused: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], drafts: vec![], paused: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -187,6 +187,7 @@ impl OwnerDesk for Desk {
         show bundles() -> Bundles = samples::bundles();
         show plugins() -> Plugins = samples::plugins();
         show readers() -> Vec<Reader> = vec![samples::reader()];
+        show drafts() -> Vec<Draft> = vec![samples::draft()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
@@ -202,6 +203,7 @@ impl OwnerDesk for Desk {
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read downloads(project: &str) -> Downloads = samples::downloads();
+        read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -211,6 +213,9 @@ impl OwnerDesk for Desk {
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
+        tap let_draft(LetDraft) -> Vec<Reader> = vec![samples::reader()];
+        tap opened_draft(OpenedDraft) -> Vec<Draft> = vec![samples::draft()];
+        tap throw_away_draft(ThrowAwayDraft) -> Vec<Draft> = vec![samples::draft()];
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
@@ -219,6 +224,9 @@ impl OwnerDesk for Desk {
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
+        tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
         tap choose_task(InPause) -> Task = samples::full_task();
@@ -229,6 +237,7 @@ impl OwnerDesk for Desk {
         tap start_preview(StartPreview) -> Vec<Preview> =
             vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
+        tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();
@@ -339,12 +348,23 @@ impl ReaderDesk for Desk {
             left_out: 0,
             projects: vec![],
             projects_left_out: 0,
+            drafts: 0,
         })
     }
 
     async fn plan_to_read(&self, project: &str) -> Reply<PlanToRead> {
         self.note(format!("plan_to_read {project}"));
         Err(Refusal::new(Problem::NotFound, "There is no such project."))
+    }
+}
+
+impl DraftDesk for Desk {
+    async fn leave_draft(&self, _: &str, call: &str, draft: DraftTask) -> Reply<DraftLeft> {
+        self.note(format!("leave_draft {} {call}", draft.project));
+        Ok(DraftLeft {
+            draft: 7,
+            page: "http://orchard.localhost/#/projects/x/new?draft=7".into(),
+        })
     }
 }
 
@@ -413,6 +433,7 @@ impl WorkerDesk for Desk {
                 })
                 .collect(),
             questions: vec![],
+            results: vec![],
             news: vec![],
             news_left_out: 0,
             conversation: vec![],
@@ -547,6 +568,34 @@ impl WorkerDesk for Desk {
         .await
     }
 
+    async fn read_result(&self, _: &Worker, read: ReadResult) -> Reply<ResultPart> {
+        self.note(format!("read result {} {}", read.result_id, read.part));
+        Ok(ResultPart {
+            result_id: read.result_id,
+            part: read.part,
+            of: 1,
+            pieces: vec![],
+        })
+    }
+
+    async fn answer_result(
+        &self,
+        by: &Worker,
+        call: &str,
+        answer: AnswerResult,
+    ) -> Reply<ResultAnswered> {
+        self.change(by, call, Tool::AnswerResult, |_| {
+            self.note(format!("answer result {}", answer.result_id));
+            Ok(ResultAnswered {
+                result_id: answer.result_id,
+                accepted: answer.answer == LeadWord::Accept,
+                with: With::Lead,
+                because: None,
+            })
+        })
+        .await
+    }
+
     async fn reply_to_owner(&self, by: &Worker, call: &str, reply: ReplyToOwner) -> Reply<Replied> {
         self.change(by, call, Tool::ReplyToOwner, |_| {
             self.note(format!("reply {} {}", reply.answers, reply.text));
@@ -575,6 +624,7 @@ pub struct Running {
     pub desk: Arc<Desk>,
     pub door: Arc<Door>,
     pub feed: Arc<Feed>,
+    pub room_tools: RoomTools,
     stop: Option<oneshot::Sender<()>>,
     stopped: mpsc::Receiver<bool>,
     runtime: Option<tokio::runtime::Runtime>,
@@ -611,7 +661,8 @@ impl Running {
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             };
-            tell.send((host.port(), host.door(), host.feed())).unwrap();
+            tell.send((host.port(), host.door(), host.feed(), host.room_tools()))
+                .unwrap();
             let told = async {
                 if stopping.await.is_err() {
                     std::future::pending().await
@@ -619,12 +670,13 @@ impl Running {
             };
             let _ = done.send(host.run(told).await);
         });
-        let (port, door, feed) = started.recv().unwrap();
+        let (port, door, feed, room_tools) = started.recv().unwrap();
         Self {
             port,
             desk,
             door,
             feed,
+            room_tools,
             stop: Some(stop),
             stopped,
             runtime: Some(runtime),

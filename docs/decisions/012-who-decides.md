@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are only that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase) and [the word of a review](#the-word-of-a-review).** Nothing acts on a suggestion or on that word, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
+Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase), [the word of a review](#the-word-of-a-review), and in the store [the setting and what a decision rested on](#the-first-version).** The [Lead's tools](#the-first-version) and the [routes](../../crates/host/src/orchard/accepts.rs) for the setting are built too. No page offers the setting yet, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
 
 ## Three choices
 
@@ -43,9 +43,9 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 1. **A workflow only suggests,** also one of Orchard's own. Otherwise attaching a folder would give away the right to decide.
 2. **The owner confirms it for a project.** The page shows each checkpoint with the suggestion, its conditions and what the project says now. The owner can change each one, stricter or looser, and then confirms all of it with one tap. That list is the only one that counts. It overrules the workflow in both directions, because the owner set it.
-3. **It is for exactly what was on screen:** the project, the folder the pack comes from, the phases with all their words, the suggestions, the text that a design starts from, the skills that the phases name, and the pack's own skill for the Lead if it brings one. If any of these changes, new tasks ask the owner again, with before and after. So nobody gets a softer review by editing a file, or by a second pack of the same name. Orchard's own skill for the Lead comes with the program and does not ask again.
+3. **It is for exactly what was on screen:** the project, the account of its Lead, and the whole text of the workflow: the phases with all their words, the suggestions, the text that a design starts from, and the skills that the phases name. If any of the text changes, new tasks ask the owner again. The page says that the workflow has changed since and what changed, and one tap gives the right again. So nobody gets a softer review by editing a file. The folder of the pack does not count: if it moved, or a second one has the same text, nothing about what was confirmed is different. If the Lead gets another account, the owner decides until they give the right again, because another tool may judge worse and sees other data. Orchard's own skill for the Lead comes with the program and does not ask again.
 4. **What a task keeps and what is confirmed are two things.** The task keeps its workflow for good. What is confirmed is looked up at each decision. So taking it back reaches a task with an old workflow too.
-5. **Only the owner changes it.** No agent has a tool for it, and a new choice of account for the Lead shows what that account could then decide.
+5. **Only the owner changes it.** No agent has a tool for it, and a new account for the Lead gets nothing until the owner gives it the right.
 6. **The first tap of a task shows it,** for example "The Lead accepts Implement if all checks passed. You accept Review."
 
 **Taking it back** is one tap for a workflow or for the whole project. It counts at once: every open decision goes to the owner, and a yes that is on its way is refused. It stays refused if the owner gives the right again, because each setting has a new number. What the Lead accepted before stays and can be reopened as usual. Giving more counts from the next result on.
@@ -63,6 +63,7 @@ A phase can name these for the Lead. They are always about exactly the commit of
 - **A no is stronger than a later yes about the same commit.** Otherwise a Lead could ask until somebody agrees. **A repair ends it:** what was found on commit A says nothing about commit B. A clear review of B is enough, and an old one of A is not.
 - **A review needs a word that Orchard can read,** see [below](#the-word-of-a-review).
 - **A phase cannot ask for a review of its own changes,** because the review comes after it. The reader of a pack refuses that.
+- **`independent_review` only counts together with `checks_passed`** in the setting of a project. A review can say `clear` although a command of the project could not run for it.
 - **The owner's conditions are not in the file.** The owner may still accept with a failed check, as today, so `needs` beside `owner` is refused.
 
 ### The word of a review
@@ -100,8 +101,9 @@ Also with `lead`:
 3. A check failed, is missing or still runs, named or not. Accepting despite a check is the owner's alone.
 4. The Lead wrote any part of it, in this run or an earlier one, or nobody can tell who did. Whoever made a result never accepts it.
 5. Saying yes to a design would close an open question that only the owner can answer.
-6. Agents said no three times in a row at this checkpoint. A decision of the owner starts the count again. This ends an endless back and forth.
-7. The Lead hands it up, cannot run, or did not decide [within 15 minutes](../../crates/core/src/lead.rs). An idle Lead is never a yes.
+6. Agents said no three times in a row at this checkpoint. A decision of the owner starts the count again. This ends an endless back and forth. It comes together with the "no" of the Lead.
+7. A run that started by itself made it. The right covers what the owner set going, and not a chain that goes on without them.
+8. The Lead hands it up, cannot run, or did not decide [within 15 minutes](../../crates/core/src/lead.rs). An idle Lead is never a yes.
 
 ## What "unsure" is
 
@@ -112,7 +114,11 @@ A Lead can always say that it is unsure, but it can also be sure and wrong. So w
 | Accept | The result names a gap |
 | | A review of this commit found something, or gave no clear word |
 | | In this phase the Lead answered a question itself. It would accept what rests on its own reading. |
-| Design, and accept in a task with such a design | It says something under Money, Permissions, Personal data or Release. An empty heading is no sign. |
+| | The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`. See [what a worker can weaken](#what-a-worker-can-weaken). |
+| | Orchard cannot tell what the change touches, because nobody knows where the work began |
+| | A check changed or ran again after Orchard looked at the change |
+| | The Lead cannot read all of the change, because it is too long or no text, or Orchard cannot read it |
+| Design, and accept in a task with such a design | It says something under Money, Permissions, Personal data or Release. An empty heading is no sign, and neither is one with only "None", "Nothing" or "No". If Orchard cannot tell what stands under which heading, one of these words anywhere is the sign. |
 | Design | It changes Outcome, Acceptance or Scope of a design that the owner approved |
 
 Most honest results name a gap, so this choice still asks often. That is meant: a gap is the worker's own doubt. If it asks too often, `lead` with conditions is the better choice, not a worker that hides its gaps. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks.
@@ -126,7 +132,7 @@ The Lead gets one tool, for one open checkpoint at a time: yes, no with a note, 
 - the number of the setting, and the run and the account of the Lead,
 - everything that would send it to the owner.
 
-If something changed, nothing happens and the Lead reads again. What the Lead is told in its instructions only helps it to ask well.
+If something changed, nothing is accepted and the owner has it from then on. What the Lead is told in its instructions only helps it to ask well.
 
 **Kept with each decision,** and never changed later:
 
@@ -135,7 +141,40 @@ If something changed, nothing happens and the Lead reads again. What the Lead is
 - the commit, the approval, each check with its attempt, each review with its run and its word, and the gaps,
 - the reason of the Lead in its own words, or why it went to the owner.
 
+Today each decision of the owner keeps the number of the setting that counted, each check with its attempt, and each review of the same commit with its word. The result itself has the commit, the approval and the gaps.
+
 The page then says "Accepted by the Lead", with this below it. Such decisions are news and not under "Needs you".
+
+### Ways around the owner
+
+What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built, and so is the [step that stores the answer](../../crates/store/src/lead_accepts.rs), with a [test](../../journeys/lead-accepts.rs) for each way that ends there. The Lead's [tool](../../contracts/worker-tools/README.md#the-lead-and-a-result) ends in it. A [route](005-join.md) gives the right and no page does yet, so nothing comes to it.
+
+| Way | What stops it |
+|---|---|
+| Accept without a setting, after it was taken back, or with its old number after it was given again | The number is compared from the moment Orchard finds the result until the step that stores the answer |
+| Accept a phase, a workflow or a project that the setting does not cover | It counts for one phase, one text and one project. The Host reads the workflow and its marks from the pack and never from the page. |
+| Accept something else than it read, or what its tool cut away | It reads in [parts that no tool cuts](../../contracts/worker-tools/README.md#the-lead-and-a-result), and its yes is refused until it was given all of them. Its answer names one result, which has one commit and one approval. Checks and reviews are read again in the step that stores it, and a check that ran again is another one. If an earlier review is replaced, that outdates every later result. |
+| Accept despite a check | Its tool has no word for it, and any check that did not pass goes to the owner |
+| Accept its own work | Only a worker of a phase makes a result, and only the project's Lead has the tool. A run never changes between the two. |
+| Steer the review, or accept what rests on its own answer | An answer of the Lead in that phase sends the result to the owner, until the owner answered it themselves |
+| Accept the review of a pull request, whose author can steer what the reviewer says | [Only the owner accepts it](016-review-of-others.md#the-code-of-somebody-else), whatever the setting says |
+| Pass over a doubt | [The Host looks for the signs](#what-unsure-is), not the Lead |
+| Give itself the right | No tool changes a setting. A list of tasks or a pack only suggests. |
+| Tire the owner out | After three times "no" the owner decides. This comes with the "no" of the Lead. |
+| Come late | An ended run is refused, and a repeated call decides once |
+| Start more than the owner allowed | A yes starts nothing, except what the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). It sends nothing. |
+| Go on while the project or the task is paused, or after the task was dropped | It gets no result then, and what it already has goes to the owner. It does not come back afterwards. |
+| Decide while the owner is at it | Whoever is stored first counts. After a decision, a note or "I decide this" of the owner the Lead is refused, and its answer is not kept for later. If the Lead was first, the owner can reopen it. That a page is open is no sign, because Orchard cannot tell who looks. |
+| Work on another account than the owner had in mind | The setting names the account. On another one the owner decides until they give the right again. |
+
+### What a worker can weaken
+
+The owner chooses the command of a check. What it runs lies in the repository, so a worker can change a test in the same change that it is meant to try. "Passed" then says less than it seems. **No program can tell a good change of a test from a bad one.** So Orchard does what it can tell [by names](../../crates/core/src/touched.rs):
+
+- **The owner decides** if the change touches a file whose name stands in the command, such as `check.mjs`, or one that agents follow. Only the name counts, in any case. So `cd web && ./check.sh` needs nobody who understands a shell, and a file with the same name in another folder asks once too often.
+- **The Lead and the page name** every changed test, script and setting, as far as its name says so. That sends nothing to the owner, because most good changes touch a test.
+
+**This stays open:** a script that the named one calls, a file in a folder that the command names (`bats checks/`), one that the command names in another way (`python -m tools.check`, `make -fcheck.mk`), one that a tool finds by itself, a test with an unusual name, and code that behaves differently while it is tried. `make check` with a changed `Makefile` and `npm test` with a changed `package.json` are such cases: the Lead and the page name these files, and the owner is not asked. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
 
 ## Ready, merge and deploy
 
@@ -158,26 +197,28 @@ They fit in as a list after the last phase, each with its own choice and conditi
 Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choice yet. Four pull requests, in this order:
 
 1. **The word of a review.** Built.
-2. **The setting of a project, and the record of each decision.** Still nobody but the owner decides. The page shows who accepts each phase, with the suggestion of the workflow beside it.
-3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation.
+2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs), with the [routes](../../crates/host/src/orchard/accepts.rs) to see it, set it and take it back. They also say why no result ever reaches the Lead by itself, by the same rule that starts it, and what is different in a workflow that was edited since. Still nobody but the owner decides. The page says so, and shows what a workflow suggests. **It does not offer the setting yet.** A tap on it would do nothing today and would become a real right with an update, without another look.
+3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page. The yes and the handing up are built. "No" comes as its own step.
 4. **A fourth choice, "the checks",** so that it can be left out.
 
 | Question | For now |
 |---|---|
 | What can be handed over | Only accepting a result. A design stays with the owner. |
 | To whom | Only "The Lead, and you when it is unsure". "The Lead" without doubts comes after it was counted what reaches the owner. |
-| Does a result start a Lead? | By the [rule for questions](003-dispatch.md): on another account if the owner allowed it, and never on a Claude plan. There it decides while it runs, or after "Ask the Lead". Otherwise the result goes to the owner. |
+| Does a result start a Lead? | By the [rule for questions](003-dispatch.md): on another account if the owner allowed it, and never on a Claude plan. There it gets none today, also while it runs, and the owner decides. |
 | What does a yes start? | Nothing. The next phase needs a tap, or a start that the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). |
 
 **"The checks" means that Orchard accepts a result by itself** if every check passed and the result names no gap. Accepting before the review only says "good enough to be reviewed", and this costs no run of a model. It is off everywhere until the owner sets it for one phase of one workflow in one project, and nothing recommends it by a tick that is already there. It is never offered for a phase marked as the review or for the last phase of a task, because what is accepted there can be sent. It never holds if the project has no check, if nobody has seen one of them run, or if one was skipped.
 
-**What the setting keeps:** the project, the exact workflow, the choice and conditions of each phase, its number, who set it and when, and when it was taken back. What each decision keeps is [above](#the-host-enforces-it).
+**What the setting keeps:** the project, the exact workflow, the choice and conditions of each phase, its number, who set it and when, and when it was taken back. It keeps the account of the Lead and the whole text of the workflow with its skills, and a task falls under it only if it keeps the same text. So an edited workflow asks again without comparing versions. A tap from a screen that is older than the newest setting is refused, also if that was taken back since. The text also holds Orchard's own skill for workers, so an update that changes that skill asks again too. The Lead's own skill of a pack is not in it. What each decision keeps is [above](#the-host-enforces-it).
 
 ## Open, for Drew
 
 **May "the checks" be a choice at all?** It is a right that nobody had before, so nothing of it is built before the other three.
 
-**May the Lead be started for such a decision?** Decision 003 lets a worker's question start a Lead, but never on a Claude subscription. If a decision is treated the same way, a Lead on Claude decides only while it runs, and everything else reaches the owner after all. Proposed: the tap that approves a task to [start by itself](003-dispatch.md#approving-a-task-may-start-it-later) also covers one start of the Lead for each result that it decides, if that tap named it with the account. It ends with that approval. Until Drew agrees, the rule for questions holds, and the owner can tap "Ask the Lead".
+**May the Lead be started for such a decision?** Decision 003 lets a worker's question start a Lead, but never on a Claude subscription. Today a decision is treated the same way, so a Lead on Claude gets no result at all, and the owner decides. Proposed: the tap that approves a task to [start by itself](003-dispatch.md#approving-a-task-may-start-it-later) also covers one start of the Lead for each result that it decides, if that tap named it with the account. It ends with that approval. Until Drew agrees, the rule for questions holds.
+
+**Later: a Lead that already runs.** Giving something to a run that the owner started is no start, so a Lead on Claude could have a result while it runs. That is a small change of its own, for questions and results together. If that run ends without a word, the result goes to the owner and starts nothing.
 
 ## Not chosen
 

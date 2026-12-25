@@ -112,6 +112,8 @@ time { white-space: nowrap; }
 .links .link::after { content: none; }
 input:not([type="radio"], [type="checkbox"]), textarea, select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--paper); }
 textarea { display: block; line-height: 1.5; resize: vertical; }
+/* A text by somebody else: all of it in sight. A browser without this takes the rows. */
+textarea.grows { field-sizing: content; }
 .design-text { font-family: var(--mono); font-size: 14px; }
 input[type="radio"], input[type="checkbox"] { appearance: none; flex: none; width: 18px; height: 18px; margin: 2px 0 0; border: 1.5px solid var(--ink); border-radius: 50%; display: grid; place-content: center; background: var(--paper); }
 input[type="checkbox"] { border-radius: 5px; }

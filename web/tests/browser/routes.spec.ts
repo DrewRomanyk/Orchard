@@ -3,10 +3,17 @@ import { expect, sidebar, test } from "./orchard.ts";
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 type Address = [address: string, heading: string, place: string | undefined];
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a pull request of others could be reviewed": [
+    ["#/projects/prj-orchard/review", "Review a pull request", "Orchard"],
+    ["#/projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12", "Review a pull request", "Orchard"],
+  ],
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
     ["#/work", "All work", "All work"],
     ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
+  ],
+  "from when a tool could read": [
+    ["#/connected-tools", "Connected tools", "Settings"],
   ],
   "from when initiatives got a page": [
     ["#/initiatives/i-handoff", "Nothing is lost when a worker stops", "Nothing is lost when a worker stops"],

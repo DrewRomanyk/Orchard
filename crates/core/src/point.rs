@@ -61,6 +61,8 @@ pub struct Task<'a> {
     /// since when the task is done, were about the old one.
     pub new_flag: bool,
     pub dropped: bool,
+    /// It only read a commit of somebody else, so nothing of it goes anywhere. Accepted is its end.
+    pub only_reads: bool,
     pub words: &'a [Word<'a>],
 }
 
@@ -154,13 +156,17 @@ impl<'a> Task<'a> {
     /// that is from now on. A source that cannot be read makes no news, and neither does one that
     /// says the same again or a flag that is not the task's any more. Asked once for each change.
     pub fn news(&self, said: Option<Point>) -> (Option<Point>, Option<News>) {
-        let most = if self.new_flag {
+        let most = if self.only_reads {
+            // Its end lets others go on, but nobody merged anything.
+            Point::Accepted
+        } else if self.new_flag {
             Point::Merged
         } else {
             Point::Done
         };
         let said = said.min(Some(most));
-        let furthest = |is: &dyn Fn(Point) -> bool| TOLD.into_iter().take_while(|p| is(*p)).last();
+        let told = || TOLD.into_iter().filter(|p| !self.only_reads || *p <= most);
+        let furthest = |is: &dyn Fn(Point) -> bool| told().take_while(|p| is(*p)).last();
         let reached = furthest(&|point| self.reads(point) == Reading::Reached);
         let stands = furthest(&|point| self.stands(point));
         let (point, said) = if reached > said {
@@ -202,7 +208,8 @@ impl<'a> Task<'a> {
     /// The points outside Orchard that `point` needs, itself included, in order.
     fn outside(&self, point: Point) -> impl Iterator<Item = Point> + use<> {
         let flag = self.flag.is_some();
-        let needed = move |p: &Point| *p <= point && (flag || *p == Point::Merged);
+        let any = !self.only_reads;
+        let needed = move |p: &Point| any && *p <= point && (flag || *p == Point::Merged);
         TOLD.into_iter()
             .filter(|p| *p > Point::Accepted)
             .filter(needed)
@@ -290,6 +297,9 @@ impl<'a> Task<'a> {
         if self.result.is_none() || !self.approved {
             return Err(NotTheirs::NotAccepted);
         }
+        if self.only_reads {
+            return Err(NotTheirs::NothingToMerge);
+        }
         if self.without_dropping(point) == Reading::NoFlag {
             return Err(NotTheirs::NoFlag);
         }
@@ -324,6 +334,8 @@ pub enum NotTheirs {
     OrchardKnows,
     /// There is no accepted result that it could be about.
     NotAccepted,
+    /// It only read what somebody else wrote.
+    NothingToMerge,
     NoFlag,
 }
 
@@ -526,6 +538,47 @@ mod tests {
             }
         }
         seen
+    }
+
+    /// Whoever waits for such a task goes on once it is accepted, whichever point they wait for.
+    #[test]
+    fn a_task_that_only_reads_is_done_once_it_is_accepted() {
+        let open = Task {
+            approved: true,
+            only_reads: true,
+            ..Task::default()
+        };
+        assert_eq!(
+            (open.reads(Point::Done), open.done(None, 1)),
+            (NotYet, None)
+        );
+        let accepted = Task {
+            result: Some("r1"),
+            ..open
+        };
+        assert_eq!(accepted.reads(Point::Merged), Reached);
+        assert_eq!(
+            accepted.stage(accepted.done(None, 7).is_some()),
+            Stage::Done
+        );
+        // It is told once, and not as a merge.
+        let (said, news) = accepted.news(Some(Point::DesignApproved));
+        let told = News {
+            point: Point::Accepted,
+            reads: Reached,
+        };
+        assert_eq!((said, news), (Some(Point::Accepted), Some(told)));
+        assert_eq!(accepted.news(said), (said, None));
+        let by_hand = accepted.owner_says(Point::Merged, true);
+        assert_eq!(by_hand.unwrap_err(), NotTheirs::NothingToMerge);
+        // Reopened, it is open again.
+        assert_eq!(open.done(Some(7), 9), None);
+        let (said, news) = open.news(said);
+        let undone = News {
+            point: Point::Accepted,
+            reads: NotYet,
+        };
+        assert_eq!((said, news), (Some(Point::DesignApproved), Some(undone)));
     }
 
     /// Nobody fails in this one, so it says what still stands.

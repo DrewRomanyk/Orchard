@@ -1,7 +1,7 @@
 //! The Host: sign-in, HTTP, the event stream, worker sessions and the MCP bridge.
 //!
 //! The owner's side is in [`owner`], a run's side in [`worker`], and that of a connected tool,
-//! which only reads, in [`reader`]. They share no route, no credential and no code path. What they
+//! which reads and leaves drafts, in [`reader`]. They share no route, no credential and no code path. What they
 //! do is behind [`desk`].
 
 pub mod bridge;
@@ -19,6 +19,7 @@ pub mod own_parts;
 mod owner;
 mod proof;
 mod reader;
+mod room_tools;
 mod run_file;
 mod schema;
 mod secret;
@@ -35,6 +36,7 @@ pub use feed::Feed;
 pub use files::Files;
 pub use proof::HostKey;
 pub use reader::ReaderTool;
+pub use room_tools::RoomTools;
 pub use run_file::RunFile;
 pub use secret::hash;
 pub use server::{Access, Host, Settings, own_name, routes};
