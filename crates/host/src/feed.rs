@@ -28,7 +28,7 @@ impl Default for Feed {
 }
 
 impl Feed {
-    /// Call this after the change is stored. Two empty lists mean that everything changed.
+    /// Call this after the change is stored. Empty lists only mean that everything changed.
     pub fn changed(&self, changed: Changed) {
         let mut history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
         let number = *self.newest.borrow() + 1;
@@ -70,6 +70,7 @@ fn everything() -> Changed {
     Changed {
         tasks: vec![],
         projects: vec![],
+        threads: vec![],
     }
 }
 
@@ -81,6 +82,7 @@ fn merge<'a>(changes: impl Iterator<Item = &'a Changed>) -> Changed {
         }
         add(&mut all.tasks, &change.tasks);
         add(&mut all.projects, &change.projects);
+        add(&mut all.threads, &change.threads);
     }
     all
 }
@@ -101,6 +103,7 @@ mod tests {
         Changed {
             tasks: vec![id.into()],
             projects: vec![],
+            threads: vec![],
         }
     }
 

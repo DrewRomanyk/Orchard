@@ -19,6 +19,7 @@ mod fault;
 mod first;
 mod fits;
 mod follow;
+mod held_room;
 mod incoming;
 mod lead;
 mod lists;
@@ -34,11 +35,13 @@ mod projects;
 mod readers;
 mod reading;
 mod repair;
+mod review_text;
 mod reviews;
 mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod threads;
 mod through;
 mod tool_logs;
 mod trials;
@@ -66,7 +69,7 @@ pub use previews::PREVIEW_PORTS;
 pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
-    Feed, HostKey, RoomTools,
+    Feed, Host, HostKey, RoomTools,
     by_use::{All, BY_USE, Is, Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
@@ -179,6 +182,8 @@ struct Outside {
     feed: Arc<Feed>,
     /// For runs whose own network leads only here and to their gateway.
     tools: RoomTools,
+    /// For runs in a closed room.
+    room_tools: RoomTools,
 }
 
 impl Deref for Orchard {
@@ -355,23 +360,18 @@ impl Orchard {
     }
 
     /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
-    pub async fn begin(
-        &self,
-        port: u16,
-        key: HostKey,
-        feed: Arc<Feed>,
-        tools: RoomTools,
-    ) -> Reply<()> {
+    pub async fn begin(&self, host: &Host<Self>, key: HostKey) -> Reply<()> {
         let outside = Outside {
-            port,
+            port: host.port(),
             key,
-            feed,
-            tools,
+            feed: host.feed(),
+            tools: host.tools_of_own_runs(),
+            room_tools: host.room_tools(),
         };
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }
-        self.tools.listens_at(port);
+        self.tools.listens_at(host.port());
         self.tell_readers().await?;
         self.store.end_old_drafts().await?;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
@@ -446,14 +446,16 @@ impl Orchard {
             }
             cursor = changes.cursor;
             self.maybe_free.notify_one();
-            let nothing = changes.tasks.is_empty() && changes.projects.is_empty();
-            // Two empty lists mean everything, so an empty change must not be sent.
+            let lists = [&changes.tasks, &changes.projects, &changes.threads];
+            let nothing = lists.iter().all(|list| list.is_empty());
+            // Empty lists only mean everything, so an empty change must not be sent.
             if changes.everything {
                 self.everything_changed();
             } else if !nothing && let Some(outside) = self.outside.get() {
                 outside.feed.changed(Changed {
                     tasks: changes.tasks,
                     projects: changes.projects,
+                    threads: changes.threads,
                 });
             }
             // Agents can write many lines in a moment.
@@ -467,6 +469,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![],
                 projects: vec![project.into()],
+                threads: vec![],
             });
         }
     }
@@ -476,6 +479,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![],
                 projects: vec![],
+                threads: vec![],
             });
         }
     }
@@ -613,11 +617,6 @@ impl Orchard {
         let accounts = self.store.accounts(SPACE).await?.into_iter();
         Ok(accounts.map(|account| (account.id, account.name)).collect())
     }
-}
-
-/// Nothing makes a run for one, so nobody sees this before the first step that does.
-fn no_threads_yet() -> Refusal {
-    Refusal::new(Problem::Failed, "This Orchard cannot run a thread yet.")
 }
 
 fn nothing_here(what: &str) -> Refusal {

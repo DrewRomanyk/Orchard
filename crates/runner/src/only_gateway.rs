@@ -16,15 +16,15 @@ use crate::{
     private::RunFolder,
     run::{GuardCommand, Launch},
     sandbox::{Sandbox, text},
-    way_out::{Reach, Secret, Tools, WayOut, allows, local, why_not_there},
+    way_out::{Route, Secret, Tools, WayOut, allows, local, why_not_there},
 };
 
 /// Where the program of a run may go.
 pub struct Goal<'a> {
     /// The name and the port of the gateway, in small letters.
     pub server: &'a str,
-    /// Where the owner confirmed that it is.
-    pub reach: Reach,
+    /// How the owner confirmed that it is reached.
+    pub route: Route,
     /// Those of this run, with what else its program asks of Orchard.
     pub tools: Tools,
     pub run: &'a RunFolder,
@@ -38,17 +38,18 @@ impl OnlyGateway {
     /// Whether this kind of system can do it at all.
     pub const EXISTS: bool = cfg!(target_os = "linux");
 
-    /// Why no run could ever reach this server at this place, however the computer is set up. `tools`
-    /// is the port of the Host.
-    pub fn never(server: &str, reach: Reach, tools: u16) -> Option<String> {
-        allows(server, reach, tools)
+    /// Why no run could ever reach this server that way, however the computer is set up. `tools` is
+    /// the port of the Host.
+    pub fn never(server: &str, route: &Route, tools: u16) -> Option<String> {
+        allows(server, route, tools)
             .err()
             .map(|why| why.to_string())
     }
 
-    /// Why a run could not get to this server now, looked up once and within `limit`.
-    pub fn why_not_there(server: &str, reach: Reach, limit: Duration) -> Option<WhyNot> {
-        why_not_there(server, reach, limit)
+    /// Why a run could not get to this server now, looked up once and within `limit`. Behind a proxy
+    /// it looks up the proxy and never the server.
+    pub fn why_not_there(server: &str, route: &Route, limit: Duration) -> Option<WhyNot> {
+        why_not_there(server, route, limit)
     }
 
     /// Builds such a network and a sandbox in it, and refuses with the reason and the next step if
@@ -69,12 +70,12 @@ impl OnlyGateway {
     ) -> Result<(Launch, Box<dyn Reader>)> {
         let Goal {
             server,
-            reach,
+            route,
             tools,
             run,
         } = goal;
-        allows(server, reach, tools.port)?;
-        let servers = BTreeMap::from([(server.to_owned(), reach)]);
+        allows(server, &route, tools.port)?;
+        let servers = BTreeMap::from([(server.to_owned(), route)]);
         let door = run.folder("door")?;
         let program = helper.program.canonicalize()?;
         let (bwrap, mut args) = self.0.around_tool(&launch.folder)?;

@@ -59,6 +59,10 @@ name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 
 [[test]]
+name = "start-a-thread"
+path = "../../journeys/start-a-thread.rs"
+
+[[test]]
 name = "what-is-told"
 path = "../../journeys/what-is-told.rs"
 
@@ -69,6 +73,10 @@ path = "../../journeys/plugin-runs.rs"
 [[test]]
 name = "run-through-a-plugin"
 path = "../../journeys/run-through-a-plugin.rs"
+
+[[test]]
+name = "run-in-a-room"
+path = "../../journeys/run-in-a-room.rs"
 
 [[test]]
 name = "killed-host"

@@ -55,6 +55,8 @@ pub struct OfferView {
     pub because: String,
     /// What the Lead wrote when it handed it up.
     pub note: String,
+    /// What it would ask the worker to change. Only the owner sends something to a worker.
+    pub repair: String,
     pub touched: Touched,
 }
 
@@ -383,17 +385,19 @@ impl Store {
         Ok(LeadAnswer::Done)
     }
 
-    /// The Lead leaves a result to the owner, with a note, such as what it recommends.
+    /// The Lead leaves a result to the owner, with a note, such as what it recommends. `repair` is
+    /// what it would ask the worker to change, and can be empty. It reaches no worker from here.
     pub async fn hand_up_result(
         &self,
         lead: &Worker,
         result: &str,
         note: &str,
+        repair: &str,
         policy: RoutePolicy,
     ) -> Result<LeadAnswer> {
-        let (space, note) = (&lead.space, note.trim());
+        let (space, note, repair) = (&lead.space, note.trim(), repair.trim());
         let mut tx = self.write().await?;
-        if let Err(answer) = open_for(&mut tx, lead, result, Some(note), policy).await? {
+        if let Err(answer) = open_for(&mut tx, lead, result, Some((note, repair)), policy).await? {
             tx.commit().await?;
             return Ok(answer);
         }
@@ -407,8 +411,9 @@ impl Store {
             "The Lead leaves it to you.",
         )
         .await?;
-        sqlx::query("UPDATE result_offers SET lead_note=? WHERE space=? AND result=?")
+        sqlx::query("UPDATE result_offers SET lead_note=?, repair=? WHERE space=? AND result=?")
             .bind(note)
+            .bind(repair)
             .bind(space)
             .bind(result)
             .execute(&mut *tx)
@@ -440,21 +445,22 @@ impl Store {
 
     /// `None` if no setting ever gave it to a Lead.
     pub async fn result_offer(&self, space: &str, result: &str) -> Result<Option<OfferView>> {
-        let row: Option<(bool, String, String, String)> = sqlx::query_as(
+        let row: Option<(bool, String, String, String, String)> = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=o.space
                 AND q.result=o.result),
-            coalesce(owner_because,''), lead_note, touched
+            coalesce(owner_because,''), lead_note, repair, touched
             FROM result_offers o WHERE space=? AND result=?",
         )
         .bind(space)
         .bind(result)
         .fetch_optional(&self.0)
         .await?;
-        let view = |(with_lead, because, note, touched): (bool, String, String, String)| {
+        let view = |(with_lead, because, note, repair, touched): (_, _, _, _, String)| {
             Ok(OfferView {
                 with_lead,
                 because,
                 note,
+                repair,
                 touched: read(&touched)?,
             })
         };
@@ -497,12 +503,12 @@ async fn for_lead(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result
 }
 
 /// A result that this very run of the Lead was given and that it may still answer. `handed_up` is its
-/// note, or `None` for a yes.
+/// note and what it would ask the worker to change, or `None` for a yes.
 async fn open_for(
     tx: &mut SqliteConnection,
     lead: &Worker,
     result: &str,
-    handed_up: Option<&str>,
+    handed_up: Option<(&str, &str)>,
     policy: RoutePolicy,
 ) -> Result<std::result::Result<(Proposal, Offered), LeadAnswer>> {
     let space = &lead.space;
@@ -510,9 +516,19 @@ async fn open_for(
         return Ok(Err(LeadAnswer::Fenced));
     }
     withdraw_refused(tx, lead, policy).await?;
-    type Row = (i64, String, String, Option<String>, String, bool, bool);
+    type Row = (
+        i64,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        bool,
+        bool,
+    );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT o.setting, o.touched, o.checks, o.owner_because, o.lead_note, EXISTS (SELECT 1 FROM lead_queue q
+        "SELECT o.setting, o.touched, o.checks, o.owner_because, o.lead_note, o.repair,
+        EXISTS (SELECT 1 FROM lead_queue q
             WHERE q.space=o.space AND q.result=o.result AND q.lead=d.phase) AS open,
         EXISTS (SELECT 1 FROM result_decisions x JOIN results r ON r.space=x.space AND r.id=x.result
             WHERE x.space=o.space AND x.result=o.result AND x.role='lead'
@@ -529,12 +545,12 @@ async fn open_for(
     .bind(lead.generation)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((number, touched, checks, because, note, open, decided)) = row else {
+    let Some((number, touched, checks, because, note, repair, open, decided)) = row else {
         return Ok(Err(LeadAnswer::Missing));
     };
     let is_repeat = match handed_up {
         None => decided,
-        Some(now) => !now.is_empty() && now == note,
+        Some(now) => !now.0.is_empty() && now == (&*note, &*repair),
     };
     if is_repeat {
         // The answer to the first call was lost.

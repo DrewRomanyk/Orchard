@@ -458,12 +458,27 @@ fn try_inside(
     if output.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&output.stderr);
-    let said = said.lines().next().unwrap_or("nothing").trim();
-    refused(format!(
-        "it has to hand over its ports, and an agent has to close in its own commands there. This \
-         system does not let it. It said: {said}"
+    refused(no_second(
+        &String::from_utf8_lossy(&output.stderr),
+        &setting,
     ))
+}
+
+/// Why there is no sandbox inside the first one, which was built before.
+fn no_second(said: &str, setting: &dyn Fn(&str) -> Option<String>) -> String {
+    let said = said.lines().next().unwrap_or("nothing").trim();
+    let hint = match setting(APPARMOR).is_some_and(|text| text.trim() == "1") {
+        true => {
+            " Ubuntu's profile for bubblewrap allows one sandbox and none inside of it. An \
+             administrator can allow that too, but it opens something: see `One sandbox inside \
+             another` in docs/start-on-linux.md."
+        }
+        false => "",
+    };
+    format!(
+        "it has to hand over its ports, and an agent has to close in its own commands there. This \
+         system does not let it.{hint} It said: {said}"
+    )
 }
 
 fn ask_inside(
@@ -689,6 +704,19 @@ mod tests {
             assert!(said.contains(step), "{settings:?}: {said}");
             assert!(!said.contains('\n'), "{said}");
         }
+    }
+
+    #[test]
+    fn ubuntu_has_a_next_step_for_a_second_sandbox_too() {
+        let said = no_second("bwrap: No\nmore", &|name| {
+            (name == APPARMOR).then(|| "1\n".into())
+        });
+        let next = "see `One sandbox inside another` in docs/start-on-linux.md.";
+        assert!(
+            said.contains(next) && said.ends_with(" It said: bwrap: No"),
+            "{said}"
+        );
+        assert!(!no_second("", &|_| None).contains("Ubuntu"));
     }
 
     #[test]

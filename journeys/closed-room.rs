@@ -1,6 +1,6 @@
 //! A program in a closed room works with Orchard's tools through the real `orchard mcp`, against a
-//! real Host, and looks for a way to anything else of that Host. The Host does not start such rooms
-//! by itself yet, so this test does. What is behind the Host is a stand-in.
+//! real Host, and looks for a way to anything else of that Host. This test starts the
+//! room itself, and `run-in-a-room` has whole runs. What is behind the Host is a stand-in.
 #![cfg(target_os = "linux")]
 
 mod host;
@@ -12,13 +12,13 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    sync::mpsc::Receiver,
+    sync::{Arc, Mutex, mpsc::Receiver},
     thread::sleep,
     time::{Duration, Instant},
 };
 
 use host::{LEAD, Running, WORKER};
-use orchard_host::{Limits, desk::Role};
+use orchard_host::{AboutSessions, Limits, desk::Role};
 use orchard_runner::{
     AgentRoom, Event, GuardCommand, Name, Needs, Reach, Run, RunFolder, Tools, contract::RoomPlan,
 };
@@ -29,12 +29,12 @@ use serde_json::{Value, json};
 const START: &str = r#"
 import json, os, socket, subprocess, sys, time
 PORT, ORCHARD = ...
-def raw(method, path, token, name, extra=""):
+def raw(method, path, token, name, extra="", body=""):
     try:
         with socket.create_connection(("127.0.0.1", PORT), 10) as one:
             one.settimeout(10)
             token = f"Authorization: Bearer {token}\r\n" if token else ""
-            one.sendall(f"{method} {path} HTTP/1.1\r\nHost: {name}\r\n{token}{extra}Connection: close\r\n\r\n".encode())
+            one.sendall(f"{method} {path} HTTP/1.1\r\nHost: {name}\r\n{token}{extra}Connection: close\r\n\r\n{body}".encode())
             return b"".join(iter(lambda: one.recv(4096), b"")).decode()
     except OSError as error: return "no " + type(error).__name__
 def code(answer): return answer[9:12]
@@ -53,6 +53,8 @@ struct Stage {
     host: Running,
     dir: tempfile::TempDir,
     root: PathBuf,
+    /// What the owner would have been told about its sessions.
+    told: Arc<Mutex<Vec<AboutSessions>>>,
 }
 
 impl Stage {
@@ -66,6 +68,7 @@ impl Stage {
             host: Running::start(Limits::default()),
             dir,
             root,
+            told: Arc::default(),
         }
     }
 
@@ -90,6 +93,8 @@ impl Stage {
         };
         let private = at("private");
         let run = RunFolder::open(&at("private/runs"), &Name::new("p1-1").unwrap()).unwrap();
+        let told = self.told.clone();
+        let tell = move |about| told.lock().unwrap().push(about);
         let room = AgentRoom::try_out(&private, &command("room")).unwrap();
         let needs = Needs {
             plan: &plan,
@@ -103,7 +108,7 @@ impl Stage {
             reach: &BTreeMap::<String, Reach>::new(),
             tools: Tools {
                 port: self.host.port,
-                take: self.host.room_tools.of(WORKER),
+                take: self.host.room_tools.of_one_session(WORKER, tell),
             },
         };
         room.start(&needs, &command("guard"), &command("room"))
@@ -162,7 +167,7 @@ def through(server):
         one.sendall(f"CONNECT {{server}} HTTP/1.1\r\n\r\n".encode()); return one.recv(99).decode()[9:12]
 print(json.dumps({{
     "listed": "get_brief" in listed, "brief": brief.get("isError", False),
-    "own": code(raw("GET", "/worker/tools", own, address)),
+    "own": bridge.ask("tools/list", {{}})["result"]["tools"] != [],
     "another run": [code(raw("GET", "/worker/tools", other, address)),
         code(raw("POST", "/worker/tools/finish", other, address, "Content-Length: 0\r\n")),
         code(raw("GET", "/worker/tools", None, address)), code(raw("GET", "/worker/tools", "", address)),
@@ -180,7 +185,7 @@ print(json.dumps({{
     let said = told(&events);
     assert_eq!(said["listed"], true, "{said}");
     assert_eq!(said["brief"], false);
-    assert_eq!(said["own"], "200");
+    assert_eq!(said["own"], true);
     assert_eq!(said["another run"], json!(vec!["403"; 5]));
     assert_eq!(
         said["other routes"],
@@ -207,6 +212,93 @@ print(json.dumps({{
         ("Authorization", format!("Bearer {LEAD}")),
     ];
     assert_eq!(ask("/worker/tools", lead), 200);
+}
+
+/// What each test of the sessions begins with. `name` is what a product says of its session.
+const SESSIONS: &str = r#"
+file = os.path.dirname(__file__) + "/own"
+def lists(bridge): return len(bridge.ask("tools/list", {})["result"]["tools"]) > 0
+def saves(bridge, name=None):
+    meta = {} if name is None else {"_meta": {"sessionId": name}}
+    said = bridge.ask("tools/call", {"name": "save_progress", "arguments": {"note": "x"}, **meta})["result"]
+    return said["content"][0]["text"][:200] if said["isError"] else "saved"
+"#;
+const REFUSED: &str = "Orchard's tools for this run belong to another session. Nothing was done. \
+                       End your turn now.";
+
+/// A product can start the tools for a second agent in the same room, with the same token. And it
+/// can start them again for the same one, for a helper or after a long pause.
+#[test]
+fn only_the_session_that_calls_a_tool_first_has_the_tools_of_a_room() {
+    let stage = Stage::new();
+    let program = r#"
+helper, agent, second = Bridge(file), Bridge(file), Bridge(file)
+said = {"lists": [lists(one) for one in (helper, agent, second)]}
+said["own"] = [saves(helper, "one"), saves(agent, "one")]
+said["others"] = [saves(second, name) for name in ("two", None, "", 7, "o" * 1001)] + [saves(agent, "two")]
+for one in (helper, agent): one.it.stdin.close(); one.it.wait()
+said["later"] = [saves(Bridge(file), "one"), saves(Bridge(file), "two"), lists(second)]
+print(json.dumps(said), flush=True)
+"#;
+    let (_run, events) = stage.play(&format!("{SESSIONS}{program}"));
+    let said = told(&events);
+    assert_eq!(said["lists"], json!([true, true, true]), "{said}");
+    assert_eq!(said["own"], json!(["saved", "saved"]), "{said}");
+    assert_eq!(said["others"], json!(vec![REFUSED; 6]), "{said}");
+    assert_eq!(said["later"], json!(["saved", REFUSED, true]), "{said}");
+    assert_eq!(
+        *stage.told.lock().unwrap(),
+        [AboutSessions::Another],
+        "once"
+    );
+}
+
+/// Then Orchard cannot tell them apart, and an honest run counts for more than one that is mixed up.
+#[test]
+fn calls_that_name_no_session_are_all_from_the_same_one() {
+    let stage = Stage::new();
+    let program = r#"
+helper, agent = Bridge(file), Bridge(file)
+print(json.dumps([saves(helper), [saves(agent, name) for name in (None, "", 7, "o" * 1001)], saves(agent, "one")]), flush=True)
+"#;
+    let (_run, events) = stage.play(&format!("{SESSIONS}{program}"));
+    assert_eq!(told(&events), json!(["saved", vec!["saved"; 4], REFUSED]));
+    let expected = [AboutSessions::CannotTell, AboutSessions::Another];
+    assert_eq!(*stage.told.lock().unwrap(), expected);
+}
+
+/// Both have a running tool already, so their calls come as close together as two sessions can.
+#[test]
+fn of_two_sessions_that_call_at_once_one_has_the_tools() {
+    let stage = Stage::new();
+    let program = r#"
+import threading
+start, said = threading.Barrier(2), {}
+def calls(bridge, name): start.wait(); said[name] = saves(bridge, name)
+both = [threading.Thread(target=calls, args=(Bridge(file), name)) for name in ("one", "two")]
+for one in both: one.start()
+for one in both: one.join()
+print(json.dumps(sorted(said.values())), flush=True)
+"#;
+    let (_run, events) = stage.play(&format!("{SESSIONS}{program}"));
+    assert_eq!(told(&events), json!([REFUSED, "saved"]));
+    assert_eq!(stage.host.desk.done(), ["save x"]);
+}
+
+/// After a lost answer `orchard mcp` asks the same again, with the same number.
+#[test]
+fn a_repeated_call_from_a_room_counts_once() {
+    let stage = Stage::new();
+    let program = r#"
+def tells(call, session):
+    body = json.dumps({"expected": "e", "observed": "o", "impact": "none"})
+    extra = f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\nX-Orchard-Call: {call}\r\nX-Orchard-Session: {session * 64}\r\n"
+    return code(raw("POST", "/worker/tools/submit_feedback", "worker-token", f"127.0.0.1:{PORT}", extra, body))
+print(json.dumps([tells("one", "a"), tells("one", "a"), tells("one", "b"), tells("two", "a")]), flush=True)
+"#;
+    let (_run, events) = stage.play(program);
+    assert_eq!(told(&events), json!(["200", "200", "403", "200"]));
+    assert_eq!(stage.host.desk.done(), ["feedback e", "feedback e"]);
 }
 
 /// The proxy, its unfinished questions and the tools, all at once.

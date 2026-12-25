@@ -49,7 +49,7 @@ const line = (text: string) => {
 };
 
 /** Everything that needs the owner now. */
-export function needsOf({ items, leads, proposals, drafts, asks }: Pick<Inbox, "items" | "leads" | "proposals" | "drafts" | "asks">, initiatives: InitiativeSummary[], projects: Project[]): Need[] {
+export function needsOf({ items, leads, proposals, drafts, asks, threads }: Pick<Inbox, "items" | "leads" | "proposals" | "drafts" | "asks" | "threads">, initiatives: InitiativeSummary[], projects: Project[]): Need[] {
   const inProject = (what: string, id: string) => [what, ...projects.filter((one) => one.id === id).map((one) => line(one.name))].join(" · ");
   return [
     ...items.filter(({ section }) => section === "needs_you").map((item) => ({
@@ -77,6 +77,12 @@ export function needsOf({ items, leads, proposals, drafts, asks }: Pick<Inbox, "
       title: inProject("Lead", id),
       body: "Your message waits until you start the Lead",
       to: NEEDS_YOU,
+    })),
+    ...threads.map((id) => ({
+      thing: JSON.stringify(["thread", id]),
+      title: "Thread",
+      body: "Your message waits until you start an agent",
+      to: href(["threads", id]),
     })),
     ...initiatives.filter(({ id }) => asks.includes(id)).map(({ id, name, projectId }) => ({
       thing: JSON.stringify(["initiative", id]),

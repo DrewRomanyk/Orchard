@@ -92,7 +92,7 @@ function One({ plugin }: { plugin: Plugin }) {
           )}
           <Runs plugin={plugin} />
           <p className="font-semibold"><Inert text={plugin.reach} /></p>
-          <p>Your yes holds until something in its folder, its command or what it gets changes. To end it, start Orchard without <Mono text={`--runner ${plugin.folder}`} />.</p>
+          <p>Your yes holds until something in its folder, its command or what it gets changes. It rests while Orchard runs without <Mono text={`--runner ${plugin.folder}`} />.</p>
           <Agree plugin={plugin} />
         </>
       ) : (
@@ -249,7 +249,7 @@ function Accept({ account, risk: { says, number, acceptedAt } }: { account: Acco
     id: "the account", name: "the name", says: "what cannot be proven",
     risk: (_, now) => (now.number === own ? undefined : "whether you accepted it"),
   });
-  const accept = !shown.facts?.risk.accepted;
+  const accept = !(shown.facts?.risk.accepted ?? acceptedAt !== undefined);
   return (
     <Act look={accept ? "go" : "plain"} change={change} shown={shown} onAct={(was) => {
       setOwn(was.risk.number + 1);
@@ -263,13 +263,19 @@ function Accept({ account, risk: { says, number, acceptedAt } }: { account: Acco
 }
 
 /** Before a start on an account of a plugin, of a worker or of a project's Lead. */
-export function Through({ account, who }: { account: Account; who: "worker" | "Lead" }) {
+const WHAT_STARTS = {
+  worker: "This one starts. Nothing else starts in this task after it",
+  Lead: "The Lead starts this time, but not again",
+  thread: "This one starts. Nothing else starts in this thread after it",
+};
+
+export function Through({ account, who }: { account: Account; who: "worker" | "Lead" | "thread" }) {
   return account.plugin !== undefined && (
     <>
       <FullAccess reach={account.reach} />
       {account.risk && account.risk.acceptedAt === undefined && (
         <p className="note">
-          <Inert text={account.risk.says} /> {who === "worker" ? "This one starts. Nothing else starts in this task after it" : "The Lead starts this time, but not again"} until you accept that on <Accounts />.
+          <Inert text={account.risk.says} /> {WHAT_STARTS[who]} until you accept that on <Accounts />.
         </p>
       )}
     </>

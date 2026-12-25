@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { Thread } from "../api/types.ts";
 import type { State } from "./state.ts";
 
 // Drawn for Orchard on a field of 16 by 16. Filled and amber needs the owner. A ring does not. The shape
@@ -39,6 +40,11 @@ export function Glyph({ state }: { state: State | "complete" }) {
       {shape}
     </svg>
   );
+}
+
+/** Only what waits or is at work has a sign. The names of the others stay in line. */
+export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread, "status" | "waits"> }) {
+  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <span className="size-4 shrink-0" />;
 }
 
 /** Orchard's own sign, as in the tab. */

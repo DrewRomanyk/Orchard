@@ -25,7 +25,7 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
-use crate::{ReaderTool, reader::PERHAPS_LEFT};
+use crate::{ReaderTool, reader::PERHAPS_LEFT, secret::hash};
 use link::Failure;
 pub(crate) use link::Link;
 pub use link::Speaks;
@@ -335,7 +335,12 @@ impl Bridge {
             Ok(tools) if !tools.iter().any(|tool| tool["name"] == name) => {
                 return Err(error(INVALID_PARAMS, &format!("Unknown tool: {name}")));
             }
-            Ok(_) => self.link.call(name, arguments, until).await,
+            Ok(_) => {
+                let session = session(params);
+                self.link
+                    .call(name, arguments, session.as_deref(), until)
+                    .await
+            }
             Err(failure) => Err(failure),
         };
         let ended = match &answer {
@@ -412,6 +417,19 @@ impl Bridge {
 
 fn meta<'a>(params: &'a Value, name: &str) -> Option<&'a Value> {
     params["_meta"].get(format!("io.modelcontextprotocol/{name}"))
+}
+
+/// Longer than any name of a session, and still nothing to hash for long.
+const LONGEST_SESSION: usize = 1000;
+
+/// Which session of the product calls, if it says so. MCP has no such field. Codex 0.180.0 sends it
+/// with each call, the same for an agent, its helpers and one that goes on after a pause. It is not
+/// documented, so `the_agent_and_its_helper_name_one_session` asks the real Codex. As a hash,
+/// because nobody needs the name itself.
+fn session(params: &Value) -> Option<String> {
+    let named = params["_meta"]["sessionId"].as_str()?;
+    let fits = !named.is_empty() && named.len() <= LONGEST_SESSION;
+    fits.then(|| hash(named))
 }
 
 /// Before anything else about a request, because the version decides what the rest means.

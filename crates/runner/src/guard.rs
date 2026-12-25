@@ -1,5 +1,5 @@
-//! The small process between the Host and an agent. The Host starts it as the leader of a new
-//! process group, records it, and only then says go. The `orchard` program runs [`main`] as a
+//! The small process between the Host and an agent. It leads a session and a process group of its
+//! own. The Host waits for that, records it, and only then says go. The `orchard` program runs [`main`] as a
 //! subcommand.
 
 use std::{
@@ -71,6 +71,9 @@ pub fn main(args: &[String]) -> ExitCode {
 }
 
 fn guard(record: &Path, around: Around) -> io::Result<ExitCode> {
+    // Away from the terminal that the Host was started in. An agent could type a command into that
+    // one, and it would run as the owner.
+    rustix::process::setsid()?;
     // The Host signals the whole group. The guard outlives that, to finish the job if the Host
     // dies halfway. If whoever started the Host ignores the ends of children, the system collects
     // them by itself, and a number could be used again before a signal to it. So those are caught

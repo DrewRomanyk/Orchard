@@ -70,7 +70,7 @@ const SIGN_INS: [(&str, &str, &str, &str); 3] = [
 
 pub(super) struct Rooms {
     /// The last try to build one on this computer, or why that failed.
-    tried: tokio::sync::Mutex<Option<(Instant, Result<(), String>)>>,
+    tried: tokio::sync::Mutex<Option<(Instant, Result<AgentRoom, String>)>>,
     searches: Searches,
 }
 
@@ -223,6 +223,20 @@ impl Facts {
             readable,
             servers,
         }
+    }
+
+    /// As the contract has it. `None` if a later Orchard no longer allows what is stored.
+    pub fn plan(&self) -> Option<RoomPlan> {
+        let servers: Vec<_> = self.servers.keys().collect();
+        let plan = serde_json::json!({
+            "program": self.program, "args": self.args, "readable": self.readable,
+            "servers": servers,
+        });
+        serde_json::from_value(plan).ok()
+    }
+
+    pub fn reach(&self) -> &BTreeMap<String, Reach> {
+        &self.servers
     }
 
     /// What is different from the room that the owner confirmed.
@@ -385,7 +399,7 @@ impl Orchard {
         for account in accounts.filter(|one| needs_one(one)) {
             let found = match self.try_a_room().await {
                 Err(why) => Err(why),
-                Ok(()) => {
+                Ok(_) => {
                     let end = *end.get_or_insert_with(|| Instant::now() + ALL);
                     self.ask_for_room(id, account, end).await?
                 }
@@ -395,8 +409,31 @@ impl Orchard {
         Some(rooms)
     }
 
+    /// The room of this one account as it is now, and what builds it. `None` if Orchard closes.
+    pub(super) async fn find_room(
+        &self,
+        id: &str,
+        account: &contract::Account,
+    ) -> Option<Result<(AgentRoom, Facts), String>> {
+        let room = match self.try_a_room().await {
+            Err(why) => return Some(Err(why)),
+            Ok(room) => room,
+        };
+        let found = self.ask_for_room(id, account, Instant::now() + ALL).await?;
+        Some(found.map(|facts| (room, facts)))
+    }
+
+    /// No room of this plugin's agents may hold any of these.
+    pub(super) fn closed_to(&self, id: &str) -> Vec<PathBuf> {
+        let others = self.attached.iter().filter(|one| one.id != id);
+        let others = others.map(|one| one.folder().to_owned());
+        let missing = self.missing.iter().map(|one| PathBuf::from(&one.folder));
+        let closed = [self.options.data.clone()].into_iter();
+        closed.chain(others).chain(missing).collect()
+    }
+
     /// Whether this computer can build one at all.
-    async fn try_a_room(&self) -> Result<(), String> {
+    async fn try_a_room(&self) -> Result<AgentRoom, String> {
         let mut tried = self.rooms.tried.lock().await;
         if let Some((at, last)) = &*tried
             && (last.is_ok() || at.elapsed() < UNFIT)
@@ -410,7 +447,7 @@ impl Orchard {
         };
         let built = blocking(move || AgentRoom::try_out(&private, &helper)).await;
         let built = match built {
-            Ok(built) => built.map(drop).map_err(|why| sentence(&why.to_string())),
+            Ok(built) => built.map_err(|why| sentence(&why.to_string())),
             Err(refusal) => Err(refusal.message),
         };
         *tried = Some((Instant::now(), built.clone()));
@@ -453,11 +490,7 @@ impl Orchard {
         if let Some(why) = unclear(&plan) {
             return Err(refused(why));
         }
-        let others = self.attached.iter().filter(|one| one.id != id);
-        let others = others.map(|one| one.folder().to_owned());
-        let missing = self.missing.iter().map(|one| PathBuf::from(&one.folder));
-        let closed = [self.options.data.clone()].into_iter();
-        let closed: Vec<PathBuf> = closed.chain(others).chain(missing).collect();
+        let closed = self.closed_to(id);
         let looked = blocking(move || {
             let closed: Vec<&Path> = closed.iter().map(|path| &**path).collect();
             let home = AgentRoom::allows(&plan, &closed, None)?;

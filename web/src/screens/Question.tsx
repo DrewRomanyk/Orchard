@@ -13,9 +13,10 @@ import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
-import { leadChanged, LOOK_FIRST, LookedAt, ranAs } from "./LeadRun.tsx";
+import { leadChanged, theLead } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
+import { LookedAt, lookFirst, ranAs } from "./Talk.tsx";
 import type { TaskView } from "./Task.tsx";
 import { cn } from "cn";
 
@@ -293,7 +294,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const [reviewed, setReviewed] = useConfirmed(shown);
   const off =
     account && notReady(account) ? notReady(account)
-    : lead.needsReview && !reviewed ? LOOK_FIRST
+    : lead.needsReview && !reviewed ? lookFirst({ is: "Lead" })
     : undefined;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
@@ -309,7 +310,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {lead.needsReview && <LookedAt project={view.task.projectId} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
+      {lead.needsReview && <LookedAt to={theLead(view.task.projectId, lead)} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}

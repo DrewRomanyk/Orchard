@@ -15,6 +15,8 @@ sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /et
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 ```
 
+Checks need no more than that. An account that you pay by use, and a plugin that asks for a closed room, need [one more step on Ubuntu](#one-sandbox-inside-another).
+
 Then [mise](https://mise.jdx.dev/installing-mise.html), which brings the right versions of everything else:
 
 ```sh
@@ -23,6 +25,23 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 A new login finds `mise` without the second line. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
+
+### One sandbox inside another
+
+**Only for an account that you pay by use, or a plugin with a closed room.** Orchard keeps the whole tool in a sandbox then, and the tool builds its own inside of it for its commands. Ubuntu's profile allows the first and refuses the second, with `No permissions to create new namespace`. Nothing starts then, and Orchard says why. These lines allow it, once, after the ones above:
+
+```sh
+for name in bwrap-userns-restrict unpriv_bwrap; do
+  echo 'allow px /usr/bin/bwrap -> bwrap,' | sudo tee -a "/etc/apparmor.d/local/$name"
+done
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+**This opens something, for every program and user of the machine.** Ubuntu keeps ordinary programs away from parts of the kernel that only an administrator uses, because attackers often found holes there. With these lines a program can still get there on purpose: it starts bubblewrap and puts itself in the place of `/usr/bin/bwrap` in that sandbox. We tried it, and it reached the kernel's firewall for a network of its own. That alone does not make it an administrator of the machine. Programs that do not know this way, such as `unshare`, are refused as before. So do this on a machine that only you use, and leave it if you do not need such an account.
+
+To take it back, remove that line from both files and run the last command again. Do not switch the protection off for the whole machine instead.
+
+Tried on 2026-12-24 on Ubuntu 24.04.5 with an ARM processor, its own kernel 6.8 and bubblewrap 0.9.0, also after a restart, with test programs and not with a real tool.
 
 ## 2. Get Orchard and build it
 

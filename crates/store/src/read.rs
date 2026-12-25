@@ -24,7 +24,7 @@ use crate::{
     pauses::{self, For, PauseView},
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
-    results::CheckShown,
+    results::{CheckShown, Finding},
     reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
@@ -42,6 +42,7 @@ macro_rules! models {
         AS models"
     };
 }
+pub(crate) use models;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountView {
@@ -202,6 +203,8 @@ pub struct ResultView {
     pub gaps: Vec<String>,
     /// How it ended if it is a review.
     pub review: Option<Word>,
+    /// The heaviest first.
+    pub findings: Vec<Finding>,
     pub at: String,
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
@@ -217,6 +220,8 @@ pub struct Offer {
     pub because: String,
     /// What the Lead wrote when it handed it up.
     pub note: String,
+    /// What it would ask the worker to change. The owner has not sent it.
+    pub repair: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -567,6 +572,7 @@ pub struct Changes {
     pub everything: bool,
     pub tasks: Vec<String>,
     pub projects: Vec<String>,
+    pub threads: Vec<String>,
 }
 
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
@@ -910,7 +916,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
             r.aside_files IS NOT NULL AS edits_kept, o.plugin, o.run, o.after,
-            o.let_go
+            o.room, o.let_go
             FROM workers w JOIN runs r USING(space,phase,generation)
             JOIN ran_on o USING(space,phase,generation)
             WHERE space=? AND state<>'replaced' AND (state='active' OR stopped=0
@@ -926,6 +932,7 @@ impl Store {
             let plugin: Option<String> = row.try_get("plugin")?;
             let run: Option<String> = row.try_get("run")?;
             let after: Option<String> = row.try_get("after")?;
+            let room: Option<String> = row.try_get("room")?;
             let let_go = row.try_get("let_go")?;
             Ok(Loose {
                 worker: Worker {
@@ -944,6 +951,7 @@ impl Store {
                     run,
                     let_go,
                     after,
+                    room,
                 }),
                 edits_kept: row.try_get("edits_kept")?,
             })
@@ -1005,20 +1013,26 @@ impl Store {
             everything: true,
             tasks: Vec::new(),
             projects: Vec::new(),
+            threads: Vec::new(),
         };
         let Some(after) = after.filter(|after| (0..=cursor).contains(after)) else {
             return Ok(changes);
         };
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT project,task FROM changes WHERE space=? AND seq>? ORDER BY seq")
-                .bind(space)
-                .bind(after)
-                .fetch_all(&mut *tx)
-                .await?;
-        changes.everything = rows.iter().any(|(p, t)| p.is_empty() && t.is_empty());
+        let rows: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT project, task, EXISTS (SELECT 1 FROM threads t
+                WHERE t.space=c.space AND t.id=c.project)
+            FROM changes c WHERE space=? AND seq>? ORDER BY seq",
+        )
+        .bind(space)
+        .bind(after)
+        .fetch_all(&mut *tx)
+        .await?;
+        changes.everything = rows.iter().any(|(p, t, _)| p.is_empty() && t.is_empty());
         if !changes.everything {
-            for (project, task) in rows {
-                if task.is_empty() {
+            for (project, task, is_thread) in rows {
+                if is_thread {
+                    changes.threads.push(project);
+                } else if task.is_empty() {
                     changes.projects.push(project);
                 } else {
                     changes.tasks.push(task);
@@ -1266,7 +1280,7 @@ impl TaskSummary {
 }
 
 impl RunView {
-    fn from(row: &SqliteRow) -> Result<Self> {
+    pub(crate) fn from(row: &SqliteRow) -> Result<Self> {
         let ending: Option<&str> = row.try_get("ending")?;
         let reference: Option<String> = row.try_get("aside_ref")?;
         let files: Option<i64> = row.try_get("aside_files")?;
@@ -1338,6 +1352,8 @@ impl ResultView {
             }),
             None => None,
         };
+        let mut findings: Vec<Finding> = from_json(row.try_get("findings")?)?;
+        findings.sort_by_key(|one| one.weight);
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,
@@ -1349,12 +1365,14 @@ impl ResultView {
             review: row
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
+            findings,
             at: row.try_get("at")?,
             offer: match row.try_get("was_offered")? {
                 true => Some(Offer {
                     with_lead: row.try_get("with_lead")?,
                     because: row.try_get("offer_because")?,
                     note: row.try_get("offer_note")?,
+                    repair: row.try_get("offer_repair")?,
                 }),
                 false => None,
             },
@@ -1451,7 +1469,8 @@ async fn phase_summaries(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
-        coalesce(o.lead_note,'') AS offer_note, o.result IS NOT NULL AND o.owner_because IS NULL
+        coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
+        o.result IS NOT NULL AND o.owner_because IS NULL
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
                 WHERE q.space=r.space AND q.result=r.id) AS with_lead
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase

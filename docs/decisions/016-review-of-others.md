@@ -43,7 +43,7 @@ A workflow with one phase that only reads. It starts at the commit of the pull r
 
 **Accepted is the end.** Nothing of the task is sent, given to a branch or merged. So it is done then, whatever becomes of the pull request, and whoever waits for it goes on. A merge of the pull request says nothing about this task.
 
-**The result** is the normal result of a phase, with the word `clear` or `findings` from [decision 012](012-who-decides.md#conditions). Beside it is a list. Each finding has a place (file and line), what is wrong, evidence, and a weight: `blocks`, `matters` or `small`. `clear` can stand beside `small` findings and nothing heavier, and the Host refuses the rest. It marks a place that is not in the commit. There is no field for a recommendation: the page makes that sentence from the word, the heaviest weight and the gaps. Accepting means "I have read it". It adds no branch and sends nothing.
+**The result** is the normal result of a phase, with the word `clear` or `findings` from [decision 012](012-who-decides.md#conditions). Beside it is a list. Each finding has a place (file and line), what is wrong, evidence, and a weight: `blocks`, `matters` or `small`. `clear` can stand beside `small` findings and nothing heavier, and the Host refuses the rest. A place that is not in the commit is refused, so the reviewer corrects it and each place on the page leads somewhere. What the pull request removed has no place, and the text names it. Only such a review has the list. Its gaps say what the reviewer could not look at. An older review keeps its findings there. There is no field for a recommendation: the page makes that sentence from the word, the heaviest weight and the gaps. Accepting means "I have read it". It adds no branch and sends nothing.
 
 **One tap starts it.** Orchard writes a short design with the link, the commit and what to look for. What the author says is quoted at its end, and marked as somebody else's words. The tap sends back the whole text, the commit and the names of the checks, and approves exactly that. The task, the approval, the choice of checks and the first worker are stored together or not at all. Each look starts one review. The workflow is in Orchard's own pack, so nobody can choose it for a task without a pull request. Beside it stands which account pays, who wrote the pull request, whether its branch is in a copy of the repository, and that the project's checks run its code.
 
@@ -64,28 +64,31 @@ A workflow with one phase that only reads. It starts at the commit of the pull r
 
 ## Sending it back
 
-Proposed on 2026-12-24, and nothing of it is built. It speaks to others in the owner's name, so it comes in three steps, and each later one only if somebody misses it.
+Proposed on 2026-12-24. Step 1 is built. It speaks to others in the owner's name, so it comes in three steps, and each later one only if somebody misses it.
 
 ### 1. Copy
 
 Once the owner accepted the review, Orchard prepares a text for the pull request. They change it, copy it and put it there themselves. **Orchard sends nothing.** A review that nobody copies asks for nothing.
 
-The summary and each finding have a field of their own, to change or leave out. Below them stands the whole text as it goes out. It names the reviewed commit, and each place is a link to its line there. What the pull request removed has no place, so the words name it. The text of a `clear` review says that it is no approval. The page says if the text is longer than GitHub takes.
+The whole text stands in one field, as it goes out. It names the reviewed commit, and each place is a link to its line there. What the pull request removed has no place, so the words name it. The text of a `clear` review says that it is no approval. The page says if the text is longer than GitHub takes.
 
-**What must not get out.** Orchard cleans the text as it goes out in the end, with the paths, the evidence and the last line, and not only its parts: a stranger can choose the name of a file, and two harmless parts can make a line that begins with `/`. What the owner wrote it never changes. It names what it found beside the button.
+**What must not get out.** [One function](../../crates/core/src/comment.rs) cleans every word that the reviewer wrote, with the paths and the evidence, and its tests read one list of cases. A space is enough to break each of these apart, so the owner still sees what was written.
 
-| | In the proposal | In the owner's own words |
-|---|---|---|
-| Signs that nobody can see, sign-ins that Orchard knows | Taken out | The button to copy is off, and the place is named |
-| Folders of the owner | A path in the project stays, any other becomes "a folder on my computer" | Named |
-| `@name` | Broken apart | "This calls @name" |
-| `#12`, `other/project#12` and addresses at GitHub, which can leave a line over there. Orchard's own links to places stay. | Broken apart | Named |
-| A line that begins with `/`, a block that somebody could take in with one tap (`suggestion`), HTML, pictures | Shown as plain text | Named |
-| A link whose words show another address than where it leads | Shown as plain text, with its address | Named, with where it leads |
+| | In what Orchard proposes |
+|---|---|
+| Signs that nobody can see | Taken out |
+| Folders of the owner | A path in the project stays, any other becomes "a folder on my computer" |
+| `@name`, also in code within a sentence | Broken apart |
+| `#12`, `other/project#12`, `GH-12`, which leave a line over there | Broken apart |
+| Every address, link and picture. Only Orchard's own links to the lines are links. | Broken apart, so one reads where it leads |
+| HTML and hidden comments | Broken apart |
+| A line that begins with `/` | Broken apart |
 
-- **In a block of code `@`, `#` and `/` stay as they are,** or each example would be damaged. That holds only for a block that is closed for certain: in the proposal Orchard writes both ends itself, with more backticks than stand anywhere inside. Code within a sentence is no such block. A bot that reads the bare text can still obey a line in a block.
-- **Usual words that look like the name of an account get no warning.** Whoever is warned each time stops reading. Orchard adds no such name itself.
-- No list knows every bot and every secret. Some tools also read the owner's personal rules, and a stranger's text can ask for them. So the real border is that the owner reads it.
+- **In a block of code `@`, `#` and `/` stay as they are,** or each example would be damaged. That holds only for a block that is closed: Orchard writes both ends itself, with more backticks than stand anywhere inside, and without a label, because GitHub offers a block with the label `suggestion` to be taken in with one tap. A bot that reads the bare text can still obey a line in a block.
+- **What the owner writes stays as it is.** The page takes them at their word: whoever types `@kim` means it, and nothing is sent. It only names what one cannot see. With such a sign in the text the button to copy is off, and a hidden comment gets a warning.
+- **Left to the owner's eyes:** sign-ins. The reviewer's commands have none, and a guess by the look of a word promises more than it holds. No list knows every bot either. Some tools also read the owner's personal rules, and a stranger's text can ask for them. So the real border is that the owner reads it.
+
+If Orchard sends the text itself one day, the owner's own words need another look.
 
 **From a stranger's copy nothing is chosen beforehand,** neither a finding nor the summary, because a whole instruction can stand in each. The owner adds them one by one, and there is no "add all". Above them stands: "A model wrote this after reading what X wrote. It can say what X wanted it to say." For a branch in the project's own place all are chosen, with the same sentence. Orchard does not mark the author's own words, because all others would then look safe.
 
@@ -141,6 +144,6 @@ Approving or refusing a pull request at GitHub. Changing or answering a comment 
 
 1. Read a pull request: the route, its commit in Orchard's copy, and what it changes. Tested against a folder and a stand-in for `gh`.
 2. The task that starts from its commit, the workflow, the files from before, and the tap. Then its page.
-3. The list of findings, once the word of decision 012 is there.
+3. The list of findings, in the Host and on the page.
 4. The line about a newer commit.
-5. [The text to copy](#1-copy), if Drew accepts it. Sending it is another step, and only if copying is not enough.
+5. [The text to copy](#1-copy). Sending it is another step, and only if copying is not enough.

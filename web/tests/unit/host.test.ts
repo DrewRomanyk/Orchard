@@ -176,6 +176,43 @@ test("an answer that was on its way before a change is not shown after it", asyn
   assert.ok(!seen.some((v) => (v as { n: number }).n === 0));
 });
 
+test("after the owner's change it says until when the page can still show what was there before, also over a lost connection", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  await settle();
+  assert.equal(host.isRenewing(), false);
+  wire.streams.at(-1)!.send('id: 1\ndata: {"tasks":[],"projects":[],"threads":[]}\n\n');
+  assert.equal(host.isRenewing(), false, "what others change is news");
+  await settle();
+  wire.held.add(`GET ${THING}`);
+  await host.change("/api/act", {});
+  assert.equal(host.isRenewing(), true);
+  await settle();
+  wire.reads().at(-1)!.answer(200, { n: 2 });
+  await settle();
+  assert.deepEqual([host.isRenewing(), host.peek(THING).value], [false, { n: 2 }]);
+
+  await host.change("/api/act", {});
+  wire.streams.at(-1)!.drop();
+  await settle();
+  assert.deepEqual([host.status().online, host.isRenewing()], [false, true]);
+  wire.held.clear();
+  wire.reads().at(-1)!.answer(200, { n: 3 });
+  await settle();
+  assert.deepEqual([host.status().online, host.isRenewing()], [true, false]);
+});
+
+test("whoever comes after a change gets nothing from before it, also if a load for nobody was still on its way", async () => {
+  const { wire, host } = await open();
+  const leave = host.watch(THING);
+  await settle();
+  wire.held.add(`GET ${THING}`);
+  void host.again(THING);
+  leave();
+  await host.change("/api/act", {});
+  assert.equal(host.peek(THING).value, undefined);
+});
+
 test("a second place that shows the same thing asks for it only if it is not there", async () => {
   const { wire, host } = await open();
   const first = host.watch(THING);

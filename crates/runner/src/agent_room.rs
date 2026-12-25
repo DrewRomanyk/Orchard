@@ -15,14 +15,14 @@ use crate::{
     adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
     contract::{NoAnswer, RoomPlan, is_not_home, stays_out},
     error::{Error, Result, failed, refused},
-    group::{Recorded, Seen, Stopped},
+    group::{Recorded, Seen, Stopped, this_start},
     guard::{COUNTS_APART, HOLDS, stop_guarded},
     in_room::{Inside, environment},
     limits::InRoom,
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Reach, Secret, Tools, WayOut, allows, local},
+    way_out::{DOOR, Reach, Route, Secret, Tools, WayOut, allows, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -78,7 +78,8 @@ pub struct Needs<'a> {
     pub scratch: &'a Path,
     /// What the plugin prepared as the home folder of the program.
     pub home: &'a Path,
-    /// What this run may read besides: its tools, and the file with its token.
+    /// What this run may read besides: its tools, and the folder with its token. The folders around a
+    /// single file are not the owner's own in there. See [`RunFolder::write_token_for_room`].
     pub readable: &'a [PathBuf],
     /// For each server of the plan, where the owner confirmed that it is.
     pub reach: &'a BTreeMap<String, Reach>,
@@ -115,7 +116,7 @@ impl AgentRoom {
 
     /// Whether a room can reach a server that is there. `own` is the port of the Host.
     pub fn allows_server(server: &str, reach: Reach, own: u16) -> Result<()> {
-        allows(server, reach, own)
+        allows(server, &Route::Direct(reach), own)
     }
 
     /// Looks at everything again and starts the room. `helper` is how to run
@@ -201,13 +202,14 @@ fn not_in_a_room(error: NoAnswer) -> Error {
 }
 
 /// Every server of the plan with where it may lead.
-fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
+fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {
     let one = |server: &str| {
         let Some(&reach) = needs.reach.get(server) else {
             return refused(format!("The owner did not confirm where {server} is"));
         };
-        allows(server, reach, needs.tools.port)?;
-        Ok((server.to_owned(), reach))
+        let route = Route::Direct(reach);
+        allows(server, &route, needs.tools.port)?;
+        Ok((server.to_owned(), route))
     };
     let servers = needs.plan.servers.iter();
     servers.map(|server| one(server)).collect()
@@ -215,11 +217,20 @@ fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
 
 /// Ends the room of this run, whoever started it, and says what is left. If there never was one,
 /// none can start any more. An error means that nobody knows, and then nobody may take its place.
+/// The run's token is written before, so without it and without a note something was removed.
+/// `since` is what [`this_start`] said right before the room was about to begin. A room from another
+/// start of the computer has ended, whatever became of the notes about it.
 /// It asks nothing in the room to end: a guard without its Host has done that, and only the Host that
 /// started it can say so earlier. After `grace` it ends what is left.
 /// `known` is what an earlier try returned.
-pub fn end_room(run: &RunFolder, known: &[Seen], grace: Duration) -> Result<Stopped> {
+pub fn end_room(run: &RunFolder, since: &str, known: &[Seen], grace: Duration) -> Result<Stopped> {
+    if this_start()? != since {
+        return Ok(Stopped::left(vec![]));
+    }
     let mut note = Note::read(run)?;
+    if note.is_none() && !run.has_token_for_room()? {
+        return failed("Somebody removed files of this run, so nobody knows whether it had a room");
+    }
     if note.is_none() && !Note::create(run, None)? {
         // A start was faster.
         note = Note::read(run)?;
@@ -254,7 +265,7 @@ impl Reader for Said {
     fn end(&mut self, exit: Exit) -> Ending {
         match exit.code {
             Some(0) => Ending::Finished,
-            _ => Ending::unexplained(exit, &self.last),
+            _ => Ending::with_last_line(exit, &self.last),
         }
     }
 }

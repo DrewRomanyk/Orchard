@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import unittest
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from fake import PLUGIN, Fake, Refused
@@ -620,6 +621,10 @@ class Answers(unittest.TestCase):
 
     # Which programs end.
 
+    def thread(self):
+        """Another run of these tests on this computer looks for its own programs, and ends them all."""
+        return f"thread-{uuid.uuid4()}"
+
     def sleeper(self, *args, **env):
         words = "import time; print(flush=True); time.sleep(60)"
         return self.program(sys.executable, "-c", words, *args, **env)
@@ -646,7 +651,7 @@ class Answers(unittest.TestCase):
         ))
 
     def test_only_a_real_entry_of_the_environment_makes_a_program_ours(self):
-        name = "thread-that-ends"
+        name = self.thread()
         mark = f"T3CODE_THREAD_ID={name}"
         others = [
             self.sleeper(mark), self.sleeper("", mark, ""), self.sleeper(OTHER=f"a {mark} b"),
@@ -659,7 +664,7 @@ class Answers(unittest.TestCase):
         self.assertEqual([one.poll() for one in others], [None] * len(others))
 
     def test_it_never_ends_itself_what_it_runs_in_or_t3(self):
-        name = "thread-of-all"
+        name = self.thread()
         server, other = (self.sleeper(T3CODE_THREAD_ID=name) for _ in range(2))
         left = self.end(name, server.pid, T3CODE_THREAD_ID=name)
         self.assertIn(server.pid, [one["pid"] for one in left])
