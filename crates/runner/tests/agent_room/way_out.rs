@@ -226,8 +226,9 @@ fn behind_a_proxy_each_server_has_one_way_and_nobody_gets_to_the_proxy_itself() 
     };
     let server = "gateway.invalid:443";
     let near = Server::new("near");
-    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-    let gone = gone.local_addr().unwrap().port();
+    // Nobody listens there any more.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();
+    let gone = gone.unwrap().port();
     let at = |port| format!("localhost:{port}");
     stage.servers = [
         (server.into(), Reach::Outside),
