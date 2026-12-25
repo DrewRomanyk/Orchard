@@ -1,0 +1,135 @@
+// The home folder in the closed room of one run. The plugin fills it before the room starts. From then
+// on the programs in the room write there too, so everything in it is foreign.
+import { randomUUID } from "node:crypto";
+import {
+  closeSync, constants, existsSync, mkdirSync, openSync, renameSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+
+import { Unfit } from "./notes.mjs";
+
+const { O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_RDONLY, O_WRONLY } = constants;
+// Omnigent takes a sign-in from here, and reads it again whenever it connects.
+const ACCESS = ".omnigent/auth_tokens.json";
+// What reaches past the run's folder, starts other agents or brings in more than the brief. Codex's
+// hooks stay on, because Omnigent asks its server for permissions through them.
+const OFF = [
+  "apps", "browser_use", "browser_use_external", "browser_use_full_cdp_access", "computer_use",
+  "daemon_auto_start", "goals", "image_generation", "in_app_browser", "in_app_local_automation",
+  "memories", "multi_agent", "plugins", "remote_plugin", "shell_snapshot",
+  "skill_mcp_dependency_install", "tool_suggest", "workspace_dependencies",
+];
+// Like Orchard's own runner: an answer that may be long, in what Codex counts, and a call in seconds.
+const LONGEST_ANSWER = 500_000, LONGEST_CALL = 900;
+
+/** A text of JSON is also one of TOML, apart from one character that no path here has. */
+const quoted = (text) => JSON.stringify(text.replaceAll("\u007f", ""));
+
+/** Codex's own settings. In the room there are none of the owner's. */
+function settings(place, codex) {
+  const { program, args, names } = place.tools;
+  const rules = [
+    [":root", "deny"], [":minimal", "read"], [":slash_tmp", "deny"], [codex, "read"],
+    [place.private, "deny"], ...place.readable.map((path) => [path, "read"]),
+    [place.scratch, "write"],
+  ];
+  return `approval_policy = "never"
+approvals_reviewer = "user"
+web_search = "disabled"
+allow_login_shell = false
+check_for_update_on_startup = false
+default_permissions = "orchard"
+[analytics]
+enabled = false
+[history]
+persistence = "none"
+[agents]
+enabled = false
+[skills]
+include_instructions = false
+bundled = { enabled = false }
+[features]
+code_mode = { direct_only_tool_namespaces = ["mcp__orchard"] }
+${OFF.map((name) => `${name} = false\n`).join("")}[permissions.orchard]
+extends = ":workspace"
+network = { enabled = false }
+[permissions.orchard.filesystem]
+${rules.map(([path, access]) => `${quoted(path)} = "${access}"\n`).join("")}[shell_environment_policy]
+inherit = "core"
+set = { TMPDIR = ${quoted(place.scratch)}, GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_NOSYSTEM = "1" }
+[mcp_servers.orchard]
+command = ${quoted(program)}
+args = [${args.map(quoted).join(", ")}]
+enabled_tools = [${names.map(quoted).join(", ")}]
+required = true
+tool_timeout_sec = ${LONGEST_CALL}
+default_tools_approval_mode = "approve"
+${names.map((name) => `[mcp_servers.orchard.tools.${name}]\noutput_token_limit = ${LONGEST_ANSWER}\n`).join("")}`;
+}
+
+// Each of these would start Codex without its sandbox, or let its commands write to more folders.
+const WIDER = ["--yolo", "--dangerously-bypass-approvals-and-sandbox", "-s*", "--sandbox*", "--add-dir*",
+  "-p*", "--profile*"];
+
+/** The `codex` that Omnigent finds. Only Codex's own sandbox keeps the agent's commands from the access
+ * to Omnigent in this folder. Omnigent calls every project trusted, and then a `.codex` folder in it could
+ * end that sandbox or start programs beside it. Of two settings with one name, Codex takes the last. */
+function guarded(folder, codex) {
+  const word = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+  const last = [`projects={${quoted(folder)}={trust_level="untrusted"}}`];
+  const more = ['default_permissions="orchard"', 'approval_policy="never"'];
+  const said = (all) => all.map((one) => ` -c ${word(one)}`).join("");
+  return `#!/bin/sh
+again=
+for word; do
+  case "$word" in
+    ${WIDER.join("|")}) echo "Orchard starts Codex only in its sandbox, so not with $word." >&2; exit 1 ;;
+    resume) again=yes ;;
+  esac
+done
+# Codex goes on with a conversation as it was, and takes no such setting then.
+[ -n "$again" ] || set -- "$@"${said(more)}
+exec ${word(join(codex, "bin/codex"))} "$@"${said(last)}
+`;
+}
+
+/** Before the room starts. A second time does no harm. */
+export function fill(home, { place, host, codex, auth, access }) {
+  const write = (path, text, mode = 0o600) => {
+    const file = join(home, path);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, text, { mode });
+  };
+  write(".codex/config.toml", settings(place, codex));
+  rmSync(join(home, ".codex/auth.json"), { force: true });
+  symlinkSync(auth, join(home, ".codex/auth.json"));
+  write("bin/codex", guarded(place.folder, codex), 0o700);
+  write("host", host);
+  write(ACCESS, access);
+}
+
+/** What the first program in the room says if Codex's sandbox does not hold there. */
+export const isOpen = (home) => existsSync(join(home, "open"));
+
+export const renew = (home, access) => put(home, ACCESS, access);
+
+/** While the room runs. It goes from folder to folder and through no link, and what it writes has a
+ * name that nobody can guess before it takes its place. */
+export function put(home, path, text) {
+  const folders = path.split("/"), name = folders.pop(), open = [];
+  try {
+    let at = home;
+    for (const folder of [null, ...folders]) {
+      const next = folder === null ? at : `${at}/${folder}`;
+      open.push(openSync(next, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
+      at = `/proc/self/fd/${open.at(-1)}`;
+    }
+    const fresh = `${at}/${randomUUID()}`;
+    writeFileSync(fresh, text, { flag: O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: 0o600 });
+    renameSync(fresh, `${at}/${name}`);
+  } catch {
+    throw new Unfit("The home folder in the room is not as it was.");
+  } finally {
+    for (const one of open) closeSync(one);
+  }
+}
