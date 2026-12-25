@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test as base } from "@playwright/test";
 import { tapsLikeAPerson } from "../browser/orchard.ts";
+import { preparedDemo } from "./prepared.ts";
 import { Proxy } from "./proxy.ts";
 
 const PROGRAM = fileURLToPath(new URL("../../../target/debug/orchard", import.meta.url));
@@ -46,6 +47,24 @@ call finish {"note": "Said what then"}
 finish
 `;
 
+/** A restricted PATH, so Orchard finds none of the owner's own agent tools. */
+const ENV = { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, USER: "Drew", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` };
+
+/** An Orchard that knows nothing yet, and a repository for it. */
+function empty(): { dir: string; repo: string } {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-")));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  mkdirSync(join(dir, "scripts"));
+  for (const [name, text] of [["default", "crash 3\n"], ["implement", SCRIPT], ["thread", THREAD]] as const) writeFileSync(join(dir, "scripts", `${name}.txt`), text);
+  writeFileSync(join(repo, "README.md"), "Bells\n");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
+  git("init", "--quiet", "--initial-branch=main");
+  git("add", ".");
+  git("commit", "--quiet", "--message=Bells");
+  return { dir, repo };
+}
+
 /** The Host as it runs, without the proxy. */
 interface Real { url: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
 
@@ -56,10 +75,11 @@ export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
 
 /**
  * Each test gets its own Orchard, repository and data. `orchard` has a proxy in front of it, with which a test sees and breaks
- * what is between the page and the Host. `start` is for a test that needs the real port, a certain one, or something before it.
+ * what is between the page and the Host. With `prepared` it begins with what the demo's stand-ins did, and else empty. `start` is for a test that needs the real port, a certain one, or something before it.
  */
-export const test = base.extend<{ web: string; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
+export const test = base.extend<{ web: string; prepared: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
   web: [DIST, { option: true }],
+  prepared: [false, { option: true }],
   wrong: [async ({ page }, use) => {
     const wrong: string[] = [];
     page.on("pageerror", (error) => wrong.push(error.message));
@@ -90,26 +110,14 @@ export const test = base.extend<{ web: string; start: (port?: number) => Promise
     await proxy.close();
     if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
   },
-  start: async ({ page, web }, use) => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-")));
-    const repo = join(dir, "repo");
+  start: async ({ page, web, prepared }, use) => {
+    const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "tide") }; };
+    const { dir, repo } = prepared ? played() : empty();
     const script = (name: string, text: string) => writeFileSync(join(dir, "scripts", `${name}.txt`), text);
-    mkdirSync(repo);
-    mkdirSync(join(dir, "scripts"));
-    script("default", "crash 3\n");
-    script("implement", SCRIPT);
-    script("thread", THREAD);
-    writeFileSync(join(repo, "README.md"), "Bells\n");
-    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
-    git("init", "--quiet", "--initial-branch=main");
-    git("add", ".");
-    git("commit", "--quiet", "--message=Bells");
-
     let stop = async () => {};
     const start = async (port = 0): Promise<Real> => {
-      // A restricted PATH, so Orchard finds none of the owner's own agent tools.
       const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, "--data", join(dir, "data"), "--stand-in", join(dir, "scripts")], {
-        env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, USER: "Drew", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+        env: ENV,
         stdio: ["pipe", "pipe", "inherit"],
       });
       const ended = new Promise((done) => orchard.once("exit", done));
