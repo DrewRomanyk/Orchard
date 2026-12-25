@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { audit, expect, test } from "./orchard.ts";
+import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
 const FLAG = "tasks/t-pays?artifact=art-flag";
@@ -294,6 +295,80 @@ test("words of others wait until the owner sends them on", async ({ page, orchar
   await held.getByRole("button", { name: "Send it to the agent" }).click();
   await expect(held).toBeHidden();
   expect(orchard.sent().find(({ path }) => path === "/api/links/link-pull/news")?.body).toMatchObject({ news: [4, 5], send: true });
+});
+
+/** What somebody writes there while the owner looks at it. */
+const writes = (artifacts: Artifacts, text: string) => {
+  const pull = artifacts.all.get("art-pull")!;
+  const last = pull.news[0]!;
+  pull.news.unshift({ ...last, id: last.id + 1, entry: { ...last.entry!, text } });
+  artifacts.changed(pull);
+};
+
+test("the page stays where the owner answered, and the question that follows is in sight", async ({ page, orchard }) => {
+  orchard.mock.artifacts.all.get("art-pull")!.seen = 5;
+  await orchard.open(PULL);
+  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
+  const top = async () => (await page.locator("#artifact").boundingBox())!.y;
+  await draft.scrollIntoViewIfNeeded();
+  const before = await top();
+  await draft.getByRole("button", { name: "Change or send…" }).click();
+  await question(page).getByRole("button", { name: "Answer a comment on a line" }).click();
+  await expect(draft).toBeHidden();
+  await expect(page.locator("#artifact")).toBeFocused();
+  writes(orchard.mock.artifacts, "Thanks. Approved.");
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).toBeInViewport();
+  expect(await top()).toBe(before);
+  // The same for what the owner says about an action that may have happened.
+  orchard.mock.artifacts.ends = { state: "unsure", says: "It ended too early." };
+  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  const unsure = page.getByRole("region", { name: "Did it happen: Write a comment?" });
+  await page.getByRole("button", { name: "Show the question" }).click();
+  await expect(unsure).toBeInViewport();
+  const there = await top();
+  await unsure.getByRole("button", { name: "It did not" }).click();
+  await expect(unsure).toBeHidden();
+  await expect(page.locator("#artifact")).toBeFocused();
+  expect(await top()).toBe(there);
+});
+
+test("a question that was there before is not named again", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
+  await orchard.open(PULL);
+  const held = page.getByRole("heading", { name: "Should an agent read this?" });
+  await expect(held).toBeAttached();
+  await expect(held).not.toBeInViewport();
+  // Long enough for the page to look what is in sight.
+  await page.evaluate(async () => { for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame); });
+  expect(await page.getByRole("button", { name: "Show the question" }).count()).toBe(0);
+});
+
+test("what comes in a part of the page that is out of sight is named, with a way there", async ({ page, orchard }) => {
+  orchard.mock.artifacts.all.get("art-pull")!.seen = 5;
+  await orchard.open(PULL);
+  const comment = page.getByRole("button", { name: "Write a comment…" });
+  await comment.scrollIntoViewIfNeeded();
+  const top = async () => (await comment.boundingBox())!.y;
+  const before = await top();
+  await comment.click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  await question(page).getByRole("button", { name: "Write a comment" }).click();
+  await expect(question(page)).toBeHidden();
+  const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: /^Show / }) });
+  await expect(line).toContainText("It stands there now.");
+  await expect(line.getByRole("button", { name: "Show what happened" })).toBeInViewport({ ratio: 1 });
+  writes(orchard.mock.artifacts, "Is it for everybody?");
+  await expect(line).toContainText("Should an agent read this?");
+  await expect(comment).toBeFocused();
+  // The browser itself keeps the place, to a few pixels.
+  expect(Math.abs(await top() - before)).toBeLessThan(10);
+  await expect(comment).toBeInViewport();
+  await audit(page);
+  await line.getByRole("button", { name: "Show the question" }).click();
+  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("region", { name: "Should an agent read this?" }).getByText("Is it for everybody?")).toBeInViewport();
 });
 
 test("a panel that nobody tapped gets no question, only a word that the owner may look at", async ({ page, orchard }) => {
