@@ -13,9 +13,9 @@ use orchard_core::artifact::{
     Asker, Choice, Condition, IN_A_ROW, Limit, No, Test, Value, Values, Who,
 };
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, Completing, LeadStarted, LinkIds,
-    NewAction, NewRule, NotNow, OfKind, Refusal, RulePlace, Seen, Tapped, ToActFor, Wanted,
-    WantedAction, Worker,
+    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, Completing, Ending, LeadStarted,
+    LinkIds, NewAction, NewRule, NotNow, OfKind, Refusal, RulePlace, Seen, Tapped, ToActFor,
+    Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -282,6 +282,93 @@ async fn what_the_owner_did_does_not_happen_by_itself_once_more() -> Result<()> 
     Ok(())
 }
 
+/// A tap that comes late again, after the owner took the right away, gives it to nobody.
+#[tokio::test]
+async fn a_right_that_was_taken_away_does_not_come_back_with_an_old_tap() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let project = &post.desk.project;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let choice = if_signed(Who::Worker);
+    let new = NewRule {
+        kind: "letter",
+        action: SEND,
+        place: RulePlace::Project,
+        choice: Some(&choice),
+        says: "If it is signed",
+        digest: "files",
+        was: 0,
+    };
+    let given = outside::request();
+    done(store.set_rule(named(&given), project, new, 1).await?);
+    done(store.end_rules(tap(), project, 2).await?);
+    let again = store.set_rule(named(&given), project, new, 3).await?;
+    assert_eq!(again, Tapped::Repeat(project.clone()));
+    assert_eq!(store.rules("home", project).await?, []);
+    let ask = Some((&*draft, Asker::Worker));
+    let not_theirs = Allowed::No(NotNow::Rule(No::NotTheirs));
+    assert_eq!(post.by_rule(ask, 4).await?, not_theirs);
+    Ok(())
+}
+
+/// What the program says late belongs to the try that it came from, and never frees another one.
+#[tokio::test]
+async fn an_answer_that_comes_late_counts_for_its_own_try() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let first = done(post.taps(post.reading().await?, None).await?);
+    let end = |state| ActionEnd {
+        state,
+        says: "Late",
+        version: None,
+        entry: None,
+        made: None,
+    };
+    // The owner looked, and said so before the program did.
+    post.ends(&first, ActionState::Unsure).await?;
+    done(store.settle_action(tap(), &first, false).await?);
+    let second = done(post.taps(post.reading().await?, None).await?);
+    let late = store.end_action("home", &first, end(ActionState::Did), 2);
+    assert!(!late.await?);
+    let unsure = Tapped::Refused(Refusal::StillUnsure);
+    assert_eq!(post.taps(post.reading().await?, None).await?, unsure);
+    post.ends(&second, ActionState::Did).await?;
+    let twice = store.end_action("home", &second, end(ActionState::Refused), 3);
+    assert!(!twice.await?);
+    let states = store.actions_of("home", &post.ids.artifact).await?;
+    let states: Vec<_> = states.into_iter().map(|one| one.state).collect();
+    assert_eq!(states, [ActionState::Did, ActionState::DidNot]);
+    // What runs already is no draft any more, so nobody can decline it.
+    let third = done(post.taps(post.reading().await?, None).await?);
+    let declined = store.decline_action(tap(), &third, 4).await?;
+    assert_eq!(declined, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
+
+/// A handover does not wait for it. The next worker just cannot do the same.
+#[tokio::test]
+async fn the_next_worker_repeats_nothing_that_nobody_is_sure_about() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    post.let_act(Who::Worker).await?;
+    let first = done(desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&first).await?;
+    let ran = began(post.by_rule(Some((&draft, Asker::Worker)), 1).await?);
+    store.fence(&first).await?;
+    let ended = store.end_run(&first, Ending::Stopped, "", None);
+    ended.await?;
+    store.confirm_stopped(&first).await?;
+    assert_eq!(store.cut_off_actions("home", "It ended.", 2).await?, 1);
+    let next = done(desk.start(&post.task, 0).await?).worker;
+    let again = post.wants(&next).await?;
+    let ask = Some((&*again, Asker::Worker));
+    assert_eq!(post.by_rule(ask, 3).await?, Allowed::No(NotNow::Unsure));
+    done(store.settle_action(tap(), &ran, false).await?);
+    began(post.by_rule(ask, 4).await?);
+    Ok(())
+}
+
 /// The first reading after it says what the owner did it for.
 #[tokio::test]
 async fn what_the_owner_did_while_nobody_could_read_it_is_not_repeated_either() -> Result<()> {
@@ -441,6 +528,226 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 (said, _) => panic!("{end:?} {who:?}: {said:?}"),
             }
         }
+    }
+    Ok(())
+}
+
+/// A small fixed generator (xorshift), so a seed always gives the same order.
+struct Pick(u64);
+
+impl Pick {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// How often the runs reached the interesting cases. Random orders that never do prove nothing.
+#[derive(Default, Debug)]
+struct Reached {
+    crashed: usize,
+    meanwhile: usize,
+    too_often: usize,
+    late: usize,
+    settled: usize,
+    again: usize,
+}
+
+/// What must be true, tracked apart from the store.
+#[derive(Default)]
+struct Expected {
+    /// The one that runs or that nobody is sure about, and whether it runs.
+    open: Option<(String, bool)>,
+    ended: Vec<String>,
+    /// The reading that the last one made.
+    done: i64,
+    times: i64,
+    in_a_row: i64,
+}
+
+async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::Worker).await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let (store, id) = (&post.desk.store, &*post.ids.artifact);
+    let mut pick = Pick(seed + 1);
+    let mut world = Expected::default();
+    let mut draft = 1;
+    for _ in 0..150 {
+        let crash = pick.below(3) == 0;
+        let pauses = if crash { pick.below(12) } else { usize::MAX };
+        let reading = post.reading().await?;
+        let chosen = pick.below(20);
+        match (&world.open, chosen) {
+            (_, 0) => {
+                draft += 1;
+                post.see(&signed(draft)).await?;
+            }
+            (_, 1) => {
+                // Orchard ends, and another one starts.
+                store.cut_off_actions("home", "It ended.", 1).await?;
+                if let Some((_, runs)) = &mut world.open {
+                    *runs = false;
+                }
+            }
+            (_, 2) if !world.ended.is_empty() => {
+                let old = &world.ended[pick.below(world.ended.len())];
+                let end = ActionEnd {
+                    state: ActionState::Did,
+                    says: "Late",
+                    version: None,
+                    entry: None,
+                    made: None,
+                };
+                assert!(!store.end_action("home", old, end, 1).await?);
+                reached.late += 1;
+            }
+            (Some((open, runs)), 3 | 4) => {
+                let (open, runs) = (open.clone(), *runs);
+                let happened = pick.below(2) == 0;
+                let said = store.settle_action(tap(), &open, happened).await?;
+                if runs {
+                    assert_eq!(said, Tapped::Refused(Refusal::Outdated));
+                    continue;
+                }
+                done(said);
+                reached.settled += 1;
+                world.in_a_row = 0;
+                if happened {
+                    world.times += 1;
+                    world.done = reading + 1;
+                }
+                world.ended.push(open);
+                world.open = None;
+            }
+            (Some((open, runs)), 6..=18) if *runs || chosen > 11 => {
+                let open = open.clone();
+                let state = match pick.below(5) {
+                    0 => ActionState::Unsure,
+                    1 => ActionState::Refused,
+                    _ => ActionState::Did,
+                };
+                post.ends(&open, state).await?;
+                if state == ActionState::Unsure {
+                    world.open = Some((open, false));
+                    continue;
+                }
+                if state == ActionState::Did {
+                    world.times += 1;
+                    world.done = reading + 1;
+                }
+                world.ended.push(open);
+                world.open = None;
+            }
+            (Some(_), 5..=11) | (None, 3..=5) => {
+                // The owner taps at a screen that can be old, and taps again if no answer came.
+                let screen = (reading - pick.below(3) as i64).max(1);
+                let request = outside::request();
+                let there = store.artifact("home", id).await?.unwrap();
+                let open = world.open.clone();
+                let unsure = open.as_ref().filter(|(_, runs)| !runs);
+                let again_of = unsure.map(|(id, _)| &**id).filter(|_| pick.below(2) == 0);
+                let (operation, input, words) = (outside::request(), pages(1), words());
+                let taps = || {
+                    let new = NewAction {
+                        artifact: id,
+                        action: SEND,
+                        input: &input,
+                        version: &there.artifact.version,
+                        reading: screen,
+                        digest: &post.kind.digest,
+                        fields: &post.kind.fields,
+                        words: &words,
+                        operation: &operation,
+                        proposal: None,
+                        again_of,
+                    };
+                    store.begin_action(named(&request), new, 1)
+                };
+                let first = cut_short(pauses, taps()).await.transpose()?;
+                reached.crashed += usize::from(first.is_none());
+                let said = match first {
+                    Some(said) => said,
+                    None => taps().await?,
+                };
+                if open.is_some() && again_of.is_none() {
+                    assert_eq!(said, Tapped::Refused(Refusal::StillUnsure));
+                } else if world.done > screen {
+                    assert_eq!(said, Tapped::Refused(Refusal::DoneMeanwhile));
+                    reached.meanwhile += 1;
+                } else {
+                    let (Tapped::Done(new) | Tapped::Repeat(new)) = said else {
+                        panic!("{said:?}")
+                    };
+                    reached.again += usize::from(again_of.is_some());
+                    world.open = Some((new, true));
+                    world.in_a_row = 0;
+                }
+            }
+            _ => {
+                let wants = post.wants(&worker).await?;
+                let ask = Some((&*wants, Asker::Worker));
+                let first = cut_short(pauses, post.by_rule(ask, 1)).await.transpose()?;
+                reached.crashed += usize::from(first.is_none());
+                let ran = store.action("home", &wants).await?.unwrap().state;
+                let began = ran == ActionState::Running;
+                let often = Allowed::No(NotNow::Rule(No::TooOften));
+                match first {
+                    _ if world.open.is_some() => assert!(!began),
+                    None if !began => {}
+                    None | Some(Allowed::Now { .. }) => {
+                        assert!(world.in_a_row < IN_A_ROW, "one too many");
+                        world.in_a_row += 1;
+                        world.open = Some((wants, true));
+                    }
+                    // The draft is from before the last one was done.
+                    Some(Allowed::No(NotNow::DoneMeanwhile)) => {
+                        let old = store.action("home", &wants).await?.unwrap();
+                        assert_eq!(old.state, ActionState::Asks);
+                        draft += 1;
+                        post.see(&signed(draft)).await?;
+                    }
+                    Some(no) => {
+                        assert_eq!((no, world.in_a_row), (often, IN_A_ROW));
+                        reached.too_often += 1;
+                        done(store.decline_action(tap(), &wants, 1).await?);
+                        world.in_a_row = 0;
+                    }
+                }
+            }
+        }
+        let (runs, times, in_a_row): (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM open_actions WHERE state IN ('running','unsure')),
+                (SELECT count(*) FROM artifact_actions WHERE state='did'), in_a_row FROM artifacts",
+        )
+        .fetch_one(&post.desk.raw)
+        .await?;
+        let expected = (i64::from(world.open.is_some()), world.times, world.in_a_row);
+        assert_eq!((runs, times, in_a_row), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn random_orders_do_nothing_twice() -> Result<()> {
+    let mut reached = Reached::default();
+    for seed in 0..12 {
+        println!("seed {seed}"); // The last one printed is the one that failed.
+        random_order(seed, &mut reached).await?;
+    }
+    println!("{reached:?}");
+    let Reached {
+        crashed,
+        meanwhile,
+        too_often,
+        late,
+        settled,
+        again,
+    } = reached;
+    for times in [crashed, meanwhile, too_often, late, settled, again] {
+        assert!(times >= 3, "{reached:?}");
     }
     Ok(())
 }

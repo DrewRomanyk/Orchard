@@ -804,6 +804,75 @@ async fn words_of_others_wait_for_the_owner_or_for_a_chosen_person() -> Result<(
     Ok(())
 }
 
+/// What went by itself on one account waits again on another one. A tap still counts.
+#[tokio::test]
+async fn another_account_decides_again_about_each_word() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (worker, ids) = desk.working("write").await?;
+    let task = task_of(&desk, "home", "write").await?;
+    let sam = desk.choose_person(tap("home"), "letter", Some(("sam", "Sam")), true);
+    done(sam.await?);
+    let words = signed()
+        .remark("r1", "ana", "Tapped")
+        .remark("r2", "sam", "By itself");
+    desk.see(&ids, 2, &words).await?;
+    let held = desk.news_of_task("home", &task).await?.remove(0).held;
+    let of = |name: &str| {
+        let mut held = held.iter();
+        held.find(|one| one.entry.as_ref().unwrap().by.as_deref() == Some(name))
+            .unwrap()
+            .id
+    };
+    done(
+        desk.handle_news(tap("home"), &ids.link, &[of("ana")], true)
+            .await?,
+    );
+    assert_eq!(desk.lease(&worker, CHATGPT).await?.unwrap().ids.len(), 3);
+    desk.fence(&worker).await?;
+    let replaced = desk.replace(&worker, Asker::Owner, CLAUDE, HostOnly);
+    let Replaced::By(next, _) = replaced.await? else {
+        panic!("not replaced")
+    };
+    let batch = desk.lease(&next, CLAUDE).await?.unwrap();
+    assert_eq!(events(&batch), ["signed", "remarked"]);
+    let held = desk.news_of_task("home", &task).await?.remove(0).held;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].entry.as_ref().unwrap().text, "By itself");
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_spaces_share_no_letter_and_none_of_its_news() -> Result<()> {
+    let desk = Desk::open().await?;
+    let mut both = vec![];
+    for space in ["home", "work"] {
+        desk.ready(space, "write").await?;
+        let task = task_of(&desk, space, "write").await?;
+        both.push(link(&desk, space, letter("same", &task)).await?);
+        see(&desk, space, &both.last().unwrap().artifact, 1, &first()).await?;
+    }
+    see(&desk, "home", &both[0].artifact, 2, &signed()).await?;
+    assert_eq!(
+        outside::news(&desk, "home", "write").await?.waiting.len(),
+        1
+    );
+    assert_eq!(
+        outside::news(&desk, "work", "write").await?.waiting.len(),
+        0
+    );
+    assert_eq!(desk.artifacts("work").await?.len(), 1);
+    // Knowing the ID of the other one helps nobody.
+    let (mine, theirs) = (&both[0], &both[1]);
+    if mine.artifact != theirs.artifact {
+        assert_eq!(desk.artifact("work", &mine.artifact).await?, None);
+        assert_eq!(desk.begin_look("work", &mine.artifact, 3).await?, None);
+    }
+    let of_home = [outside::news(&desk, "home", "write").await?.waiting[0].id];
+    let taken = desk.handle_news(tap("work"), &theirs.link, &of_home, true);
+    assert_eq!(taken.await?, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
+
 /// The person that the owner chose wrote it first, and then somebody else put other words there.
 #[tokio::test]
 async fn words_that_were_edited_stay_as_they_were_in_the_news_before() -> Result<()> {

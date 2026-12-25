@@ -55,7 +55,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
   const change = useChange();
   const shown = useShown(
     { version: artifact.version ?? "", reading: artifact.reading, done: artifact.actions.filter((one) => one.action === action.name && one.state === "did").length, state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null },
-    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, done: "this was done meanwhile", state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
+    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, reading: () => undefined, done: "this was done meanwhile", state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
   );
   const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
   const afterwards = changesSaid(action.changes, named(sent, artifact), action.input);
