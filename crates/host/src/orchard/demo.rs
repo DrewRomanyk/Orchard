@@ -32,8 +32,6 @@ const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "fil
 /// The real one, but the module that talks to GitHub is the demo's.
 const PULL_REQUEST: &[(&str, &str)] =
     kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "act.mjs" "panel.html");
-/// The only pull request there.
-const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
 const GITHUB: &[(&str, &str)] = files!("github": "github.mjs");
 const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
 
@@ -352,7 +350,7 @@ mod tests {
 
         let [pull, flag] = demo.kinds();
         let node = &["node", "main.mjs"];
-        let find = json!({ "question": "find", "text": PULL_REQUEST_LINK });
+        let find = json!({ "question": "find", "text": "https://github.com/tide/timer/pull/12" });
         let id = ask(&pull, node, &find)["found"]["id"].clone();
         let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
         let reading = ask(&pull, node, &look)["reading"].clone();

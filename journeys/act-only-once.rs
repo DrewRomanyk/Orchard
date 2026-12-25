@@ -216,6 +216,9 @@ async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     let first = done(post.taps(screen, None).await?);
     post.ends(&first, ActionState::Did).await?;
     assert_eq!(post.taps(screen, None).await?, done_meanwhile);
+    // Nobody saw a reading that does not exist yet.
+    let ahead = post.taps(post.reading().await? + 1, None).await?;
+    assert_eq!(ahead, Tapped::Refused(Refusal::Outdated));
     let other = post.taps_for("print", screen, None).await?;
     post.ends(&done(other), ActionState::Did).await?;
 

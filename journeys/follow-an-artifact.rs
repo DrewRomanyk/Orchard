@@ -892,10 +892,11 @@ async fn words_that_were_edited_stay_as_they_were_in_the_news_before() -> Result
     let ana = ("ana".to_owned(), "Louder".to_owned(), true);
     let batch = desk.lease(&worker, CHATGPT).await?.unwrap();
     let got: Vec<_> = batch.news.iter().map(|one| says(&one.news)).collect();
-    assert_eq!(got, [sam.clone()]);
+    assert_eq!(got, std::slice::from_ref(&sam));
     let task = task_of(&desk, "home", "write").await?;
     let held = desk.news_of_task("home", &task).await?.remove(0).held;
-    assert_eq!(held.iter().map(says).collect::<Vec<_>>(), [ana.clone()]);
+    let held: Vec<_> = held.iter().map(says).collect();
+    assert_eq!(held, std::slice::from_ref(&ana));
     let there = desk.artifact("home", &ids.artifact).await?.unwrap();
     let all: BTreeSet<_> = there.news.iter().map(says).collect();
     assert_eq!(all, BTreeSet::from([sam, ana]));

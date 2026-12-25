@@ -221,16 +221,16 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, bool)> =
-            sqlx::query_as("SELECT version, gone FROM artifacts WHERE space=? AND id=?")
+        let found: Option<(String, i64, bool)> =
+            sqlx::query_as("SELECT version, reading, gone FROM artifacts WHERE space=? AND id=?")
                 .bind(tap.space)
                 .bind(new.artifact)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let Some((version, gone)) = found else {
+        let Some((version, reading, gone)) = found else {
             return Ok(Refusal::Missing.into());
         };
-        if gone || version != new.version {
+        if gone || version != new.version || new.reading > reading {
             return Ok(Refusal::Outdated.into());
         }
         let open: Vec<String> = sqlx::query_scalar(
