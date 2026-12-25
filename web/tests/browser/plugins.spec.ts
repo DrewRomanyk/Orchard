@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, readWorkerLog, test, type Orchard } from "./orchard.ts";
+import { audit, expect, opened, readWorkerLog, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -436,6 +436,30 @@ test("what the program in a closed room printed is folded away, and open at once
   phase.run!.ending = "failed";
   mock.changed([task.id]);
   await expect(line).toBeVisible();
+});
+
+// More than the page shows at first, and more than it gets at once.
+for (const many of [300, 1200]) test(`a problem before ${many} lines of the closed room is on screen, and only then the log counts as read`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-drafts-build");
+  const { at } = mock.world.logs.get(phase.id)![0]!;
+  const room = Array.from({ length: many }, (_, i) => ({ n: i + 2, at, kind: "room" as const, text: `Connected ${i + 1}.` }));
+  mock.world.logs.set(phase.id, [{ n: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
+  phase.run!.ending = "finished";
+  await orchard.open("tasks/t-drafts");
+  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
+  await expect(looked).toBeDisabled();
+  await page.getByRole("button", { name: "Open its log" }).click();
+  const log = opened(page);
+  await expect(log.getByText("It lost some lines.")).toBeInViewport();
+  await expect(log.getByRole("button", { name: /earlier lines?$/ })).toHaveCount(0);
+  await expect(looked).toBeEnabled();
+  await log.getByText(`What the program in the closed room printed (${many} lines)`).click();
+  await expect(log.getByRole("listitem")).toHaveCount(301);
+  if (many > 300) {
+    await log.getByRole("button", { name: "Show 900 earlier lines of the room" }).click();
+    await expect(log.getByRole("listitem")).toHaveCount(1201);
+  }
 });
 
 test("a run says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {
