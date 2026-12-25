@@ -104,8 +104,9 @@ pub struct Tools {
 /// The variable with the secret of a room. Only the first program in there gets it.
 pub(crate) const SECRET: &str = "ORCHARD_ROOM_SECRET";
 
-/// What the Host and the first program of one room know and nobody else, so that no other program
-/// gets the way out by coming first. Not in the arguments, because everybody can read those.
+/// What the Host tells the first program of one room, so that no other held program gets the way out
+/// by coming first. Not in the arguments, because everybody can read those. An ordinary program of the
+/// same user can read it all the same.
 #[derive(Clone)]
 pub(crate) struct Secret(String);
 
