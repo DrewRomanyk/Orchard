@@ -75,6 +75,10 @@ name = "bring-in-a-kind"
 path = "../../journeys/bring-in-a-kind.rs"
 
 [[test]]
+name = "name-an-entry"
+path = "../../journeys/name-an-entry.rs"
+
+[[test]]
 name = "act-without-asking"
 path = "../../journeys/act-without-asking.rs"
 

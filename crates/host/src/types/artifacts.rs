@@ -221,6 +221,9 @@ sent! {
         of: FieldType,
         values: Vec<String>,
         value_titles: BTreeMap<String, String>,
+        /// If there are any, the value is the `id` of an entry with one of these as its `sort`, which
+        /// has to be there now.
+        entries: Vec<String>,
         optional: bool,
         ;
         /// The field whose present value the form begins with. Only what is sent counts.

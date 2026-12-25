@@ -139,7 +139,7 @@ The owner, the Lead or an agent **links** an artifact to a task, with a word for
 
 - **Closed fields pass as facts. Entries and events about other fields are held** until the owner sends them, or chose the person who wrote them, for this kind. After ten batches in a row that went by themselves the owner is asked again.
 - **A batch is settled for exactly the run that got it.** What came since waits for the next one. If the run ends without an answer, the next run gets the batch again, marked as seen before. A late answer of an older run is refused.
-- An agent reads all of it as information, never as an order. It gets each entry with its ID, so an action can take one as an input.
+- An agent reads all of it as information, never as an order. It gets each entry with its ID, so an action can [take one as an input](#an-input-that-names-an-entry).
 
 ### Waiting
 
@@ -155,7 +155,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 
 | Field | Meaning |
 |---|---|
-| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines. With `startsWith` its form begins with the present value of a field of the same type, such as the branch that a merge goes into. Only what the owner sends counts. |
+| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines. With `entries` a text [names an entry](#an-input-that-names-an-entry). With `startsWith` its form begins with the present value of a field of the same type, such as the branch that a merge goes into. Only what the owner sends counts. |
 | `changes` | One sentence about what is different afterwards. `{percent}` stands for that input. |
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. |
@@ -167,6 +167,19 @@ An agent that has nothing to do until something happens ends its run with [`wait
 **The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. If the source compares nothing, such as for a comment, look right before and write that into `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
 
 A yes is for exactly one kind with these files, one artifact, action, input and version, and one operation. Orchard stores that before the program runs. If the owner has to know something else that the version does not cover, make it an input, such as the branch that a merge goes into. Then the yes is for that too, and the program refuses if it is another one.
+
+### An input that names an entry
+
+An answer is about one comment, and nobody can read or remember the ID of one. So the input says which [sorts of entries](#readings) it takes, by their `name`:
+
+```json
+{ "name": "comment", "title": "Comment", "type": "text", "entries": ["line_comment"] }
+```
+
+The program gets the ID of the entry. The owner chooses it from a list with who wrote it, when, where and what, and `{comment}` in `changes` shows them its first words. An agent reads the title of the sort in `entries` of that input, and sends the `id` of an entry with this `sort`.
+
+**Orchard refuses an ID that is not in its last reading, or that is an entry of another sort**, whoever sends it: the owner, an agent, or a rule right after its own look. A reading has only [the newest ones](#readings), so an older entry cannot be named. If the entry was edited while the owner's question is open, the question says so. Between the last look and the change only your program can check, so do that.
+
 
 - **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks. `entry` is the ID of what it wrote, such as a comment.
 - **`refused`** says why nothing happened. Rules of the source always hold.
@@ -288,7 +301,7 @@ The artifact:
 
 - **Scripts stand in `<script>` elements of the file.** Orchard allows exactly those. `onclick="…"`, `eval`, scripts added later and an `import` do not run. Pictures and fonts are `data:` addresses.
 - **Write `<script type="module">`.** In any other script names such as `top`, `status` and `name` belong to the browser already, and one that takes them ends with an error or does something else.
-- **An action about one entry begins at that entry.** Put its button there and suggest it with the entry's ID. Orchard's own list of actions only has a field for that ID, and nobody knows it.
+- **An action about one entry begins at that entry.** Put its button there and suggest it with the entry's ID. If its input [names an entry](#an-input-that-names-an-entry), Orchard's own question has a list to choose another one from.
 - **Text of others is data.** Use `textContent`, never `innerHTML`.
 - **Orchard’s green and amber are not among the colors.** They mean “Orchard” and “needs you”, so a panel uses its own or none.
 - **It works with the keyboard, at 320 pixels and in both themes.** The owner may be on a phone.
@@ -322,6 +335,7 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 - **Requests to the outside are recorded too.** If `ORCHARD_OUTSIDE` is there, the program sends each request to `$ORCHARD_OUTSIDE/<the whole address>`, such as `http://127.0.0.1:4000/https://api.example.com/items/7`. It gets the answer that stands in `outside`. Each answer is for one request. If the same one is sent twice, the first gets the first answer. A request that is not there fails the case, and so does one that was not sent. Without `method` it is a `GET`. `sends` is what has to be in the JSON that it sends, and other fields may be there too. Orchard itself never sets this variable.
 - Programs in `cases/bin` come first in `PATH`, for a kind that uses a command line tool. **They also do what a case cannot say,** such as the time of a file or one that is too large to write down: give one the name of the program in `command`, such as `python3`. It reads the question, prepares the files that it names, and hands the question to the real program by its full path.
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
+- An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against the last reading.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
 - The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`.
 

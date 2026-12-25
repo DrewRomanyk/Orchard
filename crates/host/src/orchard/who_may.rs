@@ -14,6 +14,7 @@ use super::{
     acting::{Asked, operation, words},
     fault,
     kinds::{AllKinds, Known, number, scalar, value},
+    named_entries::names_entries,
     nothing_here,
     owner::{did, outdated, tap},
     runs::now,
@@ -263,10 +264,12 @@ impl Orchard {
         };
         let turn = self.artifacts.turn(what.artifact).await;
         let there = self.store.artifact(SPACE, what.artifact).await?;
-        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?;
+        let (there, entries) = (there.artifact, there.entries);
         let operation = operation();
         let said = |input: &Values| {
             check_input(&action.inputs, input)?;
+            names_entries(action, input, &entries)?;
             Ok(words(action, input, there.acts_as.clone()))
         };
         let of_kind = known.of_kind();

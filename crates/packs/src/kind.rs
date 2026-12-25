@@ -359,6 +359,8 @@ struct InputFile {
     #[serde(default)]
     optional: bool,
     starts_with: Option<String>,
+    #[serde(default)]
+    entries: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -473,7 +475,10 @@ impl Kind {
         let events = events.collect::<Result<_, _>>()?;
         count("actions", file.actions.len(), 0, 16)?;
         check_names("actions", file.actions.iter().map(|one| &one.name))?;
-        let actions = file.actions.into_iter().map(|one| action(one, &fields));
+        let actions = file
+            .actions
+            .into_iter()
+            .map(|one| action(one, &fields, &entries));
         let actions = actions.collect::<Result<_, _>>()?;
         let moments: BTreeSet<_> = file.moments.iter().copied().collect();
         ensure(moments.len() == file.moments.len(), || {
@@ -1184,7 +1189,11 @@ fn event(
     })
 }
 
-fn action(file: ActionFile, fields: &[Titled]) -> Result<KindAction, String> {
+fn action(
+    file: ActionFile,
+    fields: &[Titled],
+    entries: &[(String, String)],
+) -> Result<KindAction, String> {
     check_kind("actions", &file.name)?;
     check_line("title", &file.title, 60)?;
     for (field, text) in [
@@ -1215,6 +1224,15 @@ fn action(file: ActionFile, fields: &[Titled]) -> Result<KindAction, String> {
                 || "startsWith needs a field of the same type".into(),
             )?;
         }
+        if !one.entries.is_empty() {
+            let is_there = |sort: &String| entries.iter().any(|(name, _)| name == sort);
+            let is_text = matches!(one.of, TypeFile::Text) && one.starts_with.is_none();
+            ensure(is_text && one.entries.iter().all(is_there), || {
+                "entries of an input needs the type text, no startsWith, and sorts of the kind's entries"
+                    .into()
+            })?;
+            check_names("entries", one.entries.iter())?;
+        }
         inputs.push(Input {
             name: one.name,
             title: one.title,
@@ -1225,6 +1243,7 @@ fn action(file: ActionFile, fields: &[Titled]) -> Result<KindAction, String> {
             at_most: one.at_most,
             optional: one.optional,
             starts_with: one.starts_with,
+            entries: one.entries,
         });
     }
     let suggests = conditions("suggests", file.suggests, fields)?;

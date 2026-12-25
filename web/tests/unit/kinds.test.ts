@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ActionRule, ArtifactField, KindField, KindInput } from "../../src/api/types.ts";
-import { changesSaid, clean, counting, holds, ruleSaid, starts, valueSaid, wrong } from "../../src/ui/kinds.ts";
+import type { ActionRule, ArtifactEntry, ArtifactField, KindField, KindInput } from "../../src/api/types.ts";
+import { changesSaid, clean, counting, entriesFor, holds, ruleSaid, starts, valueSaid, wrong } from "../../src/ui/kinds.ts";
 
 const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
 const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
@@ -18,7 +18,7 @@ test("a condition holds, does not hold, or nobody knows", () => {
 });
 
 const kind = { fields: [{ name: "checks", title: "Checks", type: "choice" }, { name: "percent", title: "New", type: "number" }] as KindField[] };
-const percent = { name: "percent", title: "Percent", type: "number", values: [], optional: false, atLeast: 0, atMost: 100 } as unknown as KindInput;
+const percent = { name: "percent", title: "Percent", type: "number", values: [], optional: false, entries: [], atLeast: 0, atMost: 100 } as unknown as KindInput;
 const action = { title: "Set the share", input: [percent] };
 
 test("a rule is one sentence with its conditions, its limits and where it counts", () => {
@@ -50,13 +50,24 @@ test("an input is checked before it is sent, and nothing else goes along", () =>
   assert.deepEqual(clean([percent], [{ name: "hidden", value: "x" }, { name: "percent", value: 5 }, { name: "percent", value: 6 }]), [{ name: "percent", value: 5 }]);
 });
 
+test("an input that names an entry takes only one of its sort that is there", () => {
+  const about = { name: "about", title: "About", type: "text", values: [], optional: false, entries: ["Comment"] } as unknown as KindInput;
+  const there = [{ id: "c1", sort: "Comment" }, { id: "r1", sort: "Review" }] as ArtifactEntry[];
+  const says = (value?: string, of = about) => wrong([of], value === undefined ? [] : [{ name: "about", value }], there);
+  assert.deepEqual(entriesFor(about, there), [there[0]]);
+  assert.equal(says("c1"), undefined);
+  assert.equal(says(), "Choose “About” first.");
+  assert.equal(says(undefined, { ...about, optional: true }), undefined);
+  for (const id of ["c2", "r1"]) assert.equal(says(id), "“About” is not there any more. Choose another one.");
+});
+
 test("a sentence of the kind has the inputs in it, or there is none yet", () => {
   assert.equal(changesSaid("{percent} % get it", [{ name: "percent", value: 25 }], [percent]), "25 % get it");
   assert.equal(changesSaid("{percent} % get it", [], [percent]), undefined);
 });
 
 test("a value has the words of its kind, also inside a sentence, and stays the same value", () => {
-  const how = { name: "how", title: "How", type: "choice", values: ["squash", "in_turn", "ci"], valueTitles: { squash: "as one commit", ci: "CI decides" }, optional: false } as KindInput;
+  const how = { name: "how", title: "How", type: "choice", values: ["squash", "in_turn", "ci"], valueTitles: { squash: "as one commit", ci: "CI decides" }, optional: false, entries: [] } as KindInput;
   assert.equal(valueSaid(how, "squash"), "As one commit");
   assert.equal(valueSaid(how, "in_turn"), "In turn");
   assert.equal(valueSaid(how, "constructor"), "Constructor");
@@ -71,7 +82,7 @@ test("a value has the words of its kind, also inside a sentence, and stays the s
 });
 
 test("a form begins with what the artifact has now, and never with what the input does not take", () => {
-  const to = { name: "to", title: "To", type: "text", values: [], valueTitles: {}, optional: false, startsWith: "base" } as KindInput;
+  const to = { name: "to", title: "To", type: "text", values: [], valueTitles: {}, optional: false, entries: [], startsWith: "base" } as KindInput;
   const has = [{ name: "base", title: "Base", type: "text", value: "main" }, { name: "percent", title: "Share", type: "number", value: 15 }] as ArtifactField[];
   assert.deepEqual(starts({ input: [to] }, has), [{ name: "to", value: "main" }]);
   assert.deepEqual(starts({ input: [{ ...to, optional: true }] }, has), [{ name: "to", value: "main" }]);

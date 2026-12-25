@@ -8,7 +8,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-use orchard_core::artifact::{Event, Field, GONE, Known, check_input};
+use orchard_core::artifact::{Event, Field, GONE, Known, Values, check_entries, check_input};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
@@ -77,7 +77,6 @@ enum Question {
     DidIt(Action),
     Moment {
         moment: AtMoment,
-        #[allow(dead_code, reason = "only has to be there")]
         artifact: At,
     },
 }
@@ -250,6 +249,8 @@ struct Play<'a> {
     events: Vec<Event>,
     /// Of each artifact, and whether it is gone.
     known: BTreeMap<String, (Option<Known>, bool)>,
+    /// The entries in the last reading of each artifact, with their sorts.
+    entries: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl<'a> Play<'a> {
@@ -277,6 +278,7 @@ impl<'a> Play<'a> {
             fields: kind.fields.iter().map(|one| one.field.clone()).collect(),
             events: kind.events.iter().map(|one| one.event.clone()).collect(),
             known: BTreeMap::new(),
+            entries: BTreeMap::new(),
         })
     }
 
@@ -380,7 +382,13 @@ impl<'a> Play<'a> {
                 ensure(can, || {
                     "kind.json does not say didIt for this action".into()
                 })?;
-                check_input(&action.inputs, &values_of(&act.input)?)
+                let input = values_of(&act.input)?;
+                check_input(&action.inputs, &input)?;
+                match question {
+                    Question::Act(_) => self.names_entries(&act.artifact.id, &act.action, &input),
+                    // By then it can be gone.
+                    _ => Ok(()),
+                }
             }
             Question::Moment { moment, .. } => {
                 let asked = self.kind.moments.contains(&moment.name);
@@ -390,6 +398,16 @@ impl<'a> Play<'a> {
             }
             Question::Find { .. } => Ok(()),
         }
+    }
+
+    /// As the Host does before an action, once the case has read this artifact.
+    fn names_entries(&self, artifact: &str, action: &str, input: &Values) -> Result<(), String> {
+        let (Some(there), Some(action)) = (self.entries.get(artifact), self.kind.action(action))
+        else {
+            return Ok(());
+        };
+        let sort_of = |id: &str| there.get(id).map(String::as_str);
+        check_entries(&action.inputs, input, sort_of)
     }
 
     /// Reads the answers as the Host does, and gives the events that come of them.
@@ -421,8 +439,11 @@ impl<'a> Play<'a> {
                     Acted::Refused(_) => false,
                 };
             }
-            Question::Moment { moment, .. } => {
-                self.kind.proposals(lines).map_err(refused)?;
+            Question::Moment { moment, artifact } => {
+                for one in self.kind.proposals(lines).map_err(refused)? {
+                    self.names_entries(&artifact.id, &one.action, &one.input)
+                        .map_err(refused)?;
+                }
                 shown.moments.insert(moment.name);
             }
             Question::Look { artifacts } => return self.look(artifacts, lines, shown),
@@ -444,9 +465,12 @@ impl<'a> Play<'a> {
         let mut events = vec![];
         let mut unread = vec![];
         for (id, seen) in seen {
-            let (known, gone) = self.known.entry(id).or_default();
+            let (known, gone) = self.known.entry(id.clone()).or_default();
             match seen {
                 Seen::Reading(look) => {
+                    let entries = look.reading.entries.iter();
+                    let entries = entries.map(|one| (one.id.clone(), one.sort.clone()));
+                    self.entries.insert(id, entries.collect());
                     shown.reading = true;
                     let before = known.as_ref();
                     let (next, news) =

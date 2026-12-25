@@ -1,4 +1,4 @@
-import type { ActionRule, ArtifactAction, ArtifactField, Condition, FieldType, How, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
+import type { ActionRule, ArtifactAction, ArtifactEntry, ArtifactField, Condition, FieldType, How, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
 import { timeNow } from "./settings.ts";
 import { list } from "./words.ts";
 
@@ -92,17 +92,22 @@ export function changesSaid(changes: string, input: InputValue[], of: KindInput[
   return missing ? undefined : said;
 }
 
-/** Why this input cannot be sent. */
-export function wrong(of: KindInput[], input: InputValue[]): string | undefined {
-  for (const { name, title, type, values, optional, atLeast, atMost } of of) {
+/** The entries that this input can name. */
+export const entriesFor = ({ entries: sorts }: Pick<KindInput, "entries">, entries: ArtifactEntry[]): ArtifactEntry[] => entries.filter(({ sort }) => sorts.includes(sort));
+
+/** Why this input cannot be sent, with the entries that are there now. */
+export function wrong(of: KindInput[], input: InputValue[], there: ArtifactEntry[] = []): string | undefined {
+  for (const one of of) {
+    const { name, title, type, values, optional, atLeast, atMost, entries } = one;
     const value = input.find((one) => one.name === name)?.value;
     if (value === undefined || value === "") {
       if (optional) continue;
-      return type === "choice" ? `Choose “${title}” first.` : `Fill in “${title}” first.`;
+      return type === "choice" || entries.length ? `Choose “${title}” first.` : `Fill in “${title}” first.`;
     }
     const kind = type === "number" ? "number" : type === "yes_no" ? "boolean" : "string";
     if (typeof value !== kind || (type === "number" && !Number.isFinite(value))) return `“${title}” is not ${type === "number" ? "a number" : type === "yes_no" ? "yes or no" : "a text"}.`;
     if (type === "choice" && !values.includes(String(value))) return `“${title}” has no such choice.`;
+    if (entries.length && !entriesFor(one, there).some(({ id }) => id === value)) return `“${title}” is not there any more. Choose another one.`;
     if (atLeast !== undefined && value < atLeast) return `“${title}” is at least ${atLeast}.`;
     if (atMost !== undefined && value > atMost) return `“${title}” is at most ${atMost}.`;
   }

@@ -363,7 +363,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
             })
             .collect(),
         events: events.collect(),
-        actions: kind.actions.iter().map(action).collect(),
+        actions: (kind.actions.iter()).map(|one| action(kind, one)).collect(),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
         has_panel: known.panel.is_some(),
         changed: known.changed(),
@@ -387,13 +387,19 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
     }
 }
 
-pub(super) fn action(action: &packs::KindAction) -> KindAction {
+pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindAction {
+    // An entry says the title of its sort, so its input does too.
+    let sorts = |names: &[String]| {
+        let sorts = kind.entries.iter().filter(|(name, _)| names.contains(name));
+        sorts.map(|(_, title)| title.clone()).collect()
+    };
     let input = action.inputs.iter().map(|input| KindInput {
         name: input.name.clone(),
         title: input.title.clone(),
         of: field_type(input.of),
         values: input.values.clone(),
         value_titles: input.value_titles.clone(),
+        entries: sorts(&input.entries),
         starts_with: input.starts_with.clone(),
         optional: input.optional,
         at_least: input.at_least.map(|n| scalar(&Value::Number(n))),

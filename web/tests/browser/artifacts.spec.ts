@@ -68,7 +68,7 @@ test("what the owner wrote for an action that was refused is there for the next 
   const again = page.getByRole("button", { name: "Try it again…" });
   await again.click();
   await expect(ask.getByLabel("Text", { exact: true })).toHaveValue("It took ten minutes to write this.");
-  await expect(ask).toContainText("It is about this");
+  await expect(ask.getByRole("radio", { name: /mira.*Does this still fit/ })).toBeChecked();
   await audit(page);
   await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
   await expect(ask).toBeHidden();
@@ -81,22 +81,51 @@ test("what the owner wrote for an action that was refused is there for the next 
   expect(sent[1]!.body).not.toHaveProperty("againOf");
 });
 
-test("the owner can write the ID of a comment, also one that begins like another", async ({ page, orchard }) => {
+test("the owner chooses the comment that they answer by its words", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.get("art-pull");
+  const nit = pull.entries.find(({ id }) => id === "line-502")!;
+  pull.entries.push(...[1, 2, 3].map((n) => ({ ...nit, id: `old-${n}`, text: `Old remark ${n}`, at: "2026-01-01T10:00:00Z" })));
   await orchard.open(PULL);
   await page.getByRole("button", { name: "Answer a comment on a line…" }).click();
   const ask = question(page);
-  const id = ask.getByLabel("ID of the comment, such as line-501");
-  await id.pressSequentially("line-501");
-  await expect(ask.locator("p", { hasText: "Does this still fit" })).toBeVisible();
-  await id.pressSequentially("9");
-  await expect(id).toHaveValue("line-5019");
-  await id.press("Backspace");
-  // Opened again it is the comment, and there is a way to another one.
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Answer a comment on a line…" }).click();
-  await expect(ask).toContainText("It is about this");
-  await ask.getByRole("button", { name: "Name another one" }).click();
-  await expect(id).toHaveValue("");
+  const send = ask.getByRole("button", { name: "Answer a comment on a line" });
+  await expect(ask).toContainText("Choose “Comment” first.");
+  // A review is there too, and it is no comment on a line.
+  await expect(ask.getByRole("radio")).toHaveCount(4);
+  await expect(ask).not.toContainText("Reads well now");
+  await ask.getByRole("button", { name: "Show 2 more" }).click();
+  await expect(ask.getByRole("radio")).toHaveCount(6);
+  await audit(page);
+  await ask.getByRole("radio", { name: /jonas.*The name says plan/ }).check();
+  await ask.getByLabel("Text", { exact: true }).fill("Renamed.");
+  await expect(ask).toContainText("This answer stands below the comment “The name says plan, but this holds the account.”: Renamed.");
+  await send.click();
+  await expect(ask).toBeHidden();
+  expect(orchard.sent().find(({ path }) => path.endsWith("/act"))?.body).toMatchObject({ action: "answer", input: expect.arrayContaining([{ name: "comment", value: "line-502" }, { name: "text", value: "Renamed." }]) });
+});
+
+test("a question about a comment says when that was edited, or is not there any more", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const pull = artifacts.get("art-pull");
+  await orchard.open(PULL);
+  await page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" }).getByRole("button", { name: "Change or send…" }).click();
+  const ask = question(page);
+  await expect(ask.getByRole("radio", { name: /Does this still fit/ })).toBeChecked();
+  pull.entries = pull.entries.map((one) => (one.id === "line-501" ? { ...one, text: "Never mind.", edited: true } : one));
+  artifacts.changed(pull);
+  await expect(ask).toContainText("somebody edited what this is about");
+  await expect(ask).toContainText("Off until you have read what changed.");
+  await ask.getByRole("button", { name: "I read what changed" }).click();
+  await expect(ask).toContainText("This answer stands below the comment “Never mind.”");
+  pull.entries = pull.entries.filter(({ id }) => id !== "line-501");
+  artifacts.changed(pull);
+  await expect(ask).toContainText("What this was about is not there any more.");
+  await expect(ask).toContainText("“Comment” is not there any more. Choose another one.");
+  await expect(ask).not.toContainText("line-501");
+  await audit(page);
+  pull.entries = [];
+  artifacts.changed(pull);
+  await expect(ask).toContainText("There is none now.");
 });
 
 test("a draft that nobody wants is dismissed, and nothing is sent", async ({ page, orchard }) => {

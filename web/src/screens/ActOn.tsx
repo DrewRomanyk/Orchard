@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { ActOnArtifact, Artifact, ArtifactAction, DeclineAction, InputValue, Kind, KindAction, SettleAction } from "../api/types.ts";
+import type { ActOnArtifact, Artifact, ArtifactAction, ArtifactEntry, DeclineAction, InputValue, Kind, KindAction, KindInput, SettleAction } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
@@ -55,12 +55,15 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
   const input = kept ?? question.input;
   const sent = clean(action.input, input);
   const change = useChange();
+  const about = sent.flatMap(({ name, value }) => entryOf(action.input.find((one) => one.name === name), value, artifact) ?? []).map(({ id, text }) => ({ id, text }));
   const shown = useShown(
-    { version: artifact.version ?? "", state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null },
-    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
+    { version: artifact.version ?? "", state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about },
+    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already",
+      // Another one is the owner's own choice.
+      about: (was, is) => (is.some((one) => was.some(({ id, text }) => id === one.id && text !== one.text)) ? "somebody edited what this is about" : undefined) },
   );
-  const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
-  const afterwards = changesSaid(action.changes, named(sent, artifact), action.input);
+  const off = wrong(action.input, sent, artifact.entries) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
+  const afterwards = changesSaid(action.changes, named(sent, action.input, artifact), action.input);
   const early = useEarly(answered !== undefined);
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
@@ -122,19 +125,25 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
   );
 }
 
+/** The entry that this input names. */
+const entryOf = (of: KindInput | undefined, value: InputValue["value"], { entries }: Pick<Artifact, "entries">): ArtifactEntry | undefined =>
+  (of?.entries.length ? entries.find(({ id }) => id === value) : undefined);
+
 /** Nobody can read the ID of an entry, so a sentence has the first of its words. */
-const named = (input: InputValue[], { entries }: Artifact): InputValue[] => input.map(({ name, value }) => {
-  const about = entries.find(({ id }) => id === value);
-  if (!about) return { name, value };
+const named = (input: InputValue[], of: KindInput[], artifact: Pick<Artifact, "entries">): InputValue[] => input.flatMap(({ name, value }) => {
+  const field = of.find((one) => one.name === name);
+  const about = entryOf(field, value, artifact);
+  // Without the words of one that is gone there is no sentence.
+  if (!about) return field?.entries.length ? [] : [{ name, value }];
   const words = plain(about.text).split("\n").find((line) => line.trim() && line !== about.place) ?? "";
-  return { name, value: `“${words.length > 60 ? `${words.slice(0, 59)}…` : words}”` };
+  return [{ name, value: `“${words.length > 60 ? `${words.slice(0, 59)}…` : words}”` }];
 });
 
 /** An input in one line, for a list. */
 export const inputSaid = (input: InputValue[], of: KindAction | undefined, artifact: Pick<Artifact, "entries">): string =>
   input.map(({ name, value }) => {
     const field = of?.input.find((one) => one.name === name);
-    const entry = typeof value === "string" ? artifact.entries.find((one) => one.id === value) : undefined;
+    const entry = entryOf(field, value, artifact);
     // Nobody can read an ID, so what it stands for is here.
     return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? name}: ${valueSaid(field, value)}`;
   }).join(" · ");
@@ -142,7 +151,7 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */
 export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction; artifact: Artifact; action: KindAction | undefined; ask: (question: Question) => void }) {
   const [text, ...rest] = [...draft.input].sort((a, b) => Number(typeof b.value === "string") * String(b.value).length - Number(typeof a.value === "string") * String(a.value).length);
-  const long = text && typeof text.value === "string" && !artifact.entries.some((one) => one.id === text.value) && action?.input.find((one) => one.name === text.name)?.type.endsWith("text") ? text : undefined;
+  const long = text && typeof text.value === "string" && action?.input.find((one) => one.name === text.name && !one.entries.length)?.type.endsWith("text") ? text : undefined;
   const said = inputSaid(long ? rest : draft.input, action, artifact);
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`draft-${draft.id}`}>

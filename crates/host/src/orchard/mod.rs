@@ -31,6 +31,7 @@ mod kinds_copied;
 mod lead;
 mod lists;
 mod merges;
+mod named_entries;
 mod newer;
 mod owner;
 mod places;

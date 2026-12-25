@@ -108,7 +108,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         {(Object.keys(whoWord) as WhoMay[]).map((who) => <Choice key={who} group={group} checked={chosen.who === who} onChoose={() => pick(who)} title={whoWord[who]}>{whoSays(who, action.title)}</Choice>)}
       </Choices>
       {chosen.who !== "owner" && <Conditions kind={kind} artifact={artifact} action={action} chosen={chosen.conditions} set={(conditions) => set({ conditions })} />}
-      {chosen.who !== "owner" && action.input.length > 0 && <Limits kind={kind} action={action} chosen={chosen} set={set} />}
+      {chosen.who !== "owner" && action.input.length > 0 && <Limits kind={kind} artifact={artifact} action={action} chosen={chosen} set={set} />}
       <fieldset className="grid justify-items-start gap-1.5">
         <legend className="mb-1.5 font-semibold">Where does this count?</legend>
         <Segmented aria-label="Where does this count?" options={Object.fromEntries(SCOPES.filter((one) => one !== "task" || taskId !== undefined).map((one) => [one, scopeWord[one]])) as Record<Scope, string>} value={chosen.scope} onValueChange={(scope) => set({ scope })} />
@@ -196,7 +196,7 @@ function NewCondition({ fields, done }: { fields: KindField[]; done: (one: Condi
 }
 
 /** What the action gets. By itself that is fixed or a step from now. Others may stay within a limit. */
-function Limits({ kind, action, chosen, set }: { kind: Kind; action: KindAction; chosen: Choosing; set: (next: Partial<Choosing>) => void }) {
+function Limits({ kind, artifact, action, chosen, set }: { kind: Kind; artifact: Artifact; action: KindAction; chosen: Choosing; set: (next: Partial<Choosing>) => void }) {
   const itself = chosen.who === "by_itself";
   const put = (name: string, next: Omit<InputLimit, "name"> | undefined) => {
     const input = [...chosen.input.filter((one) => one.name !== name), ...(next ? [{ name, ...next }] : [])];
@@ -223,7 +223,7 @@ function Limits({ kind, action, chosen, set }: { kind: Kind; action: KindAction;
                 <Most title={one.title} value={now.atMost} set={(most) => { const { atMost: _, name: _n, ...rest } = now; put(one.name, { ...rest, ...(most !== undefined && { atMost: most }) }); }} />
                 <Small title="Hours between two" value={chosen.everyHours} set={(every) => set({ everyHours: every })} />
               </div>
-            ) : <div className="w-full"><OneInput of={one} value={valueOf(values, one.name)} set={(value) => put(one.name, value === undefined ? undefined : { is: value })} /></div>}
+            ) : <div className="w-full"><OneInput of={one} value={valueOf(values, one.name)} set={(value) => put(one.name, value === undefined ? undefined : { is: value })} entries={artifact.entries} /></div>}
           </div>
         );
       })}

@@ -1904,6 +1904,7 @@ pub fn percent() -> KindInput {
         of: FieldType::Number,
         values: vec![],
         value_titles: BTreeMap::new(),
+        entries: vec![],
         optional: false,
         starts_with: Some(s("percent")),
         at_least: Some(Scalar::Number(0.into())),

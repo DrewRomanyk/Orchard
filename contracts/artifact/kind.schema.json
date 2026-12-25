@@ -442,6 +442,26 @@
                 "startsWith": {
                   "description": "The field whose present value the form begins with. It has the same type.",
                   "$ref": "#/$defs/name"
+                },
+                "entries": {
+                  "description": "The value is the ID of an entry of one of these sorts, by their `name` in `entries` of the kind. Orchard lets the owner choose one, and refuses an ID that the last reading does not have.",
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/name"
+                  }
+                }
+              },
+              "dependentSchemas": {
+                "entries": {
+                  "properties": {
+                    "type": {
+                      "const": "text"
+                    },
+                    "startsWith": false
+                  }
                 }
               },
               "if": {

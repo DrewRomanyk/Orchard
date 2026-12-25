@@ -243,6 +243,98 @@ fn a_kind_that_says_something_else_than_its_cases_does_not_fit() {
     );
 }
 
+#[test]
+fn a_case_names_an_entry_of_its_last_reading() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        let about = json!({"name": "about", "title": "Because of", "type": "text", "optional": true, "entries": ["remark"]});
+        kind["actions"][0]["input"]
+            .as_array_mut()
+            .unwrap()
+            .push(about);
+    });
+    check(&folder).unwrap();
+    let steps = read(&folder.path().join("cases/act.json"))["steps"].clone();
+    // The version leaves remarks out, so the program does the same as in the case without one.
+    let with = |about: &str, looks: bool| {
+        change(&folder, "cases/act.json", |case| {
+            case["steps"] = steps.clone();
+            let mut act = steps[0].clone();
+            let remarks = json!([{"id": "r1", "by": {"id": "kim", "name": "Kim"}, "text": "Why?"}]);
+            act["files"]["menu.switch.json"]["remarks"] = remarks.clone();
+            act["filesAfter"]["menu.switch.json"]["remarks"] = remarks;
+            act["ask"]["input"]["about"] = about.into();
+            let look = json!({
+                "files": act["files"],
+                "ask": {"question": "look", "artifacts": [{"id": act["ask"]["artifact"]["id"]}]},
+                "answers": [{"id": act["ask"]["artifact"]["id"], "reading": {
+                    "title": "New menu", "version": act["ask"]["artifact"]["version"],
+                    "fields": {"state": "on", "percent": 10, "owner": "Kim", "test": null},
+                    "entries": [{"id": "r1", "type": "remark", "by": {"id": "kim", "name": "Kim"}, "text": "Why?"}],
+                    "data": {"history": []},
+                }}],
+            });
+            let steps = case["steps"].as_array_mut().unwrap();
+            steps[0] = act;
+            if looks {
+                steps.insert(0, look);
+            }
+        });
+    };
+    with("r1", true);
+    assert_eq!(check(&folder).map_err(|_| why(&folder)), Ok((6, 21)));
+    with("r9", true);
+    let refused = why(&folder);
+    assert!(
+        refused.starts_with("cases/act.json, step 2: Because of names nothing"),
+        "{refused}"
+    );
+    // Without a look nobody knows what is there.
+    with("r9", false);
+    assert_eq!(check(&folder).map_err(|_| why(&folder)), Ok((6, 20)));
+
+    // What the program proposes in a moment names one that is there too.
+    let program = folder.path().join("main.mjs");
+    let text = fs::read_to_string(&program).unwrap();
+    let proposes = text.replace("{ percent: 10 }", r#"{ percent: 10, about: "r1" }"#);
+    assert_ne!(proposes, text);
+    fs::write(&program, proposes).unwrap();
+    let look = |remarks: Value| {
+        change(&folder, "cases/moment.json", |case| {
+            let steps = case["steps"].as_array_mut().unwrap();
+            let mut moment = steps.pop().unwrap();
+            moment["answers"][0]["proposals"][0]["input"]["about"] = "r1".into();
+            let file = &mut moment["files"]["menu.switch.json"];
+            file["remarks"] = remarks.clone();
+            let mut entries = remarks;
+            for one in entries.as_array_mut().unwrap() {
+                one["type"] = "remark".into();
+            }
+            let reading = json!({
+                "title": "New menu", "version": moment["ask"]["artifact"]["version"],
+                "fields": {"state": "on", "percent": 0, "owner": "Kim", "test": null},
+                "entries": entries, "data": {"history": []},
+            });
+            let id = &moment["ask"]["artifact"]["id"];
+            let look = json!({
+                "files": moment["files"],
+                "ask": {"question": "look", "artifacts": [{"id": id}]},
+                "answers": [{"id": id, "reading": reading}],
+            });
+            *steps = vec![look, moment];
+        });
+    };
+    look(json!([{"id": "r1", "by": {"id": "kim", "name": "Kim"}, "text": "Why?"}]));
+    assert_eq!(check(&folder).map_err(|_| why(&folder)), Ok((6, 21)));
+    look(json!([]));
+    let refused = why(&folder);
+    assert!(
+        refused.contains("cases/moment.json, step 2")
+            && refused.contains("Because of names nothing"),
+        "{refused}"
+    );
+}
+
 /// Asks the outside with `fetch`, and says what it got as the title.
 const FETCHES: &str = r#"
 import { readFileSync } from "node:fs";
