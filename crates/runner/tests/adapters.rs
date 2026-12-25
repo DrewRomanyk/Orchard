@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
@@ -1650,7 +1651,7 @@ fn a_tool_says_what_is_left() {
         let note = format!("echo \"$*\" > '{}'", asked.display());
         bare_program(&dir, &format!("{note}\n{rest}"))
     };
-    let shown = |tool: &dyn Adapter| match tool.what_is_left() {
+    let shown = |tool: &dyn Adapter| match tool.what_is_left(&AtomicBool::new(false)) {
         Ok(found) => {
             let one = |one: LeftOf| format!("{} {} {:?}", one.name, one.left, one.resets);
             Ok(found.limits.into_iter().map(one).collect::<Vec<_>>())
@@ -1663,7 +1664,8 @@ fn a_tool_says_what_is_left() {
     };
 
     let antigravity = |rest: &str| {
-        let program = program(rest);
+        let list = "case \"$*\" in 'mcp list') echo 'No MCP servers configured.'; exit ;; esac";
+        let program = program(&format!("{list}\n{rest}"));
         let home = dir.path().into();
         shown(&Antigravity { program, home })
     };
@@ -1682,6 +1684,15 @@ fn a_tool_says_what_is_left() {
     for bad in [signed_out, &format!("{says}; exit 1")] {
         assert_eq!(antigravity(bad), unread("Antigravity"), "{bad}");
     }
+
+    // A server that is new since the last look would start with the question.
+    let own = dir.path().join(".gemini/config");
+    fs::create_dir_all(&own).unwrap();
+    let late = r#"{"mcpServers":{"late":{"command":"x","disabled":true}}}"#;
+    fs::write(own.join("mcp_config.json"), late).unwrap();
+    let (why, passing) = antigravity(&says).unwrap_err();
+    assert!(why.contains("`agy mcp remove late`") && !passing, "{why}");
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "mcp list\n");
 
     let codex = |rest: &str| {
         let program = program(rest);

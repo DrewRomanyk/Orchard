@@ -12,6 +12,7 @@ mod own_program;
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
@@ -176,7 +177,7 @@ fn the_real_tools_say_which_models_they_offer() {
 #[test]
 #[ignore = "asks a tool of this computer, with its sign-in"]
 fn a_real_tool_says_what_is_left() {
-    let found = chosen_tool().what_is_left();
+    let found = chosen_tool().what_is_left(&AtomicBool::new(false));
     println!("{found:#?}");
     let found = found.expect("it did not say");
     assert!(!found.more, "it says something that Orchard does not know");

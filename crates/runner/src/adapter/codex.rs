@@ -1,6 +1,7 @@
 use std::{
     fs, mem,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
@@ -248,7 +249,7 @@ impl Adapter for Codex {
     }
 
     /// Its help calls the app server experimental. With 0.179.0 it started no thread for this.
-    fn what_is_left(&self) -> std::result::Result<WhatIsLeft, WhyNot> {
+    fn what_is_left(&self, stop: &AtomicBool) -> std::result::Result<WhatIsLeft, WhyNot> {
         if self.by_use.is_some() {
             let why = "Orchard does not know the limits of an account that is paid by use";
             return Err(WhyNot::definite(why));
@@ -265,7 +266,7 @@ impl Adapter for Codex {
         let begin = json!({ "method": "initialized" });
         let ask = json!({ "id": 2, "method": "account/rateLimits/read" });
         let mut has_begun = false;
-        let talked = probe::talk(command, format!("{hello}\n"), left::LIMIT, |line| {
+        let talked = probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
             let said: Value = serde_json::from_str(line).unwrap_or_default();
             match (said["id"].as_i64(), said.get("result")) {
                 // It only tells something.

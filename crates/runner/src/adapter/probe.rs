@@ -71,7 +71,7 @@ pub fn answer_to(mut command: Command, says: &str, most: u64, limit: Duration) -
         to.write_all(says.as_bytes()).ok()?;
         command.stdin(from);
     }
-    run_up_to(command, limit, &AtomicBool::new(false), most, false)
+    run_up_to(command, limit, &AtomicBool::new(false), most, None)
         .ok()
         .flatten()
 }
@@ -91,13 +91,18 @@ pub fn run_to_end(
     limit: Duration,
     stop: &AtomicBool,
 ) -> io::Result<Option<Answer>> {
-    run_up_to(command, limit, stop, 256 * 1024, false)
+    run_up_to(command, limit, stop, 256 * 1024, None)
 }
 
 /// The same, and what is left of the command's group then ends with it. Only what moved to a group
-/// of its own goes on, so also pass the switches that keep a tool from starting a server.
-pub fn answer_alone(command: Command, limit: Duration) -> io::Result<Option<Answer>> {
-    run_up_to(command, limit, &AtomicBool::new(false), 256 * 1024, true)
+/// of its own goes on, so also pass the switches that keep a tool from starting a server. A command
+/// that is too slow is told to end first, and has a second to end such a part of it by itself.
+pub fn answer_alone(
+    command: Command,
+    limit: Duration,
+    stop: &AtomicBool,
+) -> io::Result<Option<Answer>> {
+    run_up_to(command, limit, stop, 256 * 1024, Some(&has_ended))
 }
 
 /// What to do after a line of a tool that talks.
@@ -121,6 +126,7 @@ pub fn talk<T>(
     mut command: Command,
     first: String,
     limit: Duration,
+    stop: &AtomicBool,
     mut hears: impl FnMut(&str) -> Next<T>,
 ) -> io::Result<Talked<T>> {
     let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -141,12 +147,15 @@ pub fn talk<T>(
     let _ = say.send(first);
     let mut heard = Vec::new();
     let talked = 'talk: loop {
-        match out
-            .0
-            .recv_timeout(end.saturating_duration_since(Instant::now()))
-        {
+        let left = end.saturating_duration_since(Instant::now());
+        match out.0.recv_timeout(left.min(Duration::from_millis(50))) {
             Ok(piece) => heard.extend(piece),
-            Err(mpsc::RecvTimeoutError::Timeout) => break Talked::TooSlow,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if Instant::now() < end && !stop.load(Ordering::Relaxed) {
+                    continue;
+                }
+                break Talked::TooSlow;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => break Talked::Stopped,
         }
         while let Some(line) = heard.iter().position(|byte| *byte == b'\n') {
@@ -161,12 +170,17 @@ pub fn talk<T>(
     };
     drop(say);
     // It may close its own files first.
+    ends_soon(&child);
+    let _ = end_all(&mut child);
+    Ok(talked)
+}
+
+/// Waits until it has ended, for a second at most.
+fn ends_soon(child: &Child) {
     let end = Instant::now() + Duration::from_secs(1);
     while Instant::now() < end && !has_ended(child.id()).unwrap_or(true) {
         thread::sleep(Duration::from_millis(20));
     }
-    let _ = end_all(&mut child);
-    Ok(talked)
 }
 
 /// What a program started belongs to its group. Only before anybody collected the program, because
@@ -177,13 +191,17 @@ fn end_all(child: &mut Child) -> io::Result<ExitStatus> {
     child.wait()
 }
 
-/// `most` is how many bytes of each output count. `alone` also ends what the command leaves behind.
+/// Whether a child has ended, without collecting it. Always [`has_ended`], except in a test.
+type Look<'a> = &'a dyn Fn(u32) -> io::Result<bool>;
+
+/// `most` is how many bytes of each output count. With `alone`, what the command leaves behind in
+/// its group ends too.
 fn run_up_to(
     mut command: Command,
     limit: Duration,
     stop: &AtomicBool,
     most: u64,
-    alone: bool,
+    alone: Option<Look>,
 ) -> io::Result<Option<Answer>> {
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = spawning(command.process_group(0))?;
@@ -192,9 +210,9 @@ fn run_up_to(
     let end = Instant::now() + limit;
     let status = loop {
         let ended = match alone {
-            false => child.try_wait(),
+            None => child.try_wait(),
             // Not collected before its group has ended, as `end_all` says.
-            true => match has_ended(child.id()) {
+            Some(look) => match look(child.id()) {
                 Ok(true) => end_all(&mut child).map(Some),
                 Ok(false) => Ok(None),
                 Err(why) => Err(why),
@@ -206,6 +224,10 @@ fn run_up_to(
                 thread::sleep(Duration::from_millis(20))
             }
             _ => {
+                if alone.is_some() {
+                    let _ = kill_process_group(Pid::from_child(&child), Signal::TERM);
+                    ends_soon(&child);
+                }
                 let _ = end_all(&mut child);
                 return Ok(None);
             }
@@ -275,7 +297,11 @@ pub fn version(program: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::group::runs;
+    use std::cell::Cell;
+
+    use crate::group::{ends, runs};
+
+    static GO_ON: AtomicBool = AtomicBool::new(false);
 
     fn sh(script: &str) -> Command {
         question(Path::new("/bin/sh"), &["-c", script], &[], &[])
@@ -292,13 +318,46 @@ mod tests {
 
     #[test]
     fn nothing_goes_on_after_a_question_that_is_asked_alone() {
-        let answer = answer_alone(sh("sleep 60 & echo $!"), Duration::from_secs(10));
+        let limit = Duration::from_secs(10);
+        let answer = answer_alone(sh("sleep 60 & echo $!"), limit, &GO_ON);
         let answer = answer.unwrap().unwrap();
         assert!(answer.success);
         is_over(&answer.out);
-        let slow = answer_alone(sh("sleep 60"), Duration::from_millis(100));
+        let slow = answer_alone(sh("sleep 60"), Duration::from_millis(100), &GO_ON);
         assert!(slow.unwrap().is_none());
-        assert!(answer_alone(Command::new("/nowhere"), Duration::from_secs(1)).is_err());
+        assert!(answer_alone(Command::new("/nowhere"), limit, &GO_ON).is_err());
+    }
+
+    /// It ends between a look and what comes after it. Its group has to end all the same.
+    #[test]
+    fn nothing_goes_on_after_a_command_that_ends_right_after_the_look() {
+        let first = Cell::new(true);
+        let look = |child: u32| {
+            if first.replace(false) {
+                ends(child);
+                return Ok(false);
+            }
+            has_ended(child)
+        };
+        let limit = Duration::from_secs(10);
+        let answer = run_up_to(sh("sleep 60 & echo $!"), limit, &GO_ON, 1024, Some(&look));
+        is_over(&answer.unwrap().unwrap().out);
+    }
+
+    /// The second one is in a group of its own, so only the first one can end it.
+    #[test]
+    fn a_command_that_is_too_slow_can_end_what_left_its_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("second");
+        let script = format!(
+            "trap 'kill $second; exit' TERM\n\
+             perl -e 'setpgrp(0, 0); exec \"sleep\", \"60\"' & second=$!\n\
+             echo $second > '{}'\nwait",
+            file.display()
+        );
+        let slow = answer_alone(sh(&script), Duration::from_secs(2), &GO_ON);
+        assert!(slow.unwrap().is_none());
+        is_over(&std::fs::read_to_string(file).unwrap());
     }
 
     #[test]
@@ -307,7 +366,7 @@ mod tests {
         let talk = |limit: u64, last: fn() -> Next<()>| {
             let mut lines = Vec::new();
             let limit = Duration::from_millis(limit);
-            let talked = talk(sh(talks), "one\n".into(), limit, |line| {
+            let talked = talk(sh(talks), "one\n".into(), limit, &GO_ON, |line| {
                 lines.push(line.trim().to_owned());
                 match lines.len() {
                     1 => Next::Wait,
@@ -332,15 +391,32 @@ mod tests {
         let limit = Duration::from_millis(300);
         let began = Instant::now();
         let long = "x".repeat(1 << 20);
-        let talked = talk(sh("echo go; sleep 60"), long.clone(), limit, |_| {
+        let talked = talk(sh("echo go; sleep 60"), long.clone(), limit, &GO_ON, |_| {
             Next::<()>::Say(long.clone())
         });
         assert!(matches!(talked.unwrap(), Talked::TooSlow));
         assert!(began.elapsed() < Duration::from_secs(5));
     }
 
+    #[test]
+    fn a_question_ends_once_nobody_wants_the_answer() {
+        let (stop, limit) = (AtomicBool::new(false), Duration::from_secs(60));
+        let began = Instant::now();
+        thread::scope(|all| {
+            let asked = all.spawn(|| answer_alone(sh("sleep 60"), limit, &stop));
+            let talked = all.spawn(|| {
+                let wait = |_: &str| Next::<()>::Wait;
+                talk(sh("sleep 60"), String::new(), limit, &stop, wait)
+            });
+            stop.store(true, Ordering::Relaxed);
+            assert!(asked.join().unwrap().unwrap().is_none());
+            assert!(matches!(talked.join().unwrap(), Ok(Talked::TooSlow)));
+        });
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
     fn talk_once(script: &str) -> Talked<()> {
         let limit = Duration::from_secs(10);
-        talk(sh(script), String::new(), limit, |_| Next::Wait).unwrap()
+        talk(sh(script), String::new(), limit, &GO_ON, |_| Next::Wait).unwrap()
     }
 }
