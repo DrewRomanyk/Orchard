@@ -1,6 +1,6 @@
 # Omnigent as a runner
 
-**A trial.** It runs one Codex for each run in the shared Omnigent of a team, inside a closed room that Orchard holds. No released Orchard starts it yet, and no real model has worked through it. It speaks the [runner contract](../../contracts/runner/README.md).
+**A trial.** It runs one Codex for each run in the shared Omnigent of a team, inside a closed room that Orchard holds. No released Orchard starts it yet, and a real model has worked through it once, on a small made-up project. It speaks the [runner contract](../../contracts/runner/README.md).
 
 It is Node 22.13 or newer without packages, like the [plugin for T3 Code](../t3-code/README.md). Orchard uses it only if you attach it.
 
@@ -9,7 +9,9 @@ It is Node 22.13 or newer without packages, like the [plugin for T3 Code](../t3-
 - Linux with bubblewrap, and `/usr/bin/tmux`, which Omnigent starts Codex in. On a Mac it says that it cannot work there.
 - Omnigent 0.27.0 in a Python environment of its own, for example from `uv tool install omnigent==0.27.0`.
 - Codex 0.180.0 from OpenAI's own installer, signed in with ChatGPT. An API key is refused, because it bills somebody else.
-- A shared Omnigent that asks everybody to sign in, gives an access for at most an hour, and an account there without admin rights.
+- A shared Omnigent that asks everybody to sign in and gives an access for at most an hour.
+- **An account of its own there for Orchard.** Without admin rights, which the plugin checks. Without other computers connected to it, and used by nobody else. The plugin checks neither of these two, and [below](#who-can-get-past-it) is why they matter.
+- In the room, bash, zsh or sh as your login shell, or one that Codex passes over, such as fish. With PowerShell nothing starts.
 
 It takes no other version of the two. Omnigent changes its answers between versions, and Codex could change what the sandbox below relies on. A new version comes in after [the test by hand](#tests) passed with it.
 
@@ -44,16 +46,28 @@ Both sign-ins lie in the room. **Only Codex's sandbox keeps the agent's own comm
 - Omnigent finds only a `codex` that the plugin wrote. It takes the few ways in which Omnigent starts Codex for a run and refuses everything else, also `resume`. It sets the permissions last, where nothing on the command line outweighs them.
 - **No setting in the project counts.** Omnigent calls every project trusted. Without this, a `.codex` folder in a project ended the sandbox and started programs beside it. That was tried.
 
-**You can still open it yourself, and so can everybody who may write in the session in Omnigent.** The plugin cannot prevent that ([issue 426](https://github.com/DrewRomanyk/Orchard/issues/426)):
+### Who can get past it
 
-- Codex runs a message that starts with `!` as a command beside its sandbox, whether it is typed in its window or sent through Omnigent. That was tried, and the command read what the agent cannot. The plugin does not see it. Orchard itself never sends such a message.
-- Codex's own menu can choose other permissions. The plugin sees that when it looks next, and ends the run. Until then the agent could have got to both sign-ins.
+**Whoever uses this Omnigent account can open a shell in the room and read both sign-ins.** The agent cannot do any of this as long as the sandbox keeps it from the access. So it is about whom you let into that account.
+
+| Way | Who can use it | What the plugin does |
+|---|---|---|
+| A message that starts with `!`, sent through Omnigent or typed in Codex's window. Codex runs it beside its sandbox. | The account | Refuses it |
+| Codex's own menu for permissions, in its window | The account | Sees it at the next look and ends the run. Until then the agent could have got to both sign-ins. |
+| A request to Omnigent that takes a program of one's own for the start of an agent's window | The account | Nothing. It does not see it. The program runs in the room, beside the sandbox. |
+| A second session on the same host, with an agent of one's own | The account | Nothing. It does not see it. There "New shell" and commands through Omnigent's interface run in the room, beside the sandbox. |
+| "New shell", and commands and files through Omnigent's interface, in the run's own session | Nobody | Closed, because the agent that the plugin describes there has neither. |
+| Anything that an admin of the server can do | **Not known.** Assume everything. | Nothing |
+
+All but the last row was tried with the real programs. That the plugin ends the run after the menu was used was tried only with the made-up Omnigent. [Issue 426](https://github.com/DrewRomanyk/Orchard/issues/426) keeps what is still open. The thorough answer is a room without a sign-in in it.
+
+**How `!` is refused.** Codex runs such a command in a login shell, and never gives the agent one. The home folder of the room holds a profile for bash, zsh and sh that ends a login shell before it runs anything, with "Orchard does not let commands with ! run here." The first program in the room tries that with each shell that Codex could take. If one of them goes on, nothing starts, and the run says why. This is one more wall, not a proof: the profile belongs to the person in the room, and somebody with a shell there can delete it.
 
 ## What it does not protect against
 
 - **Codex's sign-in in the room.** Omnigent and whoever runs the shared server can read the whole file, also the part that renews it. So can an agent that gets out of its sandbox.
-- **Your access to the shared Omnigent.** Omnigent's host needs one in the room. With it somebody could act there as you, with everything that you may do: read your sessions, and start programs on every computer that you connected to it and in the rooms of other runs. With a real Omnigent the access from one room opened a session in another one, and its message reached the agent there. What goes in is an access for at most an hour, never the sign-in that lasts. The plugin puts a new one in during a run. The last one can still work for up to an hour after the run, because it cannot be ended by itself. Signing out ends it too. **Best give Orchard an account of its own there,** without other computers.
-- **Whoever runs the shared server.** They can read the whole history of a run, with commands and what they print, and can start programs in the room. It stays there after the run.
+- **Your access to the shared Omnigent.** Omnigent's host needs one in the room. With it somebody could act there as you, with everything that you may do: read your sessions, and start programs on every computer that you connected to it and in the rooms of other runs. With a real Omnigent the access from one room opened a session in another one, and its message reached the agent there. What goes in is an access for at most an hour, never the sign-in that lasts. The plugin puts a new one in during a run. The last one can still work for up to an hour after the run, because it cannot be ended by itself. Signing out ends it too. That is why Orchard needs an account of its own there, without other computers.
+- **Whoever runs the shared server.** They can read the whole history of a run, with commands and what they print, and can start programs in the room. The history stays there after the run.
 - **A Codex that dies alone.** When only its server in the room was killed, Omnigent went on saying that it works. Then the plugin says that too, until you stop the run. Orchard has no time limit for one. Letting the room end with that server was tried and is not in: Omnigent starts the same command also for short questions, such as which models there are, and nothing tells them apart.
 - **What a token says of itself.** The plugin reads from Codex's sign-in whose it is, and cannot check it. That only tells accounts apart.
 
@@ -104,6 +118,6 @@ Nine cases of the contract are skipped:
 ORCHARD_REAL_OMNIGENT=/path/bin/omnigent ORCHARD_REAL_CODEX=/path/bin/codex mise exec -- cargo test --locked -p orchard-host --test real-omnigent -- --ignored
 ```
 
-There the agent tries to read both sign-ins, to change the plugin's `codex` and to reach the server, and the project brings a `.codex` folder that would open the sandbox. The way to sign in through a browser page was only tried with the made-up server.
+There the agent tries to read both sign-ins, to change the plugin's `codex` and to reach the server. A person sends a command with `!` through Omnigent, types another one in Codex's window, and tries the other ways to a shell. And the project brings a `.codex` folder that would open the sandbox. The way to sign in through a browser page was only tried with the made-up server.
 
 `text.mjs` and a part of `notes.mjs` are copies from the plugin for T3 Code. You agree to the files of one folder, so a plugin cannot take them from another. The full check fails if they differ.

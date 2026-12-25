@@ -170,9 +170,10 @@ words! {
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
+    /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest,
+        Done, Branch, PullRequest, Unseen,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -193,7 +194,9 @@ words! {
     enum FileWas { Added, Changed, Removed, }
     /// A `submodule` is only the name of a commit elsewhere. Orchard brings nothing of that.
     enum FileHolds { Ordinary, Program, Link, Submodule, }
-    enum LogKind { Said, Ran, Edited, Orchard, Problem, }
+    /// `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
+    /// helps to find a fault, so it is no problem by itself.
+    enum LogKind { Said, Ran, Edited, Orchard, Room, Problem, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
     enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
@@ -497,7 +500,23 @@ sent! {
         detail: String,
     }
 
-    struct PhaseLine { id: Id, name: String, status: PhaseStatus, }
+    struct PhaseLine {
+        id: Id,
+        name: String,
+        status: PhaseStatus,
+        ;
+        /// Present while a worker is at work and Orchard cannot see it.
+        unseen: Unseen,
+    }
+
+    /// The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
+    /// in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
+    /// that cannot be started at all is not meant here, see `Inbox.plugins`.
+    struct Unseen {
+        since: String,
+        /// One sentence of Orchard's. What the plugin says is in the log.
+        why: String,
+    }
 
     struct TaskSummary {
         id: Id,
@@ -810,6 +829,17 @@ sent! {
         publication: Publication,
         /// Present when `latest` is newer than the approved revision.
         edit: DesignEdit,
+        /// What nobody has written yet in `latest`. Absent if there is nothing like that.
+        untouched: Untouched,
+    }
+
+    /// Sections of a design that still say exactly what the template says. The template is the one of
+    /// the workflow as it was when the task or the list was made. It refuses nothing.
+    struct Untouched {
+        /// Their headings, in the order of the text.
+        sections: Vec<String>,
+        /// Nothing else stands there: the design is still the template.
+        all: bool,
     }
 
     struct RevisionLine { number: i64, author: String, at: String, }
@@ -1244,8 +1274,10 @@ sent! {
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-        /// for it. This is when the owner wrote the oldest of them.
+        /// for it. This is when the owner wrote the oldest of them. Absent while it is away.
         waits: String,
+        /// When the owner put it away. The next message in it brings it back.
+        away: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
     }
@@ -1379,6 +1411,8 @@ sent! {
         task_id: Id,
         /// The thread that the Lead made it of. The Host lets it name only one that it was given.
         came_from: CameFrom,
+        /// See `Design.untouched`.
+        untouched: Untouched,
     }
 
     struct ProposalWait {
@@ -2727,6 +2761,14 @@ received! {
     struct SeeThread {
         request_id: RequestId,
         /// The last message that was on screen. What came after it stays unread.
+        newest: i64,
+    }
+
+    /// The owner puts a thread away, or takes it back. It starts, stops and deletes nothing.
+    struct PutAway {
+        request_id: RequestId,
+        away: bool,
+        /// `Thread.newest` on screen. A later message brings a thread back by itself.
         newest: i64,
     }
 

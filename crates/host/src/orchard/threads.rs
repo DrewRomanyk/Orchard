@@ -209,6 +209,16 @@ impl Orchard {
         self.show_thread(thread).await
     }
 
+    pub(super) async fn put_there(&self, owner: &str, thread: &str, put: PutAway) -> Reply<Thread> {
+        let tap = tap(owner, &put.request_id);
+        did(self
+            .store
+            .put_away(tap, thread, put.newest, put.away)
+            .await?)?;
+        self.changed();
+        self.show_thread(thread).await
+    }
+
     /// Whether the tool can work and has what the owner chose. This can take a while, so it comes
     /// before the lock.
     async fn may_begin(&self, account: &str, asks: &store::Asks) -> Reply<()> {
@@ -300,6 +310,7 @@ fn shown(view: &ThreadView) -> Thread {
             Status::Stopped => LeadStatus::Stopped,
         },
         waits: view.waits.clone().filter(|_| needs_a_tap(view)),
+        away: view.away.clone(),
         is_ending: view.is_ending,
         needs_review: view.needs_review,
         unread: view.unread,
@@ -325,9 +336,10 @@ fn shown(view: &ThreadView) -> Thread {
 }
 
 /// Nothing starts by itself in a thread. While something of the last run is left, a tap would be
-/// refused, so it waits a moment longer.
+/// refused, so it waits a moment longer. One that the owner put away asks for nothing.
 pub(super) fn needs_a_tap(view: &ThreadView) -> bool {
-    view.waits.is_some() && view.status != Status::Working && !view.is_ending
+    let at_rest = view.status != Status::Working && !view.is_ending;
+    view.waits.is_some() && view.away.is_none() && at_rest
 }
 
 fn read_at(at: &store::ReadAt) -> ReadAt {
@@ -434,6 +446,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             models: None,
         },
         reads: None,
+        away: None,
         became: vec![],
         handed_to: vec![],
     };
@@ -445,6 +458,11 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
         !needs_a_tap(&view(true, Status::Stopped, true)),
         "it would be refused"
     );
+    let away = ThreadView {
+        away: Some(String::new()),
+        ..view(true, Status::Stopped, false)
+    };
+    assert!(!needs_a_tap(&away), "the owner put it away");
 }
 
 #[test]

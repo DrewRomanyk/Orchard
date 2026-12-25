@@ -324,6 +324,14 @@ pub fn design() -> Design {
         latest: revision(),
         publication: None,
         edit: None,
+        untouched: None,
+    }
+}
+
+pub fn untouched() -> Untouched {
+    Untouched {
+        sections: vec![s("Scope")],
+        all: false,
     }
 }
 
@@ -347,6 +355,7 @@ pub fn full_design() -> Design {
             other_sections: vec![s("Notes")],
             closes: vec![s("q-1")],
         }),
+        untouched: Some(untouched()),
         ..design()
     }
 }
@@ -362,6 +371,10 @@ pub fn summary() -> TaskSummary {
             id: s("p-1"),
             name: s("Build"),
             status,
+            unseen: (status == PhaseStatus::Working).then(|| Unseen {
+                since: s(AT),
+                why: s("The plugin t3-code cannot see this agent now."),
+            }),
         }),
         stage: TaskStage::Open,
         waits: vec![WaitLine {
@@ -1044,6 +1057,7 @@ pub fn thread(status: LeadStatus) -> Thread {
         at: s(AT),
         status,
         waits: stopped.then(|| s(AT)),
+        away: (status == LeadStatus::Idle).then(|| s(AT)),
         is_ending: false,
         needs_review: stopped,
         unread: !stopped,
@@ -1253,6 +1267,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "generation": 2, "working": false, "newest": 4, "reviewed": true}),
         ),
         ("SeeThread", json!({"requestId": "1", "newest": 4})),
+        (
+            "PutAway",
+            json!({"requestId": "1", "away": true, "newest": 4}),
+        ),
         (
             "AllowReader",
             json!({"requestId": "1", "name": "Claude Code"}),
@@ -1558,6 +1576,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
             thread_id: s("h1"),
             begins: s("Why is the export slow?"),
         }),
+        untouched: full.then(untouched),
     }
 }
 

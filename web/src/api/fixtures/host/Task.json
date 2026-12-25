@@ -34,7 +34,11 @@
       {
         "id": "p-1",
         "name": "Build",
-        "status": "working"
+        "status": "working",
+        "unseen": {
+          "since": "2026-12-21T22:20:00Z",
+          "why": "The plugin t3-code cannot see this agent now."
+        }
       },
       {
         "id": "p-1",
@@ -126,7 +130,13 @@
           "number": 1
         }
       ],
-      "title": "Inbox"
+      "title": "Inbox",
+      "untouched": {
+        "all": false,
+        "sections": [
+          "Scope"
+        ]
+      }
     },
     "draftedBy": "Claude Code",
     "id": "t-1",
@@ -386,7 +396,11 @@
       {
         "id": "p-1",
         "name": "Build",
-        "status": "working"
+        "status": "working",
+        "unseen": {
+          "since": "2026-12-21T22:20:00Z",
+          "why": "The plugin t3-code cannot see this agent now."
+        }
       },
       {
         "id": "p-1",

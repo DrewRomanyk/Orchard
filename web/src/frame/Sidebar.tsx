@@ -193,10 +193,10 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
 /** So many stand here. The others are one tap away, unless there is something new or something to do in them. */
 const RECENT = 5;
 
-/** Talks that belong to no project. A new answer is bold until the owner had it on screen. */
+/** Talks that belong to no project. A new answer is bold until the owner had it on screen. One that they put away only stands here while it is open. */
 function Threads({ all = [], here }: { all?: Thread[] | undefined; here: Here }) {
   const id = useId();
-  const shown = all.filter((one, i) => i < RECENT || one.id === here.thread || threadWord(one) !== undefined);
+  const shown = all.filter(({ away, id }) => away === undefined || id === here.thread).filter((one, i) => i < RECENT || one.id === here.thread || threadWord(one) !== undefined);
   return (
     <section aria-labelledby={id} className="border-b border-border p-2">
       <div className="flex items-center">

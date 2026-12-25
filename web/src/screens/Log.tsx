@@ -3,7 +3,7 @@ import type { Read } from "../api/host.ts";
 import type { LogLine, Run } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Wait, When } from "../ui/parts.tsx";
+import { Summary, Wait, When } from "../ui/parts.tsx";
 import { useHost, useRead } from "../ui/use.ts";
 import { count, isOver, logWord } from "../ui/words.ts";
 
@@ -29,29 +29,55 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
   // Without one, the newest lines are shown and older ones make room for them.
   const [from, setFrom] = useState<number>();
   const end = useRef<HTMLParagraphElement>(null);
-  const shown = from === undefined ? lines.slice(-RECENT) : lines.filter((line) => line.n >= from);
-  const first = shown[0]?.n ?? 1;
-  const atEnd = shown.at(-1) === lines.at(-1);
+  // What the closed room printed can be far more than the rest, and must not take its place.
+  const own = lines.filter((line) => line.kind !== "room");
+  const loaded = lines[0]?.n ?? 1;
+  const first = from === undefined ? own.at(-RECENT)?.n ?? loaded : Math.max(from, loaded);
+  const shown = own.filter((line) => line.n >= first);
+  const earlier = own.length - shown.length + loaded - 1;
+  const enough = loaded === 1 || shown.length >= RECENT || own.length === lines.length;
+  useEffect(() => { if (!enough) void host.older(path); }, [enough, loaded, host, path]);
   const back = () => {
     const next = Math.max(1, first - PAGE);
     setFrom(next);
-    if ((lines[0]?.n ?? 1) > next) void host.older(path);
+    if (loaded > next) void host.older(path);
   };
   return (
     <>
       {!lines.length && <p>Nothing logged yet.</p>}
-      {shown.length > 0 && (
+      {lines.length > 0 && (
         <p className="flex flex-wrap gap-x-3 gap-y-2">
-          {first > 1 && <Button variant="outline" onClick={back}>Show {first - 1 > PAGE ? `${PAGE} of ` : ""}{count(first - 1, "earlier line")}</Button>}
+          {earlier > 0 && <Button variant="outline" onClick={back}>Show {earlier > PAGE ? `${PAGE} of ` : ""}{count(earlier, "earlier line")}</Button>}
           <Button variant="outline" onClick={() => end.current?.focus()}>Go to the end</Button>
         </p>
       )}
-      <div className="@container w-full font-sans text-base">
-        <ol className="grid list-none grid-cols-[auto_minmax(min-content,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
-      </div>
+      <Listed lines={shown} />
+      <OfRoom lines={lines.filter((line) => line.kind === "room")} whole={loaded === 1} run={run} />
       <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : run?.endedAt ? "It ended, and its last lines can still come." : "More follows while it works."}</p>
-      {run && isOver(run) && whole && atEnd && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
+      {run && isOver(run) && whole && enough && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
     </>
+  );
+}
+
+function Listed({ lines }: { lines: LogLine[] }) {
+  return (
+    <div className="@container w-full font-sans text-base">
+      <ol className="grid list-none grid-cols-[auto_minmax(min-content,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{lines.map((line) => <Line key={line.n} line={line} />)}</ol>
+    </div>
+  );
+}
+
+/** What the program in the closed room printed. It only helps to find a fault, so it opens by itself only once the run failed. */
+function OfRoom({ lines, whole, run }: { lines: LogLine[]; whole: boolean; run: Run | undefined }) {
+  const [all, setAll] = useState(false);
+  if (!lines.length) return null;
+  const more = all ? 0 : Math.max(0, lines.length - RECENT);
+  return (
+    <details className="w-full" open={run?.ending === "failed" || run?.ending === "lost"}>
+      <Summary>What the program in the closed room printed ({whole ? "" : "the last "}{count(lines.length, "line")})</Summary>
+      {more > 0 && <Button variant="outline" onClick={() => setAll(true)}>Show {count(more, "earlier line")} of the room</Button>}
+      <Listed lines={lines.slice(more)} />
+    </details>
   );
 }
 

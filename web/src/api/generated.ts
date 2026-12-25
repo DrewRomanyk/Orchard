@@ -537,6 +537,8 @@ export type Design = {
   publication?: Publication,
   /** Present when `latest` is newer than the approved revision. */
   edit?: DesignEdit,
+  /** What nobody has written yet in `latest`. Absent if there is nothing like that. */
+  untouched?: Untouched,
 };
 
 export type DesignEdit = {
@@ -837,8 +839,11 @@ export type InboxItem = {
   requestId?: string,
 };
 
-/** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
+/**
+ * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
+ * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+ */
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen";
 
 /**
  * An open pull request at the project's place. All texts and names in it are
@@ -1054,7 +1059,11 @@ export type LineStart = {
   asks?: Asks,
 };
 
-export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
+/**
+ * `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
+ * helps to find a fault, so it is no problem by itself.
+ */
+export type LogKind = "said" | "ran" | "edited" | "orchard" | "room" | "problem";
 
 export type LogLine = {
   n: number,
@@ -1404,6 +1413,8 @@ export type PhaseLine = {
   id: string,
   name: string,
   status: PhaseStatus,
+  /** Present while a worker is at work and Orchard cannot see it. */
+  unseen?: Unseen,
 };
 
 export type PhaseResult = {
@@ -1681,6 +1692,8 @@ export type ProposalLine = {
   taskId?: string,
   /** The thread that the Lead made it of. The Host lets it name only one that it was given. */
   cameFrom?: CameFrom,
+  /** See `Design.untouched`. */
+  untouched?: Untouched,
 };
 
 /** Phases by name. The owner chooses the account, or that the line asks them first. */
@@ -1780,6 +1793,14 @@ export type PullRequest = {
    * tell, or not in time: then nobody knows.
    */
   conflicts?: Array<string>,
+};
+
+/** The owner puts a thread away, or takes it back. It starts, stops and deletes nothing. */
+export type PutAway = {
+  requestId: string,
+  away: boolean,
+  /** `Thread.newest` on screen. A later message brings a thread back by itself. */
+  newest: number,
 };
 
 export type ReadAt = {
@@ -2768,9 +2789,11 @@ export type Thread = {
   /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-   * for it. This is when the owner wrote the oldest of them.
+   * for it. This is when the owner wrote the oldest of them. Absent while it is away.
    */
   waits?: string,
+  /** When the owner put it away. The next message in it brings it back. */
+  away?: string,
   /** The folder that it reads for good. Absent if it reads none. */
   reads?: FolderRead,
 };
@@ -2819,6 +2842,28 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+/**
+ * The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
+ * in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
+ * that cannot be started at all is not meant here, see `Inbox.plugins`.
+ */
+export type Unseen = {
+  since: string,
+  /** One sentence of Orchard's. What the plugin says is in the log. */
+  why: string,
+};
+
+/**
+ * Sections of a design that still say exactly what the template says. The template is the one of
+ * the workflow as it was when the task or the list was made. It refuses nothing.
+ */
+export type Untouched = {
+  /** Their headings, in the order of the text. */
+  sections: Array<string>,
+  /** Nothing else stands there: the design is still the template. */
+  all: boolean,
 };
 
 /** A thread as far as the page showed it. */
@@ -3120,7 +3165,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
-  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit" },
+  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
@@ -3139,7 +3184,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpState: ["open", "answered", "closed"],
   Inbox: { items: "InboxItem", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen"],
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
@@ -3152,7 +3197,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LogKind: ["said", "ran", "edited", "orchard", "problem"],
+  LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind" },
   Message: { kind: "MessageKind" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question"],
@@ -3169,7 +3214,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery" },
-  PhaseLine: { status: "PhaseStatus" },
+  PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out"],
   Plugin: { accounts: "PluginAccount" },
@@ -3182,7 +3227,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
   Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", decision: "ProposalDecision" },
-  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", instead: "SendingShown" },

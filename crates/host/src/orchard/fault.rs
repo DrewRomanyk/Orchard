@@ -122,6 +122,19 @@ pub fn patience() -> Option<std::time::Duration> {
     None
 }
 
+/// How long Orchard may not see an agent before that needs the owner, if not five minutes.
+/// `ORCHARD_UNSEEN_ASKS` has the milliseconds.
+#[cfg(debug_assertions)]
+pub fn unseen_asks() -> Option<std::time::Duration> {
+    let limit = std::env::var("ORCHARD_UNSEEN_ASKS").ok()?;
+    limit.parse().ok().map(std::time::Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+pub fn unseen_asks() -> Option<std::time::Duration> {
+    None
+}
+
 /// Whether agents start in closed rooms already, because `ORCHARD_OPENS_ROOMS` is set. Goes once every
 /// owner can start one.
 pub fn opens_rooms() -> bool {
@@ -152,6 +165,21 @@ pub fn is_lost(server: &str) -> bool {
 pub fn is_lost(_: &str) -> bool {
     false
 }
+
+/// The search for a server gets no answer while the file that `ORCHARD_HANGS` names has it in a line.
+#[cfg(debug_assertions)]
+pub fn hangs(server: &str) {
+    let Some(file) = std::env::var_os("ORCHARD_HANGS") else {
+        return;
+    };
+    let is_there = |names: String| names.lines().any(|one| one == server);
+    while std::fs::read_to_string(&file).is_ok_and(is_there) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub fn hangs(_: &str) {}
 
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]

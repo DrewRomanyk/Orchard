@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use orchard_core::document::untouched;
 use orchard_packs::{
     Pack, Part, RunnerPlugin, Snapshot, load_bundle, load_bundles, load_packs, load_places,
     load_runners,
@@ -107,6 +108,14 @@ fn the_packs_in_this_repository_load() {
     assert_eq!(lead.name, "project-lead");
     for tool in ["answer_question", "pass_up", "read_result", "answer_result"] {
         assert!(lead.text.contains(tool), "{tool}");
+    }
+    // Whoever approves one as it is reads that nobody has written it.
+    for workflow in loaded.ready.iter().flat_map(|pack| &pack.workflows) {
+        let hints = &workflow.design_template;
+        let left = untouched(hints, hints).unwrap();
+        let headings = hints.lines().filter(|line| line.starts_with("## "));
+        assert_eq!(left.sections.len(), headings.count(), "{}", workflow.id);
+        assert!(left.all, "{}", workflow.id);
     }
 }
 

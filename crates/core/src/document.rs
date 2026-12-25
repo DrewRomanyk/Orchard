@@ -1,5 +1,7 @@
 //! Which sections of a design an edit touches. This informs the owner, who approves every edit.
 //!
+//! [`untouched`] tells them which sections nobody has written yet, and refuses nothing either.
+//!
 //! It must not authorize anything. Before a Lead may pass small edits because of what this says,
 //! it needs a review of its own.
 
@@ -128,6 +130,70 @@ fn guard<'a>(path: &'a [String], cited: &BTreeSet<String>) -> Option<&'a str> {
                 .any(|name| format!(" {words} ").contains(&format!(" {} ", plain(name))))
     };
     path.iter().find(protects).map(String::as_str)
+}
+
+/// What still says exactly what the template says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Untouched {
+    /// The headings, in the order of the text.
+    pub sections: Vec<String>,
+    /// That is all there is: every section of the template that says something, and nothing else.
+    pub all: bool,
+}
+
+/// Which sections of a design still have the words of the template that it began with. `None` without
+/// any.
+///
+/// Empty lines around a section do not count. A section that was changed at all is not named, also if
+/// one of its old lines is left, and neither is one whose borders nobody can tell for certain. A
+/// remark that is missing does no harm, but nobody believes a wrong one twice.
+#[must_use]
+pub fn untouched(template: &str, text: &str) -> Option<Untouched> {
+    let (hints, written) = (sections(template), sections(text));
+    let says = |one: &&Section| !words(one).is_empty();
+    let same = |one: &Section, other: &Section| {
+        // The headings above it can differ, because a title belongs to one task only.
+        !(one.unclear || other.unclear)
+            && one.path.last() == other.path.last()
+            && words(one) == words(other)
+    };
+    let is_hint = |one: &Section| hints.iter().any(|hint| same(hint, one));
+    let is_new = |heading: Option<&String>| !hints.iter().any(|hint| hint.path.last() == heading);
+    // Somebody wrote below its heading, in a part of its own or in another one of the same name.
+    let goes_on = |one: &Section| {
+        let mut below = written
+            .iter()
+            .filter(says)
+            .filter(|other| other.path.starts_with(&one.path) && !is_hint(other));
+        below.any(|other| other.path == one.path || is_new(other.path.last()))
+    };
+    let mut names: Vec<String> = Vec::new();
+    for one in written.iter().filter(says) {
+        let Some(name) = one.path.last() else {
+            continue;
+        };
+        if is_hint(one) && !goes_on(one) && !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    let all = written.iter().filter(says).all(is_hint)
+        && (hints.iter().filter(says)).all(|hint| written.iter().any(|one| same(hint, one)));
+    (!names.is_empty()).then_some(Untouched {
+        sections: names,
+        all,
+    })
+}
+
+/// What a section says, without the empty lines around it.
+fn words(section: &Section) -> &[String] {
+    let says = |line: &String| !line.trim_matches(BLANK).is_empty();
+    let first = section.body.iter().position(says).unwrap_or_default();
+    let end = section
+        .body
+        .iter()
+        .rposition(says)
+        .map_or(0, |last| last + 1);
+    &section.body[first.min(end)..end]
 }
 
 /// What only the owner decides about. The last of [`PROTECTED`].
@@ -726,6 +792,86 @@ mod tests {
             assert_eq!(change(from, to).1, names(&[]), "{to:?}");
             assert!(!change(from, to).0.is_empty(), "{to:?}");
         }
+    }
+
+    const TEMPLATE: &str = "# Build a change\n\n## Outcome\n\nWho can do what.\n\n## Acceptance\n\n\
+        - Each case.\n- One that goes wrong.\n\n## Scope\n\nWhat may change.\n\n## Approach\n\n\
+        How it should work.\n";
+
+    /// The sections that are named, and whether that is all.
+    fn left(text: &str) -> (Vec<String>, bool) {
+        let left = untouched(TEMPLATE, text);
+        left.map_or_else(Default::default, |left| (left.sections, left.all))
+    }
+
+    #[test]
+    fn a_section_with_the_words_of_the_template_is_named_until_somebody_writes_it() {
+        let every = names(&["Outcome", "Acceptance", "Scope", "Approach"]);
+        assert_eq!(left(TEMPLATE), (every.clone(), true));
+        for same in [
+            TEMPLATE.replace('\n', "\r\n"),
+            TEMPLATE.replace("\n\n", "\n"),
+            TEMPLATE.trim_end().into(),
+            TEMPLATE.replace("# Build a change\n", ""),
+            TEMPLATE.replace("# Build a change", "# Ring at noon"),
+        ] {
+            assert_eq!(left(&same), (every.clone(), true), "{same:?}");
+        }
+        let begun = TEMPLATE.replace("Who can do what.", "The bell rings at noon.");
+        assert_eq!(
+            left(&begun),
+            (names(&["Acceptance", "Scope", "Approach"]), false)
+        );
+        let cases = "- It rings at noon.\n- It rings once after a restart.";
+        let cases = begun.replace("- Each case.\n- One that goes wrong.", cases);
+        assert_eq!(left(&cases), (names(&["Scope", "Approach"]), false));
+        let rest = cases.replace("What may change.", "The bell only.");
+        let rest = rest.replace("## Approach\n\nHow it should work.\n", "");
+        assert_eq!(left(&rest), (vec![], false));
+        assert_eq!(untouched(TEMPLATE, &rest), None);
+        assert_eq!(
+            untouched("## Outcome\n\n## Scope\n", "## Outcome\n\n## Scope\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_remark_about_the_template_is_missing_rather_than_wrong() {
+        for (from, to, name) in [
+            ("- Each case.", "- It rings at noon.", "Acceptance"),
+            (
+                "What may change.",
+                "What may change. Only the bell.",
+                "Scope",
+            ),
+            (
+                "What may change.",
+                "What may change.\n\n### Bells\n\nBoth.",
+                "Scope",
+            ),
+            (
+                "What may change.",
+                "What may change.\n\n## Scope\n\nThe bell.",
+                "Scope",
+            ),
+            (
+                "What may change.",
+                "What may change.\n<!-- the bell -->",
+                "Scope",
+            ),
+            ("How it should work.", "", "Approach"),
+            ("## Approach", "## How", "How"),
+        ] {
+            let (named, all) = left(&TEMPLATE.replace(from, to));
+            assert!(!named.contains(&name.to_owned()), "{to:?}: {named:?}");
+            assert!(named.contains(&"Outcome".to_owned()), "{to:?}: {named:?}");
+            assert!(!all, "{to:?}");
+        }
+        for more in ["\n## Notes\n\nThe bell is old.\n", "\n# Bells\n\nTwo.\n"] {
+            let (named, all) = left(&format!("{TEMPLATE}{more}"));
+            assert!(named.len() == 4 && !all, "{more:?}: {named:?}");
+        }
+        assert!(!left(&format!("The bell is old.\n\n{TEMPLATE}")).1);
     }
 
     #[test]

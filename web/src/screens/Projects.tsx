@@ -13,6 +13,7 @@ import { FeedbackArea } from "./Feedback.tsx";
 import { isHeld } from "./facts.ts";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
+import { PhaseUnseen } from "./OutOfSight.tsx";
 import { PauseArea } from "./Pause.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
@@ -151,7 +152,7 @@ function TaskRow({ task, held }: { task: TaskSummary; held: boolean }) {
       <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
       <ol className="trail">
         {task.phases.map((p) => (
-          <li key={p.id} className={`is-${held && phaseTone[p.status] === "act" ? "wait" : phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
+          <li key={p.id} className={`is-${held && phaseTone[p.status] === "act" ? "wait" : phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}<PhaseUnseen phase={p} /></span></li>
         ))}
       </ol>
       <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>

@@ -391,6 +391,9 @@ CREATE TABLE IF NOT EXISTS log_lines (
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     kind TEXT NOT NULL CHECK (kind IN ('said', 'ran', 'edited', 'orchard', 'problem')),
     text TEXT NOT NULL,
+    -- 1 for what the program in the run's closed room printed. Its kind is 'orchard' then. A kind of
+    -- its own would need this whole table anew, only for the check above.
+    from_room INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1)),
     PRIMARY KEY (space, phase, n),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
@@ -1185,6 +1188,16 @@ CREATE TABLE IF NOT EXISTS threads (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
 
+-- The owner put this thread away when `newest` was its last message. A later one brings it back.
+CREATE TABLE IF NOT EXISTS threads_away (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    newest INTEGER NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (space, id),
+    FOREIGN KEY (space, id) REFERENCES threads (space, id)
+) STRICT;
+
 -- The one folder that the agents of a thread read. The owner chose it when they began the thread, and
 -- it never changes. `git` is where its branches really are, as the owner confirmed it.
 CREATE TABLE IF NOT EXISTS thread_folders (
@@ -1270,6 +1283,14 @@ CREATE INDEX IF NOT EXISTS thread_messages_waiting ON thread_messages (space, ph
 
 CREATE TRIGGER IF NOT EXISTS threads_seen AFTER UPDATE OF seen ON threads BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS threads_away_insert AFTER INSERT ON threads_away BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS threads_away_delete AFTER DELETE ON threads_away BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.id);
 END;
 
 CREATE TRIGGER IF NOT EXISTS thread_handovers_insert AFTER INSERT ON thread_handovers BEGIN
