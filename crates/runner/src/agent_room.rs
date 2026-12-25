@@ -16,13 +16,13 @@ use crate::{
     contract::{NoAnswer, RoomPlan, is_not_home, stays_out},
     error::{Error, Result, failed, refused},
     group::{Recorded, Seen, Stopped},
-    guard::{HOLDS, stop_guarded},
+    guard::{COUNTS_APART, HOLDS, stop_guarded},
     in_room::{Inside, environment},
     limits::InRoom,
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Reach, SOCKET, Tools, WayOut, local},
+    way_out::{DOOR, Reach, Secret, Tools, WayOut, allows, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -115,18 +115,7 @@ impl AgentRoom {
 
     /// Whether a room can reach a server that is there. `own` is the port of the Host.
     pub fn allows_server(server: &str, reach: Reach, own: u16) -> Result<()> {
-        let port = server
-            .rsplit_once(':')
-            .and_then(|(_, port)| port.parse::<u16>().ok());
-        match port.filter(|_| reach == Reach::ThisComputer) {
-            Some(port) if port == own => refused(format!(
-                "{server} is Orchard itself. A room reaches only its tools"
-            )),
-            Some(..1024) => refused(format!(
-                "{server} has a number below 1024, which no program in a room can have"
-            )),
-            _ => Ok(()),
-        }
+        allows(server, reach, own)
     }
 
     /// Looks at everything again and starts the room. `helper` is how to run
@@ -164,19 +153,23 @@ impl AgentRoom {
         let (bwrap, mut args, made_of) = self.0.around_agent(&shown, &door, needs.folder)?;
         let inside = serde_json::to_string(&Inside {
             made_of,
-            door: Path::new(DOOR).join(SOCKET),
+            door: DOOR.into(),
             ports: local(&servers, Some(&needs.tools)),
-            processes: InRoom::now()?,
+            reads: false,
+            processes: Some(InRoom::now()?),
         });
         let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
         args.push(text(&program)?);
         args.extend(helper.args.iter().cloned());
         args.extend([inside, plan.program.to_string()]);
         args.extend(plan.args.iter().map(|word| word.to_string()));
+        let secret = Secret::new()?;
+        let mut env = environment(&text(needs.home)?);
+        env.push(secret.variable());
         let launch = Launch {
             program: bwrap,
             args,
-            env: environment(&text(needs.home)?),
+            env,
             folder: needs.folder.into(),
             stdin: None,
         };
@@ -184,14 +177,14 @@ impl AgentRoom {
         // Before the note, because this can be refused only for now.
         let files = WayOut::files(&servers, Some(&needs.tools))?;
         let mut guard = guard.clone();
-        guard.args.push(HOLDS.into());
+        guard.args.extend([HOLDS, COUNTS_APART].map(String::from));
         let waiting = Waiting::start(&guard, &run.guard_record())?;
         // If not, dropping the guard ends it. It has started nothing.
         if !Note::create(run, Some(waiting.recorded().clone()))? {
             return refused("This run had a room already, or was ended before it got one");
         }
         // Only now, so that no second start gets as far as this.
-        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files)?;
+        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files, secret)?;
         let said = Said {
             last: String::new(),
             way_out,
@@ -213,7 +206,7 @@ fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
         let Some(&reach) = needs.reach.get(server) else {
             return refused(format!("The owner did not confirm where {server} is"));
         };
-        AgentRoom::allows_server(server, reach, needs.tools.port)?;
+        allows(server, reach, needs.tools.port)?;
         Ok((server.to_owned(), reach))
     };
     let servers = needs.plan.servers.iter();

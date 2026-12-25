@@ -1,5 +1,5 @@
 //! The first program of a room for an agent, run by the `orchard` program through [`main`] and put
-//! there by [`crate::AgentRoom::start`]. It looks whether the room is made of what was checked, gives
+//! there by [`crate::AgentRoom::start`] or [`crate::OnlyGateway::around`]. It looks whether the room is made of what was checked, gives
 //! the ports of the room to the Host, and starts the plugin's program. When that one ends, this ends
 //! too, and the system ends everything else in the room with it. It also ends when the guard outside
 //! is gone.
@@ -14,11 +14,16 @@ use crate::{limits::InRoom, sandbox::Ids};
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Inside {
     pub made_of: Ids,
-    /// The socket where the Host waits for the ports of the room.
+    /// The folder with the socket where the Host waits for the ports of the room.
     pub door: PathBuf,
     /// Those with a number that is known before.
     pub ports: Vec<u16>,
-    pub processes: InRoom,
+    /// The program gets what this one has to read.
+    #[serde(default)]
+    pub reads: bool,
+    /// Only for a room with a process list of its own. Any other keeps the limit from outside.
+    #[serde(default)]
+    pub processes: Option<InRoom>,
 }
 
 pub fn main(args: &[String]) -> ExitCode {
@@ -38,13 +43,14 @@ pub fn main(args: &[String]) -> ExitCode {
 #[cfg(target_os = "linux")]
 mod inside {
     use std::{
-        fs, io,
+        env, fs, io,
         os::unix::process::ExitStatusExt,
         process::{Command, Stdio, exit},
         sync::Arc,
         thread,
     };
 
+    use rustix::process::{Signal, getpgrp, getpid, kill_current_process_group};
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
     use super::Inside;
@@ -52,7 +58,7 @@ mod inside {
         group::spawning,
         leash::{LEASH_END, Leash},
         sandbox::id,
-        way_out::hand_over::give,
+        way_out::{SECRET, hand_over::give},
     };
 
     pub(super) fn run(inside: &str, program: &str, args: &[String]) -> io::Result<u8> {
@@ -71,6 +77,10 @@ mod inside {
         }
         thread::spawn(move || {
             leash.wait();
+            // With what it started, because not every room has a process list that ends with it.
+            if getpgrp() == getpid() {
+                let _ = kill_current_process_group(Signal::KILL);
+            }
             exit(127);
         });
         // The program is told to end too, and has some time for that. If this ended first, the room
@@ -78,11 +88,12 @@ mod inside {
         for signal in [SIGTERM, SIGINT, SIGHUP] {
             signal_hook::flag::register(signal, Arc::default())?;
         }
-        let proxy = give(&inside.ports, &inside.door)
+        let secret = env::var(SECRET).map_err(io::Error::other)?;
+        let proxy = give(&inside.ports, &inside.door, &secret)
             .map_err(|error| io::Error::other(format!("nobody took over its ports: {error}")))?;
         let proxy = format!("http://127.0.0.1:{proxy}");
         let mut command = Command::new(program);
-        command.env_remove(LEASH_END);
+        command.env_remove(LEASH_END).env_remove(SECRET);
         for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
             command.env(name, &proxy).env(name.to_lowercase(), &proxy);
         }
@@ -91,9 +102,14 @@ mod inside {
             command.env(name, "127.0.0.1,localhost");
         }
         close_fds::set_fds_cloexec(3, &[]);
+        if !inside.reads {
+            command.stdin(Stdio::null());
+        }
         // The last thing, because it counts what runs in here.
-        inside.processes.set()?;
-        let status = spawning(command.args(args).stdin(Stdio::null()))
+        if let Some(limits) = &inside.processes {
+            limits.set()?;
+        }
+        let status = spawning(command.args(args))
             .map_err(|error| {
                 io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
             })?

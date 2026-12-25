@@ -19,12 +19,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{alone::is_alone, own_program::own};
+use common::{
+    alone::is_alone,
+    comes_first::{LATE, NOT_THE_ROOM, comes_first},
+    own_program::own,
+};
 use orchard_runner::{
     AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Run, RunFolder, Tools,
     contract::RoomPlan, end_room,
 };
 use serde_json::{Value, json};
+use sha2::Digest;
 use tempfile::TempDir;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -42,11 +47,6 @@ fn helper() -> GuardCommand {
         program: own(env!("CARGO_BIN_EXE_orchard-room")),
         args: vec![],
     }
-}
-
-/// For a test that starts the program of a room without one.
-fn limits() -> Value {
-    json!({"own": 1000, "all": 50_000})
 }
 
 struct Stage {
@@ -576,6 +576,13 @@ fn a_guard_that_is_killed_while_the_room_starts_leaves_no_agent() {
     }
 }
 
+/// For a room with the secret "of this test" that has the network of this test.
+fn proof_of_the_host() -> [u8; 32] {
+    let network = fs::read_link("/proc/self/ns/net").unwrap();
+    let words = format!("host {} of this test", network.display());
+    sha2::Sha256::digest(words).into()
+}
+
 #[test]
 fn a_room_ends_when_nobody_holds_it() {
     let (end, held) = std::io::pipe().unwrap();
@@ -584,20 +591,20 @@ fn a_room_ends_when_nobody_holds_it() {
     let dir = tempfile::tempdir().unwrap();
     let door = dir.path().join("out");
     let host = UnixListener::bind(&door).unwrap();
-    let inside =
-        json!({"made_of": [], "door": door, "ports": [], "processes": limits()}).to_string();
+    let inside = json!({"made_of": [], "door": dir.path(), "ports": []}).to_string();
     let start = || {
         Command::new(helper().program)
             .args([&inside, "/usr/bin/sleep", "60"])
             .env("ORCHARD_LEASH_END", end.as_raw_fd().to_string())
+            .env("ORCHARD_ROOM_SECRET", "of this test")
             .stderr(Stdio::null())
             .spawn()
             .unwrap()
     };
     let mut room = start();
     let (mut to, _) = host.accept().unwrap();
-    to.read_exact(&mut [0]).unwrap();
-    to.write_all(b"k").unwrap();
+    to.read_exact(&mut [0; 32]).unwrap();
+    to.write_all(&proof_of_the_host()).unwrap();
     thread::sleep(Duration::from_millis(200));
     assert!(room.try_wait().unwrap().is_none(), "it is still held");
     drop(held);
@@ -927,7 +934,7 @@ fn a_second_mount_is_no_other_folder() {
 #[test]
 fn a_room_of_something_else_starts_nothing() {
     let stage = Stage::new();
-    let made_of = json!({"made_of": [[stage.path("tool"), [1, 2]]], "door": "/", "ports": [], "processes": limits()});
+    let made_of = json!({"made_of": [[stage.path("tool"), [1, 2]]], "door": "/", "ports": []});
     let output = Command::new(helper().program)
         .args([&made_of.to_string(), "/bin/echo", "it started"])
         .output()

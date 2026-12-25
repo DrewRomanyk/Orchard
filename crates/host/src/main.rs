@@ -163,7 +163,7 @@ impl From<Refusal> for Stop {
 impl Serve {
     fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Stop> {
         let mut serve = Self {
-            port: 4777,
+            port: orchard_host::PORT,
             data: DataFolder::standard(),
             web: None,
             print_link: false,
@@ -280,7 +280,8 @@ async fn host(
     // This process holds the folder, so nothing of an earlier Host can write there any more.
     orchard.repair().await?;
     let host = Host::bind(settings, Arc::new(orchard.clone())).await?;
-    orchard.begin(host.port(), key, host.feed()).await?;
+    let tools = host.tools_of_own_runs();
+    orchard.begin(host.port(), key, host.feed(), tools).await?;
     println!("Orchard runs at http://{}", own_name(host.port()));
     println!("{}", orchard.about_checks().await);
     match demo {
@@ -442,6 +443,7 @@ fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
         args,
         standard.as_deref(),
         by_use::Setup::of,
+        |server| orchard_runner::Reach::within(Duration::from_secs(10), server),
         orchard_runner::told_to_stop,
         &mut answers,
         &mut out,

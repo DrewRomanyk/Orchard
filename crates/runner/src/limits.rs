@@ -100,7 +100,8 @@ impl InRoom {
 
 /// Whether Linux counts the processes of this room by themselves, which it does since 5.14. Others of
 /// the same account always run outside, so if they count too, there is no place for one more than
-/// run in here.
+/// run in here. **This needs a process list of its own.** With that of the computer, "in here" is
+/// everything of the owner, and the try succeeds although all of it counts together.
 #[cfg(target_os = "linux")]
 fn counts_apart(hard: Option<u64>) -> io::Result<bool> {
     let limit = |current| Rlimit {

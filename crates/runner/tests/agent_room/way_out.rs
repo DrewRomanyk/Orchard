@@ -712,25 +712,24 @@ fn a_room_starts_nothing_if_its_ports_went_elsewhere() {
     assert!(stage.nothing_is_left());
 
     // Something else answers, or nothing does.
-    let dir = tempfile::tempdir().unwrap();
-    for answer in ["", "x"] {
-        let door = dir.path().join(format!("out{answer}"));
-        let host = UnixListener::bind(&door).unwrap();
+    for answer in [vec![], vec![b'x'; 32]] {
+        let door = tempfile::tempdir().unwrap();
+        let host = UnixListener::bind(door.path().join("out")).unwrap();
         let (end, held) = std::io::pipe().unwrap();
         let end = rustix::io::fcntl_dupfd_cloexec(&end, 10).unwrap();
         rustix::io::fcntl_setfd(&end, rustix::io::FdFlags::empty()).unwrap();
-        let inside =
-            json!({"made_of": [], "door": door, "ports": [], "processes": limits()}).to_string();
+        let inside = json!({"made_of": [], "door": door.path(), "ports": []}).to_string();
         let room = Command::new(helper().program)
             .args([&inside, "/bin/echo", "it started"])
             .env("ORCHARD_LEASH_END", end.as_raw_fd().to_string())
+            .env("ORCHARD_ROOM_SECRET", "of this test")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         let (mut to, _) = host.accept().unwrap();
-        to.read_exact(&mut [0]).unwrap();
-        to.write_all(answer.as_bytes()).unwrap();
+        to.read_exact(&mut [0; 32]).unwrap();
+        to.write_all(&answer).unwrap();
         drop(to);
         let output = room.wait_with_output().unwrap();
         let said = String::from_utf8_lossy(&output.stderr);
@@ -806,4 +805,27 @@ fn a_start_without_files_does_not_use_the_run_up() {
     may_open(240);
     let (_run, events) = stage.start(&stage.plan()).unwrap();
     assert_eq!(told(&events).0, json!([]));
+}
+
+/// Every program of the owner can find the door of a room.
+#[test]
+fn nobody_who_comes_first_gets_the_way_out_of_a_room() {
+    let named = Server::new("named");
+    let mut stage = Stage::new();
+    let server = format!("localhost:{}", named.port);
+    stage.servers = [(server, Reach::ThisComputer)].into();
+    let room = stage.path("tool/room");
+    fs::copy(helper().program, &room).unwrap();
+    stage.helper = GuardCommand {
+        program: "/bin/sh".into(),
+        args: ["-c", LATE, room.to_str().unwrap()].map(Into::into).into(),
+    };
+    let (_run, events) = play(&stage, "print('it started')");
+    let door = stage.path("private/runs/p1-1/door");
+    let got = comes_first(&door, named.port, &[named.port, stage.tools.port]);
+    assert_eq!((&*got, named.came()), ("got nothing", 0));
+    let (lines, end) = ended(&events);
+    assert!(lines.contains(&NOT_THE_ROOM.into()), "{lines:?}");
+    assert!(!lines.contains(&"it started".into()));
+    assert!(matches!(end.ending, Ending::Failed { .. }));
 }
