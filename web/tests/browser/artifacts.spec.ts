@@ -225,3 +225,17 @@ test("the owner can make a panel larger while there is more of it, and nothing e
   await page.getByRole("button", { name: "Smaller" }).click();
   await expect.poll(high).toBe(200);
 });
+
+test("a merge begins with the branch it goes into, in words, and sends the values", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await page.getByRole("button", { name: "Merge…", exact: true }).click();
+  const ask = question(page);
+  await expect(ask.getByLabel("Target branch")).toHaveValue("main");
+  await expect(ask).toContainText("Its changes are in main (as one commit)");
+  await ask.getByRole("radio", { name: "With all its commits, one after another" }).check();
+  await expect(ask).toContainText("Its changes are in main (with all its commits, one after another)");
+  await audit(page);
+  await ask.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(ask).toBeHidden();
+  expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "rebase" }, { name: "base", value: "main" }] } });
+});

@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { ArtifactEntry, InputValue, KindInput } from "../api/types.ts";
-import { Tick } from "../components/choice.tsx";
+import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -35,6 +35,14 @@ export function OneInput({ of, value, set, entries = [] }: { of: KindInput; valu
     );
   }
   if (type === "yes_no") return <Tick checked={value === true} onTick={(yes) => set(yes || !optional ? yes : undefined)}><Inert text={title} /></Tick>;
+  if (type === "choice" && values.length <= 5 && values.some((one) => valueSaid(of, one).length > 20)) {
+    return (
+      <fieldset className="grid gap-1.5">
+        <legend className="mb-1.5 font-semibold"><Inert text={label} /></legend>
+        <Choices>{values.map((one) => <Choice key={one} group={id} checked={value === one} onChoose={() => set(one)} title={<Inert text={valueSaid(of, one)} />} />)}</Choices>
+      </fieldset>
+    );
+  }
   if (type === "choice" && values.length <= 5) {
     return (
       <div className="grid justify-items-start gap-1.5">

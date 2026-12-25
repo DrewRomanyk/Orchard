@@ -149,7 +149,7 @@
             }
           },
           "valueTitles": {
-            "description": "Words for a value. The page and agents show them, and everything else keeps the value.",
+            "description": "Words for a value, as they stand inside a sentence, two or three of them. The page and agents show them, and everything else keeps the value.",
             "type": "object",
             "propertyNames": {
               "$ref": "#/$defs/name"
@@ -420,7 +420,7 @@
                   }
                 },
                 "valueTitles": {
-                  "description": "Words for a value. The page and agents show them, and everything else keeps the value.",
+                  "description": "Words for a value, as they stand inside a sentence, two or three of them. The page and agents show them, and everything else keeps the value.",
                   "type": "object",
                   "propertyNames": {
                     "$ref": "#/$defs/name"

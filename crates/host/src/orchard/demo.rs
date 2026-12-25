@@ -63,6 +63,7 @@ impl Demo {
         write(&flag_file, FLAG_FILE)?;
         write(&pull_request, PULL_REQUEST)?;
         write(&pull_request, GITHUB)?;
+        without_sign_in(&pull_request.join("kind.json"))?;
         write(&demo.0.join("flags"), FLAGS)?;
         let git = |args: &[&str]| {
             let done = Command::new("git")
@@ -126,6 +127,16 @@ fn write(folder: &Path, files: &[(&str, &str)]) -> io::Result<()> {
         fs::write(path, text)?;
     }
     Ok(())
+}
+
+/// Nobody needs a sign-in for a demo, and nobody's real one may go into it.
+fn without_sign_in(manifest: &Path) -> io::Result<()> {
+    let mut kind: serde_json::Value = serde_json::from_slice(&fs::read(manifest)?)?;
+    kind.as_object_mut().map(|kind| kind.remove("token"));
+    kind["reaches"] = serde_json::json!([
+        "In this demo it reads and writes one file of the demo, which stands in for GitHub."
+    ]);
+    fs::write(manifest, kind.to_string())
 }
 
 fn design(outcome: &str, acceptance: &[&str], scope: &str) -> String {
@@ -420,6 +431,7 @@ mod tests {
         let fields = &reading["fields"];
         assert_eq!(fields["variant"], "hours", "{reading}");
         assert_eq!(fields["percent"], 15.0, "{reading}");
+        assert!(loaded.ready.iter().all(|kind| kind.token.is_none()));
         // A new file there would take the owner's yes away.
         assert_eq!(files().collect::<Vec<_>>(), before);
     }

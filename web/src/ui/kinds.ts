@@ -18,19 +18,19 @@ export function allowedBy({ by, decidedBy, rule }: Pick<ArtifactAction, "by" | "
 
 type Worded = { type: FieldType; valueTitles?: Record<string, string> };
 
-/** A value as a person reads it: in the words that the kind has for it, or as it is. What is sent is always the value. */
-export const valueSaid = (of: Worded | undefined, value: Value | undefined): string => {
-  if (value === undefined) return "Not known";
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+/** A value inside a sentence: in the words that the kind has for it, or as it is. What is sent is always the value. */
+const within = (of: Worded | undefined, value: Value): string => {
+  if (typeof value === "boolean") return value ? "yes" : "no";
   const text = String(value);
   if (of?.valueTitles && Object.hasOwn(of.valueTitles, text)) return of.valueTitles[text]!;
   return of?.type === "time" ? timeNow(text) : of?.type === "choice" ? text.replaceAll("_", " ") : text;
 };
 
-/** The same inside a sentence. What somebody wrote or named stays as it is. */
-const within = (of: Worded | undefined, value: Value | undefined): string => {
-  const said = valueSaid(of, value);
-  return typeof value === "boolean" || (of?.type === "choice" && /^\p{Lu}(\P{Lu}|$)/u.test(said)) ? said[0]!.toLowerCase() + said.slice(1) : said;
+/** The same where it stands alone. What somebody wrote or named themselves stays as it is. */
+export const valueSaid = (of: Worded | undefined, value: Value | undefined): string => {
+  if (value === undefined) return "Not known";
+  const said = within(of, value);
+  return typeof value === "boolean" || of?.type === "choice" ? said.charAt(0).toUpperCase() + said.slice(1) : said;
 };
 
 const compares = (a: Value | undefined, b: Value) => (typeof a === typeof b ? (a! < b ? -1 : a! > b ? 1 : 0) : undefined);
@@ -44,11 +44,11 @@ export function holds(fields: ArtifactField[], { field, is, atLeast, atMost }: C
   return low === undefined || high === undefined ? undefined : low >= 0 && high <= 0;
 }
 
-/** Such as "Checks are passed", in Orchard's words around the kind's. */
+/** Such as “Checks” is “all passed”: Orchard's words around the kind's. */
 export function conditionSaid(fields: Pick<KindField, "name" | "title" | "type" | "valueTitles">[], { field, is, atLeast, atMost }: Condition): string {
   const of = fields.find(({ name }) => name === field);
   const name = `“${of?.title ?? field}”`;
-  if (is !== undefined) return `${name} is ${within(of, is)}`;
+  if (is !== undefined) return `${name} is ${typeof is === "number" ? is : `“${within(of, is)}”`}`;
   return `${name} is ${[atLeast !== undefined && `at least ${valueSaid(of, atLeast)}`, atMost !== undefined && `at most ${valueSaid(of, atMost)}`].filter(Boolean).join(" and ")}`;
 }
 
@@ -60,7 +60,7 @@ const WHERE: Record<Scope, string> = { project: "", task: " for this task", one:
 const limitSaid = ({ input, fields }: { input: KindInput[]; fields: KindField[] }, { name, is, from, step, atLeast, atMost }: InputLimit): string => {
   const of = input.find((one) => one.name === name);
   const title = of?.title ?? name;
-  if (is !== undefined) return `“${title}” ${within(of, is)}`;
+  if (is !== undefined) return `“${within(of, is)}” as “${title}”`;
   const ends = [atLeast !== undefined && `at least ${atLeast}`, atMost !== undefined && `at most ${atMost}`].filter(Boolean).join(" and ");
   if (from !== undefined) return `“${title}” ${Math.abs(Number(step))} ${Number(step) < 0 ? "below" : "above"} “${fields.find((one) => one.name === from)?.title ?? from}”${ends && `, ${ends}`}`;
   return `“${title}” ${ends}`;
@@ -85,7 +85,7 @@ export function changesSaid(changes: string, input: InputValue[], of: KindInput[
   const said = changes.replace(/\{(\w+)\}/g, (all, name: string, at: number) => {
     const [value, one] = [input.find((each) => each.name === name)?.value, of.find((each) => each.name === name)];
     if (!one) return all;
-    if (value === undefined) missing = true;
+    if (value === undefined) { missing = true; return all; }
     return at ? within(one, value) : valueSaid(one, value);
   });
   return missing ? undefined : said;

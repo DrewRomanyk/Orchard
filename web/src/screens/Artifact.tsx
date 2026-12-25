@@ -31,11 +31,11 @@ const TONES: Record<Tone, string> = { good: "bg-done", warn: "bg-foreground", ba
 
 /** A field in a few words. The dot repeats what the kind thinks of it, and the word says it. */
 export function FieldValue({ field }: { field: ArtifactField }) {
-  const { tone, value, valueTitle } = field;
+  const { tone, value, valueTitle, type } = field;
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      {tone && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", TONES[tone])} />}
-      <span className={cn("min-w-0 truncate", tone === "bad" && "text-destructive", value === undefined && "text-muted-foreground")}><Inert text={valueTitle ?? valueSaid(field, value)} /></span>
+    <span className="inline-flex min-w-0 items-start gap-1.5">
+      {tone && <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", TONES[tone])} />}
+      <span className={cn("min-w-0 truncate", tone === "bad" && "text-destructive", value === undefined && "text-muted-foreground")}><Inert text={valueSaid({ type, ...(valueTitle !== undefined && { valueTitles: { [String(value)]: valueTitle } }) }, value)} /></span>
     </span>
   );
 }

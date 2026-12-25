@@ -23,8 +23,8 @@ const action = { title: "Set the share", input: [percent] };
 
 test("a rule is one sentence with its conditions, its limits and where it counts", () => {
   const rule = { who: "by_itself" as const, conditions: [{ field: "checks", is: "passed" }], input: [{ name: "percent", from: "percent", step: 10, atMost: 50 }], everyHours: 24, scope: "task" as const };
-  assert.equal(ruleSaid(kind, action, rule), "Orchard does “Set the share” by itself for this task, with “Percent” 10 above “New”, at most 50, as soon as “Checks” is passed. It does it for exactly the version that it checked, and once for each version, at most every 24 hours.");
-  assert.equal(ruleSaid(kind, action, { ...rule, who: "lead", input: [], scope: "project" }), "The Lead may do “Set the share” without asking you, if “Checks” is passed. Otherwise it is a draft for you.");
+  assert.equal(ruleSaid(kind, action, rule), "Orchard does “Set the share” by itself for this task, with “Percent” 10 above “New”, at most 50, as soon as “Checks” is “passed”. It does it for exactly the version that it checked, and once for each version, at most every 24 hours.");
+  assert.equal(ruleSaid(kind, action, { ...rule, who: "lead", input: [], scope: "project" }), "The Lead may do “Set the share” without asking you, if “Checks” is “passed”. Otherwise it is a draft for you.");
   assert.equal(ruleSaid(kind, action, { ...rule, who: "owner" }), "“Set the share” waits for you each time for this task.");
 });
 
@@ -56,10 +56,11 @@ test("a sentence of the kind has the inputs in it, or there is none yet", () => 
 });
 
 test("a value has the words of its kind, also inside a sentence, and stays the same value", () => {
-  const how = { name: "how", title: "How", type: "choice", values: ["squash", "in_turn", "ci"], valueTitles: { squash: "As one commit", ci: "CI decides" }, optional: false } as KindInput;
+  const how = { name: "how", title: "How", type: "choice", values: ["squash", "in_turn", "ci"], valueTitles: { squash: "as one commit", ci: "CI decides" }, optional: false } as KindInput;
   assert.equal(valueSaid(how, "squash"), "As one commit");
-  assert.equal(valueSaid(how, "in_turn"), "in turn");
-  assert.equal(valueSaid(how, "constructor"), "constructor");
+  assert.equal(valueSaid(how, "in_turn"), "In turn");
+  assert.equal(valueSaid(how, "constructor"), "Constructor");
+  assert.equal(valueSaid({ type: "text" }, "main"), "main");
   assert.equal(changesSaid("It goes in {how}.", [{ name: "how", value: "squash" }], [how]), "It goes in as one commit.");
   assert.equal(changesSaid("It goes in: {how}.", [{ name: "how", value: "ci" }], [how]), "It goes in: CI decides.");
   assert.equal(changesSaid("{how}, then it is gone.", [{ name: "how", value: "squash" }], [how]), "As one commit, then it is gone.");
