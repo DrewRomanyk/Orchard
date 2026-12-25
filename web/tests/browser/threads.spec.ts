@@ -77,6 +77,12 @@ test("a page says once that it showed an answer, and a tab in the background nev
   }
   await page.waitForTimeout(200);
   expect(seen()).toEqual([4]);
+  // This one has nothing that is unread.
+  await page.evaluate(() => { location.hash = "#/threads/h1"; });
+  await expect(page.locator("h1")).toHaveText(/^Should a finished task/);
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(300);
+  expect(sentTo(orchard, "/h1/seen")).toEqual([]);
 });
 
 test("a message to an agent at work starts nothing, and one that it left starts the next only by a tap", async ({ page, orchard }) => {
