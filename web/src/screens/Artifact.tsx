@@ -13,7 +13,7 @@ import { allowedBy, howWord, impossible, possible, starts, valueSaid } from "../
 import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
 import { isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, inputSaid, keyOf, Unsure, versionSaid, type Question } from "./ActOn.tsx";
 import { Note, takesNotes } from "./Note.tsx";
@@ -514,7 +514,7 @@ function Leave({ link, artifact, task }: { link: ArtifactLink; artifact: Artifac
     <>
       <p>Nothing changes outside. The task hears nothing of it any more, and what waits for its agent goes.</p>
       <Act change={change} shown={shown} look="stop" onAct={({ number }) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, { number }, {
-        say: `“${artifact.title}” is off this task`, next: () => { location.hash = href(["tasks", task.id]).slice(1); focusOn("artifacts"); },
+        say: `“${artifact.title}” is off this task`, next: () => { location.hash = href(["tasks", task.id]).slice(1); }, focus: "artifacts",
       })}>Take it off</Act>
     </>
   );

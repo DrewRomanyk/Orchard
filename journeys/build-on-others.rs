@@ -2864,7 +2864,9 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     scripts(&place);
     scripts(&other);
     place.before_git("");
-    let orchard = Orchard::start(&place);
+    let limit = place.path("limit");
+    let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
+    let orchard = Orchard::start_as(&place, limited);
     let slow = orchard.add_project_with(&place, &json!([]));
     let alarms = orchard.add_task(&slow, "Alarms");
     let quick = orchard.add_project_with(&other, &json!([]));
@@ -2894,13 +2896,11 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
         "{why}"
     );
     assert!(began.elapsed() < Duration::from_secs(20));
-    let began = Instant::now();
+    // Nobody gives up on the slow one from here on. So whatever waits for it does not start, however
+    // long everything else takes on this computer.
+    std::fs::write(&limit, "600000").unwrap();
     until_it_starts(&orchard, "Chimes starts", &chimes);
-    assert!(
-        began.elapsed() < Duration::from_secs(9),
-        "{:?}",
-        began.elapsed()
-    );
+    assert!(marker.exists());
 
     std::fs::remove_file(marker).unwrap();
     let branch = branch_of(&orchard, &place, &alarms);

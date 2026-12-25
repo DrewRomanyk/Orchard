@@ -166,7 +166,7 @@ export function useChange(near = FRAME, keep = false): Change {
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
       if (stayed) then.next?.(outcome.value);
-      if (stayed && then.focus) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus);
+      if (stayed && then.focus) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
     if (outcome.kind === "refused") then.refused?.();
     const text = outcome.kind === "refused" ? outcome.refusal.message
@@ -192,16 +192,43 @@ export function useSending(at: string): boolean {
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
-/** Moves the focus once the page has caught up with a change, unless a tap took it somewhere else before that. */
-export function focusOn(id: string | readonly string[]): void {
+/**
+ * Moves the focus once the page has caught up with a change, unless a tap took it somewhere else before that. With a
+ * `host` it also waits for something that is drawn only after more reads, however long these take.
+ */
+export function focusOn(id: string | readonly string[], host?: Host): void {
+  const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
   setTimeout(() => {
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
-    if (before === undefined || now === before || now === document.body) [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility())?.focus({ preventScroll: false });
+    if (before !== undefined && now !== before && now !== document.body) return;
+    const el = find();
+    if (el) el.focus({ preventScroll: false });
+    else if (host) void focusLater(find, host);
   }, 60);
+}
+
+/** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */
+async function focusLater(find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
+  const [from, at] = [document.activeElement, location.hash];
+  let wentOn = false;
+  // A key that is still held down belongs to the tap before.
+  const acts = (event: Event) => { if (!(event instanceof KeyboardEvent && event.repeat)) wentOn = true; };
+  const kinds = ["pointerdown", "keydown", "wheel"];
+  for (const kind of kinds) addEventListener(kind, acts, { capture: true, passive: true });
+  try {
+    while (await host.nextArrived()) {
+      const now = document.activeElement;
+      if (wentOn || location.hash !== at || (now !== from && now !== document.body)) return;
+      const el = find();
+      if (el) return el.focus({ preventScroll: false });
+    }
+  } finally {
+    for (const kind of kinds) removeEventListener(kind, acts, true);
+  }
 }
 
 /** For what can go by itself, as after a tap in another window: the focus then goes to `to` and not away with it. */
