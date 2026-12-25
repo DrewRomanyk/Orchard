@@ -85,7 +85,7 @@
       "risk": "If it changes in the same second, your comment is written all the same, and mails about it cannot be taken back.",
       "didIt": true,
       "seenByOthers": true,
-      "canBeUndone": false
+      "canBeUndone": true
     },
     {
       "name": "answer",
@@ -100,7 +100,7 @@
       "risk": "If somebody answers or changes it in the same second, your answer is written all the same, and mails about it cannot be taken back.",
       "didIt": true,
       "seenByOthers": true,
-      "canBeUndone": false
+      "canBeUndone": true
     },
     {
       "name": "ask_review",
