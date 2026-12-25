@@ -1,5 +1,5 @@
 {
-  "why": "What cannot be read is unknown and never gone, and after a limit nothing more is asked",
+  "why": "What cannot be read is unknown and never gone, and after a limit nothing more is asked until it is over",
   "steps": [
     {
       "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
@@ -7,6 +7,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": { "viewer": { "login": "sam" }, "node": null },
@@ -14,24 +15,50 @@
           }
         }
       ],
+      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "GitHub does not show it. It was deleted, or this account may not see it." }],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 401,
+          "body": { "message": "Bad credentials" }
+        }
+      ],
       "answers": [
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
-          "unknown": "Could not resolve to a node with the global id of 'PR_kwDOAAAB2s4AAAAM' It is gone, or this account may not see it."
+          "unknown": "GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname github.com"
         }
       ],
       "events": []
     },
     {
       "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
-      "outside": [{ "method": "POST", "url": "https://api.github.com/graphql", "status": 401, "body": { "message": "Bad credentials" } }],
-      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "GitHub answered 401. Bad credentials" }],
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 502,
+          "body": "<html>Unicorn</html>"
+        }
+      ],
+      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "GitHub has a problem of its own (502)." }],
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
-      "outside": [{ "method": "POST", "url": "https://api.github.com/graphql", "status": 502, "body": "<html>Unicorn</html>" }],
-      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "GitHub answered 502." }],
+      "ask": { "question": "look", "artifacts": [{ "id": "git.other.example/PR_1" }] },
+      "answers": [
+        {
+          "id": "git.other.example/PR_1",
+          "unknown": "This program finds no sign-in for git.other.example. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname git.other.example --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ],
       "events": []
     },
     {
@@ -40,14 +67,23 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_1" } },
           "status": 200,
-          "headers": { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1798185600" },
+          "headers": { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1798189200" },
           "body": { "errors": [{ "type": "RATE_LIMITED", "message": "API rate limit exceeded for user ID 103." }] }
         }
       ],
       "answers": [
-        { "id": "github.com/PR_1", "unknown": "A limit of GitHub is reached. It ends at 2026-12-25T08:00:00.000Z." },
-        { "id": "github.com/PR_2", "unknown": "A limit of GitHub is reached. It ends at 2026-12-25T08:00:00.000Z." }
+        {
+          "id": "github.com/PR_1",
+          "unknown": "GitHub answers this account no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T09:00:00.000Z"
+        },
+        {
+          "id": "github.com/PR_2",
+          "unknown": "GitHub answers this account no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T09:00:00.000Z"
+        }
       ],
       "events": []
     },
@@ -57,14 +93,49 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_1" } },
           "status": 403,
-          "headers": { "retry-after": "60" },
+          "headers": { "retry-after": "90", "date": "Fri, 25 Dec 2026 08:00:00 GMT" },
           "body": { "message": "You have exceeded a secondary rate limit." }
         }
       ],
       "answers": [
-        { "id": "github.com/PR_1", "unknown": "A limit of GitHub is reached. It ends in 60 seconds." },
-        { "id": "github.com/PR_2", "unknown": "A limit of GitHub is reached. It ends in 60 seconds." }
+        {
+          "id": "github.com/PR_1",
+          "unknown": "GitHub answers this account no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T08:01:30.000Z"
+        },
+        {
+          "id": "github.com/PR_2",
+          "unknown": "GitHub answers this account no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T08:01:30.000Z"
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_1" }, { "id": "github.com/PR_2" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_1" } },
+          "status": 403,
+          "headers": { "date": "Fri, 25 Dec 2026 08:00:00 GMT" },
+          "body": { "message": "You have exceeded a secondary rate limit." }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_1",
+          "unknown": "GitHub answers this account no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T08:01:00.000Z"
+        },
+        {
+          "id": "github.com/PR_2",
+          "unknown": "GitHub answers this account no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T08:01:00.000Z"
+        }
       ],
       "events": []
     }

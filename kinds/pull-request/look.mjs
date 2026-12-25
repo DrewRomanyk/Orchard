@@ -15,7 +15,7 @@ const LISTS = {
     id isResolved isOutdated path line originalLine originalStartLine diffSide
     comments(last: 50) { pageInfo { hasPreviousPage } nodes {
       fullDatabaseId state isMinimized body url createdAt publishedAt originalCommit { oid } replyTo { fullDatabaseId } author { ${WHO} } } } } }`,
-  opinions: (after) => `opinions: latestOpinionatedReviews(first: 100, writersOnly: true${after}) { ${PAGE} nodes { state commit { oid } } }`,
+  opinions: (after) => `opinions: latestOpinionatedReviews(first: 100${after}) { ${PAGE} nodes { state authorCanPushToRepository commit { oid } } }`,
   files: (after) => `files(first: 100${after}) { ${PAGE} nodes { path changeType additions deletions } }`,
 };
 const MOST_FILES = 300;
@@ -92,8 +92,14 @@ function outcome(checks) {
 
 const REVIEWS = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", COMMENTED: "Reviewed", DISMISSED: "This review was dismissed" };
 
-/** Everything that people wrote, oldest first. Its words change only if somebody edits them, so they name the first line of a comment and not where that line is now. */
-function entriesOf(host, pr, threads) {
+/** A name of a file can hold what Orchard refuses in a place, and then the whole reading would be refused. */
+function place(path, line) {
+  const name = path.replace(/[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, "?").trim();
+  return `${name.length > 250 ? `…${name.slice(-249)}` : name || "?"}${line}`;
+}
+
+/** Everything that people wrote, oldest first. `where` is the line of the first comment, and not where that line is now. */
+function entriesOf(host, pr, threads, room) {
   // Another GitHub has accounts with the same numbers.
   const by = (actor) => ({ by: { name: actor?.login ?? "ghost", ...(actor?.databaseId && { id: `${host}/${actor.databaseId}` }) } });
   const about = (commit) => commit && { about: commit.oid };
@@ -110,16 +116,16 @@ function entriesOf(host, pr, threads) {
       { id: `review-${review.fullDatabaseId}`, type: "review", ...by(review.author), text: cut([REVIEWS[review.state], review.body].filter(Boolean).join("\n")), at: time(review), link: review.url, ...about(review.commit) })),
     ...threads.flatMap((thread) => {
       const lines = [thread.originalStartLine, thread.originalLine].filter(Boolean).join("-");
-      const where = `${thread.path}${lines && `:${lines}`}${thread.diffSide === "LEFT" ? " (before the change)" : ""}`;
+      const where = place(thread.path, `${lines && `:${lines}`}${thread.diffSide === "LEFT" ? " (before the change)" : ""}`);
       return thread.comments.nodes.filter(({ state, isMinimized }) => state !== "PENDING" && !isMinimized).map((comment) => (
         // An answer today in an old conversation is about today.
-        { id: `line-${comment.fullDatabaseId}`, type: "line_comment", ...by(comment.author), text: cut(`${where}\n${unmark(comment.body)}`), at: time(comment), link: comment.url, ...(!comment.replyTo && about(comment.originalCommit)) }));
+        { id: `line-${comment.fullDatabaseId}`, type: "line_comment", ...by(comment.author), text: cut(unmark(comment.body)), at: time(comment), link: comment.url, where,
+          ...(comment.replyTo ? { replyTo: `line-${comment.replyTo.fullDatabaseId}` } : about(comment.originalCommit)) }));
     }),
   ].sort((one, other) => (one.at < other.at ? -1 : 1));
 
   // Older than the start of a list that goes on, something is missing between the others.
   const from = lists.filter(({ pageInfo }) => pageInfo.hasPreviousPage).map(({ nodes }) => time(nodes[0])).sort().at(-1) ?? "";
-  let room = 2_500_000;
   const newest = entries.filter(({ at }) => at >= from).slice(-200).reverse().filter((entry) => (room -= size(entry)) > 0).reverse();
   return { entries: newest, ...((from || newest.length < entries.length) && { more: true }) };
 }
@@ -164,9 +170,9 @@ async function around(host, id, pr) {
   return { chain, behind, stacked: !chain[0].here };
 }
 
-/** Orchard takes 256 KB for the panel. The longest list gets shorter until it fits. */
-function fit(data) {
-  while (size(data) > 250_000) {
+/** The longest list gets shorter until all of it fits. */
+function fit(data, room) {
+  while (size(data) > room) {
     const [longest] = Object.keys(data).filter((name) => Array.isArray(data[name])).sort((one, other) => size(data[other]) - size(data[one]));
     data[longest] = data[longest].slice(0, Math.floor(data[longest].length * 0.8));
     data.cut = true;
@@ -175,16 +181,18 @@ function fit(data) {
 }
 
 const DECISIONS = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "needed" };
-const MERGE = { CLEAN: "ready", HAS_HOOKS: "ready", UNSTABLE: "unstable", BLOCKED: "blocked", BEHIND: "behind", DIRTY: "conflicts", DRAFT: "draft" };
+const MERGE = { CLEAN: "ready", HAS_HOOKS: "ready", UNSTABLE: "ready_without_all_checks", BLOCKED: "not_allowed_yet", BEHIND: "needs_update", DIRTY: "conflicts", DRAFT: "draft" };
 
-export async function look(host, id) {
+/** `room` is how many bytes Orchard takes for this one. */
+export async function look(host, id, room) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
   /** What GitHub did not say is unknown, and never none. */
   const known = (name, value) => (hidden.has(name) ? null : value);
 
   // Nobody else sees the drafts of this account.
   const threads = (await whole(host, id, pr, "threads")).filter(({ comments }) => comments.nodes.some(({ state }) => state !== "PENDING"));
-  const opinions = await whole(host, id, pr, "opinions");
+  // Anybody with an account can approve. Only the word of people who may write counts.
+  const opinions = (await whole(host, id, pr, "opinions")).filter(({ authorCanPushToRepository }) => authorCanPushToRepository);
   const files = await whole(host, id, pr, "files", MOST_FILES);
   const contexts = await whole(host, id, pr, "checks");
   const rules = pr.baseRef?.rules?.nodes ?? [];
@@ -202,8 +210,24 @@ export async function look(host, id) {
   const current = approvals.filter(({ commit }) => commit?.oid === pr.headRefOid).length;
   const name = (one) => one?.login ?? one?.combinedSlug ?? "somebody who is not shown";
 
+  const data = fit({
+    checks,
+    files: files.map((file) => ({ path: file.path, change: file.changeType.toLowerCase(), added: file.additions, removed: file.deletions })),
+    reviews: pr.reviews.nodes.filter(({ state }) => state !== "PENDING").map((review) => ({
+      id: `review-${review.fullDatabaseId}`, by: review.author?.login ?? "ghost", state: review.state.toLowerCase(), may_approve: review.authorCanPushToRepository,
+      current: review.commit?.oid === pr.headRefOid, at: review.submittedAt, link: review.url,
+    })),
+    awaited: (pr.reviewRequests?.nodes ?? []).map(({ asCodeOwner, requestedReviewer }) => ({ name: name(requestedReviewer), code_owner: asCodeOwner })),
+    conversations: threads.map((thread) => ({
+      file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
+      comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
+    })).sort((one, other) => one.resolved - other.resolved),
+    chain,
+    queue: pr.mergeQueueEntry && { position: pr.mergeQueueEntry.position, state: pr.mergeQueueEntry.state.toLowerCase() },
+  }, Math.min(250_000, room / 2));
+
   return {
-    title: pr.title.slice(0, 300),
+    title: pr.title,
     link: pr.url,
     version: pr.headRefOid,
     actsAs: viewer.login,
@@ -235,21 +259,8 @@ export async function look(host, id) {
       labels: known("labels", (pr.labels?.nodes ?? []).map((label) => label.name).join(", ").slice(0, 2000)),
       merge_methods: methods(pr.repository).join(", "),
     },
-    ...entriesOf(host, pr, threads),
-    data: fit({
-      checks,
-      files: files.map((file) => ({ path: file.path, change: file.changeType.toLowerCase(), added: file.additions, removed: file.deletions })),
-      reviews: pr.reviews.nodes.filter(({ state }) => state !== "PENDING").map((review) => ({
-        id: `review-${review.fullDatabaseId}`, by: review.author?.login ?? "ghost", state: review.state.toLowerCase(), may_approve: review.authorCanPushToRepository,
-        current: review.commit?.oid === pr.headRefOid, at: review.submittedAt, link: review.url,
-      })),
-      awaited: (pr.reviewRequests?.nodes ?? []).map(({ asCodeOwner, requestedReviewer }) => ({ name: name(requestedReviewer), code_owner: asCodeOwner })),
-      conversations: threads.map((thread) => ({
-        file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
-        comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
-      })).sort((one, other) => one.resolved - other.resolved),
-      chain,
-      queue: pr.mergeQueueEntry && { position: pr.mergeQueueEntry.position, state: pr.mergeQueueEntry.state.toLowerCase() },
-    }),
+    // The fields need some room too.
+    ...entriesOf(host, pr, threads, room - size(data) - 10_000),
+    data,
   };
 }

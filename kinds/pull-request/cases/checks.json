@@ -7,6 +7,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -99,6 +100,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -115,7 +117,7 @@
               "state": "open",
               "draft": false,
               "checks": "waiting",
-              "merge": "blocked",
+              "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
               "older_approvals": 0,
@@ -211,6 +213,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -292,6 +295,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -384,6 +388,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -476,6 +481,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -568,6 +574,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -660,6 +667,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -762,6 +770,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -815,6 +824,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -831,7 +841,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
-              "merge": "blocked",
+              "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
               "older_approvals": 0,
@@ -886,6 +896,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -940,6 +951,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -956,7 +968,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
-              "merge": "blocked",
+              "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
               "older_approvals": 0,
@@ -1011,6 +1023,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -1082,6 +1095,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -1098,7 +1112,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
-              "merge": "blocked",
+              "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
               "older_approvals": 0,

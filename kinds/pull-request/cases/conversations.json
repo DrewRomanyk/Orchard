@@ -7,6 +7,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -167,7 +168,7 @@
                       "id": "PRRT_4",
                       "isResolved": false,
                       "isOutdated": false,
-                      "path": "src/soup.js",
+                      "path": "src/soup‮.js ",
                       "line": null,
                       "originalLine": null,
                       "originalStartLine": null,
@@ -204,6 +205,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -257,36 +259,41 @@
                 "id": "line-501",
                 "type": "line_comment",
                 "by": { "name": "lou", "id": "github.com/102" },
-                "text": "src/menu.js:10-12\nIs this needed?",
+                "text": "Is this needed?",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "where": "src/menu.js:10-12",
                 "about": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
               },
               {
                 "id": "line-503",
                 "type": "line_comment",
                 "by": { "name": "ghost" },
-                "text": "src/menu.js:12 (before the change)\nOld and settled",
+                "text": "Old and settled",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r503",
+                "where": "src/menu.js:12 (before the change)",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               },
               {
                 "id": "line-505",
                 "type": "line_comment",
                 "by": { "name": "tester", "id": "github.com/900" },
-                "text": "src/soup.js\nThis file has no test.",
+                "text": "This file has no test.",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r505",
+                "where": "src/soup?.js",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               },
               {
                 "id": "line-502",
                 "type": "line_comment",
                 "by": { "name": "kim", "id": "github.com/101" },
-                "text": "src/menu.js:10-12\nYes, for the soups.",
+                "text": "Yes, for the soups.",
                 "at": "2026-12-02T10:00:00Z",
-                "link": "https://github.com/cafe/shop/pull/12#discussion_r502"
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r502",
+                "where": "src/menu.js:10-12",
+                "replyTo": "line-501"
               }
             ],
             "data": {
@@ -296,7 +303,7 @@
               "awaited": [],
               "conversations": [
                 { "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501", "line-502"] },
-                { "file": "src/soup.js", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
+                { "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
                 { "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
               ],
               "chain": [
@@ -323,6 +330,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -483,7 +491,7 @@
                       "id": "PRRT_4",
                       "isResolved": false,
                       "isOutdated": false,
-                      "path": "src/soup.js",
+                      "path": "src/soup‮.js ",
                       "line": null,
                       "originalLine": null,
                       "originalStartLine": null,
@@ -520,6 +528,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -573,36 +582,41 @@
                 "id": "line-501",
                 "type": "line_comment",
                 "by": { "name": "lou", "id": "github.com/102" },
-                "text": "src/menu.js:10-12\nIs this needed?",
+                "text": "Is this needed?",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "where": "src/menu.js:10-12",
                 "about": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
               },
               {
                 "id": "line-503",
                 "type": "line_comment",
                 "by": { "name": "ghost" },
-                "text": "src/menu.js:12 (before the change)\nOld and settled",
+                "text": "Old and settled",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r503",
+                "where": "src/menu.js:12 (before the change)",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               },
               {
                 "id": "line-505",
                 "type": "line_comment",
                 "by": { "name": "tester", "id": "github.com/900" },
-                "text": "src/soup.js\nThis file has no test.",
+                "text": "This file has no test.",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r505",
+                "where": "src/soup?.js",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               },
               {
                 "id": "line-502",
                 "type": "line_comment",
                 "by": { "name": "kim", "id": "github.com/101" },
-                "text": "src/menu.js:10-12\nYes, for the soups.",
+                "text": "Yes, for the soups.",
                 "at": "2026-12-02T10:00:00Z",
-                "link": "https://github.com/cafe/shop/pull/12#discussion_r502"
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r502",
+                "where": "src/menu.js:10-12",
+                "replyTo": "line-501"
               }
             ],
             "data": {
@@ -612,7 +626,7 @@
               "awaited": [],
               "conversations": [
                 { "file": "src/menu.js", "line": 30, "resolved": false, "outdated": false, "comments": ["line-501", "line-502"] },
-                { "file": "src/soup.js", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
+                { "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
                 { "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
               ],
               "chain": [
@@ -639,6 +653,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -811,7 +826,7 @@
                       "id": "PRRT_4",
                       "isResolved": false,
                       "isOutdated": false,
-                      "path": "src/soup.js",
+                      "path": "src/soup‮.js ",
                       "line": null,
                       "originalLine": null,
                       "originalStartLine": null,
@@ -848,6 +863,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -901,44 +917,51 @@
                 "id": "line-501",
                 "type": "line_comment",
                 "by": { "name": "lou", "id": "github.com/102" },
-                "text": "src/menu.js:10-12\nIs this needed?",
+                "text": "Is this needed?",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "where": "src/menu.js:10-12",
                 "about": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
               },
               {
                 "id": "line-503",
                 "type": "line_comment",
                 "by": { "name": "ghost" },
-                "text": "src/menu.js:12 (before the change)\nOld and settled",
+                "text": "Old and settled",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r503",
+                "where": "src/menu.js:12 (before the change)",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               },
               {
                 "id": "line-505",
                 "type": "line_comment",
                 "by": { "name": "tester", "id": "github.com/900" },
-                "text": "src/soup.js\nThis file has no test.",
+                "text": "This file has no test.",
                 "at": "2026-12-02T09:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r505",
+                "where": "src/soup?.js",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               },
               {
                 "id": "line-502",
                 "type": "line_comment",
                 "by": { "name": "kim", "id": "github.com/101" },
-                "text": "src/menu.js:10-12\nYes, for the soups.",
+                "text": "Yes, for the soups.",
                 "at": "2026-12-02T10:00:00Z",
-                "link": "https://github.com/cafe/shop/pull/12#discussion_r502"
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r502",
+                "where": "src/menu.js:10-12",
+                "replyTo": "line-501"
               },
               {
                 "id": "line-506",
                 "type": "line_comment",
                 "by": { "name": "lou", "id": "github.com/102" },
-                "text": "src/menu.js:10-12\nStill not clear to me.",
+                "text": "Still not clear to me.",
                 "at": "2026-12-02T12:00:00Z",
-                "link": "https://github.com/cafe/shop/pull/12#discussion_r506"
+                "link": "https://github.com/cafe/shop/pull/12#discussion_r506",
+                "where": "src/menu.js:10-12",
+                "replyTo": "line-501"
               }
             ],
             "data": {
@@ -948,7 +971,7 @@
               "awaited": [],
               "conversations": [
                 { "file": "src/menu.js", "line": 30, "resolved": false, "outdated": false, "comments": ["line-501", "line-502", "line-506"] },
-                { "file": "src/soup.js", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
+                { "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
                 { "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
               ],
               "chain": [

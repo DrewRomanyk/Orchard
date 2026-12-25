@@ -1,7 +1,7 @@
 // One question on standard input, one JSON line for each answer, and `done` at the end.
 import { readFileSync } from "node:fs";
-import { act, didIt } from "./act.mjs";
-import { graphql, signedIn } from "./github.mjs";
+import { act, didIt, propose } from "./act.mjs";
+import { graphql, signedIn, signIn } from "./github.mjs";
 import { look } from "./look.mjs";
 
 // Half of a character, such as from a text that was cut, is no JSON for others.
@@ -12,7 +12,7 @@ async function find(text) {
   const [, name, owner, repository, number] = text.match(/^(?:https:\/\/)?([a-z0-9][a-z0-9.-]*)\/([^/\s]+)\/([^/\s]+)\/pull\/(\d{1,9})(?:[/?#]|$)/i) ?? [];
   if (!name) return { not_mine: "This is no link to a pull request." };
   const host = name.toLowerCase();
-  if (!signedIn(host)) return { not_mine: `gh is not signed in at ${host}, so nobody knows if this is a GitHub.` };
+  if (!signedIn(host)) return { not_mine: signIn(host) };
   try {
     const found = await graphql(
       host,
@@ -23,7 +23,7 @@ async function find(text) {
     if (!id) return { failed: "The repository has no such pull request." };
     return { found: { id: `${host}/${id}`, title, link: url } };
   } catch (error) {
-    return { failed: error.message.slice(0, 500) };
+    return { failed: error.message };
   }
 }
 
@@ -36,11 +36,13 @@ switch (asked.question) {
   case "look":
     // One after the other, as GitHub wants it.
     for (const artifact of asked.artifacts) {
+      // Orchard takes 4 MiB for all of them together.
       try {
-        say({ id: artifact.id, reading: await look(...place(artifact)) });
+        say({ id: artifact.id, reading: await look(...place(artifact), 4_000_000 / asked.artifacts.length) });
       } catch (error) {
         // Never `gone`: to GitHub a deleted repository and one that this account may not see are the same.
-        say({ id: artifact.id, unknown: error.message.slice(0, 500) });
+        const { message, notBefore } = error;
+        say({ id: artifact.id, unknown: message, ...(notBefore && { notBefore }) });
       }
     }
     break;
@@ -49,6 +51,9 @@ switch (asked.question) {
     break;
   case "did_it":
     say(await didIt(...place(asked.artifact), asked));
+    break;
+  case "moment":
+    say({ proposals: await propose(...place(asked.artifact), asked) });
     break;
 }
 say({ done: true });

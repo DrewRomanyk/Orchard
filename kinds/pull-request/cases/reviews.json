@@ -7,6 +7,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -98,7 +99,10 @@
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
-                  "nodes": [{ "state": "APPROVED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } }]
+                  "nodes": [
+                    { "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } },
+                    { "authorCanPushToRepository": false, "state": "APPROVED", "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }
+                  ]
                 },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -111,6 +115,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -229,6 +234,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -332,8 +338,13 @@
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
-                    { "state": "DISMISSED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } },
-                    { "state": "APPROVED", "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }
+                    { "authorCanPushToRepository": true, "state": "DISMISSED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } },
+                    {
+                      "authorCanPushToRepository": false,
+                      "state": "CHANGES_REQUESTED",
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" }
+                    },
+                    { "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }
                   ]
                 },
                 "files": {
@@ -347,6 +358,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }

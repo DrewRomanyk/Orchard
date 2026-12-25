@@ -2,19 +2,37 @@
 
 Pull requests on github.com, on a `*.ghe.com` and on a GitHub Enterprise Server. [kind.json](kind.json) says what it reads and changes, for an owner. This page is for who builds its panel or changes it.
 
-Try it with `node cases/play.mjs`, until `orchard check-kind` does the same.
+## Another GitHub than github.com
+
+`ORCHARD_TOKEN` goes only to github.com. For any other host the program asks `gh auth token --hostname`, and without a sign-in there it sends nothing.
+
+`gh` keeps a sign-in in the keyring of the computer if there is one. A program that Orchard starts may not reach that keyring, and then the kind says that it finds no sign-in although `gh` works in a terminal. This helps, once for each server:
+
+```sh
+gh auth login --hostname git.cafe.example --insecure-storage
+```
+
+The sign-in then stands in a file of `gh` that each program of this account can read. If `gh` has another server than github.com as its default, `ORCHARD_TOKEN` is that server's, and github.com does not accept it.
+
+## What the words mean at GitHub
+
+| Here | At GitHub |
+|---|---|
+| `checks` | Check runs and commit statuses of the newest commit. `passed` only if no required one is missing. `none`: there is none, and none is required. |
+| `merge` | `mergeStateStatus`. `ready_without_all_checks`: only checks that are not required did not pass. `not_allowed_yet`: a rule of the branch blocks it. `needs_update`: the rules want the newest commits of the target branch first. |
+| `review` | `reviewDecision`. GitHub can still count an approval of an older commit. |
+| `approvals` | Approvals of the newest commit by people who may write. Everybody with an account can approve, and that does not count here. |
+| `in_queue` | The merge queue. It has a way to merge of its own, whatever was chosen. |
 
 ## What is surprising
 
-- **Each GitHub gets only its own token.** `ORCHARD_TOKEN` goes to github.com. For any other host the program asks `gh auth token --hostname`, and without a sign-in there it sends nothing. If `gh` has another server as its default, `ORCHARD_TOKEN` is that server's, and github.com refuses it.
 - **An artifact is never `gone`.** GitHub answers the same for a deleted repository and for one that this account may not see.
-- **`approvals` is about the newest commit.** GitHub itself can still count an older approval. `older_approvals` and `review` say so.
-- **`checks` is `passed` only if no required check is missing.** `none` means that no check exists and none is required. `merge` is GitHub's own word about a merge.
-- **An entry names the line where a comment was written.** The line where it is now changes with each commit, and Orchard would take that for an edit. It is in `data`.
+- **An entry stands where its comment was written.** The line where it is now is in `data`.
 - **An answer in a conversation has no `about`,** because it is about today, also if the conversation began at an older commit.
-- **Orchard hears of 200 entries at most.** Entries that are older than a gap are left out, so nothing is missing between those that are there.
 - **A comment has the invisible mark `<!-- orchard:operation -->` before it.** Only it proves after a lost answer that the comment was written.
-- **A merge never passes a rule.** GitHub lets an administrator do it through the API without a word, so the program refuses as long as GitHub says that something blocks it. GitHub refuses the pull requests of its own "stacks" here. Its other way to merge takes everything below along, and nobody said yes to that.
+- **A merge never passes a rule.** GitHub lets an administrator do it through the API without a word, so the program refuses as long as GitHub says that something blocks it.
+- **GitHub refuses the pull requests of its own "stacks" here.** Its other way to merge takes everything below along, and nobody said yes to that.
+- **After an accepted result the kind proposes a merge** only if `merge` is `ready` and the newest commit is the accepted one. It proposes the way that this account used last.
 
 ## `data` for a panel
 

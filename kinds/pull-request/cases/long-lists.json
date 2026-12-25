@@ -7,6 +7,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -135,6 +136,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM", "after": "t1" } },
           "status": 200,
           "body": {
             "data": {
@@ -179,6 +181,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM", "after": "f1" } },
           "status": 200,
           "body": {
             "data": {
@@ -195,6 +198,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM", "after": "c1" } },
           "status": 200,
           "body": {
             "data": {
@@ -225,6 +229,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         }
@@ -278,18 +283,20 @@
                 "id": "line-501",
                 "type": "line_comment",
                 "by": { "name": "lou", "id": "github.com/102" },
-                "text": "src/menu.js:12\nFirst",
+                "text": "First",
                 "at": "2026-12-02T10:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r501",
+                "where": "src/menu.js:12",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               },
               {
                 "id": "line-502",
                 "type": "line_comment",
                 "by": { "name": "lou", "id": "github.com/102" },
-                "text": "src/menu.js:12\nSecond",
+                "text": "Second",
                 "at": "2026-12-02T11:00:00Z",
                 "link": "https://github.com/cafe/shop/pull/12#discussion_r502",
+                "where": "src/menu.js:12",
                 "about": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
               }
             ],
@@ -358,6 +365,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
           "body": {
             "data": {
@@ -486,6 +494,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM", "after": "t1" } },
           "status": 200,
           "body": {
             "data": {
