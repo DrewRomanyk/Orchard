@@ -653,6 +653,13 @@ export type FinishPullRequest = {
 
 export type FolderKind = "bundle" | "pack" | "runner";
 
+/** A folder of the owner's, and the commit of it that the newest run got a copy of. */
+export type FolderRead = {
+  /** Absolute real path. */
+  folder: string,
+  at: ReadAt,
+};
+
 export type FoundAt = {
   file: string,
   /** Of the whole file, from 1. */
@@ -1727,6 +1734,12 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
+export type ReadAt = {
+  /** The one that the folder stood on when the run started. */
+  branch: string,
+  commit: string,
+};
+
 /**
  * A connected tool: any tool that the owner lets read what needs them and how every project
  * stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
@@ -1805,6 +1818,8 @@ export type Repository = {
   inside: boolean,
   /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
   branch?: string,
+  /** The newest commit of that branch. Absent if it has none yet, or if that cannot be told. */
+  commit?: string,
 };
 
 /**
@@ -2390,6 +2405,18 @@ export type StartThread = {
   /** `Account.signedIn` on screen. */
   signedIn?: string,
   asks?: Asks,
+  /**
+   * The full path of a git repository that every run in this thread reads. It gets a copy of the
+   * last commit there, and nothing changes the folder. With it, `git` and `commit` are needed.
+   */
+  folder?: string,
+  /**
+   * `Repository.git` of it as it was on screen. Refused as outdated if the folder leads
+   * elsewhere now.
+   */
+  git?: string,
+  /** `Repository.commit` of it as it was on screen. Refused as outdated if there is a newer one. */
+  commit?: string,
 };
 
 export type Starts = "ask" | "balanced";
@@ -2657,6 +2684,8 @@ export type Thread = {
    * for it. This is when the owner wrote the oldest of them.
    */
   waits?: string,
+  /** The folder that it reads for good. Absent if it reads none. */
+  reads?: FolderRead,
 };
 
 export type ThreadMessage = {
@@ -2668,6 +2697,8 @@ export type ThreadMessage = {
   text: string,
   /** Only for the owner's. `with_lead` means that the agent at work has read it. */
   state?: TalkState,
+  /** Only for an agent's, in a thread that reads a folder: what it had of it. */
+  read?: ReadAt,
 };
 
 export type ThrowAwayDraft = {

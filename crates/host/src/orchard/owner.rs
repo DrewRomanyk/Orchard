@@ -29,7 +29,7 @@ use super::{
     merges::Attempt,
     newer::Together,
     nothing_here, places, plans,
-    projects::{check_how_to_try, check_new, real_folder, repository_of},
+    projects::{check_how_to_try, check_new, real_folder, repository_of, same_repository},
     runner,
     runs::Why,
     show::{self, Around, Copied},
