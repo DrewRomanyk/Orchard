@@ -11,7 +11,7 @@
 // repository said so about this commit. They do not prove that the tests ran.
 //
 // `make` and `check` take the lock for heavy jobs themselves. Behind it, they would wait forever.
-// Worktrees, logs and one build folder for all of them are in ~/.cache/orchard/join.
+// Worktrees and logs are in ~/.cache/orchard/join. With its build, each worktree takes some 6 GB.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -148,18 +148,18 @@ async function make(name, ...numbers) {
 }
 
 /**
- * Runs a shell command in a worktree, behind the lock for heavy jobs. The worktrees share a build
- * folder and cargo only compares times, so all files become newer than what another one has built.
- * That has to happen inside the lock, or the other one could still build after it.
+ * Runs a shell command in a worktree, behind the lock for heavy jobs. Each worktree has a build folder
+ * of its own, whatever the caller has set. Cargo only compares times, so in a shared one it could test
+ * what another worktree has built.
  */
 function locked(folder, log, command) {
   console.log("Waits for the lock for heavy jobs, then runs. This takes minutes.");
   const [lock, ...flags] = process.platform === "darwin" ? ["lockf", "-k"] : ["flock"];
   writeFileSync(log, "");
   const child = spawn(lock, [...flags, join(cache, "heavy.lock"), "sh", "-c",
-    `{ git ls-files -z | xargs -0 touch -c -h && ${command}; } >> "$ORCHARD_JOIN_LOG" 2>&1`], {
+    `{ ${command}; } >> "$ORCHARD_JOIN_LOG" 2>&1`], {
     cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, CARGO_TARGET_DIR: join(home, "target"), ORCHARD_JOIN_LOG: log },
+    env: { ...process.env, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_JOIN_LOG: log },
   });
   // The lock, the shell and the check are one group, and the check ends what it started itself.
   let stopped = false;
@@ -203,7 +203,9 @@ function count(said) {
     failed: sum(/^FAILED \(.*\bfailures=(\d+)/gm, /^FAILED \(.*\berrors=(\d+)/gm, /^\d+ tests, (\d+) failures$/gm),
     skipped: sum(/^(?:OK|FAILED) \(.*\bskipped=(\d+)/gm),
   };
-  return { passed: passed + python.ran - python.failed - python.skipped, failed: failed + python.failed, skipped: skipped + python.skipped };
+  // It counts a skipped part of a test too, so this can be too few and never too many.
+  const ran = Math.max(0, python.ran - python.failed - python.skipped);
+  return { passed: passed + ran, failed: failed + python.failed, skipped: skipped + python.skipped };
 }
 
 async function check(name) {
@@ -233,13 +235,13 @@ async function check(name) {
   const wrong = steps.filter(one => one.is === "FAIL").map(one => [one.name, one.said]);
   if (!good && wrong.length === 0) wrong.push([`It ended with ${code}, and no step says why`, said]);
   const notRun = steps.filter(one => one.is === "not run").map(one => one.name);
-  const silent = steps.filter(one => one.is === "pass" && one.passed + one.skipped === 0).map(one => one.name);
+  const silent = steps.filter(one => one.is === "pass" && one.passed === 0).map(one => one.name);
   const block = (text) => `~~~~~\n${text}\n~~~~~`;
   const text = [
     `**${computer}, at ${short(commit)}: ${good ? "passed" : "FAILED"}.** ${numbers}.`,
     ...wrong.map(([name, said]) => `**${name}**\n${block(last(said))}`),
     ...(notRun.length > 0 ? [`Not run, because something before it failed: ${notRun.join(", ")}`] : []),
-    ...(silent.length > 0 ? [`Passed without a number of tests: ${silent.join(", ")}`] : []),
+    ...(silent.length > 0 ? [`Passed, but not by a test that ran: ${silent.join(", ")}`] : []),
     ...(leftOut ? [`Not run here:\n${block(leftOut)}`] : []),
   ].join("\n\n").replaceAll(homedir(), "~");
   console.log(`\n${text}\n`);
@@ -308,6 +310,8 @@ function merge(number) {
   gh("pr", "merge", number, "--merge", "--match-head-commit", headRefOid);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
   console.log(`#${number} is merged at ${short(headRefOid)}.`);
+  const folder = join(home, headRefName.slice("train/".length));
+  if (existsSync(folder)) console.log(`Its worktree can go: git worktree remove ${folder}`);
 }
 
 const [what, ...given] = process.argv.slice(2);

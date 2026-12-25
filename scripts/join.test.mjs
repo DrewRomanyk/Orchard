@@ -30,6 +30,13 @@ OK (skipped=4)
 
 pass    3.1 s  Contracts
 
+== Contract: uv run
+Ran 39 tests in 0.1s
+
+OK (skipped=49)
+
+pass    0.4 s  Contract
+
 == Format: cargo fmt
 
 pass    0.2 s  Format
@@ -38,6 +45,7 @@ All of it, 14.3 s:
 pass       1.0 s  Rust: git
 pass      10.0 s  Web
 pass       3.1 s  Contracts
+pass       0.4 s  Contract
 pass       0.2 s  Format
 
 Left out, so this is not the whole suite:
@@ -141,14 +149,11 @@ beforeEach(() => {
 
   write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [] }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
-  // Another worktree may build until the lock is free. So what is touched before that is too old.
   for (const name of ["lockf", "flock"]) {
-    program(name, `#!/bin/sh\n[ "$1" = -k ] && shift\nshift\necho $PPID > "${root}/asked-by"\ntouch -t 200001010000 shared.txt\nexec "$@"\n`);
+    program(name, `#!/bin/sh\n[ "$1" = -k ] && shift\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
   }
-  write(join(root, "year-2010"), "");
-  execFileSync("touch", ["-t", "201001010000", join(root, "year-2010")]);
   program("mise", `#!/bin/sh
-[ shared.txt -nt "${root}/year-2010" ] || { echo "The files are older than what is built"; exit 9; }
+[ "$CARGO_TARGET_DIR" = "$PWD/target" ] || { echo "It shares a build folder"; exit 9; }
 case "$*" in
   *"cargo test"*) . "${root}/types" ;;
   *check.mjs*) . "${root}/check" ;;
@@ -160,7 +165,7 @@ esac
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function run(...args) {
-  const env = { ...process.env, HOME: home, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
+  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/join.mjs", ...args], { cwd: repo, env, encoding: "utf8" });
   return { code: status, out: stdout, error: stderr };
 }
@@ -263,12 +268,12 @@ test("make never moves a branch that is there", () => {
 test("check counts all kinds of tests and writes that down on the commit", () => {
   const sha = train();
   const out = works("check", "one");
-  assert.match(out, /87 passed, 0 failed, 7 skipped/);
-  assert.match(out, /without a number of tests: Format\n/);
+  assert.match(out, /87 passed, 0 failed, 56 skipped/);
+  assert.match(out, /not by a test that ran: Contract, Format\n/);
   assert.match(out, /Not tried: no systemd here/);
   const [{ description, ...status }] = hub().statuses;
   assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}`, "success"]);
-  assert.equal(description, "87 passed, 0 failed, 7 skipped");
+  assert.equal(description, "87 passed, 0 failed, 56 skipped");
   works("open", "one");
   assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
   assert.match(hub().text, new RegExp(`${other}:\\*\\* no result`));
