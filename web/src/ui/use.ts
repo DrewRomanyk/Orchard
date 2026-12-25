@@ -24,6 +24,16 @@ export function useStatus() {
   return useSyncExternalStore(host.subscribe, host.status, host.status);
 }
 
+/** The text once the owner has stopped typing, so that a question is about a whole path. */
+export function useSettled(text: string): string {
+  const [settled, settle] = useState(text);
+  useEffect(() => {
+    const timer = setTimeout(() => settle(text), 300);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return settled;
+}
+
 /** Whether this is a demo, which must not look like real work. */
 export function useDemo(): boolean {
   const { phase } = useStatus();

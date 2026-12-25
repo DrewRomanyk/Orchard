@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { NewProject, Project, Repository, TaskSummary } from "../api/types.ts";
@@ -7,7 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
-import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
+import { type Change, useChange, useDemo, useDraft, useRead, useSettled, useUnsure } from "../ui/use.ts";
 import { count, initiativeWord, list, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
 import { isHeld } from "./facts.ts";
@@ -269,16 +269,6 @@ function ProjectForm() {
         : <Connect key={repo} found={found} typed={draft.base !== undefined} change={change} onAct={save} />}
     </div>
   );
-}
-
-/** The text once the owner has stopped typing, so that a question is about a whole path. */
-function useSettled(text: string): string {
-  const [settled, settle] = useState(text);
-  useEffect(() => {
-    const timer = setTimeout(() => settle(text), 300);
-    return () => clearTimeout(timer);
-  }, [text]);
-  return settled;
 }
 
 /** Adds the project, for exactly the repository that is on screen. */

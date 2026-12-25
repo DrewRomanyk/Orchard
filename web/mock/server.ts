@@ -78,6 +78,8 @@ export class Mock {
   readonly elsewhere = new Map<string, string>();
   /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
   readonly standsOn = new Map<string, string | undefined>();
+  /** The last commit in a folder, if it is another one than usual. */
+  readonly commits = new Map<string, string>();
   /** Holds every change for this long. */
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
@@ -306,7 +308,13 @@ export class Mock {
     const no = this.threads.text(body.text);
     if (no) throw new Refused(...no);
     this.#maySend(body);
-    const one = this.threads.start(body);
+    const { folder } = body;
+    if (folder !== undefined) {
+      const { git, commit } = this.#repository(folder);
+      if (git !== body.git) throw outdated(`This folder belongs to the repository at ${git}, not to the one the page showed.`);
+      if (commit !== body.commit) throw outdated("This folder has another last commit now than the one the page showed.");
+    }
+    const one = this.threads.start(body, folder === undefined ? undefined : { folder, at: this.#readAt(folder) });
     this.#answersIn(one);
     this.changed([], [], [one.id]);
     return one.id;
@@ -331,7 +339,7 @@ export class Mock {
       const no = this.threads.text(body.text);
       if (no) throw new Refused(...no);
       if (!body.working) this.#maySend(body);
-      const not = this.threads.write(one, body);
+      const not = this.threads.write(one, body, !body.working && one.reads ? this.#readAt(one.reads.folder) : undefined);
       if (not) throw new Refused(...not);
       if (!body.working) this.#answersIn(one);
     }
@@ -1297,11 +1305,19 @@ export class Mock {
     this.project(task.projectId).openTasks++;
   }
 
+  /** The last commit where it stands. */
+  #readAt(folder: string): T.ReadAt {
+    const { branch, commit } = this.#repository(folder);
+    if (branch === undefined || commit === undefined) throw new Refused("blocked", `${folder} stands on no branch, so Orchard cannot tell its last commit. Check out a branch there first.`);
+    return { branch, commit };
+  }
+
   #repository(folder: string): T.Repository {
+    if (folder.includes("without-git")) throw new Refused("invalid", `${folder} is not the top folder of a git repository.`);
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
-    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch }) };
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
   }
 
   #newProject(body: T.NewProject): T.Project {
