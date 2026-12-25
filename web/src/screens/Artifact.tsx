@@ -341,6 +341,8 @@ const changed = (news: ArtifactNews) => {
 
 type Line = { key: string; at: string; news: ArtifactNews[]; action?: ArtifactAction };
 const AT_FIRST = 4;
+/** An action that ends goes up to where it ended, and is news there. */
+const stands = ({ key, at }: Line) => `${key} ${at}`;
 
 /** One change is one line: an action with what came of it, or else what one reading found. What somebody wrote stands alone. */
 function linesOf({ news, actions }: Artifact): Line[] {
@@ -356,8 +358,10 @@ function linesOf({ news, actions }: Artifact): Line[] {
 
 /** What happened outside and what Orchard did there, with whose yes it was. */
 function Happened({ artifact, newest, of, again }: { artifact: Artifact; newest: number; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined }) {
-  const [most, setMost] = useState(AT_FIRST);
   const lines = linesOf(artifact);
+  // A line that was shown stays while the page is open. The browser holds the page still by a line in sight, and lets go if that one goes.
+  const [folded, setFolded] = useState(() => new Set(lines.slice(AT_FIRST).map(stands)));
+  const earlier = lines.filter((line) => folded.has(stands(line)));
   const last = lines.find(({ action }) => action)?.action;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2">
@@ -365,7 +369,7 @@ function Happened({ artifact, newest, of, again }: { artifact: Artifact; newest:
       {artifact.beganAgainAt && <p className="text-sm text-muted-foreground">Its kind changed <When at={artifact.beganAgainAt} />, so Orchard compares anew since then. What happened right before is missing.</p>}
       {lines.length === 0 ? <p className="text-muted-foreground">Nothing since it was linked.</p> : (
         <ol className="grid list-none gap-3">
-          {lines.slice(0, most).map(({ key, at, news, action }) => {
+          {lines.filter((line) => !earlier.includes(line)).map(({ key, at, news, action }) => {
             const fresh = news.some(({ id, actionId }) => actionId === undefined && id > newest);
             const versions = news.filter(ofVersion);
             const others = news.filter((one) => !ofVersion(one));
@@ -391,7 +395,7 @@ function Happened({ artifact, newest, of, again }: { artifact: Artifact; newest:
           })}
         </ol>
       )}
-      {lines.length > most && <Button variant="outline" className="justify-self-start" onClick={() => setMost(most + 20)}>Show {Math.min(20, lines.length - most)} earlier</Button>}
+      {earlier.length > 0 && <Button variant="outline" className="justify-self-start" onClick={() => setFolded(new Set(earlier.slice(20).map(stands)))}>Show {Math.min(20, earlier.length)} earlier</Button>}
     </section>
   );
 }
