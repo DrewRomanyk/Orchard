@@ -843,9 +843,7 @@ impl Orchard {
     /// Waits until every check on the current save has ended.
     pub fn until_checked(&self, task: &str, name: &str) -> Value {
         self.until(task, name, |phase| {
-            let checks = phase["checks"].as_array().unwrap();
-            let ended = |check: &Value| check["state"] != "waiting" && check["state"] != "running";
-            !checks.is_empty() && checks.iter().all(ended)
+            !phase["checks"].as_array().unwrap().is_empty() && checks_ended(phase)
         })
     }
 
@@ -874,8 +872,9 @@ impl Orchard {
         self.tap(&path, &body)
     }
 
+    /// Waits for the checks first. One that ends in between makes the tap outdated.
     pub fn accept(&self, task: &str, name: &str, despite_checks: bool) -> Value {
-        let task = self.task(task);
+        let task = self.until(task, name, checks_ended);
         let (path, mut body) = decide(&task, name, "accept");
         body["despiteChecks"] = despite_checks.into();
         self.tap(&path, &body)
@@ -930,6 +929,11 @@ pub fn text(value: &Value) -> &str {
 pub fn phase<'a>(task: &'a Value, name: &str) -> &'a Value {
     let phases = task["phaseDetails"].as_array().unwrap();
     phases.iter().find(|phase| phase["name"] == name).unwrap()
+}
+
+fn checks_ended(phase: &Value) -> bool {
+    let mut checks = phase["checks"].as_array().unwrap().iter();
+    checks.all(|check| check["state"] != "waiting" && check["state"] != "running")
 }
 
 /// The question a phase waits with.
