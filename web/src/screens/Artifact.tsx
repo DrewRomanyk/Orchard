@@ -75,7 +75,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const [choosing, choose] = useState<KindAction>();
   const look = useChange("artifact");
   const { title, fields, actions } = artifact;
-  const can = kind?.actions.map((one) => possible(one, fields)) ?? [];
+  const can = artifact.can.map((one) => possible(one, fields));
   const here = artifact.links.find(({ taskId }) => taskId === task.id);
   const mine = task.artifacts.find((one) => one.artifact.id === artifact.id);
   const newest = useSeen(artifact);
@@ -85,7 +85,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const asks: Asks = {
     look: lookAgain,
     open: (url) => { if (busy) return false; open(url); return true; },
-    named: (name) => kind?.actions.find((one) => one.name === name)?.title,
+    named: (name) => of(name)?.title,
     suggest: (name, input, proposal, answered) => {
       const action = of(name);
       if (!action) return "This kind has no such action.";
@@ -351,7 +351,7 @@ function Happened({ artifact, newest, of, again }: { artifact: Artifact; newest:
 }
 
 const ENDED: Record<Exclude<ArtifactAction["state"], "asks">, string> = {
-  running: "is at work", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
+  running: "is at work", asked: "was asked for", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
 };
 
 function Did({ action, of, artifact, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; again: ((question: Question) => void) | undefined }) {

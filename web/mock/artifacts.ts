@@ -55,7 +55,7 @@ const reading = (kindId: string, values: Record<string, string | number | boolea
     return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
   });
 
-type Kept = Omit<T.Artifact, "rules" | "panel" | "asks" | "unseen"> & { seen: number };
+type Kept = Omit<T.Artifact, "rules" | "can" | "panel" | "asks" | "unseen"> & { seen: number };
 
 const entry = (id: string, sort: string, by: string, minutes: number, text: string, more: Partial<T.ArtifactEntry> = {}): T.ArtifactEntry =>
   ({ id, sort, by, byId: `github.com/${by.length * 17}`, at: at(minutes), text, edited: false, ours: false, link: `${HERE}#${id}`, ...more });
@@ -237,7 +237,7 @@ export class Artifacts {
     const panel = kind.hasPanel && kind.agreedAt !== undefined && this.#panelOf(kind.id) !== undefined;
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
     if (panel && address === undefined) this.#panels.set((address = `/panels/${randomUUID()}`), id);
-    return { ...rest, asks, unseen, rules, ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    return { ...rest, asks, unseen, rules, can: kind.actions, ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));

@@ -3,9 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use orchard_core::artifact::{
-    Asker, Choice, Condition, Field, Grounds, Limit, No, Reading, Standing, Test, Value, Values,
-    Who,
+use orchard_core::{
+    artifact::{
+        Asker, Choice, Condition, Field, Grounds, Limit, No, Of, Reading, Standing, Test, Value,
+        Values, Who,
+    },
+    effective::Again,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -162,10 +165,21 @@ enum StoredLimit {
 }
 
 #[derive(Serialize, Deserialize)]
+struct StoredAgain {
+    tries: u32,
+    minutes: u32,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Stored {
+    /// Each by [`Of::key`].
     conditions: Vec<(String, StoredTest)>,
     input: BTreeMap<String, StoredLimit>,
     every_hours: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ready: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    again: Option<StoredAgain>,
 }
 
 const WHO: [(Who, &str); 4] = [
@@ -188,7 +202,7 @@ fn stored(choice: &Choice) -> String {
             Test::AtLeast(n) => StoredTest::AtLeast(*n),
             Test::AtMost(n) => StoredTest::AtMost(*n),
         };
-        (one.field.clone(), test)
+        (one.of.key().into_owned(), test)
     });
     let input = choice.input.iter().map(|(name, limit)| {
         let limit = match limit.clone() {
@@ -213,6 +227,8 @@ fn stored(choice: &Choice) -> String {
         conditions: conditions.collect(),
         input: input.collect(),
         every_hours: choice.every_hours,
+        ready: choice.ready.clone(),
+        again: (choice.again).map(|Again { tries, minutes }| StoredAgain { tries, minutes }),
     })
 }
 
@@ -224,14 +240,19 @@ fn choice(who: &str, text: &str) -> Result<Choice> {
         conditions,
         input,
         every_hours,
+        ready,
+        again,
     } = from_json(text)?;
-    let conditions = conditions.into_iter().map(|(field, test)| {
+    let conditions = conditions.into_iter().map(|(key, test)| {
         let test = match test {
             StoredTest::Is(value) => Test::Is(value_of(value)?),
             StoredTest::AtLeast(n) => Test::AtLeast(n),
             StoredTest::AtMost(n) => Test::AtMost(n),
         };
-        Ok(Condition { field, test })
+        Ok(Condition {
+            of: Of::at(&key),
+            test,
+        })
     });
     let input = input.into_iter().map(|(name, limit)| {
         let limit = match limit {
@@ -257,6 +278,8 @@ fn choice(who: &str, text: &str) -> Result<Choice> {
         conditions: conditions.collect::<Result<_>>()?,
         input: input.collect::<Result<_>>()?,
         every_hours,
+        ready,
+        again: again.map(|StoredAgain { tries, minutes }| Again { tries, minutes }),
     })
 }
 
@@ -822,13 +845,9 @@ pub(crate) async fn rest_on(
     let Some(there) = known(tx, space, &artifact).await? else {
         return Ok(());
     };
-    keep_grounds(tx, space, action, &of_all(fields, &there.reading)).await
-}
-
-/// More than a rule names does no harm, because only what it names is compared. Too little would make
-/// a field that nobody knew at first a new reason.
-fn of_all(fields: &[Field], now: &Reading) -> Grounds {
-    Grounds::of(fields.iter().map(|field| &field.name), fields, now)
+    // More than a rule names does no harm, because only what it names is compared. Too little would
+    // make a field that nobody knew at first a new reason.
+    keep_grounds(tx, space, action, &Grounds::of_all(fields, &there.reading)).await
 }
 
 async fn keep_grounds(
@@ -893,7 +912,7 @@ pub(crate) async fn settle_grounds(
     .bind(artifact)
     .fetch_all(&mut *tx)
     .await?;
-    let present = of_all(fields, now);
+    let present = Grounds::of_all(fields, now);
     for (action, before, settled, state, after) in all {
         let before = grounds(&before)?;
         let next = if settled {
@@ -937,4 +956,33 @@ async fn end(
     .execute(tx)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_from_before_reads_and_writes_as_it_was() -> Result<()> {
+        let before = r#"{"conditions":[["checks",{"is":"passed"}]],"input":{},"every_hours":null}"#;
+        let old = choice("by_itself", before)?;
+        assert_eq!((&old.ready, old.again), (&None, None));
+        assert_eq!(stored(&old), before);
+
+        let part = Condition {
+            of: Of::Part("acme/e2e".into()),
+            test: Test::Is(Value::Text("passed".into())),
+        };
+        let new = Choice {
+            conditions: vec![part],
+            ready: Some("all_agreed".into()),
+            again: Some(Again {
+                tries: 2,
+                minutes: 9,
+            }),
+            ..old
+        };
+        assert_eq!(choice("by_itself", &stored(&new))?, new);
+        Ok(())
+    }
 }

@@ -153,6 +153,38 @@
     "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
     "says": "25 % of the people get it now.",
     "seenByOthers": true,
+    "state": "asked",
+    "taskId": "t-1",
+    "title": "Change how many people get it",
+    "version": "9c1d",
+    "why": "The test passed."
+  },
+  {
+    "action": "set_percent",
+    "actsAs": "kim",
+    "againOf": "action-0",
+    "artifact": "New menu",
+    "artifactId": "artifact-1",
+    "at": "2026-12-21T22:20:00Z",
+    "by": "agent",
+    "canBeUndone": true,
+    "changes": "25 % of the people get it.",
+    "decidedAt": "2026-12-21T22:20:00Z",
+    "decidedBy": "Drew",
+    "endedAt": "2026-12-21T22:20:00Z",
+    "id": "action-1",
+    "input": [
+      {
+        "name": "percent",
+        "value": 25
+      }
+    ],
+    "made": "artifact-2",
+    "protects": "The switch still says what it said when you looked.",
+    "risk": "If another program writes the file, one change is lost.",
+    "rule": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+    "says": "25 % of the people get it now.",
+    "seenByOthers": true,
     "state": "did",
     "taskId": "t-1",
     "title": "Change how many people get it",

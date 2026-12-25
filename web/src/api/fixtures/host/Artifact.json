@@ -37,6 +37,50 @@
     "actsAs": "kim",
     "asks": 1,
     "beganAgainAt": "2026-12-21T22:20:00Z",
+    "can": [
+      {
+        "always": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "canBeUndone": true,
+        "changes": "{percent} % of the people get it.",
+        "input": [
+          {
+            "atLeast": 0,
+            "atMost": 100,
+            "entries": [],
+            "name": "percent",
+            "optional": false,
+            "startsWith": "percent",
+            "title": "Percent",
+            "type": "number",
+            "valueTitles": {},
+            "values": []
+          }
+        ],
+        "name": "set_percent",
+        "possibleIf": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "protects": "The switch still says what it said when you looked.",
+        "risk": "If another program writes the file, one change is lost.",
+        "says": "Writes the new number into the file.",
+        "seenByOthers": true,
+        "suggests": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "title": "Change how many people get it"
+      }
+    ],
     "data": "{\"history\":[5,10]}",
     "entries": [
       {
@@ -179,6 +223,50 @@
       }
     ],
     "asks": 1,
+    "can": [
+      {
+        "always": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "canBeUndone": true,
+        "changes": "{percent} % of the people get it.",
+        "input": [
+          {
+            "atLeast": 0,
+            "atMost": 100,
+            "entries": [],
+            "name": "percent",
+            "optional": false,
+            "startsWith": "percent",
+            "title": "Percent",
+            "type": "number",
+            "valueTitles": {},
+            "values": []
+          }
+        ],
+        "name": "set_percent",
+        "possibleIf": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "protects": "The switch still says what it said when you looked.",
+        "risk": "If another program writes the file, one change is lost.",
+        "says": "Writes the new number into the file.",
+        "seenByOthers": true,
+        "suggests": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
+        "title": "Change how many people get it"
+      }
+    ],
     "data": "{\"history\":[5,10]}",
     "entries": [
       {

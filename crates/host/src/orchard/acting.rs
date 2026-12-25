@@ -3,8 +3,11 @@
 
 use std::sync::Arc;
 
-use orchard_core::artifact::{Values, check_input, filled};
-use orchard_packs::{Act, Acted, KindAction as OfAction};
+use orchard_core::{
+    artifact::{Values, check_input, filled},
+    effective::Effective,
+};
+use orchard_packs::{Act, Acted};
 use orchard_store::{self as store, ActionEnd, ActionView, ActionWords, MadeArtifact, NewAction};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
@@ -23,7 +26,9 @@ pub(super) struct Asked {
     pub id: String,
     pub theirs: String,
     pub version: String,
-    pub action: String,
+    /// The action of the kind that its program gets.
+    pub runs: String,
+    pub did_it: bool,
     pub input: Values,
     pub operation: String,
 }
@@ -38,7 +43,7 @@ impl Asked {
         Act {
             artifact: &self.theirs,
             version: &self.version,
-            action: &self.action,
+            action: &self.runs,
             input: &self.input,
             operation: &self.operation,
         }
@@ -65,15 +70,15 @@ impl Orchard {
         if new.shown != known.digest && !again {
             return Err(outdated("The files of its kind have changed since."));
         }
-        let action = known.kind.action(&new.action);
+        let action = known.action_at(&there, &new.action);
         let action = action.ok_or_else(|| nothing_here("action"))?;
-        let input = read_input(action, new.input)?;
+        let input = read_input(&action, new.input)?;
         // Nobody looks and nobody else acts until it is known how this one ended.
         let turn = self.artifacts.turn(artifact).await;
         if !again {
-            self.still_named(artifact, action, &input).await?;
+            self.still_named(artifact, &action, &input).await?;
         }
-        let words = words(action, &input, there.acts_as.clone());
+        let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
         let of_kind = known.of_kind();
         let begun = self.store.begin_action(
@@ -101,7 +106,8 @@ impl Orchard {
             id: id.clone(),
             theirs: there.theirs,
             version: new.version,
-            action: new.action,
+            runs: action.runs,
+            did_it: action.did_it,
             input,
             operation,
         };
@@ -148,14 +154,10 @@ impl Orchard {
     /// artifact that came of it.
     async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Option<String>> {
         let id = asked.id.clone();
-        let can_say = known
-            .kind
-            .action(&asked.action)
-            .is_some_and(|one| one.did_it);
         let ran = self.ask_kind(known, move |kind, ask| {
             let (acted, _) = kind.act(ask, &asked.of());
             match acted {
-                Acted::Unsure(why) if can_say => {
+                Acted::Unsure(why) if asked.did_it => {
                     let (known, _) = kind.did_it(ask, &asked.of());
                     match known {
                         Acted::Unsure(_) => Acted::Unsure(why),
@@ -223,7 +225,8 @@ impl Orchard {
                 continue;
             };
             // Another version of the kind can mean something else with the same words.
-            if known.digest != one.digest || !action.is_some_and(|action| action.did_it) {
+            let did_it = action.is_some_and(|action| action.did_it);
+            if known.digest != one.digest || !did_it {
                 continue;
             }
             let _turn = self.artifacts.turn(&one.artifact).await;
@@ -231,7 +234,8 @@ impl Orchard {
                 id: one.id.clone(),
                 theirs: one.theirs,
                 version: one.version,
-                action: one.action,
+                runs: one.action,
+                did_it,
                 input: one.input,
                 operation,
             };
@@ -280,7 +284,7 @@ impl Orchard {
 }
 
 /// The words of the kind for exactly this one, as the owner reads them before the yes.
-pub(super) fn words(action: &OfAction, input: &Values, acts_as: Option<String>) -> ActionWords {
+pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>) -> ActionWords {
     let filled = |text: &str| filled(text, &action.inputs, input);
     ActionWords {
         title: action.title.clone(),
@@ -294,7 +298,7 @@ pub(super) fn words(action: &OfAction, input: &Values, acts_as: Option<String>) 
 }
 
 /// What somebody wants an action to get, if the kind takes it.
-pub(super) fn read_input(action: &OfAction, given: Vec<InputValue>) -> Reply<Values> {
+pub(super) fn read_input(action: &Effective, given: Vec<InputValue>) -> Reply<Values> {
     let mut input = Values::new();
     let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
     for InputValue { name, value } in given {

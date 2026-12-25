@@ -186,10 +186,11 @@ export type ActionRule = {
  * - `outdated`: it was not answered in time. `why` says what changed.
  * - `running`: the kind's program was asked. Nobody can take that back.
  * - `did`, `refused`: what the program said.
+ * - `asked`: the program did its part, and what was asked for comes later or not at all.
  * - `unsure`: nobody knows whether it happened. The owner has to settle it.
  * - `did_not`: it was unsure, and there is proof that it did not happen.
  */
-export type ActionState = "asks" | "declined" | "outdated" | "running" | "did" | "refused" | "unsure" | "did_not";
+export type ActionState = "asks" | "declined" | "outdated" | "running" | "asked" | "did" | "refused" | "unsure" | "did_not";
 
 /** Adds one accepted result to the owner's repository. */
 export type AddBranch = {
@@ -282,6 +283,8 @@ export type Artifact = {
   more: boolean,
   /** The newest 100, the newest one first. */
   news: Array<ArtifactNews>,
+  /** What can be done here. For this artifact it counts instead of `Kind.actions`. */
+  can: Array<KindAction>,
   /** The newest 50, the newest one first. */
   actions: Array<ArtifactAction>,
   /** What counts for it now, for each action where the owner did not keep the choice. */
@@ -328,7 +331,7 @@ export type ArtifactAction = {
   id: string,
   artifactId: string,
   artifact: string,
-  /** Its name in `Kind.actions`. */
+  /** Its name in `Artifact.can`. */
   action: string,
   title: string,
   input: Array<InputValue>,
@@ -3884,11 +3887,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit" },
-  ActionState: ["asks", "declined", "outdated", "running", "did", "refused", "unsure", "did_not"],
+  ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", actions: "ArtifactAction", rules: "RuleHere", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy" },

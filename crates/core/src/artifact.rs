@@ -1,8 +1,11 @@
 //! What is news about an artifact, and who may act on it. `contracts/artifact` has the words.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
-use crate::wait::and;
+use crate::{effective::Again, wait::and};
 
 /// What Orchard says itself about each artifact. No kind can have an event of this name.
 pub const GONE: &str = "gone";
@@ -329,9 +332,44 @@ pub fn has_ended(ends_at: i64, now: i64) -> bool {
     ends_at <= now || ends_at > now + QUIET
 }
 
+/// What a condition compares. The state of a part stands among the values of a reading, under a name
+/// that no field can have.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Of {
+    Field(String),
+    /// By its exact name, such as the one of a check.
+    Part(String),
+}
+
+impl Of {
+    const PART: &str = "part ";
+
+    /// Its name among the values of a reading.
+    pub fn key(&self) -> Cow<'_, str> {
+        match self {
+            Self::Field(name) => name.into(),
+            Self::Part(name) => format!("{}{name}", Self::PART).into(),
+        }
+    }
+
+    pub fn at(key: &str) -> Self {
+        match key.strip_prefix(Self::PART) {
+            Some(name) => Self::Part(name.into()),
+            None => Self::Field(key.into()),
+        }
+    }
+
+    /// What stands for itself where a field has a title.
+    fn name(&self) -> &str {
+        match self {
+            Self::Field(name) | Self::Part(name) => name,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Condition {
-    pub field: String,
+    pub of: Of,
     pub test: Test,
 }
 
@@ -345,7 +383,7 @@ pub enum Test {
 impl Condition {
     /// `None` if nobody knows it now. That is no yes.
     pub fn holds(&self, now: &Values) -> Option<bool> {
-        let value = now.get(&self.field)?;
+        let value = now.get(&*self.of.key())?;
         Some(match &self.test {
             Test::Is(wanted) => value == wanted,
             Test::AtLeast(least) => is_number(value, |n| n >= *least),
@@ -388,6 +426,10 @@ pub struct Choice {
     pub conditions: Vec<Condition>,
     pub input: BTreeMap<String, Limit>,
     pub every_hours: Option<i64>,
+    /// The name of the ready-made choice that the conditions came with.
+    pub ready: Option<String>,
+    /// How often a request that failed is tried again. Only by itself.
+    pub again: Option<Again>,
 }
 
 /// Who wants the action now. The owner's own tap does not come here.
@@ -502,10 +544,10 @@ impl Choice {
     /// What the choice rests on in this reading.
     pub fn grounds(&self, fields: &[Field], now: &Reading) -> Grounds {
         let steps = self.input.values().filter_map(|limit| match limit {
-            Limit::Step { from, .. } => Some(from),
+            Limit::Step { from, .. } => Some(from.into()),
             _ => None,
         });
-        let named = self.conditions.iter().map(|condition| &condition.field);
+        let named = self.conditions.iter().map(|condition| condition.of.key());
         Grounds::of(named.chain(steps), fields, now)
     }
 
@@ -538,18 +580,27 @@ impl Choice {
 pub struct Grounds(pub BTreeMap<String, (Value, Option<String>)>);
 
 impl Grounds {
-    /// What these fields are now.
+    /// What these are now, each by its [key](Of::key).
     pub fn of<'a>(
-        names: impl Iterator<Item = &'a String>,
+        keys: impl Iterator<Item = Cow<'a, str>>,
         fields: &[Field],
         now: &Reading,
     ) -> Self {
-        let known = names.filter_map(|name| {
-            let field = fields.iter().find(|field| field.name == *name)?;
-            let version = field.per_version.then(|| now.version.clone());
-            Some((name.clone(), (now.fields.get(name)?.clone(), version)))
+        let known = keys.filter_map(|key| {
+            let per_version = match Of::at(&key) {
+                Of::Part(_) => true,
+                Of::Field(name) => fields.iter().find(|field| field.name == name)?.per_version,
+            };
+            let version = per_version.then(|| now.version.clone());
+            let value = now.fields.get(&*key)?.clone();
+            Some((key.into_owned(), (value, version)))
         });
         Self(known.collect())
+    }
+
+    /// Everything that a choice could name.
+    pub fn of_all(fields: &[Field], now: &Reading) -> Self {
+        Self::of(now.fields.keys().map(Into::into), fields, now)
     }
 
     /// Whether one of them is another one now. A field that nobody knows now says nothing.
@@ -714,6 +765,11 @@ pub struct Titled {
     pub value_titles: ValueTitles,
 }
 
+fn titled<'a>(fields: &'a [Titled], of: &Of) -> Option<&'a Titled> {
+    let mut fields = fields.iter();
+    fields.find(|one| matches!(of, Of::Field(name) if *name == one.field.name))
+}
+
 /// Whether a choice of the owner fits the action. The error is one sentence.
 pub fn check_choice(choice: &Choice, inputs: &[Input], fields: &[Titled]) -> Result<(), String> {
     if choice
@@ -726,9 +782,9 @@ pub fn check_choice(choice: &Choice, inputs: &[Input], fields: &[Titled]) -> Res
         return Err("Nothing happens by itself without a condition.".into());
     }
     for condition in &choice.conditions {
-        let field = fields.iter().find(|one| one.field.name == condition.field);
+        let field = titled(fields, &condition.of);
         let Some(one) = field.filter(|one| one.field.of.is_closed()) else {
-            return Err(format!("{} cannot be a condition.", condition.field));
+            return Err(format!("{} cannot be a condition.", condition.of.name()));
         };
         let fits = match (one.field.of, &condition.test) {
             (Type::Number, Test::AtLeast(_) | Test::AtMost(_) | Test::Is(Value::Number(_))) => true,
@@ -866,8 +922,8 @@ fn limit_says(limit: &Limit, input: &Input, fields: &[Titled]) -> String {
 
 /// Such as “Test” is “passed”.
 pub fn condition_says(condition: &Condition, fields: &[Titled]) -> String {
-    let field = fields.iter().find(|one| one.field.name == condition.field);
-    let title = field.map_or(&condition.field, |one| &one.title);
+    let field = titled(fields, &condition.of);
+    let title = field.map_or(condition.of.name(), |one| &one.title);
     match &condition.test {
         Test::Is(Value::Number(n)) => format!("“{title}” is {n}"),
         Test::Is(value) => {
