@@ -11,13 +11,14 @@ use orchard_core::{
     effective::Place,
 };
 use orchard_store::{
-    self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
+    self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor, ToLook,
 };
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
     Orchard, Reply, SPACE,
     acting::{Asked, can_happen, operation, words},
+    artifacts::LookAs,
     fault,
     kinds::{AllKinds, Known, number, scalar, value},
     kinds_different::from_you,
@@ -142,7 +143,7 @@ impl Orchard {
         did(self.store.set_rule(tap, project, rule, now()).await?)?;
         self.changed();
         if new.who == Some(WhoMay::ByItself) {
-            self.look_for_rules(new.kind_id, Some(project));
+            self.look_for_rules(new.kind_id, Some(project)).await;
         }
         self.show_rules(project).await
     }
@@ -228,28 +229,45 @@ impl Orchard {
 
     /// What a new rule waits for can be there already, and the last look may be from before.
     /// Without a project everything of the kind may be different, so Orchard looks at all of it.
-    pub(super) fn look_for_rules(&self, kind: String, project: Option<&str>) {
+    ///
+    /// Which ones that are is known before the owner hears back: whatever comes later is looked at with
+    /// what counts then, and a second look would cost a part of somebody's limit for nothing.
+    pub(super) async fn look_for_rules(&self, kind: String, project: Option<&str>) {
         let project = project.map(str::to_owned);
+        let there = self.store.to_look(SPACE, now()).await;
         self.spawn(|orchard| async move {
-            if let Err(refusal) = orchard.look_for_rules_of(&kind, project.as_deref()).await {
+            fault::point("looks for rules");
+            let looked = match there {
+                Ok(mut there) => {
+                    there.retain(|one| one.kind == kind);
+                    orchard
+                        .look_for_rules_of(&kind, project.as_deref(), there)
+                        .await
+                }
+                Err(error) => Err(error.into()),
+            };
+            if let Err(refusal) = looked {
                 eprintln!("Nobody looked for what may act: {}", refusal.message);
             }
         });
     }
 
-    async fn look_for_rules_of(&self, kind: &str, project: Option<&str>) -> Reply<()> {
+    async fn look_for_rules_of(
+        &self,
+        kind: &str,
+        project: Option<&str>,
+        there: Vec<ToLook>,
+    ) -> Reply<()> {
         let all = self.all_kinds().await?;
         let Some(known) = all.named(kind).filter(|known| known.may_run()) else {
             return Ok(());
         };
-        let mut due = self.store.to_look(SPACE, now()).await?;
-        due.retain(|one| one.kind == kind);
         let Some(project) = project else {
-            self.look_and_act(known, &due).await;
+            self.look_and_act(known, &there, LookAs::Different).await;
             return Ok(());
         };
         let mut covered = vec![];
-        for one in due {
+        for one in there {
             let Some(there) = self.store.artifact(SPACE, &one.id).await? else {
                 continue;
             };
@@ -260,7 +278,7 @@ impl Orchard {
                 covered.push(one);
             }
         }
-        self.look_and_act(known, &covered).await;
+        self.look_and_act(known, &covered, LookAs::Different).await;
         Ok(())
     }
 

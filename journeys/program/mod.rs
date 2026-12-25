@@ -386,6 +386,11 @@ impl Hold {
         self.here.exists()
     }
 
+    /// Nobody came since it was put on.
+    pub fn is_wanted(&self) -> bool {
+        self.file.exists()
+    }
+
     pub fn go_on(&self) {
         fs::remove_file(&self.here).unwrap();
     }
