@@ -291,32 +291,46 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     wait_for("nothing is left", || again().confirmed);
 }
 
-/// A program with a control group of its own, as a desktop starts it. False where nobody is signed in
-/// with systemd, as in most containers.
-fn opens_as_a_desktop(nap: &str) -> bool {
-    let script = format!("exec setsid -f {nap} >/dev/null 2>&1 </dev/null");
-    let opened = Command::new("systemd-run")
-        .args(["--user", "--scope", "--quiet", "/bin/sh", "-c", &script])
-        .stderr(Stdio::null())
-        .status();
-    opened.is_ok_and(|status| status.success())
+/// Starts a program in a control group of its own, as a desktop does.
+fn as_a_desktop() -> Command {
+    let mut command = Command::new("systemd-run");
+    command.args(["--user", "--scope", "--quiet"]);
+    command
 }
 
+/// The guard gets a control group of its own too, so that no program of another test counts.
 #[test]
 fn what_the_owner_opens_after_a_killed_guard_does_not_count() {
-    if !opens_as_a_desktop("true") {
-        println!("Not tried: no control group of its own to be had here.");
-        return;
-    }
-    if !is_alone("below::what_the_owner_opens_after_a_killed_guard_does_not_count") {
+    const INSIDE: &str = "ORCHARD_TEST_GROUP";
+    if env::var_os(INSIDE).is_none() {
+        let can = as_a_desktop().arg("true").stderr(Stdio::null()).status();
+        if !can.is_ok_and(|status| status.success()) {
+            println!("Not tried: nobody is signed in with systemd here.");
+            return;
+        }
+        let name = "below::what_the_owner_opens_after_a_killed_guard_does_not_count";
+        let output = as_a_desktop()
+            .arg(env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(INSIDE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let why = String::from_utf8_lossy(&output.stderr);
+        // A wrong name would pass too, with no test at all.
+        let passed = output.status.success() && said.contains("test result: ok. 1 passed");
+        assert!(passed, "{said}\n{why}");
         return;
     }
     let stage = Stage::new();
-    let (hidden, owners) = (nap(7721), nap(7722));
+    // Nothing ends these if the test fails, so they end soon.
+    let (hidden, owners) = (nap(71), nap(72));
     let script = format!("{}; sleep 0.3; kill -9 $PPID; sleep 60", hide(&hidden));
     let (run, events) = stage.start_shell(&script);
     let (_, ended) = rest(&events);
-    assert!(opens_as_a_desktop(&owners));
+    let opens = format!("exec setsid -f {owners} >/dev/null 2>&1 </dev/null");
+    let opened = as_a_desktop().args(["/bin/sh", "-c", &opens]).status();
+    assert!(opened.unwrap().success());
     wait_for("the owner opens something", || alive(&owners));
     let again = || {
         let record = stage.path("guard");
