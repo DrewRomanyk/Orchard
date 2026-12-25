@@ -29,6 +29,17 @@ function call(item, text) {
   return ["problem", why ? `${shown}: ${why}` : `${shown} failed.`];
 }
 
+/** Orchard writes over the tools of T3 Code, and so can others. Only what somebody wrote in the app
+ * says that a person did. */
+export const isFromSomebody = ({ type, createdBy, creationSource: source }) =>
+  type === "user_message" && createdBy === "user" && ["web", "mobile"].includes(source);
+
+/** Nobody can tell who wrote any other message after Orchard's first, who answered a question or who
+ * allowed something. A helper has a thread of its own, where somebody can write too. */
+export const isUnclear = (item) =>
+  ["approval_request", "user_input_request", "subagent"].includes(item.type)
+  || (item.type === "user_message" && item.position !== 0 && !isFromSomebody(item));
+
 /** What it says and which kind that is, or nothing if it is no news for Orchard. */
 function meaning(item, first) {
   const text = [item.title, item.text].find((one) => cut(one)) ?? "";
@@ -41,7 +52,9 @@ function meaning(item, first) {
     // With a second run, T3 Code went on by itself. This is where it says so.
     case "notification": return [item.runId === first ? "said" : "problem", item.text || text];
     case "user_message":
-      return item.position === 0 ? [] : ["said", `Somebody wrote in T3 Code: ${item.text}`];
+      if (isFromSomebody(item)) return ["said", `Somebody wrote in T3 Code: ${item.text}`];
+      // An answer that Orchard passed on also looks like this.
+      return item.position === 0 ? [] : ["said", `Written to the agent: ${item.text}`];
     case "dynamic_tool": return call(item, text);
     // T3 Code wakes the agent when this one is done, so the log names what it waits for.
     case "subagent": return ["ran", `Started a helper: ${text}`];

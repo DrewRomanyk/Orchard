@@ -473,6 +473,58 @@ class Answers(unittest.TestCase):
         facts = self.t3.look()["facts"]
         self.assertEqual((facts["model"], facts["asked"]), ("gpt-two", "gpt-one"))
 
+    def steered(self, *more, runs=1, **run):
+        """What it says at the end of a thread with these items after Orchard's own message."""
+        self.t3 = Fake(self)
+        thread = self.t3.begin()
+        for _ in range(runs - 1):
+            self.t3.run(thread, "running")
+        first = item(0, type="user_message", text="Do it")
+        thread["items"] = [first, *(item(at, **one) for at, one in enumerate(more, 1))]
+        working = self.t3.look()["facts"]["steered"]
+        self.assertIsNot(working, False, "Somebody can still write")
+        for one in thread["runs"]:
+            one.update({"status": "completed", **run})
+        told = self.t3.look(place := None)
+        while not told["last"]:
+            self.assertIsNot(told["facts"]["steered"], False, "It has not read everything yet")
+            told = self.t3.look(place := told["next"])
+        self.assertIs(self.t3.look(place)["facts"]["steered"], told["facts"]["steered"])
+        return working, told["facts"]["steered"]
+
+    def test_it_says_who_wrote_only_if_it_knows(self):
+        runs, writes = {"commandInput": "ls"}, {"type": "user_message", "text": "Hurry"}
+        somebody = {**writes, "createdBy": "user", "creationSource": "web"}
+        long = [runs] * 250
+        self.assertEqual(self.steered(*long), (None, False))
+        self.assertEqual(self.steered(runs, somebody, runs), (True, True))
+        self.assertEqual(self.steered(*long, somebody), (None, True), "on a later page")
+        self.assertEqual(self.steered(somebody, runs, runs=2), (True, True))
+        for kind in ("user_input_request", "approval_request", "subagent"):
+            self.assertEqual(self.steered({"type": kind}, runs), (None, None), kind)
+        by_a_tool = {**writes, "createdBy": "agent", "creationSource": "mcp"}
+        self.assertEqual(self.steered(runs, by_a_tool), (None, None), "Orchard also uses those")
+        self.assertEqual(self.steered(runs, runs=2), (None, None), "Who began the second turn?")
+        self.assertEqual(self.steered(runs, status="rolled_back"), (None, None))
+
+    def test_nobody_is_said_only_for_a_thread_that_it_read(self):
+        thread = self.t3.begin("completed")
+        self.assertIsNone(self.t3.look()["facts"]["steered"], "There was nothing to read")
+        thread["deleted"] = "2026-01-01T00:00:00.000Z"
+        self.assertIsNone(self.t3.look()["facts"]["steered"])
+
+    def test_a_run_that_an_older_plugin_began_was_not_read_from_its_start(self):
+        for looks in (True, False):
+            self.t3 = Fake(self)
+            thread = self.t3.begin("completed")
+            thread["items"] = [item(0, type="user_message", text="Do it"), item(1)]
+            file = self.t3.files / "notes.json"
+            notes = json.loads(file.read_text())
+            if not looks:
+                del notes["looks"]
+            file.write_text(json.dumps(notes))
+            self.assertIs(self.t3.look()["facts"]["steered"], False if looks else None)
+
     def test_long_text_is_cut_and_no_answer_has_too_many_lines(self):
         thread = self.t3.begin()
         thread["items"] = [item(at, commandInput=LONG if at % 2 else "ls") for at in range(300)]

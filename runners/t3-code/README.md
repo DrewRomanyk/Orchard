@@ -19,6 +19,11 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 **When in doubt, it leaves a program, thread or project alone** and says `unknown` or `detached`. The owner's own threads live in the same T3 Code. So a thread of another project, or an answer in a form or with a state that the plugin does not know, stops it before it touches anything.
 
 - **Which model worked:** T3 Code says it for Claude and Antigravity. For Codex it only says which one it asked for, so Orchard shows that one as asked for.
+- **Whether somebody wrote to the agent** (`steered`): yes, once a message from T3 Code's app on the web or the phone stands in the thread. No, only at the end, if the plugin read the whole thread and everything in it belongs to one turn. In every other case it is unknown:
+  - The agent asked a question or for a permission. T3 Code does not say whether Orchard or somebody answered.
+  - A message came through T3 Code's tools, which Orchard and other agents use too.
+  - T3 Code went on with the run by itself, somebody went back to an earlier point, or a message still waited when the run ended.
+  - The agent had helpers. Each has a thread of its own that the plugin does not read.
 - **T3 Code does not list all models.** It shows some of them. Version 0.1.17 says how many it left out, but no document promises that. So the plugin never says that its list is complete, and the owner can always write another name. The plugin then searches T3 Code for it, and refuses a name that T3 Code does not know.
 - **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes was deleted. Until then it stays, closed, also if the run never started, because T3 Code deletes a project with threads only by force.
 - **A folder that is only out of sight costs nothing.** The plugin acts only if the folder's parent is still the same one and can be read. So Orchard has to leave the parent in place when it deletes the notes. A thread that is still open is closed first, and its project goes at a later `describe`.
@@ -44,7 +49,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's.
 
 1. **Start T3 Code** and sign in to Codex, Antigravity or Claude there.
-2. **Start Orchard with the plugin,** `orchard serve --runner runners/t3-code`. On the Accounts page, look at what it runs and gets, and agree to it. Before that Orchard does not run it, not even to ask what it offers. After each update of the plugin it asks once again, as with version 0.2.0, which can list the models. The account stays confirmed. Take the plugin and Orchard always from the same build, also when you go back to an older one: an Orchard refuses the answers of a plugin that is newer than itself. Then start the sign-in. `<folder>` is the plugin's own folder, `private/plugins/t3-code` in Orchard's data folder. The Accounts page shows the whole command.
+2. **Start Orchard with the plugin,** `orchard serve --runner runners/t3-code`. On the Accounts page, look at what it runs and gets, and agree to it. Before that Orchard does not run it, not even to ask what it offers. After each update of the plugin it asks once again, as with version 0.3.0, which says whether somebody wrote to the agent. The account stays confirmed. Take the plugin and Orchard always from the same build, also when you go back to an older one: an Orchard refuses the answers of a plugin that is newer than itself. Then start the sign-in. `<folder>` is the plugin's own folder, `private/plugins/t3-code` in Orchard's data folder. The Accounts page shows the whole command.
 
    ```sh
    ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs

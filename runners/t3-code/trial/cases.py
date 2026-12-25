@@ -66,6 +66,8 @@ class Cases(unittest.TestCase):
                 codes = [one["code"] for one in run.bench.noted("tools")]
                 self.assertEqual(codes, [0, 0])
                 run.end()
+                # T3 Code began the second turn, and that looks like one of somebody.
+                self.assertIsNone(run.until("over")["facts"]["steered"])
                 self.stays_ended(run)
 
     def test_a_run_that_t3_cut_off_is_over_only_when_t3_had_time_to_go_on(self):
@@ -240,6 +242,20 @@ class Cases(unittest.TestCase):
         until(run.bench.is_frozen, 10, "the first note")
         threading.Timer(1, run.bench.thaw).start()
         self.assertEqual(run.ask("stop")["because"], "detached")
+
+    # Somebody else.
+
+    def test_nobody_is_said_only_if_nothing_else_was_written(self):
+        """The bench writes over the tools, as Orchard does, so it is never a certain yes."""
+        run = self.run_of("finishes").begin()
+        now = run.until("over")
+        self.assertEqual((now["last"], now["facts"]["steered"]), (True, False))
+        run = self.run_of("works").begin()
+        self.assertIsNone(run.until("working")["facts"]["steered"])
+        run.bench.settle()
+        run.bench.write("Leave the tests alone.")
+        run.end()
+        self.assertIsNone(run.until("over")["facts"]["steered"])
 
     # The sign-in and the tools.
 
