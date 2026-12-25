@@ -1880,10 +1880,6 @@ fn say_yes(taps: &mut Taps, place: &Place) -> String {
 
 /// The taps that start and stop the page of a result. No program here has one, so it only starts.
 fn try_a_result(taps: &mut Taps, project: &str, of: &Value) {
-    if cfg!(target_os = "linux") {
-        taps.left.retain(|tap| !tap.route.contains("/preview"));
-        return;
-    }
     let orchard = taps.orchard;
     let how = json!({ "command": ["sleep", "600"], "opens": "/" });
     let set = format!("{project}/how-to-try");
