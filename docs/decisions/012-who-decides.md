@@ -102,7 +102,7 @@ Also with `lead`:
 4. The Lead wrote any part of it, in this run or an earlier one, or nobody can tell who did. Whoever made a result never accepts it.
 5. Saying yes to a design would close an open question that only the owner can answer.
 6. Agents said no three times in a row at this checkpoint. A decision of the owner starts the count again. This ends an endless back and forth. It comes together with the "no" of the Lead.
-7. A run that started by itself made it. The right covers what the owner set going, and not a chain that goes on without them.
+7. A run that started by itself made it. The right covers what the owner set going, and not a chain that goes on without them. So a phase has either a start by itself or a yes of the Lead, and the page says so.
 8. The Lead hands it up, cannot run, or did not decide [within 15 minutes](../../crates/core/src/lead.rs). An idle Lead is never a yes.
 
 ## What "unsure" is
@@ -235,5 +235,5 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 
 1. This decision, and the suggestion in the [format of a pack](../../contracts/pack/README.md#who-decides).
 2. The word `clear` or `findings` at the end of a review. Built.
-3. The setting of a project, the tool of the Lead, what is kept, and the page, as [the first version](#the-first-version) says. **Done when** a project lets its Lead accept a passed and reviewed result, the page shows that the Lead did it and why, and the same case goes to the owner after the setting was taken back. The journey for it is what a private setup wants to try first: accepted by the Lead, taken back, the same case at the owner, with a restart of Orchard in between, an old check delivered twice and a review replaced on the same commit.
+3. The setting of a project, the tool of the Lead, what is kept, and the page, as [the first version](#the-first-version) says. **Done when** a project lets its Lead accept a passed and reviewed result, the page shows that the Lead did it and why, and the same case goes to the owner after the setting was taken back. The [journey](../../journeys/seven-steps.rs) for it is what a private setup wants to try first, and it runs through the whole program with a stand-in agent: accepted by the Lead, taken back, the same case at the owner, with a restart of Orchard in between, a check that ends after a newer one was asked for, and a review replaced on the same commit. That the end of one check cannot count twice is tried in the [store](../../journeys/answer-once.rs).
 4. Ready and merge, together with the first [connector](010-private-extensions.md) that can do them. Deploy after that.
