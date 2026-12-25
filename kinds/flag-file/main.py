@@ -3,6 +3,7 @@ import json
 import math
 import os
 import sys
+from pathlib import Path
 import unicodedata
 from fractions import Fraction
 from urllib.parse import quote, unquote
@@ -113,11 +114,11 @@ def weights_for(pairs, variant, percent):
         raise Refusal("Use a percentage from 0 to 100.")
     weights = {p[0]: p[1] if len(p) == 2 else 1 for p in pairs}
     if variant not in weights or len(weights) < 2:
-        raise Refusal("Choose a variant in a split with at least two buckets.")
+        raise Refusal("Choose a variant from a rule that divides people between two or more variants.")
     weights[variant] = 0
     if not sum(weights.values()) and percent != 100:
         if len(weights) != 2:
-            raise Refusal("There is no remaining ratio to preserve.")
+            raise Refusal("The rule does not say how to divide the rest between the other variants.")
         for name in weights:
             weights[name] = int(name != variant)
     share = Fraction(str(percent)) / 100
@@ -125,7 +126,7 @@ def weights_for(pairs, variant, percent):
     ratios = [share if name == variant else (1 - share) * w / remaining for name, w in weights.items()]
     total = math.lcm(*(r.denominator for r in ratios))
     if total > 2147483647:
-        raise Refusal("Use fewer decimal places to fit flagd integer weights.")
+        raise Refusal("Use fewer decimal places for this share.")
     if 100 % total == 0:
         total = 100
     return [int(r * total) for r in ratios]
@@ -141,10 +142,10 @@ def change(path, flag, reading, action, inputs):
     if action in ("advance", "set_share") and inputs.keys() == {"variant", "percent"}:
         shares = reading["data"]["shares"]
         if not shares:
-            raise Refusal("Only a single direct fractional split can be edited.")
+            raise Refusal("This rule is too complex to change with a percentage.")
         if action == "advance" and (reading["fields"]["state"] != "on"
                                     or variant != shares[0][0] or inputs["percent"] <= shares[0][1]):
-            raise Refusal("A step must increase the named first bucket of an enabled flag.")
+            raise Refusal("Turn the flag on and choose a larger share for the first variant in the rule.")
         parts = flag["targeting"]["fractional"]
         offset = len(parts) - len(shares)
         weights = weights_for(parts[offset:], variant, inputs["percent"])
@@ -205,38 +206,37 @@ errors = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionErr
 
 
 def answer(q):
-    match q["question"]:
-        case "find":
-            path, _, key = q["text"].rpartition("#")
-            if not path.startswith("/") or not key:
-                return [{"not_mine": "Use /absolute/path#key."}]
-            try:
-                identity = identify(os.path.realpath(path, strict=True), unquote(key, errors="strict"))
-                result = look(identity)
-                if "reading" in result:
-                    return [{"found": {"id": identity, "title": result["reading"]["title"]}}]
-            except errors:
-                pass
-            return [{"failed": "Cannot find a readable flag at this path and key."}]
-        case "look":
-            return [look(a["id"]) for a in q["artifacts"]]
-        case "act":
-            try:
-                return [act(q)]
-            except Refusal as error:
-                return [{"refused": str(error)}]
-            except (Gone, *errors):
-                return [{"refused": "Cannot safely read or replace this flag file."}]
-        case "did_it":
-            return [{"unsure": "Flag files have no operation log."}]
-        case "moment":
-            a = q["artifact"]
-            reading = look(a["id"]).get("reading")
-            if (q["moment"]["name"] == "task_done" and reading
-                    and reading["version"] == a["version"] and winner(reading)):
-                return [{"proposals": [dict(action="finish_rollout", input=dict(variant=winner(reading)),
-                                           why="The task is done. Make the 100% variant the default and remove the split.")]}]
-            return [{"proposals": []}]
+    if q["question"] == "find":
+        path, _, key = q["text"].rpartition("#")
+        if not path.startswith("/") or not key:
+            return [{"not_mine": "Use /absolute/path#key."}]
+        try:
+            identity = identify(str(Path(path).resolve(strict=True)), unquote(key, errors="strict"))
+            result = look(identity)
+            if "reading" in result:
+                return [{"found": {"id": identity, "title": result["reading"]["title"]}}]
+        except (RuntimeError, *errors):
+            pass
+        return [{"failed": "Cannot find a readable flag at this path and key."}]
+    if q["question"] == "look":
+        return [look(a["id"]) for a in q["artifacts"]]
+    if q["question"] == "act":
+        try:
+            return [act(q)]
+        except Refusal as error:
+            return [{"refused": str(error)}]
+        except (Gone, *errors):
+            return [{"refused": "Cannot safely read or replace this flag file."}]
+    if q["question"] == "did_it":
+        return [{"unsure": "Flag files have no operation log."}]
+    if q["question"] == "moment":
+        a = q["artifact"]
+        reading = look(a["id"]).get("reading")
+        if (q["moment"]["name"] == "task_done" and reading
+                and reading["version"] == a["version"] and winner(reading)):
+            return [{"proposals": [dict(action="finish_rollout", input=dict(variant=winner(reading)),
+                                       why="The task is done and everyone already gets this variant. Make it the default and remove the rule.")]}]
+        return [{"proposals": []}]
 
 
 if __name__ == "__main__":

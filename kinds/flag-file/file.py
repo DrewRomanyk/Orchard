@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -105,6 +106,28 @@ def snapshot(fd, name):
         return source.read().decode(), info
 
 
+def exchange(fd, first, second):
+    # Darwin RENAME_SWAP and Linux RENAME_EXCHANGE are both 0x2.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = libc.renameatx_np if sys.platform == "darwin" else libc.renameat2
+    if rename(fd, os.fsencode(first), fd, os.fsencode(second), 2) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def check_exchange(fd, temp):
+    # Test two empty names on this volume before writing any content.
+    probe = ".orchard-" + secrets.token_hex(12)
+    os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd))
+    try:
+        exchange(fd, temp, probe)
+        exchange(fd, temp, probe)
+    except (AttributeError, OSError):
+        raise Refusal("Orchard cannot safely replace files in this folder. Nothing was saved.")
+    finally:
+        os.unlink(probe, dir_fd=fd)
+
+
 def install(fd, name, before, info, after):
     if info.st_uid != os.geteuid() or info.st_mode & 0o7000:
         raise Refusal("Only ordinary files owned by this account can be replaced.")
@@ -113,18 +136,19 @@ def install(fd, name, before, info, after):
     cleanup = True
     try:
         with os.fdopen(out, "wb") as stream:
+            check_exchange(fd, temp)
             stream.write(after.encode())
             stream.flush()
             os.fchown(out, -1, info.st_gid)
             os.fchmod(out, stat.S_IMODE(info.st_mode))
             os.fsync(out)
-        exchange = ctypes.CDLL(None, use_errno=True).renameat2
-        if snapshot(fd, name) != (before, info):
+        current, latest = snapshot(fd, name)
+        if (current != before or not os.path.samestat(info, latest)
+                or latest.st_ctime_ns != info.st_ctime_ns):
             raise Refusal("The file changed during this edit.")
         # Linux has no replace-if-version. Keep the displaced inode if a
         # non-locking writer beat us between the final read and the swap.
-        if exchange(fd, os.fsencode(temp), fd, os.fsencode(name), 2):
-            raise OSError(ctypes.get_errno(), "exchange failed")
+        exchange(fd, temp, name)
         cleanup = False
         try:
             old, displaced = snapshot(fd, temp)
@@ -133,7 +157,7 @@ def install(fd, name, before, info, after):
             os.unlink(temp, dir_fd=fd)
             os.fsync(fd)
         except (OSError, ValueError, Refusal):
-            return {"unsure": f"Check the file and any displaced copy beside it named {temp}."}
+            return {"unsure": f"Check the saved file and look for a copy named {temp} in the same folder."}
     finally:
         if cleanup:
             os.unlink(temp, dir_fd=fd)

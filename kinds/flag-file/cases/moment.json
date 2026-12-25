@@ -9,7 +9,7 @@
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",100],[\"b\",0]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "ask": {"question": "moment", "moment": {"id": "m1", "name": "task_done", "at": "2026-12-25T08:00:00Z", "task": {"id": "t", "title": "Menu"}}, "artifact": {"id": "{folder}/flags.json#menu", "version": "2824fd909971d17d39b014fa3342249203a697a1c28dbb0405a39501632f8e6f"}},
-      "answers": [{"proposals": [{"action": "finish_rollout", "input": {"variant": "a"}, "why": "The task is done. Make the 100% variant the default and remove the split."}]}]
+      "answers": [{"proposals": [{"action": "finish_rollout", "input": {"variant": "a"}, "why": "The task is done and everyone already gets this variant. Make it the default and remove the rule."}]}]
     },
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"DISABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"a\",\"targeting\":{\"if\": [{\"var\": \"staff\"}, \"a\", \"b\"]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},

@@ -4,63 +4,63 @@
   "version": "1.0.0",
   "title": "Local flagd flag",
   "icon": "flag",
-  "description": "Read and edit one feature flag in a local flagd JSON file on Linux.",
+  "description": "Read and edit one feature flag in a flagd file on this computer.",
   "command": ["python3", "-B", "./main.py"],
   "finds": [
-    { "says": "Absolute path, # and the percent-encoded flag key", "example": "/home/kim/flags.json#menu", "starts": ["/"] }
+    { "says": "Full file path, then # and the flag name. Write %23 for a # in the name.", "example": "/home/kim/flags.json#menu", "starts": ["/"] }
   ],
   "fields": [
     { "name": "state", "title": "Switch", "type": "choice", "values": ["on", "off"], "tones": { "on": "good" } },
     { "name": "default_variant", "title": "Default variant", "type": "text" },
-    { "name": "targeting", "title": "Targeting", "type": "choice", "values": ["static", "fractional", "more_complex"] },
-    { "name": "variant", "title": "First bucket", "type": "text" },
-    { "name": "percent", "title": "First bucket share (%)", "type": "number" }
+    { "name": "targeting", "title": "Who gets what", "type": "choice", "values": ["static", "fractional", "more_complex"] },
+    { "name": "variant", "title": "First variant in the rule", "type": "text" },
+    { "name": "percent", "title": "Share that gets this variant (%)", "type": "number" }
   ],
   "events": [
     { "name": "edited", "says": "The flag file changed", "when": { "field": "version", "changes": true }, "suggests": "observe" },
     { "name": "switched", "says": "The flag was switched on or off", "when": { "field": "state", "changes": true }, "suggests": "wake" },
     { "name": "default_changed", "says": "The default variant changed", "when": { "field": "default_variant", "changes": true }, "suggests": "batch" },
-    { "name": "split_changed", "says": "The first bucket share changed", "when": { "field": "percent", "changes": true }, "suggests": "observe" },
-    { "name": "full", "says": "The first bucket reached 100%", "when": { "field": "percent", "risesTo": 100 }, "suggests": "wake" },
-    { "name": "complex", "says": "Targeting is now more complex", "when": { "field": "targeting", "becomes": "more_complex" }, "suggests": "wake" }
+    { "name": "split_changed", "says": "The share for the first variant changed", "when": { "field": "percent", "changes": true }, "suggests": "observe" },
+    { "name": "full", "says": "The rule now gives everyone the first variant when the flag is on", "when": { "field": "percent", "risesTo": 100 }, "suggests": "wake" },
+    { "name": "complex", "says": "A simple percentage can no longer describe who gets what", "when": { "field": "targeting", "becomes": "more_complex" }, "suggests": "wake" }
   ],
   "actions": [
     {
       "name": "switch",
       "title": "Switch the flag",
-      "says": "Off returns control to the caller's default.",
+      "says": "When off, everyone gets the app’s own default.",
       "input": [{ "name": "state", "title": "State", "type": "choice", "values": ["on", "off"] }],
       "changes": "The flag is {state}.",
-      "protects": "Checks the whole file again under a directory lock immediately before atomic exchange.",
-      "risk": "Editors ignoring the lock can race the swap or write to an old open file. Check any displaced copy reported. Replacement can lose ACLs and extended attributes.",
+      "protects": "Orchard checks that nobody changed the file since you looked.",
+      "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
       "seenByOthers": true,
       "canBeUndone": true
     },
     {
       "name": "set_share",
-      "title": "Set a bucket share",
-      "says": "Redistributes the rest proportionally. Use Increase the first bucket for owner steps.",
+      "title": "Change who gets a variant",
+      "says": "The other variants divide the rest in the same proportions. Some people may get a different variant.",
       "input": [
-        { "name": "variant", "title": "Bucket variant", "type": "text" },
+        { "name": "variant", "title": "Variant", "type": "text" },
         { "name": "percent", "title": "Percent", "type": "number", "atLeast": 0, "atMost": 100 }
       ],
-      "changes": "{variant} gets {percent}% of the bucket weight.",
-      "protects": "Checks the whole file again under a directory lock immediately before atomic exchange.",
-      "risk": "Users may change buckets. Editors ignoring the lock can race the swap or write to an old open file. Check any displaced copy reported. Replacement can lose ACLs and extended attributes.",
+      "changes": "When the flag is on, the rule assigns {variant} to about {percent}% of people.",
+      "protects": "Orchard checks that nobody changed the file since you looked.",
+      "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
       "seenByOthers": true,
       "canBeUndone": false
     },
     {
       "name": "advance",
-      "title": "Increase the first bucket",
-      "says": "For owner steps from percent, fix variant to the first bucket. Refuses a reordered bucket or a decrease.",
+      "title": "Reach more people in steps",
+      "says": "Choose the first variant in the rule. Each step increases its share while the flag is on.",
       "input": [
-        { "name": "variant", "title": "Bucket variant", "type": "text" },
+        { "name": "variant", "title": "Variant", "type": "text" },
         { "name": "percent", "title": "Percent", "type": "number", "atLeast": 0, "atMost": 100 }
       ],
-      "changes": "{variant} gets {percent}% of the bucket weight.",
-      "protects": "Checks the whole file again under a directory lock immediately before atomic exchange.",
-      "risk": "Users may change buckets. Editors ignoring the lock can race the swap or write to an old open file. Check any displaced copy reported. Replacement can lose ACLs and extended attributes.",
+      "changes": "When the flag is on, the rule assigns {variant} to about {percent}% of people.",
+      "protects": "Orchard checks that nobody changed the file since you looked.",
+      "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
       "seenByOthers": true,
       "canBeUndone": false,
       "suggests": [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "fractional" }]
@@ -68,28 +68,28 @@
     {
       "name": "set_default",
       "title": "Set the default",
-      "says": "Targeting still takes precedence.",
+      "says": "The default applies only when the rule makes no choice.",
       "input": [{ "name": "variant", "title": "Variant", "type": "text" }],
       "changes": "The default variant is {variant}.",
-      "protects": "Checks the whole file again under a directory lock immediately before atomic exchange.",
-      "risk": "Editors ignoring the lock can race the swap or write to an old open file. Check any displaced copy reported. Replacement can lose ACLs and extended attributes.",
+      "protects": "Orchard checks that nobody changed the file since you looked.",
+      "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
       "seenByOthers": true,
       "canBeUndone": false
     },
     {
       "name": "finish_rollout",
-      "title": "Retire the split",
-      "says": "Only available when one bucket has all the weight and the flag is enabled.",
-      "input": [{ "name": "variant", "title": "Winning variant", "type": "text" }],
-      "changes": "Removes targeting and makes {variant} the default for all requests.",
-      "protects": "Checks the whole file again under a directory lock immediately before atomic exchange.",
-      "risk": "The old rule is removed and fallback behavior may change. Editors ignoring the lock can race the swap or write to an old open file. Check any displaced copy reported. Replacement can lose ACLs and extended attributes.",
+      "title": "Give everyone the same variant",
+      "says": "The flag must be on and the rule must already give one variant to everyone.",
+      "input": [{ "name": "variant", "title": "Variant everyone gets", "type": "text" }],
+      "changes": "Orchard removes the rule and gives everyone {variant} by default.",
+      "protects": "Orchard checks that nobody changed the file since you looked.",
+      "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
       "seenByOthers": true,
       "canBeUndone": false
     }
   ],
   "moments": ["task_done"],
   "reaches": [
-    "Reads the named local file, resolving symlinks when linked. Writes a temporary sibling, locks the directory and exchanges files. A conflict may leave a recovery copy. No network."
+    "Reads and saves the file you choose, following links when you add it. Creates temporary files in the same folder and may keep a copy if edits overlap. Nothing leaves this computer."
   ]
 }

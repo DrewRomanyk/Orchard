@@ -52,6 +52,20 @@ def replay(path, folder):
     print(path)
 
 
+def mac_exchange():
+    with patch("file.sys.platform", "darwin"), patch("file.ctypes.CDLL") as library:
+        rename = library.return_value.renameatx_np
+        rename.return_value = 0
+        file.exchange(7, "one", "two")
+        rename.assert_called_once_with(7, b"one", 7, b"two", 2)
+        rename.return_value = -1
+        try:
+            file.exchange(7, "one", "two")
+        except OSError:
+            return
+        raise AssertionError("macOS exchange failure went unnoticed")
+
+
 def filesystem(folder):
     path = folder / "a#b.json"
     alias = folder / "alias"
@@ -77,6 +91,11 @@ def filesystem(folder):
     assert "unknown" in main.look(identity)
     alias.unlink()
     path.write_bytes(source)
+    with patch("file.exchange", side_effect=OSError()), patch("file.os.fsync") as sync:
+        result = main.answer(dict(question="act", **request))[0]
+        assert "Nothing was saved" in result["refused"]
+        sync.assert_not_called()
+    assert path.read_bytes() == source and not list(folder.glob(".orchard-*"))
     other = source + b" "
     real_snapshot = file.snapshot
 
@@ -122,9 +141,10 @@ def targeting():
 
 
 if __name__ == "__main__":
+    mac_exchange()
     targeting()
     for case in sorted(Path("cases").glob("*.json")):
         with tempfile.TemporaryDirectory() as root:
-            replay(case, Path(root))
+            replay(case, Path(root).resolve())
     with tempfile.TemporaryDirectory() as root:
-        filesystem(Path(root))
+        filesystem(Path(root).resolve())

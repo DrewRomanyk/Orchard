@@ -26,7 +26,7 @@ button:disabled { opacity:.55; cursor:default }
 .bucket:last-child { border:0; padding-bottom:0 }
 code { display:block; white-space:pre-wrap; font-size:.85rem; max-height:9rem; overflow:auto }
 output { font-size:2rem; font-weight:650; color:var(--accent); font-variant-numeric:tabular-nums }
-input { width:100%; min-height:44px; margin:4px 0; cursor:pointer }
+input { width:100%; min-height:44px; margin:12px 0; cursor:pointer }
 #editor { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
 #status { min-height:1.5em }
 </style>
@@ -35,12 +35,12 @@ input { width:100%; min-height:44px; margin:4px 0; cursor:pointer }
 <button id="refresh">Refresh</button><button id="toggle" hidden></button></header>
 <section id="config" hidden>
 <h2 id="mode"></h2><p id="summary"></p>
-<details id="details"><summary>Targeting rule</summary><code id="rule" tabindex="0"></code></details>
+<details id="details"><summary>See the rule in the file</summary><code id="rule" tabindex="0"></code></details>
 <div id="editor" hidden>
-<div class="row"><label for="variant">Adjust bucket</label><select id="variant"></select></div>
+<div class="row"><label for="variant">Share that gets</label><select id="variant"></select></div>
 <div class="row"><label for="share">Proposed share</label><output id="value" for="share"></output></div>
 <input type="range" id="share" min="0" max="100" step="any">
-<div class="row"><span>Other buckets keep their ratio</span><button class="primary" id="apply">Ask to set share</button></div>
+<div class="row"><span>Other variants share the rest</span><button class="primary" id="apply">Ask to set share</button></div>
 </div>
 </section>
 <section><h2>Variants</h2><div id="buckets"></div></section>
@@ -78,6 +78,7 @@ const percent = n => Number(n.toFixed(6)) + '%'
 const selected = () => current.data.shares.find(([key]) => key === el('variant').value)[1]
 function preview() {
   const n = el('share').valueAsNumber
+  el('share').setAttribute('aria-label','Share that gets '+el('variant').value)
   el('value').textContent = percent(n)
   el('share').setAttribute('aria-valuetext',percent(n))
   el('apply').disabled = n === selected()
@@ -93,9 +94,9 @@ function render(next) {
   current = next
   const changes = []
   if (previous) {
-    for (const [key,label] of [['state','Switch'],['default_variant','Default'],['targeting','Targeting']]) {
+    for (const [key,label] of [['state','Switch'],['default_variant','Default'],['targeting','Rule']]) {
       const old = previous.fields[key]
-      if (old !== f[key]) changes.push(label+' '+(old ?? 'caller')+' → '+(f[key] ?? 'caller'))
+      if (old !== f[key]) changes.push(label+' '+(old ?? 'app default')+' → '+(f[key] ?? 'app default'))
     }
     if (JSON.stringify(previous.data.shares) !== JSON.stringify(d.shares)) {
       const summary = shares => shares.map(([key,n]) => key+' '+percent(n)).join(', ') || 'no split'
@@ -104,18 +105,18 @@ function render(next) {
     if (JSON.stringify(previous.data.variants) !== JSON.stringify(d.variants)) changes.push('Variant values changed')
     if (!changes.length && JSON.stringify(previous.data.targeting) !== JSON.stringify(d.targeting)) changes.push('Rule changed')
   }
-  el('history').textContent = changes.join(' · ') || (previous ? 'File changed elsewhere or was reformatted' : 'First reading')
+  el('history').textContent = changes.join(' · ') || (previous ? 'File changed elsewhere or was reformatted' : 'No changes yet')
   el('title').textContent = next.title
-  el('state').textContent = 'Flagd / '+f.state
+  el('state').textContent = 'Flag · '+f.state
   el('toggle').hidden = el('config').hidden = false
   const state = f.state === 'on' ? 'off' : 'on'
   el('toggle').textContent = 'Ask to turn '+state
   el('toggle').onclick = () => host.ask('switch',{state})
-  el('mode').textContent = {fractional:'Bucket distribution',static:'Static',more_complex:'More complex'}[f.targeting]
-  const fallback = f.default_variant == null ? 'the caller’s default' : 'variant “'+f.default_variant+'”'
-  el('summary').textContent = f.state === 'off' ? 'Off. Everyone gets the caller’s default. Settings below are inactive.'
+  el('mode').textContent = {fractional:'Who gets what',static:'One choice for everyone',more_complex:'More complex'}[f.targeting]
+  const fallback = f.default_variant == null ? 'the app’s default' : '“'+f.default_variant+'”'
+  el('summary').textContent = f.state === 'off' ? 'Off. Everyone gets the app’s default. Settings below are inactive.'
     : f.targeting === 'static' ? 'Everyone gets '+fallback+'.'
-    : (d.shares.length ? 'Shares are bucket weights. ' : 'Assignment depends on the rule. ')+'Fallback uses '+fallback+'.'
+    : (d.shares.length ? d.shares.map(([name,n]) => 'About '+percent(n)+' get “'+name+'”. ').join('') : 'The rule is too complex to describe with one percentage. ')+'If the rule makes no choice, people get '+fallback+'.'
   el('details').hidden = f.targeting === 'static'
   el('rule').textContent = JSON.stringify(d.targeting,null,2)
   el('editor').hidden = d.shares.length < 2

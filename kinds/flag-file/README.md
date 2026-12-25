@@ -1,6 +1,6 @@
 # Local flagd flag
 
-Linux, Python 3.11+ with glibc and a filesystem supporting atomic exchange.
+Python 3.9+ on macOS or Linux with a filesystem supporting atomic exchange.
 No packages, service or account. From this folder, try a disposable copy.
 
 ```sh
@@ -36,7 +36,7 @@ is summarized. Other rules show as more complex. The first bucket supplies
 the other buckets in proportion, refusing unrepresentable weights or an
 ambiguous redistribution from 100%. Changing weights can reassign users.
 
-For the example, save an owner rule on **Increase the first bucket** with
+For the example, save an owner rule on **Reach more people in steps** with
 state on, targeting fractional, variant fixed to `new` and percent
 `{"from":"percent","step":10,"atMost":95}`. Choose the interval in Orchard.
 The action checks the name, position, state and direction again. A repeating
@@ -53,6 +53,11 @@ receipts or annotations are written to flagd. An uncertain write stays uncertain
 
 Use an owner-controlled directory. Writers cooperating with this kind take
 an exclusive flock on the parent directory before reading through replacement.
+Before writing content the kind tests two empty temporary files in that folder.
+It uses [renameatx_np](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
+with [RENAME_SWAP](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stdio.h)
+on macOS and glibc renameat2 with RENAME_EXCHANGE on Linux. An unsupported
+exchange refuses the edit with no fallback to a less safe save.
 The writer prepares and syncs a sibling, compares the original bytes and file
 identity again and exchanges names atomically. It preserves group and mode.
 An editor ignoring the lock can still race. If the displaced file differs,
