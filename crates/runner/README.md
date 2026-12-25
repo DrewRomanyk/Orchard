@@ -47,7 +47,11 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 The process around a check does not do this yet.
 
-Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads, and one that has ended counts until its parent collects it. The first program of a container often never does, so start a container that runs Orchard with `--init`. A container does not see what the same account runs outside it, although Linux counts that too. If its control group or one above it (version 2) has a limit of its own, `pids.max`, the smaller number counts.
+Nothing an agent or a check starts may write a file over 8 GB, and it can start only until there are 1,000 more processes than at its beginning. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 4,000 more threads.
+
+**On Linux, work outside a run can use this up,** because the number is set at the start and stays. With 1,000 it happened: a run had begun while the computer was quiet, other work on it grew, and then nothing in the run could start a thread or a program ("Resource temporarily unavailable"). A process of Codex ended because of that, and the next tool call of the agent failed.
+
+A thread or process that has ended counts until its parent collects it. The first program of a container often never does that, so start a container that runs Orchard with `--init`. A container does not see what the same account runs outside it, although Linux counts that too. If its control group or one above it (version 2) has a limit of its own, `pids.max`, the smaller number counts.
 
 A lower limit that was there already stays. If it leaves too few processes for an agent or a check, nothing starts, and the error says so.
 
