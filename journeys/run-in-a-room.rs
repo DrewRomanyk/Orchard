@@ -421,12 +421,17 @@ impl Workshop {
     }
 }
 
+/// Whether something writes in the home folder of the only run. Its notes can be gone already.
 fn works(place: &Place) -> bool {
     let notes = place.data().join("private/plugin-notes");
-    let beat = || fs::read_to_string(only(&notes).join("home/beat")).unwrap_or_default();
+    let beat = || {
+        let run = fs::read_dir(&notes).ok()?.next()?.ok()?;
+        fs::read_to_string(run.path().join("home/beat")).ok()
+    };
     let before = beat();
     sleep(Duration::from_millis(200));
-    beat() != before
+    let after = beat();
+    after.is_some() && after != before
 }
 
 fn start_host(place: &Place, more: &[(&str, &str)]) -> Orchard {
