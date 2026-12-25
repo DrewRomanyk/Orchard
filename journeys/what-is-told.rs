@@ -1942,7 +1942,9 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     switch::look(&orchard, &menu);
     let news = orchard.task(&task)["artifacts"].clone();
     let mut news = news.as_array().unwrap().iter();
-    let news = news.find(|one| one["waiting"][0].is_object()).unwrap();
+    let news = news
+        .find(|one| one["artifact"]["id"] == menu["id"])
+        .unwrap();
     let news: Vec<_> = news["waiting"].as_array().unwrap().iter().collect();
     let news: Vec<_> = news.iter().map(|one| &one["id"]).collect();
     let news = json!({"news": news, "send": false});
