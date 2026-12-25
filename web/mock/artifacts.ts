@@ -18,7 +18,7 @@ interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "descript
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
-  actions: (Omit<T.KindAction, "input" | "suggests" | "always"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean })[]; suggests?: T.Condition[] })[];
+  actions: (Omit<T.KindAction, "input" | "suggests" | "always"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean })[]; suggests?: T.Condition[]; always?: T.Condition[] })[];
 }
 const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.json`)) as Manifest;
 
@@ -40,7 +40,7 @@ function kinds(): T.Kind[] {
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
     shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "To do", doing: "In work", done: "Done" } }], entries: [], events: [],
-    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "To do", doing: "In work", done: "Done" }, optional: false, startsWith: "column" }] }],
+    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, startsWith: "column" }] }],
   }];
 }
 
