@@ -21,6 +21,7 @@ import { Unseen, useAsksAboutUnseen } from "./OutOfSight.tsx";
 import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 import { WaitList } from "./Waits.tsx";
+import { hasLimits } from "./whatIsLeft.ts";
 
 /** The accepted results of earlier phases that the next worker is told about. */
 function handedOn(task: Task, phase: Phase) {
@@ -263,7 +264,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           </Choices>
         )}
       </fieldset>
-      {accounts?.filter((a) => (a.available || a.limit) && a.kind !== "stand_in").map((a) => <LeftOn key={a.id} account={a} />)}
+      {accounts?.filter((a) => (a.available || a.limit) && hasLimits(a)).map((a) => <LeftOn key={a.id} account={a} />)}
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       <Facts rows={what(account, task, phase)} />

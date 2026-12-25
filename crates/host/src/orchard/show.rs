@@ -1736,7 +1736,7 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             kind: InboxKind::News,
             title: match news.title == task.title {
                 true => "News from outside".into(),
-                false => news.title.clone(),
+                false => format!("News about {}", news.title),
             },
             detail: match news.many {
                 1 => "One piece of news waits for you.".into(),

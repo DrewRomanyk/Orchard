@@ -2,6 +2,7 @@
 //! screen, and it is over once every worker is confirmed stopped. Each case runs over real
 //! connections to one SQLite file. The Host, the repository and workers are stand-ins.
 
+mod cuts;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -9,6 +10,7 @@ mod outside;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{
     artifact::Values,
@@ -768,7 +770,9 @@ async fn a_crash_while_completing_leaves_all_or_nothing() -> Result<()> {
         assert!(!matches!(done, Tapped::Refused(_)), "{done:?}");
         Ok::<_, sqlx::Error>(matches!(done, Tapped::Done(_)))
     };
-    for pauses in 0..600 {
+    let mut cuts = Cuts::default();
+    for _ in 0..Cuts::TRIES {
+        let pauses = cuts.pauses;
         let desk = Desk::open().await?;
         let other = Store::open(&desk.file).await?;
         let it = desk.initiative().await?;
@@ -794,15 +798,15 @@ async fn a_crash_while_completing_leaves_all_or_nothing() -> Result<()> {
         assert_eq!((dropped, news, view.version), expected, "after {pauses}");
         let active = other.fence(&worker).await?;
         assert_eq!(active, !dropped, "after {pauses}");
-        if finished.is_some() {
-            assert!(pauses >= 5 && dropped, "only {pauses} cuts");
+        assert!(finished.is_none() || dropped, "after {pauses}");
+        if cuts.enough(finished.is_some()) {
             return Ok(());
         }
         if dropped {
             assert!(!complete(&other, once, &it, &screen).await?, "done twice");
         }
     }
-    panic!("never finished")
+    panic!("only {} of {} were cut short", cuts.made, Cuts::TRIES)
 }
 
 /// Only the sentence on screen counts, whatever else is known.

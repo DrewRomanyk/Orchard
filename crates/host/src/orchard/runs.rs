@@ -52,7 +52,11 @@ pub(super) const GRACE: Duration = Duration::from_secs(5);
 /// be shorter than what a page calls silence.
 const TELL_SIGNS: Duration = Duration::from_secs(60);
 /// How long an agent may go on talking after its run ended with a question or a result.
-pub(super) const LAST_WORDS: Duration = Duration::from_secs(30);
+const LAST_WORDS: Duration = Duration::from_secs(30);
+
+pub(super) fn last_words() -> Duration {
+    fault::limit("last words", LAST_WORDS)
+}
 
 /// Stands in every first message. Codex in T3 Code lists the tool that starts other agents, but not
 /// these. At low effort an agent then took them for missing and handed all of its work to a helper,
@@ -843,7 +847,7 @@ impl Orchard {
                 changed = told.changed(), if !asked => {
                     let why = *told.borrow_and_update();
                     if changed.is_ok() && why == Some(Why::SaidAll) {
-                        patience.get_or_insert(Instant::now() + LAST_WORDS);
+                        patience.get_or_insert(Instant::now() + last_words());
                         false
                     } else {
                         true
@@ -1113,7 +1117,7 @@ impl Orchard {
             if self.is_closing() {
                 return Err(Refusal::new(Problem::Failed, "It is still running."));
             }
-            sleep(GRACE).await;
+            sleep(fault::limit("look for what is left", GRACE)).await;
         }
     }
 

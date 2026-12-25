@@ -1156,7 +1156,7 @@ fn where_there_is_no_room_nobody_can_confirm_one() {
 fn a_run_waits_for_the_yes_to_its_plugin_and_then_ends_at_once() {
     let story = Story::begin(Some("works"));
     attach_the_fake(&story.place);
-    let host = Orchard::start(&story.place);
+    let host = Orchard::start_as(&story.place, REAL_LIMITS);
     let waits = "waits for your agreement";
     wait_until("said", || story.says(waits) == 1);
     let plugin = plugin_when(&host, "held", |plugin| plugin["holdsAgent"] == true);

@@ -3,10 +3,13 @@
 //! workers are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
+mod cuts;
+#[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
 
+use cuts::cut_short;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{

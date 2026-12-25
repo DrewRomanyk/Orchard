@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Artifact, Condition, InputLimit, InputValue, Kind, KindAction, KindField, RuleHere, Rules, SetRule, WhoMay } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
@@ -101,6 +101,9 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const beyond = chosen.scope === "place" || chosen.scope === "everywhere";
   const where = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
   const off = whyNot(action, chosen);
+  const differs = !same(chosen, usual);
+  const isException = own && chosen.scope !== "project";
+  const [lets, says] = chosen.who === "owner" ? ["Only I decide", `“${action.title}” waits for you each time`] : ["Let this happen", "The rule counts from now on"];
   const send = (body: Omit<SetRule, "requestId" | "kindId" | "action" | "shown" | "number" | "artifactId" | "taskId">, was: { number: number; files: string }, say: string) =>
     void change.send<Rules, SetRule>(`${paths.project(projectId)}/rules`, { ...where, ...body, shown: was.files, number: was.number }, { say, shows: paths.read.rules(projectId), sent: key, done: () => { keep(undefined); close(); } });
   return (
@@ -120,13 +123,13 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         <p className="text-sm text-muted-foreground">{now ? `Now the choice ${now.scope === "project" ? "for the whole project" : now.scope === "task" ? "for this task" : "for this one"} counts.` : wide ? `Now the choice${wide === "everywhere" ? " for" : ""}${whereWord(wide, place)} counts.` : "Now nobody chose anything, so only you may."} The narrowest one always counts.{beyond && " This one counts in every project that has no choice of its own."}</p>
       </fieldset>
       <p className="rounded-md bg-muted px-3 py-2.5" role="status" aria-label="The whole rule"><Inert text={[ruleSaid({ fields: artifact.kindFields }, action, { ...chosen, conditions: [...action.always, ...chosen.conditions] }, place), chosen.who !== "owner" && action.unprotected, alsoOrders(action, chosen.who)].filter(Boolean).join(" ")} /></p>
-      <div className="flex flex-wrap items-start gap-2.5">
-        {beyond && !same(chosen, usual) && <LookThenYes kind={kind} text={withWho(kind, action.name, chosen, chosen.scope === "place" ? place : undefined)} off={off} sent={key} say={chosen.who === "owner" ? `“${action.title}” waits for you each time` : "The rule counts from now on"} done={() => { keep(undefined); close(); }}>{chosen.who === "owner" ? "Only I decide" : "Let this happen"}</LookThenYes>}
-        {!beyond && !same(chosen, usual) && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
+      {beyond && differs && <LookThenYes inDialog kind={kind} text={withWho(kind, action.name, chosen, chosen.scope === "place" ? place : undefined)} off={off} sent={key} say={says} done={() => { keep(undefined); close(); }}>{lets}</LookThenYes>}
+      {!beyond && (differs || isException) && <DialogFooter className="justify-start">
+        {differs && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
           who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }),
-        }, was, chosen.who === "owner" ? `“${action.title}” waits for you each time` : "The rule counts from now on")}>{chosen.who === "owner" ? "Only I decide" : "Let this happen"}</Act>}
-        {own && !beyond && chosen.scope !== "project" && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
-      </div>
+        }, was, says)}>{lets}</Act>}
+        {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
+      </DialogFooter>}
     </>
   );
 }
