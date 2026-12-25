@@ -36,7 +36,7 @@ function begin() {
         sha: "7b1e0c64d2f95a83b6c1de4f0a92873c5d6e4f10", files: [["src/duration.js", 9, 2], ["tests/tide.test.js", 9, 1]],
         began: Date.now() - 60 * 60_000, asked: ["jo"], labels: ["timer"], needsReview: true,
         // The same one fails in Orchard.
-        checks: [{ name: "README names every function", fails: true, runs: 1_000 }, { name: "Tests", runs: 60_000, isRequired: true }],
+        checks: [{ name: "README names every function", fails: true, runs: 0 }, { name: "Tests", runs: 60_000, isRequired: true }],
         reviews: [{ id: 7001, by: "mira", state: "CHANGES_REQUESTED", body: "Nearly there. One case is missing.", at: minutes(54) }],
         comments: [line(8001, "jo", 47, "Tried it on my phone with a loaf of bread, 1:20:00. Looks right.")],
         threads: [
@@ -93,7 +93,7 @@ const whole = (nodes) => ({ totalCount: nodes.length, pageInfo: { hasNextPage: f
 function forTheKind(pull) {
   const url = link(pull);
   const oid = newest(pull);
-  const done = ({ runs }) => Date.now() - pull.pushed > runs;
+  const done = ({ runs }) => Date.now() - pull.pushed >= runs;
   const check = (one) => ({
     name: one.name, status: done(one) ? "COMPLETED" : "IN_PROGRESS", conclusion: done(one) ? (one.fails ? "FAILURE" : "SUCCESS") : null, isRequired: Boolean(one.isRequired), detailsUrl: `${url}/checks`, url: `${url}/checks`,
     startedAt: minutes(0, pull.pushed), completedAt: done(one) ? new Date(pull.pushed + one.runs).toISOString() : null,

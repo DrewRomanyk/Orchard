@@ -504,7 +504,7 @@ test("the row of a Lead waits for the project, says how the last run ended and w
   await expect(button).toHaveAccessibleDescription("");
   await expect(row.getByRole("group", { name: "What changed" })).toHaveCount(0);
   // It is not the first start.
-  await expect(row).toContainText(/The Lead’s last run failed at \d\d:\d\d\./);
+  await expect(row).toContainText(/The Lead’s last run failed at \d\d:\d\d\. It broke\./);
   await audit(page);
   // Nothing can start while nobody is signed in there, and the Host says why.
   const claude = mock.world.accounts.find((one) => one.id === "acc-claude")!;

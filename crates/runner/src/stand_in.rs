@@ -355,3 +355,25 @@ impl Connection {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_is_a_name_with_something_in_it_or_a_text() {
+        let answer =
+            json!({ "questions": [], "news": [{ "n": 3, "kind": "decision" }, { "n": 5 }] });
+        for (word, there) in [
+            ("news", true),
+            ("decision", true),
+            ("questions", false),
+            ("lead", false),
+        ] {
+            assert_eq!(has(&answer, word), there, "{word}");
+        }
+        let mut given = json!({ "answers": "$last:n", "first": "$n", "none": "$last:lead" });
+        fill_in(&mut given, &answer);
+        assert_eq!(given, json!({ "answers": 5, "first": 3, "none": null }));
+    }
+}

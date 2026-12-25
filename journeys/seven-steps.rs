@@ -377,10 +377,8 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
         let items = inbox["items"].as_array().unwrap().iter();
         items.filter(|item| item["section"] == "needs_you").count()
     };
-    while needs_you() < 4 {
-        assert!(began.elapsed().as_secs() < 120, "{}", needs_you());
-        sleep(Duration::from_millis(100));
-    }
+    // The link comes once the stand-ins are done, so nothing on the first page moves any more.
+    assert_eq!(needs_you(), 5);
     let project = orchard.get("/api/projects")[0].clone();
     let repo = PathBuf::from(text(&project["repo"]));
     assert_eq!(orchard.get("/api/session")["demo"], true);
@@ -395,7 +393,7 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
         .collect();
     assert_eq!(
         names,
-        [STAND_IN],
+        [STAND_IN, "stand-in-with-a-limit"],
         "a demo offers nothing that costs something"
     );
     let mine = Place::new();
@@ -423,6 +421,48 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     mine.assert_untouched(&untouched);
     assert!(orchard.stop().success());
     assert!(!repo.exists(), "it leaves nothing behind");
+}
+
+/// A demo that was killed cannot remove its folder, so the next one does. It takes no other one: a
+/// running demo holds its own, and a folder without the proof of a demo can be anybody's.
+#[test]
+fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
+    let place = Place::new();
+    let temporary = place.path("temporary");
+    let temporary = temporary.to_str().unwrap();
+    fs::create_dir(temporary).unwrap();
+    let start = || Orchard::demo_with(&[("TMPDIR", temporary)]);
+    let folder = |demo: &Orchard| {
+        let repo = demo.get("/api/projects")[0]["repo"].clone();
+        Path::new(text(&repo)).parent().unwrap().to_owned()
+    };
+    let (running, killed) = (start(), start());
+    let (kept, left) = (folder(&running), folder(&killed));
+    killed.signal("-KILL");
+    killed.died();
+    assert!(left.join("data").is_dir());
+    let unproven = Path::new(temporary).join("orchard-demo-somebody");
+    let similar = Path::new(temporary).join("orchard-demo-somebod");
+    let elsewhere = Path::new(temporary).join("mine");
+    for folder in [&unproven, &similar] {
+        fs::create_dir_all(folder.join("data/private")).unwrap();
+        fs::write(folder.join("data/host.lock"), "").unwrap();
+    }
+    // Everything of a demo, but by another name.
+    let copied = Command::new("cp")
+        .arg("-a")
+        .args([&left, &elsewhere])
+        .status();
+    assert!(copied.unwrap().success());
+
+    let next = start();
+    assert!(!left.exists());
+    for folder in [&kept, &unproven, &similar, &elsewhere, &folder(&next)] {
+        assert!(folder.join("data").is_dir(), "{folder:?}");
+    }
+    assert!(next.stop().success());
+    assert!(running.stop().success());
+    assert!(!kept.exists());
 }
 
 /// A pull request and a flag, with the real programs of both kinds. Only GitHub is a stand-in.

@@ -206,7 +206,12 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 impl Orchard {
     /// A demo touches nothing of the owner's.
     pub(super) fn not_in_a_demo(&self, folder: &Path) -> Reply<()> {
-        if self.options.demo.as_ref().is_none_or(|own| folder.starts_with(own)) {
+        if self
+            .options
+            .demo
+            .as_ref()
+            .is_none_or(|own| folder.starts_with(own))
+        {
             return Ok(());
         }
         let why = "This is a demo, and it works only in its own projects. Start Orchard without \

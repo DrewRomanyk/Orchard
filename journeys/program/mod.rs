@@ -575,8 +575,12 @@ impl Orchard {
 
     /// A made-up project in a folder of its own, for a first look.
     pub fn demo() -> Self {
+        Self::demo_with(&[])
+    }
+
+    pub fn demo_with(variables: &[(&str, &str)]) -> Self {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        Self::serve(&program, &["--demo".as_ref()], &[], &path())
+        Self::serve(&program, &["--demo".as_ref()], variables, &path())
     }
 
     fn serve(program: &Path, more: &[&OsStr], variables: &[(&str, &str)], path: &str) -> Self {

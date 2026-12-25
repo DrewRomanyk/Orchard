@@ -45,7 +45,10 @@ impl Demo {
         write(&theirs, THEIRS)?;
         git.run(&theirs, &["add", "."])?;
         git.run(&theirs, &["commit", "--quiet", "--message=Ounces"])?;
-        git.run(&theirs, &["push", "--quiet", "origin", "HEAD:refs/pull/7/head"])?;
+        git.run(
+            &theirs,
+            &["push", "--quiet", "origin", "HEAD:refs/pull/7/head"],
+        )?;
         fs::remove_dir_all(theirs)
     }
 }
@@ -166,7 +169,9 @@ impl Visitor {
                 decision: Verdict::Accept,
                 note: None,
             };
-            task = (self.orchard).decide_result(&self.owner, &phase.id, accept).await?;
+            task = (self.orchard)
+                .decide_result(&self.owner, &phase.id, accept)
+                .await?;
         }
         Ok(())
     }
