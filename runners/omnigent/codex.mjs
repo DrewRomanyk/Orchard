@@ -1,0 +1,59 @@
+// The Codex of this computer, and the owner's sign-in to it. Its form is from Codex's own source,
+// codex-rs/login/src/auth/storage.rs and token_data.rs in version 0.180.0.
+import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { find, Missing } from "./programs.mjs";
+
+// In a room nobody can renew the sign-in, because its file is only there to read. So what is left of
+// it has to be enough for a whole run.
+const ENOUGH = 6 * 60 * 60 * 1000;
+
+/** The folder that OpenAI's own installer makes for each version, with everything that Codex needs. */
+export function program() {
+  const file = find("codex"), folder = dirname(dirname(file));
+  try {
+    const { version, entrypoint } = JSON.parse(readFileSync(join(folder, "codex-package.json"), "utf8"));
+    if (typeof version === "string" && join(folder, entrypoint) === file) return { folder, version };
+  } catch {
+    // It came some other way.
+  }
+  throw new Missing("This trial needs the Codex that OpenAI's own installer puts on this computer.");
+}
+
+/** What a token says of itself. Only its maker can check that, so this protects nothing. It tells
+ * accounts apart. */
+function claims(token) {
+  try {
+    return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Never says anything of what is in the file but who it is and how long it lasts. */
+export function signIn(now = Date.now()) {
+  const folder = process.env.CODEX_HOME || join(homedir(), ".codex");
+  let file, said;
+  try {
+    file = realpathSync(join(folder, "auth.json"));
+    said = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    throw new Missing("Codex is signed out. Run `codex login`.");
+  }
+  const isPlan = said?.auth_mode ? said.auth_mode === "chatgpt" : !said?.OPENAI_API_KEY;
+  // An API key would bill someone other than the plan that the owner was shown.
+  if (!isPlan || !said?.tokens) throw new Missing("Codex is not signed in with ChatGPT.");
+  const { exp } = claims(said.tokens.access_token);
+  const own = claims(said.tokens.id_token)["https://api.openai.com/auth"] ?? {};
+  const user = own.chatgpt_user_id ?? own.user_id;
+  const account = said.tokens.account_id ?? own.chatgpt_account_id;
+  if (typeof user !== "string" || typeof account !== "string") {
+    throw new Missing("Codex's sign-in does not say whose it is.");
+  }
+  const lasts = Number.isFinite(exp) && exp * 1000 - now >= ENOUGH;
+  const why = "Codex's sign-in is almost used up, and nobody can renew it in a closed room. Run "
+    + "`codex login`.";
+  return { file, who: [user, account], ...lasts ? {} : { why } };
+}
