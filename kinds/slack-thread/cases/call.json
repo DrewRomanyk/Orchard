@@ -4,7 +4,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -38,7 +38,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -102,7 +102,7 @@
           "did": {
             "says": "The answer is there, and Slack was asked to tell everybody.",
             "entry": "message-1782000060.000200",
-            "version": "944f9f49aeba2432dddda65f400fc2b0c2571b12"
+            "version": "af8daf04c7fe45748472ee3a95d860cc74626698"
           }
         }
       ]
@@ -110,7 +110,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -162,7 +162,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "call",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"

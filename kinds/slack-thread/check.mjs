@@ -92,7 +92,16 @@ const TESTS = {
     assert.deepEqual([again.version, texts(again)], [version, ["Do we have a new menu?", "Yes, @Kim L..", "Good."]]);
     // To a person this looks the same.
     slack.messages.find(({ user }) => user === "U0BO").text = "Yes, @Kim L..";
-    assert.notEqual((await look(slack, folder)).version, version);
+    const versions = [version, (await look(slack, folder)).version];
+    slack.messages[0].edited = { user: "U0KIM", ts: "1782009999.000000" };
+    versions.push((await look(slack, folder)).version);
+    const alarm = slack.write(undefined, "", { bot_id: "B0STOVE", blocks: [{ type: "image", image_url: "https://stove.example/2" }] });
+    versions.push((await look(slack, folder)).version);
+    alarm.blocks = [{ image_url: "https://stove.example/2", type: "image" }];
+    assert.equal((await look(slack, folder)).version, versions.at(-1));
+    alarm.blocks[0].image_url = "https://stove.example/3";
+    versions.push((await look(slack, folder)).version);
+    assert.equal(new Set(versions).size, 5);
   },
 
   async "an answer comes back with exactly the words that were sent"(folder) {
@@ -413,7 +422,10 @@ const TESTS = {
 const FAULTS = [
   ["who began it, who answered and what they wrote", "look.mjs", "messages.filter(({ ts }) => ts !== root)", "messages"],
   ["a message written, edited or deleted before the yes", "act.mjs", "if (versionOf(messages) !== version) no(", "if (false) no("],
-  ["the version is about what stands in Slack and about nothing else", "look.mjs", "text ? null : attachments ?? null", "attachments"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "text ? null : [attachments ?? null", "[attachments ?? null"],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", ", blocks ?? null", ""],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "edited?.ts ?? null, ", ""],
+  ["the version is about what stands in Slack and about nothing else", "look.mjs", "one - other), sorted)", "one - other))"],
   ["the version is about what stands in Slack and about nothing else", "look.mjs", "return [...all.values()].sort((one, other) => one.ts - other.ts)", "return [...all.values()]"],
   ["an answer comes back with exactly the words that were sent", "words.mjs", ".replace(/[&<>]/g, (sign) => SIGNS[sign])", ""],
   ["an answer comes back with exactly the words that were sent", "words.mjs", "bare(label) === bare(what)", "label === what"],

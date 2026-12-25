@@ -77,12 +77,15 @@ export async function read(at, channel, root) {
   throw new Error(`The thread has more than ${all.size} messages, and this program reads no longer ones.`);
 }
 
-/** What a yes is about: the words of every message as Slack keeps them, and not the names or reactions. Slack has no such number. */
+/** The order of keys means nothing in JSON, and Slack does not promise one. */
+const sorted = (_, value) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([one], [other]) => (one < other ? -1 : 1))) : value);
+
+/** What a yes is about: every message as Slack keeps it, and not the names or reactions. Slack has no such number. */
 export function versionOf(messages) {
-  const all = messages.map(({ ts, user, bot_id, subtype, text, attachments, files }) => (
-    // A preview of a link comes later than its message and changes no word.
-    [ts, user ?? bot_id ?? null, subtype === "tombstone", text ?? "", text ? null : attachments ?? null, (files ?? []).map(({ id }) => id)]));
-  return createHash("sha256").update(JSON.stringify(all.sort(([one], [other]) => one - other))).digest("hex").slice(0, 40);
+  const all = messages.map(({ ts, user, bot_id, subtype, text, edited, attachments, blocks, files }) => (
+    // A preview of a link comes later than its message and changes no word. So beside a text the rest counts only by the time of an edit.
+    [ts, user ?? bot_id ?? null, subtype === "tombstone", text ?? "", edited?.ts ?? null, text ? null : [attachments ?? null, blocks ?? null], (files ?? []).map(({ id }) => id)]));
+  return createHash("sha256").update(JSON.stringify(all.sort(([one], [other]) => one - other), sorted)).digest("hex").slice(0, 40);
 }
 
 /** Who has which name. Slack's messages only have numbers. */

@@ -4,7 +4,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "answer",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
         "operation": "op-7"
@@ -38,7 +38,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "answer",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
         "operation": "op-7"
@@ -97,12 +97,12 @@
           }
         }
       ],
-      "answers": [{"did":{"says":"The answer is there.","entry":"message-1782000060.000200","version":"7d90a1131d03e8853f8afce41cc9a6f82dbe2fdc"}}]
+      "answers": [{"did":{"says":"The answer is there.","entry":"message-1782000060.000200","version":"f475dc1e964160f839502be82bc5e9fc531a27ea"}}]
     },
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "answer",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
         "operation": "op-7"
@@ -154,7 +154,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"dd8a5656d3a62eea63bb34436d6923a489376438"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"192fd3f1b80e597b7bfa2e039ee6f8eada09aee9"},
         "action": "answer",
         "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
         "operation": "op-7"
@@ -206,7 +206,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"7d90a1131d03e8853f8afce41cc9a6f82dbe2fdc"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"f475dc1e964160f839502be82bc5e9fc531a27ea"},
         "action": "answer",
         "input": {"text":"Lunch, @here!"},
         "operation": "op-7"
@@ -262,7 +262,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"7d90a1131d03e8853f8afce41cc9a6f82dbe2fdc"},
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"f475dc1e964160f839502be82bc5e9fc531a27ea"},
         "action": "answer",
         "input": {"text":"Hello"},
         "operation": "op-7"

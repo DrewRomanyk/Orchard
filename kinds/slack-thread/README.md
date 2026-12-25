@@ -59,7 +59,7 @@ The kind asks for a token by running `orchard-slack-sign-in`. **You write this s
 | `closed` | `is_archived` or `is_frozen`. |
 | `as_app` | `auth.test` names a `bot_id` for the token. |
 | `calls_without_you` | Always no. `call` wants a yes in each rule, so no rule can ever allow it. |
-| `version` | No number of Slack's, because it has none. It is a digest of all messages as Slack keeps them: time, author, text and files. Names and reactions are not in it. |
+| `version` | No number of Slack's, because it has none. It is a digest of all messages as Slack keeps them: time, author, text, files and the time of an edit. Names and reactions are not in it. |
 
 ## What is surprising
 
