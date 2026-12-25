@@ -52,7 +52,7 @@
                   "pattern": "^https?://"
                 },
                 "sends": {
-                  "description": "The JSON that the program has to send."
+                  "description": "What has to be in the JSON that the program sends. A list is the whole list. Without it nobody looks at what it sends."
                 },
                 "status": {
                   "type": "integer",

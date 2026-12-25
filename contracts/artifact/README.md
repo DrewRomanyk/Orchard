@@ -29,7 +29,7 @@ switch-file/
 | `actions` | What can be changed outside, see [below](#actions) |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
-| `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. |
+| `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. |
 | `every` | Seconds between two looks while a linked task is open. 60 if it is not there, 15 at least. |
 | `timeLimitSeconds` | For one question. 60 if it is not there. |
 
@@ -38,7 +38,7 @@ switch-file/
 Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
 
 - It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else.
-- It says nothing if it does not end well: with another exit code than 0, without `done`, after the time limit, or with more than 4 MiB. Its whole process group ends with it.
+- It says nothing if it does not end well: with another exit code than 0, without `done`, after the time limit, or with more than 4 MiB. That is for the whole answer, which can be about 16 artifacts, so keep each below 256 KiB. Its whole process group ends with it.
 - What it writes to standard error is a log for the owner. Never write a token there.
 - Everything that it says is text of others. Orchard drops hidden characters and direction marks.
 
@@ -68,10 +68,13 @@ A look answers with **everything that is so now**. It keeps no notes and reports
 
 - **`version`** names the state that an action and an approval are about, such as the head commit. If it changes, a waiting question of an action is out of date. If several artifacts share one, such as two switches in a file, that is fine. It costs a question that is out of date too early, and [no rule](#who-may-trigger-it) acts because of it.
 - **`entries` are the newest ones, 200 at most.** If there are older ones, say `"more": true`. So a busy artifact never gets too large to read. If none of them is one that Orchard knows, some may be missing in between, and the page and the agent read that.
+- **Entries have no gap.** Nothing that is newer than the oldest one may be missing. If you have to leave some out, leave out the oldest.
 - **An entry has an ID that never changes.** Orchard takes in each one once. If its text is another one later, it was edited, and that is news with the same ID. An entry that is not there any more is no news.
-- **`by.id` is the account as the source knows it,** never something from a text. `by.name` is only shown. Without `by.id` nobody knows who wrote it, so it is held.
+- **`by.id` is the account as the source knows it,** never something from a text. `by.name` is only shown. Without `by.id` nobody knows who wrote it, so it is held. It is unique within the kind, so if there can be several servers, the server is part of it.
+- **`where`** is the place in the artifact, such as `src/menu.ts:12`, and **`replyTo`** the ID of the entry that it answers. If only one of these is another one, that is no news.
+- **`about`** is the version that the writer had in front of them. An entry about an older version ends no wait, so leave it out if it counts today all the same, such as an answer.
 - **`data`** is only for the panel, 256 KB at most.
-- **`{"id":…,"unknown":"why"}`** if it could not be read. The last reading stays, with its age. **`{"id":…,"gone":"why"}`** only if the source says for sure that it is no more. "Could not read" is unknown and never gone.
+- **`{"id":…,"unknown":"why"}`** if it could not be read. The last reading stays, with its age. If the source has a limit, add `"notBefore":"2026-12-25T09:00:00Z"`. Orchard asks about it no earlier, one day at most. **`{"id":…,"gone":"why"}`** only if the source says for sure that it is no more. "Could not read" is unknown and never gone.
 
 **Each artifact stands for itself.** An answer that does not fit makes only that one unknown. If the whole program fails, Orchard asks about each one alone. Looks at one artifact come one after the other, so an older reading never replaces a newer one.
 
@@ -104,9 +107,9 @@ Each has a `name`, what it `says`, and one rule in `when`:
 
 | `when` | Fires if |
 |---|---|
-| `{"field":"head","changes":true}` | it is another value than the last known one |
-| `{"field":"checks","becomes":"failed"}` | it is this one now, and the last known one was not |
-| `{"field":"errors","risesTo":5}`, `fallsTo` | it is on this side now, and the last known one was not |
+| `{"field":"head","changes":true}` | it is another value than the last known one. Without one there is no change. |
+| `{"field":"checks","becomes":"failed"}` | it is this one now, and the last known one was not, or there was none |
+| `{"field":"errors","risesTo":5}`, `fallsTo` | it is on this side now, and the last known one was not, or there was none |
 | `{"entry":"comment"}` | such an entry is new, or was edited |
 
 The field `version` is always there. Each event says at most once per reading what it says, apart from entries, which come one by one.
@@ -145,7 +148,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 
 | Field | Meaning |
 |---|---|
-| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number |
+| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines |
 | `changes` | One sentence about what is different afterwards. `{percent}` stands for that input. |
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. |
@@ -155,9 +158,9 @@ An agent that has nothing to do until something happens ends its run with [`wait
 
 **The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
 
-A yes is for exactly one kind with these files, one artifact, action, input and version, and one operation. Orchard stores that before the program runs.
+A yes is for exactly one kind with these files, one artifact, action, input and version, and one operation. Orchard stores that before the program runs. If the owner has to know something else that the version does not cover, make it an input, such as the branch that a merge goes into. Then the yes is for that too, and the program refuses if it is another one.
 
-- **`did`** says what happened. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks. `entry` is the ID of what it wrote, such as a comment.
+- **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks. `entry` is the ID of what it wrote, such as a comment.
 - **`refused`** says why nothing happened. Rules of the source always hold.
 - **`unsure`** if nobody knows. A program that dies or takes too long was unsure too, and so is every action that ran when Orchard died.
 
@@ -235,10 +238,10 @@ It hears `{"artifact":{…}}` after each look, with `title`, `link`, `version`, 
 `orchard check-kind <folder>` checks the files and plays the [cases](case.schema.json) in `cases/` against the program, without Orchard's data and without the network. Each case has steps, and each step a question, the answers and, for a look, the events that Orchard makes of it.
 
 - `files` are written to an empty folder before the step, and `{folder}` in every text is that folder. A text is the content as it is, an object is written as JSON with its fields in any order, and `null` takes the file away. In `filesAfter` a text has to be the same, an object is compared as JSON, and `null` means that there is no such file. What files cannot show, such as a link or a lock, needs a test of your own.
-- **Requests to the outside are recorded too.** If `ORCHARD_OUTSIDE` is there, the program sends each request to `$ORCHARD_OUTSIDE/<the whole address>`, such as `http://127.0.0.1:4000/https://api.example.com/items/7`. It gets the answer that stands in `outside`. A request that is not there fails the case, and so does one that was not sent. `sends` is the JSON that it has to send. Orchard itself never sets this variable.
+- **Requests to the outside are recorded too.** If `ORCHARD_OUTSIDE` is there, the program sends each request to `$ORCHARD_OUTSIDE/<the whole address>`, such as `http://127.0.0.1:4000/https://api.example.com/items/7`. It gets the answer that stands in `outside`. Each answer is for one request. If the same one is sent twice, the first gets the first answer. A request that is not there fails the case, and so does one that was not sent. Without `method` it is a `GET`. `sends` is what has to be in the JSON that it sends, and other fields may be there too. Orchard itself never sets this variable.
 - Programs in `cases/bin` come first in `PATH`, for a kind that uses a command line tool.
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
-- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, and for one with `didIt` a `did` and a `did_not` of that question.
+- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`.
 
 A yes from `check-kind` says that Orchard and the kind understand each other. It does not say that the kind is harmless.

@@ -14,6 +14,10 @@ pub const VERSION: &str = "version";
 /// How many actions in a row the owner's choices allow at one artifact without a tap of the owner.
 pub const IN_A_ROW: i64 = 10;
 
+/// How many characters an input can have. A longer one is refused and never cut.
+const LINE: usize = 2_000;
+const LONG_TEXT: usize = 16_000;
+
 /// In milliseconds.
 const QUIET: i64 = 30_000;
 const LONGEST: i64 = 5 * 60_000;
@@ -33,14 +37,17 @@ pub enum Type {
     Choice,
     Time,
     YesNo,
+    /// One line.
     Text,
+    /// Only of an input, such as a comment.
+    LongText,
     Link,
 }
 
 impl Type {
     /// It can hold no words of others, so it goes to an agent as a fact.
     pub fn is_closed(self) -> bool {
-        !matches!(self, Self::Text | Self::Link)
+        !matches!(self, Self::Text | Self::LongText | Self::Link)
     }
 }
 
@@ -173,8 +180,10 @@ impl Known {
             };
             let one = match &event.when {
                 When::Changes(name) => {
+                    // Without a last known one there is nothing that it could be different from.
                     let was = last(name);
-                    fires(name, &|value| Some(value) != was.as_ref())
+                    let other = |value: &Value| was.as_ref().is_some_and(|was| was != value);
+                    fires(name, &other)
                 }
                 When::Becomes(name, wanted) => fires(name, &|value| value == wanted),
                 When::RisesTo(name, from) => fires(name, &|value| is_number(value, |n| n >= *from)),
@@ -535,7 +544,11 @@ impl Input {
             }
             (Type::Choice, Value::Text(one)) => self.values.contains(one),
             (Type::YesNo, Value::YesNo(_)) => true,
-            (Type::Text | Type::Link | Type::Time, Value::Text(_)) => true,
+            (Type::Text, Value::Text(text)) => {
+                text.chars().count() <= LINE && !text.contains(['\n', '\r'])
+            }
+            (Type::LongText, Value::Text(text)) => text.chars().count() <= LONG_TEXT,
+            (Type::Link | Type::Time, Value::Text(text)) => text.chars().count() <= LINE,
             _ => false,
         }
     }

@@ -225,11 +225,10 @@ impl Shown {
             let refused = format!("that {name} is refused for an older version");
             need(self.refused.contains(name), refused);
             if action.did_it {
-                let both = self.did_it.contains(name) && self.did_not.contains(name);
-                need(
-                    both,
-                    format!("`did_it` for {name}, once with `did` and once with `did_not`"),
-                );
+                let did = format!("`did_it` for {name} after it happened");
+                need(self.did_it.contains(name), did);
+                let did_not = format!("`did_it` for {name} without a trace of it");
+                need(self.did_not.contains(name), did_not);
             }
         }
         for moment in &kind.moments {
@@ -417,8 +416,9 @@ impl<'a> Play<'a> {
                 let name = act.action.clone();
                 match acted("did_it", lines).map_err(refused)? {
                     Acted::Did { .. } => shown.did_it.insert(name),
-                    Acted::DidNot(_) => shown.did_not.insert(name),
-                    Acted::Unsure(_) | Acted::Refused(_) => false,
+                    // Without proof an unsure one is the right answer.
+                    Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
+                    Acted::Refused(_) => false,
                 };
             }
             Question::Moment { moment, .. } => {
@@ -454,7 +454,7 @@ impl<'a> Play<'a> {
                     (*known, *gone) = (Some(next), false);
                     events.extend(news.into_iter().map(|one| one.event));
                 }
-                Seen::Unknown(why) => unread.push(why),
+                Seen::Unknown(why, _) => unread.push(why),
                 Seen::Gone(_) => {
                     if !std::mem::replace(gone, true) {
                         events.push(GONE.into());

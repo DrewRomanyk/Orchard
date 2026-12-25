@@ -370,6 +370,21 @@ fn a_new_version_alone_is_no_new_reason() {
     assert!(!tested("v2").differ_from(&tested("v1").after_own(&tested("v2"), Some("v2"))));
 }
 
+#[test]
+fn a_text_keeps_to_its_line_and_its_length() {
+    let input = |of| Input { of, ..percent() };
+    for (of, text, fits) in [
+        (Type::Text, "One line".to_owned(), true),
+        (Type::Text, "Two\nlines".into(), false),
+        (Type::Text, "é".repeat(2_001), false),
+        (Type::LongText, "Two\nlines".into(), true),
+        (Type::LongText, "é".repeat(16_000), true),
+        (Type::LongText, "é".repeat(16_001), false),
+    ] {
+        assert_eq!(input(of).takes(&word(&text)), fits, "{of:?} {}", text.len());
+    }
+}
+
 fn percent() -> Input {
     Input {
         name: "percent".into(),

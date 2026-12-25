@@ -109,7 +109,7 @@ fn a_reading_that_the_contract_refuses_is_unknown_and_fails_its_case() {
             let kind = Kind::load(folder.path()).unwrap();
             let seen = asked(|ask| kind.look(ask, &["a".into()]).unwrap());
             assert!(
-                matches!(&seen["a"], Seen::Unknown(why) if why.contains("refuses")),
+                matches!(&seen["a"], Seen::Unknown(why, None) if why.contains("refuses")),
                 "{one}: {seen:?}"
             );
             tried += 1;
@@ -132,7 +132,7 @@ fn one_answer_that_does_not_fit_leaves_the_others_alone() {
     let lines = [
         json!({"id": "a", "reading": {"title": "A\u{202e}", "version": "1", "fields": {"percent": 5, "owner": "Kim\nand others"}}}),
         json!({"id": "b", "reading": {"title": "B", "version": "1", "fields": {"percent": "5"}}}),
-        json!({"id": "d", "gone": "It was deleted."}),
+        json!({"id": "d", "unknown": "Too many requests.", "notBefore": "2026-12-25T09:00:00Z"}),
         json!({"done": true}),
     ];
     let program: String = lines
@@ -158,9 +158,11 @@ fn one_answer_that_does_not_fit_leaves_the_others_alone() {
         Plain::Text("Kim and others".into())
     );
     assert_eq!(a.reading.fields["percent"], Plain::Number(5.0));
-    assert!(matches!(&seen["b"], Seen::Unknown(why) if why.contains("percent must be a number")));
-    assert!(matches!(&seen["c"], Seen::Unknown(why) if why.contains("said nothing")));
-    assert!(matches!(&seen["d"], Seen::Gone(_)));
+    assert!(
+        matches!(&seen["b"], Seen::Unknown(why, None) if why.contains("percent must be a number"))
+    );
+    assert!(matches!(&seen["c"], Seen::Unknown(why, None) if why.contains("said nothing")));
+    assert!(matches!(&seen["d"], Seen::Unknown(_, Some(at)) if at == "2026-12-25T09:00:00Z"));
 }
 
 /// A program that dies may have done it before.
@@ -235,7 +237,8 @@ fn a_kind_that_says_something_else_than_its_cases_does_not_fit() {
     });
     let why = why(&folder);
     assert!(
-        why.contains("set_percent is refused for an older version") && why.contains("did_not"),
+        why.contains("set_percent is refused for an older version")
+            && why.contains("`did_it` for set_percent without a trace"),
         "{why}"
     );
 }
