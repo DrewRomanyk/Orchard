@@ -3,6 +3,7 @@
 //   node scripts/check.mjs                    everything that needs no browser
 //   node scripts/check.mjs --changed [base]   only what the changes since `base` need
 //   --browser                                 also the browser tests that belong to it
+//   --verbose                                 also the output of what passed
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -14,10 +15,10 @@ const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
-  options: { changed: { type: "boolean" }, browser: { type: "boolean" } },
+  options: { changed: { type: "boolean" }, browser: { type: "boolean" }, verbose: { type: "boolean" } },
 });
 if (positionals.length > (flags.changed ? 1 : 0)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base]] [--browser]");
+  console.error("Usage: node scripts/check.mjs [--changed [base]] [--browser] [--verbose]");
   process.exit(2);
 }
 
@@ -88,6 +89,8 @@ if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engi
 else leftOut.push("Skill pack");
 if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
 else leftOut.push("The tests of scripts/callers.mjs");
+if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs"]);
+else leftOut.push("The tests of scripts/join.mjs");
 
 if (need.rust.length > 0) {
   // The slowest first, so that none of them is still running when the others are done.
@@ -160,7 +163,7 @@ function run(one) {
     one.is = code === 0 ? "pass" : "FAIL";
     one.took = seconds(from);
     const said = Buffer.concat(output).toString();
-    if (code !== 0) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
+    if (code !== 0 || flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
