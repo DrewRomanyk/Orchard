@@ -310,6 +310,76 @@ fn a_new_rule_and_each_look_of_an_agent_count_at_once() {
     desk.until_acted(&artifact, 2);
 }
 
+/// The owner reads what their rules would do before the tap that lets them do it.
+#[test]
+fn what_would_happen_by_itself_is_said_before_the_link() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let desk = Desk::open(outside, Orchard::start);
+    let host = &desk.host;
+    let file = desk.outside.file("new-menu");
+    let would = |task: &str| {
+        let file = file.display();
+        let of = format!("task={task}&kind=example%2Fswitch-file&theirs={file}");
+        host.get(&format!("/api/artifacts/would?{of}"))["byItself"].clone()
+    };
+    let does = |at_once: Option<bool>| {
+        let mut one = json!({"title": "Change how many people get it"});
+        if let Some(at_once) = at_once {
+            one["atOnce"] = at_once.into();
+        }
+        json!([one])
+    };
+    // Without a rule nobody has to look, and one for an agent does nothing by itself.
+    assert_eq!(would(&desk.task), json!([]));
+    desk.let_act("worker", if_passed(50));
+    assert_eq!(would(&desk.task), json!([]));
+    assert_eq!(desk.outside.asked(), [""; 0]);
+
+    // No test ran yet, so nobody can say. A switch that is off is enough to say no.
+    desk.let_act("by_itself", if_passed(50));
+    assert_eq!(would(&desk.task), does(None));
+    let on = |on: bool| {
+        let change = |switch: &mut Value| switch["on"] = on.into();
+        desk.outside.change("new-menu", change);
+    };
+    on(false);
+    assert_eq!(would(&desk.task), does(Some(false)));
+    let if_on = json!({"conditions": [{"field": "state", "is": "on"}],
+        "input": [{"name": "percent", "is": 50}]});
+    desk.let_act("by_itself", if_on);
+    assert_eq!(would(&desk.task), does(Some(false)));
+    on(true);
+    assert_eq!(would(&desk.task), does(Some(true)));
+    let there = fs::read(&file).unwrap();
+    fs::write(&file, "{").unwrap();
+    assert_eq!(would(&desk.task), does(None));
+    fs::write(&file, there).unwrap();
+    let dropped = host.add_task(&desk.project, "Old menu");
+    let drop = dropping(&host.task(&dropped));
+    host.tap(&format!("/api/tasks/{dropped}/drop"), &drop);
+    assert_eq!(would(&dropped), json!([]));
+    // Saying it changed nothing.
+    assert_eq!(host.get("/api/artifacts"), json!([]));
+    assert_eq!(desk.acts(), 0);
+
+    // An agent linked it. So the same is said before the yes that lets the rules count.
+    let run = host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let new = json!({"names": file, "role": "The switch of the menu"});
+    call(&desk.outside.place, run, "link_artifact", &new).unwrap();
+    let artifact = host.get("/api/artifacts")[0].clone();
+    let link = host.get(&at(&artifact, ""))["links"][0].clone();
+    assert_eq!(link["confirmed"], false);
+    assert_eq!(link["byItself"], does(Some(true)));
+    assert_eq!(desk.acts(), 0);
+    let yes = json!({"number": link["number"], "role": link["role"], "wants": []});
+    host.tap(&format!("/api/links/{}", text(&link["id"])), &yes);
+    let there = desk.until_acted(&artifact, 1);
+    assert_eq!(there["actions"][0]["state"], "did", "{there}");
+    assert_eq!(there["links"][0].get("byItself"), None);
+}
+
 /// The look before an action takes a while, and everything can end meanwhile.
 #[test]
 fn nothing_runs_for_a_right_that_ended_during_the_look() {

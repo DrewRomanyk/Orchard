@@ -71,6 +71,13 @@ struct Text {
 }
 
 #[derive(Deserialize)]
+struct Would {
+    task: String,
+    kind: String,
+    theirs: String,
+}
+
+#[derive(Deserialize)]
 struct Of {
     of: String,
 }
@@ -122,6 +129,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/artifacts/find",
             async |State(app): Host<D>, Query(Text { text }): Query<Text>| {
                 app.desk.find_artifact(&text).await.map(Json)
+            },
+        ),
+        read(
+            "/api/artifacts/would",
+            async |State(app): Host<D>, Query(Would { task, kind, theirs }): Query<Would>| {
+                app.desk.would_act(&task, &kind, &theirs).await.map(Json)
             },
         ),
         show!("/api/artifacts/{id}", artifact, id),

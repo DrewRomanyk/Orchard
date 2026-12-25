@@ -370,6 +370,38 @@
       "says": "Implement waits until “Open older data” is merged. Orchard cannot see whether “Open older data” is merged. Say so once it is true."
     },
     {
+      "name": "Orchard sent its pull request, which was open at the last look",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "unknown" } },
+      "sent": { "migrate": "open" },
+      "says": "Implement waits until “Open older data” is merged. Orchard asks GitHub once a minute whether “Open older data” is merged."
+    },
+    {
+      "name": "Its pull request is merged, and nothing starts before the base branch has it",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "unknown" } },
+      "sent": { "migrate": "merged" },
+      "says": "Implement waits until “Open older data” is merged. GitHub says that “Open older data” is merged. Orchard looks for that in the base branch once a minute."
+    },
+    {
+      "name": "Without a flag, done is merged",
+      "step": "merging",
+      "waits": [{ "on": "migrate", "until": "done" }],
+      "reads": { "migrate": { "done": "unknown" } },
+      "sent": { "migrate": "open" },
+      "says": "Merging waits until “Open older data” is done. Orchard asks GitHub once a minute whether “Open older data” is merged."
+    },
+    {
+      "name": "Three tasks, and of each something else is known",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }, { "on": "install" }, { "on": "engine" }],
+      "reads": { "migrate": { "merged": "unknown" }, "install": { "merged": "unknown" }, "engine": { "merged": "unknown" } },
+      "sent": { "migrate": "merged", "install": "open" },
+      "says": "Implement waits until “Open older data”, “One command to install” and “Draw with the new engine” are merged. GitHub says that “Open older data” is merged. Orchard looks for that in the base branch once a minute. Orchard asks GitHub once a minute whether “One command to install” is merged. Orchard cannot see whether “Draw with the new engine” is merged. Say so once it is true."
+    },
+    {
       "name": "A dropped task does not free what waits for it",
       "step": "Implement",
       "waits": [{ "on": "migrate" }],

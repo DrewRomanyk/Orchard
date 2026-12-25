@@ -555,6 +555,20 @@ sent! {
         ;
         /// The news goes only to this phase.
         phase_id: Id,
+        /// What rules of the owner do by themselves once they confirm it. Only at one artifact, and only
+        /// if there is any.
+        by_itself: Vec<ActsThen>,
+    }
+
+    /// What rules of the owner do by themselves at an artifact as soon as it is linked to a task.
+    struct WouldAct { by_itself: Vec<ActsThen>, }
+
+    struct ActsThen {
+        /// The title of the action.
+        title: String,
+        ;
+        /// Whether it happens right away. Absent if nobody could read what that rests on.
+        at_once: bool,
     }
 
     /// The same, for the page of the task.

@@ -775,6 +775,18 @@ impl Store {
         Ok(all)
     }
 
+    /// Each task for which Orchard sent what this artifact is, with its project.
+    pub async fn sent_as(&self, space: &str, artifact: &str) -> Result<Vec<(String, String)>> {
+        sqlx::query_as(
+            "SELECT t.project, t.id FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+            WHERE s.space=? AND s.artifact=? AND s.state='opened' AND s.later IS NULL",
+        )
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&self.0)
+        .await
+    }
+
     /// How an opened one stands now. The same again changes nothing, so nobody hears of it.
     pub async fn stands(&self, space: &str, id: &str, state: &SendingState) -> Result<()> {
         let SendingState::Opened {

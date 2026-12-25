@@ -200,6 +200,8 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await expect(page.getByText("“Ticket” may know this")).toBeHidden();
   await page.getByRole("button", { name: "Look what it is" }).click();
   await expect(page.getByLabel("What it is here")).toHaveValue("The local flagd flag of this task");
+  await expect(page.getByRole("button", { name: "Add it to this task" })).toBeEnabled();
+  await expect(page.getByText(/by itself/)).toHaveCount(0);
   await audit(page);
   await page.getByRole("button", { name: "Add it to this task" }).click();
   await expect(page.getByRole("heading", { name: "menu" })).toBeVisible();
@@ -906,4 +908,121 @@ test("what decides in a dialog is in sight on a phone, and never covers the end 
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Open it outside" }).click();
   await inSight(ask.getByRole("link", { name: "Open it" }), ask.getByText("https://example.com/"));
+});
+
+/** What the owner chose for the merge at the place of the pull request. */
+const mergesThere = (artifacts: Artifacts, merge: object) => artifacts.change(["kinds", "orchard/pull-request", "override"], {
+  text: JSON.stringify({ format: 1, kind: "orchard/pull-request", defaults: { actions: { merge: { starts: { method: "squash" } } } }, places: { [PLACE]: { actions: { merge } } } }), after: 0, files: "files-of-pull-request",
+} as never);
+
+test("the panel of a pull request suggests the way to merge that counts at this place", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  mergesThere(artifacts, { starts: { method: "merge" } });
+  artifacts.happens("art-pull", "ready_to_merge", { merge: "ready" });
+  await orchard.open(PULL);
+  await page.locator('iframe[title="Panel by orchard/pull-request"]').scrollIntoViewIfNeeded();
+  await panelOf(page, "orchard/pull-request").getByRole("button", { name: "Suggest to merge…" }).click();
+  const ask = question(page);
+  const look = page.getByRole("button", { name: "Look at it…" });
+  await expect(ask.or(look)).toBeVisible();
+  if (await look.isVisible()) await look.click();
+  await expect(ask.getByRole("radio", { name: "With all its commits, and one that joins them" })).toBeChecked();
+  await expect(ask).toContainText("Its changes are in main (with all its commits, and one that joins them)");
+  await ask.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(ask).toBeHidden();
+  expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "merge" }, { name: "base", value: "main" }] } });
+});
+
+test("what a panel suggests never takes the place of a fixed value", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  mergesThere(artifacts, { with: { method: "merge" } });
+  artifacts.files.set("orchard/pull-request", panel(`${READY} document.querySelector("button").onclick = () => say("orchard/suggest", { action: "merge", input: { method: "squash", base: "main" } }, "s");`));
+  await orchard.open(PULL);
+  await page.locator('iframe[title="Panel by orchard/pull-request"]').scrollIntoViewIfNeeded();
+  await panelOf(page, "orchard/pull-request").getByRole("button", { name: "Tap" }).click();
+  const ask = question(page);
+  const look = page.getByRole("button", { name: "Look at it…" });
+  await expect(ask.or(look)).toBeVisible();
+  if (await look.isVisible()) await look.click();
+  await expect(ask.getByRole("radio")).toHaveCount(0);
+  await expect(ask).toContainText(`merge from you, for ${PLACE}`);
+  await expect(ask).not.toContainText("squash");
+  await ask.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(ask).toBeHidden();
+  expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "base", value: "main" }] } });
+});
+
+test("a long path breaks where the owner says who may do something, and nothing is cut off", async ({ page, orchard }) => {
+  // A browser breaks a path by itself at some signs, but not within the name of such a folder.
+  orchard.mock.artifacts.get("art-flag").place = "/private/var/folders/x1/zyxvpxvq6csfxvn_n0000000000000gn/T/orchard-demo-ab12cd34/flags/flags.production.json";
+  await orchard.open(FLAG);
+  await doing(page, "Switch the flag").getByRole("button", { name: /Let somebody else/ }).click();
+  const choose = question(page);
+  await choose.getByRole("radio", { name: /^By itself/ }).check();
+  await choose.getByRole("radio", { name: /^In \/private/ }).check();
+  await expect(choose.getByLabel("The whole rule")).toContainText("flags.production.json");
+  const cut = await choose.evaluate((dialog) => {
+    const { right } = dialog.getBoundingClientRect();
+    return [dialog, ...dialog.querySelectorAll("*:not(.sr-only)")].filter((one) => one.getBoundingClientRect().right > right || (one === dialog && one.scrollWidth > one.clientWidth)).map((one) => one.textContent);
+  });
+  expect(cut).toEqual([]);
+  await audit(page);
+});
+
+/** What the owner lets happen by itself at a pull request, for the whole project. */
+const byItself = (artifacts: Artifacts, rules: [action: "merge" | "comment", field: string, is: string | boolean][]) => {
+  const all = rules.map(([action, field, is], n) => ({ number: n + 1, kindId: "orchard/pull-request", action, title: action === "merge" ? "Merge" : "Write a comment", who: "by_itself" as const, conditions: [{ field, is }], input: [], says: "Orchard does it.", by: "Drew", at: new Date().toISOString() }));
+  artifacts.rules = () => ({ rules: all, everywhere: [] });
+};
+
+test("what rules of the owner do by themselves is said before the tap that adds it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { artifacts } = mock;
+  byItself(artifacts, [["merge", "state", "open"]]);
+  let answer = () => {};
+  const answered = new Promise<void>((done) => { answer = done; });
+  await page.route("**/api/artifacts/would?*", async (route) => { await answered; await route.continue(); });
+  await orchard.open("tasks/t-pays");
+  await page.getByText("Add an artifact").click();
+  await page.getByLabel("Paste a link or a path").fill("https://github.com/acme/site/pull/41");
+  await page.getByRole("button", { name: "Look what it is" }).click();
+  // Nobody can say yes to it before that is known.
+  const add = page.getByRole("button", { name: "Add it to this task" });
+  await expect(add).toBeDisabled();
+  answer();
+  await expect(page.getByText("Merge then happens by itself right away, by your rule.")).toBeVisible();
+  await expect(add).toBeEnabled();
+  await audit(page);
+
+  byItself(artifacts, [["merge", "draft", true], ["comment", "state", "open"]]);
+  mock.changed(["t-pays"], [mock.task("t-pays").projectId]);
+  await expect(page.getByText("Changed while you were here: what your rules do by themselves.")).toBeVisible();
+  await expect(page.getByText("Write a comment then happens by itself right away, and Merge can then happen by itself, but not right away, by your rules.")).toBeVisible();
+  await expect(add).toBeDisabled();
+  byItself(artifacts, [["merge", "state", "open"]]);
+  mock.changed(["t-pays"], [mock.task("t-pays").projectId]);
+  await expect(page.getByText("Merge then happens by itself right away, by your rule.")).toBeVisible();
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await add.click();
+  await expect(page.getByRole("heading", { name: "acme/site#41" })).toBeVisible();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts", body: { theirs: "acme/site#41", taskId: "t-pays" } });
+  await expect(page.locator("section", { has: page.locator("#happened") })).toContainText("Merge");
+});
+
+test("a rule that nobody can compare yet is named before the tap that lets it count", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  byItself(artifacts, [["merge", "state", "open"]]);
+  artifacts.reads = { state: "unknown", fields: [] };
+  await orchard.open("tasks/t-pays");
+  await page.getByText("Add an artifact").click();
+  await page.getByLabel("Paste a link or a path").fill("https://github.com/acme/site/pull/41");
+  await page.getByRole("button", { name: "Look what it is" }).click();
+  await expect(page.getByText("Merge can then happen by itself, and Orchard cannot tell whether right away, by your rule.")).toBeVisible();
+
+  // Somebody else linked it, and the owner's yes is what lets the rule count.
+  Object.assign(artifacts.get("art-pull").links[0]!, { by: "agent", confirmed: false });
+  await orchard.open(PULL);
+  const card = page.getByRole("region", { name: "A link that you did not make" });
+  await expect(card).toContainText("Merge then happens by itself right away, by your rule.");
+  await audit(page);
 });

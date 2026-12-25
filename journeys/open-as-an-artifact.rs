@@ -15,9 +15,11 @@ use serde_json::{Value, json};
 const KIND: &str = "cafe/pull";
 
 /// The files in the folder of [`GH`] whose names begin with `kind-` change how it answers: `more` is a
-/// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`, and
-/// `job` is a check that passed. It writes down every question.
+/// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`, `job`
+/// is a check that passed, and `squashes` has the repository where a merge makes a commit of its own. It
+/// writes down every question.
 const PROGRAM: &str = r#"
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const here = (name) => new URL(name, HERE);
 const is = (mode) => existsSync(here(`kind-${mode}`));
@@ -28,6 +30,12 @@ if (asked.question === "create") writeFileSync(here("kind-login"), process.env.G
 const place = is("no-place") ? undefined : "github.com/tide/timer";
 const all = () => JSON.parse(readFileSync(here("all"), "utf8"));
 const link = ({ number }) => `https://github.com/tide/timer/pull/${number}`;
+const squash = (one) => {
+  const git = (...what) => execFileSync("git", ["--git-dir", readFileSync(here("kind-squashes"), "utf8"), ...what], { encoding: "utf8" }).trim();
+  const made = git("-c", "user.name=Kim", "-c", "user.email=kim@example.com", "commit-tree", `${one.head.sha}^{tree}`, "-p", "main", "-m", one.title);
+  if (!is("lags")) git("update-ref", "refs/heads/main", made);
+  writeFileSync(here("all"), JSON.stringify([{ ...one, state: "closed", merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: made }]));
+};
 const look = ({ id, follow = [] }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
@@ -46,6 +54,7 @@ switch (asked.question) {
     break;
   case "act":
     appendFileSync(here(`${asked.action}s`), asked.artifact.id + "\n");
+    if (asked.action === "merge" && is("squashes")) squash(all()[0]);
     say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
     break;
   case "create": {
@@ -488,6 +497,77 @@ fn what_was_just_opened_is_read_and_a_rule_asks_a_bot_to_merge_it() {
     orchard.tap(&path, &later);
     assert_eq!(ended(&orchard, &task, 1)["onto"], true);
     assert_eq!((desk.asked("create").len(), desk.merges()), (1, 0));
+}
+
+/// Bells waits until Alarms is merged, and the owner merges it with its artifact. Nothing comes just because
+/// it is time to look around again.
+fn merges_what_another_task_waits_for(base_lags: bool) {
+    let desk = Desk::new();
+    let seldom = ("ORCHARD_LIMITS", "look around=600000");
+    let orchard = Orchard::start_as(&desk.place, Some(seldom));
+    agree(&orchard);
+    let (project, task) = finished_task(&orchard, &desk.place);
+    let next = orchard.add_task(&project, "Bells");
+    let wait = json!({ "on": task, "step": "phase", "phase": "Implement", "until": "merged" });
+    let plan = json!({ "version": orchard.task(&next)["plan"]["version"], "waits": [wait] });
+    orchard.tap(&format!("/api/tasks/{next}/waits"), &plan);
+    let says = || {
+        let task = orchard.task(&next);
+        let says = task["plan"]["says"].as_str().unwrap_or_default();
+        says.to_owned()
+    };
+    let waits = "Implement waits until “Alarms” is merged.";
+    // Nobody was asked for a merge yet, so only the owner could say it.
+    assert_eq!(
+        says(),
+        format!("{waits} Orchard cannot see whether “Alarms” is merged. Say so once it is true.")
+    );
+    let path = pull_request(&task);
+    orchard.tap(&path, &send_all(&orchard.get(&path)));
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(
+        says(),
+        format!("{waits} Orchard asks GitHub once a minute whether “Alarms” is merged.")
+    );
+    let artifact = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    until("it was read", || orchard.get(&artifact)["reading"] != 0);
+
+    let there = desk.there.canonicalize().unwrap();
+    fs::write(desk.github.join("kind-squashes"), there.to_str().unwrap()).unwrap();
+    if base_lags {
+        desk.set("kind-lags", true);
+    }
+    let there = orchard.get(&artifact);
+    let mut can = there["can"].as_array().unwrap().iter();
+    let merge = can.find(|one| one["name"] == "merge").unwrap();
+    let yes = json!({ "action": "merge", "input": [], "version": there["version"],
+        "reading": there["reading"], "shown": merge["shown"] });
+    let done = orchard.tap(&format!("{artifact}/act"), &yes);
+    assert_eq!(done["state"], "did", "{done}");
+    if base_lags {
+        let known = "GitHub says that “Alarms” is merged. Orchard looks for that in the base branch \
+                     once a minute.";
+        until("what GitHub says is known", || {
+            says() == format!("{waits} {known}")
+        });
+        assert_eq!(
+            phase(&orchard.task(&next), "Implement")["status"],
+            "blocked"
+        );
+    } else {
+        until("the merge is known", || says().is_empty());
+        assert_eq!(phase(&orchard.task(&next), "Implement")["status"], "ready");
+    }
+}
+
+#[test]
+fn what_waits_for_a_merge_is_free_right_after_it() {
+    merges_what_another_task_waits_for(false);
+}
+
+#[test]
+fn a_merge_that_only_github_shows_yet_is_said_and_starts_nothing() {
+    merges_what_another_task_waits_for(true);
 }
 
 fn stops(point: &str, kind_dies: bool) {

@@ -5,10 +5,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
-        Value, Values, Who, condition_says, needs, says,
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Look, Needs, Of, Reach, Standing,
+        Test, Value, Values, Who, condition_says, needs, says,
     },
-    effective::{Again as OfCoreAgain, Place},
+    effective::{Again as OfCoreAgain, Place, Where},
     request::in_the_way,
 };
 use orchard_store::{
@@ -244,6 +244,107 @@ impl Orchard {
             });
         }
         Ok(all)
+    }
+
+    /// What the owner's rules do by themselves at this one as soon as it is linked to the task.
+    pub(super) async fn would_act_at(
+        &self,
+        task: &str,
+        kind: &str,
+        theirs: &str,
+    ) -> Reply<WouldAct> {
+        self.task_view(task).await?;
+        let nothing = || WouldAct { by_itself: vec![] };
+        if !self.store.acts_by_itself(SPACE).await? {
+            return Ok(nothing());
+        }
+        let all = self.all_kinds().await?;
+        let known = all.usable(kind)?;
+        let there = self.store.artifacts(SPACE).await?.into_iter();
+        let mut there = there.filter(|one| one.kind == kind && one.theirs == theirs);
+        let there = there.next().filter(|one| one.reading > 0);
+        let by_itself = match there {
+            Some(there) => self.acts_then(known, &there, task, None).await?,
+            None => {
+                let there = store::ArtifactView {
+                    kind: kind.into(),
+                    theirs: theirs.into(),
+                    ..store::ArtifactView::default()
+                };
+                // Only what is different for the owner can count at one place and not at another. So
+                // without that nobody has to ask its program where it is.
+                let anywhere = self.acts_then(known, &there, task, None).await?;
+                if anywhere.is_empty() && known.different.is_none() {
+                    return Ok(nothing());
+                }
+                let (there, look) = self.look_before_link(known, there, task).await?;
+                self.acts_then(known, &there, task, look.as_ref()).await?
+            }
+        };
+        Ok(WouldAct { by_itself })
+    }
+
+    /// The same for one that Orchard read, or that `first` read.
+    pub(super) async fn acts_then(
+        &self,
+        known: &Known,
+        there: &store::ArtifactView,
+        task: &str,
+        first: Option<&Look>,
+    ) -> Reply<Vec<ActsThen>> {
+        let is_read = there.reading > 0 && !there.gone && there.why.is_none() || first.is_some();
+        let mut may_be = vec![there.clone()];
+        if known.kind.place.is_some() && !is_read && there.place == Where::default() {
+            // Nobody knows where it is. So this is what counts at any place, the unnamed ones too.
+            let places = known.different.iter().flat_map(|one| one.places());
+            let places = places.map(String::as_str).chain([""]);
+            may_be.extend(places.map(|place| store::ArtifactView {
+                place: Where::default().after(Some(place)),
+                ..there.clone()
+            }));
+        }
+        let mut all: BTreeMap<String, Option<bool>> = BTreeMap::new();
+        for there in &may_be {
+            let of_kind = known.of_kind(there);
+            let mut here = (self.rules_if_linked(&of_kind, there, task, first)).await?;
+            here.retain(|one| {
+                let rests = one.standing.rests || one.standing.unplaced;
+                one.rule.choice.who == Who::ByItself && !rests
+            });
+            for one in here {
+                let at_once = is_read.then(|| known.acts_now(there, &of_kind, &one));
+                if let Some(action) = known.action_at(there, &one.rule.action) {
+                    all.insert(action.title, at_once.flatten());
+                }
+            }
+        }
+        let all = all.into_iter();
+        Ok(all
+            .map(|(title, at_once)| ActsThen { title, at_once })
+            .collect())
+    }
+
+    pub(super) async fn rules_if_linked(
+        &self,
+        of_kind: &store::OfKind,
+        there: &store::ArtifactView,
+        task: &str,
+        first: Option<&Look>,
+    ) -> Reply<Vec<store::RuleHere>> {
+        let link = store::NewLink {
+            kind: &there.kind,
+            theirs: &there.theirs,
+            title: &there.theirs,
+            link: None,
+            task,
+            about: store::About {
+                role: "",
+                wants: &[],
+                phase: None,
+            },
+        };
+        let here = (self.store).rules_if_linked(SPACE, link, first, of_kind, now());
+        Ok(here.await?)
     }
 
     /// What a new rule waits for can be there already, and the last look may be from before.

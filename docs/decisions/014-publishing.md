@@ -83,6 +83,8 @@ Those that were open before this was built, or before the owner allowed a kind, 
 
 **A later commit opens nothing.** It goes the way of before, is no draft, and keeps the artifact and the yes for it. A rule can merge it by itself, so the page says that before this tap too.
 
+**The same counts for one that the owner adds.** The page names what their rules do by themselves then, and whether right away, and takes no tap before it knows that. The Host reads the artifact and links it in a step that it takes back, so what it says cannot differ from what counts after the tap.
+
 ## A right that the owner can give
 
 Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additions.md) has the format.

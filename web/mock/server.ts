@@ -821,7 +821,7 @@ export class Mock {
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies T.Changes;
     }
     if (kind === "kinds") return this.artifacts.allKinds();
-    if (kind === "artifacts") return !id ? this.artifacts.list() : id === "find" ? this.artifacts.find(query.get("text") ?? "") : this.artifacts.shown(id);
+    if (kind === "artifacts") return !id ? this.artifacts.list() : id === "find" ? this.artifacts.find(query.get("text") ?? "") : id === "would" ? this.artifacts.would(query.get("task") ?? "", query.get("kind") ?? "", query.get("theirs") ?? "") : this.artifacts.shown(id);
     if (kind === "tasks") {
       if (!id) return this.#summaries(w.tasks);
       const task = this.task(id);
@@ -1425,6 +1425,11 @@ export class Mock {
     const all = [...this.#planned].flatMap((id) => this.world.tasks.find((task) => task.id === id) ?? []);
     const read = (on: string, point: Waits["until"]) => reads(this.#known(on), point);
     const title = (id: string) => this.task(id).title;
+    const sent = ({ on, until }: Waits) => {
+      const { plan: { flag }, pullRequest: one } = this.task(on);
+      const known = one?.state === "opened" && !one.changed && one.resultId === this.#known(on).result && (until === "merged" || (until === "done" && flag === undefined));
+      return known && (one.stands === "open" || one.stands === "merged") ? one.stands : undefined;
+    };
     const steps = new Map(all.map((task) => {
       const { phaseDetails } = task;
       const accepted = phaseDetails.findIndex((p) => p.status !== "done");
@@ -1432,12 +1437,12 @@ export class Mock {
       const list = this.#listed(task);
       task.plan.waits = task.plan.waits.map(({ says: _, ...wait }, i) => {
         const now = read(wait.on, wait.until);
-        const says = at === undefined || now === "reached" ? undefined : sentence(nameOf(task, Math.max(at, list[i]!.step)), [[list[i]!, now]], title);
+        const says = at === undefined || now === "reached" ? undefined : sentence(nameOf(task, Math.max(at, list[i]!.step)), [[list[i]!, now]], title, sent);
         const seen = this.task(wait.on).plan.words.some((word) => word.by === "repository" && word.reached);
         return { ...wait, reads: now, notInBase: now === "reached" && !["design_approved", "accepted"].includes(wait.until) && !seen, ...(says !== undefined && { says }) };
       });
       task.waits = task.plan.waits.flatMap(({ on, until, says }) => (says === undefined ? [] : [{ on, until, says }]));
-      const says = at === undefined ? undefined : sentence(nameOf(task, at), holding(list, at, read), title);
+      const says = at === undefined ? undefined : sentence(nameOf(task, at), holding(list, at, read), title, sent);
       delete task.plan.says;
       if (says !== undefined) task.plan.says = says;
       const first = phaseDetails[0];

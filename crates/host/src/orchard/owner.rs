@@ -664,6 +664,10 @@ impl OwnerDesk for Orchard {
         self.find(&self.all_kinds().await?, text).await
     }
 
+    async fn would_act(&self, task: &str, kind: &str, theirs: &str) -> Reply<WouldAct> {
+        self.would_act_at(task, kind, theirs).await
+    }
+
     async fn artifact(&self, artifact: &str) -> Reply<Artifact> {
         self.show_artifact(&self.all_kinds().await?, artifact).await
     }

@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use orchard_core::{
-    artifact::{Asker, Reach, Values, Who, shown},
+    artifact::{Asker, No, Reach, Values, Who, shown},
     effective::{Effective, Layer, Override, Place, Resolved, resolve},
 };
 use orchard_packs::{self as packs, NoFit, json_of, parse_override, read_override};
-use orchard_store::{ArtifactView, OverrideView, RuleHere};
+use orchard_store::{ArtifactView, OfKind, OverrideView, RuleHere};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -262,20 +262,38 @@ fn reach(place: Place<'_>) -> Reach<'_> {
 impl Known {
     /// Whether something would happen without a tap at a task of this artifact now.
     async fn at_once(&self, orchard: &Orchard, there: &ArtifactView) -> Reply<Vec<RuleHere>> {
-        let none = Values::new();
         let of_kind = self.of_kind(there);
         let here = orchard.store.rules_here(SPACE, &there.id, &of_kind, now());
         let mut here = here.await?;
-        here.retain(|one| {
-            let act = of_kind.acts.get(&one.rule.action);
-            let later = act.and_then(|act| act.later.as_ref());
-            let part = later.and_then(|one| one.later.part.as_deref());
-            let choice = &one.rule.choice;
-            let may = choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part);
-            let action = self.action_at(there, &one.rule.action);
-            may.is_ok() && action.is_some_and(|action| self.impossible(there, &action).is_none())
-        });
+        here.retain(|one| self.acts_now(there, &of_kind, one) == Some(true));
         Ok(here)
+    }
+
+    /// Whether this one happens now by itself. `None` if it rests on something that nobody could read.
+    pub(super) fn acts_now(
+        &self,
+        there: &ArtifactView,
+        of_kind: &OfKind,
+        one: &RuleHere,
+    ) -> Option<bool> {
+        let act = of_kind.acts.get(&one.rule.action);
+        let later = act.and_then(|act| act.later.as_ref());
+        let part = later.and_then(|one| one.later.part.as_deref());
+        let choice = &one.rule.choice;
+        let none = Values::new();
+        match choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part) {
+            Ok(_) => {
+                let action = self.action_at(there, &one.rule.action);
+                Some(action.is_some_and(|action| self.impossible(there, &action).is_none()))
+            }
+            // One that nobody knows says nothing, but one that does not hold is enough.
+            Err(No::Condition(_)) => {
+                let mut all = choice.conditions.iter();
+                all.any(|it| it.holds(&one.fields) == Some(false))
+                    .then_some(false)
+            }
+            Err(_) => Some(false),
+        }
     }
 
     pub(super) fn shown_settings(&self) -> Vec<KindSetting> {

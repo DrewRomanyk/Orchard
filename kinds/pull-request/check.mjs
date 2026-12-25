@@ -168,8 +168,8 @@ async function withFault([name, file, right, wrong]) {
   }
 }
 
-/** What the panel shows of a reading, as text. An element that is made of text makes this fail. */
-function panel({ title, link, version, fields, entries, data }) {
+/** What the panel shows of a reading, as text, or what it says to Orchard once somebody taps `tapped`. An element that is made of text makes this fail. */
+function panel({ title, link, version, fields, entries, data }, { actions, tapped } = {}) {
   class Element {
     children = []; style = { setProperty() {} }; dataset = {}; classList = { add() {} };
     append(...all) { this.children.push(...all); }
@@ -185,7 +185,8 @@ function panel({ title, link, version, fields, entries, data }) {
   }
   const main = new Element();
   let hear;
-  const parent = { postMessage() {} };
+  const said = [];
+  const parent = { postMessage: (message) => said.push(message) };
   const document = {
     title: "", documentElement: new Element(), createElement: () => new Element(), createElementNS: () => new Element(),
     querySelector: () => main, querySelectorAll: () => [], getElementById: () => null,
@@ -193,12 +194,15 @@ function panel({ title, link, version, fields, entries, data }) {
   const [, script] = readFileSync(join(HERE, "panel.html"), "utf8").match(/<script type="module">([^]*)<\/script>/);
   vm.runInNewContext(script, { document, parent, addEventListener: (_, listen) => { hear = listen; }, ResizeObserver: class { observe() {} } });
   const artifact = {
-    title, link, version, state: "known", news: [], drafts: [], data,
+    title, link, version, state: "known", news: [], drafts: [], data, ...(actions && { actions }),
     fields: Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)),
     entries: entries.map(({ by, where, ...entry }) => ({ ...entry, by: by.name, place: where })),
   };
   hear({ source: parent, data: { jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: artifact } } });
-  return main.textContent;
+  if (!tapped) return main.textContent;
+  const all = (one) => (one instanceof Element ? [one, ...one.children.flatMap(all)] : []);
+  all(main).find(({ id }) => id === tapped).onclick();
+  return said.at(-1);
 }
 
 async function longLists() {
@@ -233,6 +237,16 @@ async function strangers() {
   assert.doesNotMatch(unknown, /All 2 checks passed/);
 }
 
+/** How it is merged at its place only Orchard says. Without that word the panel names no way of its own. */
+function merges() {
+  const [{ reading }] = read("conversations.json").steps[0].answers;
+  const suggests = (actions) => JSON.parse(JSON.stringify(panel(reading, { actions, tapped: "merge" }).params));
+  const { base } = reading.fields;
+  for (const method of ["merge", "rebase"]) assert.deepEqual(suggests({ merge: { input: { method, base } } }), { action: "merge", input: { method, base } });
+  assert.deepEqual(suggests(undefined), { action: "merge", input: { base } });
+  assert.deepEqual(suggests({ merge: { input: { base } } }), { action: "merge", input: { base } });
+}
+
 async function fourAtOnce(all, run) {
   const left = [...all];
   await Promise.all(Array.from({ length: 4 }, async () => { while (left.length) await run(left.shift()); }));
@@ -244,4 +258,5 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
 await fourAtOnce(FAULTS, withFault);
 await longLists();
 await strangers();
+merges();
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);

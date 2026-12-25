@@ -103,7 +103,7 @@ pub enum Kept {
     Late,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArtifactView {
     pub id: String,
     pub kind: String,
@@ -343,24 +343,10 @@ impl Store {
         now: i64,
     ) -> Result<Kept> {
         let mut tx = self.write().await?;
-        let before = sqlx::query("SELECT * FROM artifacts WHERE space=? AND id=?")
-            .bind(space)
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if look <= before.try_get("kept")? {
+        let before = Before::read(&mut tx, space, id).await?;
+        if look <= before.row.try_get("kept")? {
             return Ok(Kept::Late);
         }
-        let before = Before {
-            number: before.try_get("reading")?,
-            version: before.try_get("version")?,
-            known: values(before.try_get("known")?)?,
-            kind: before.try_get("kind")?,
-            gone: before.try_get("gone")?,
-            digest: before.try_get("digest")?,
-            why_since: before.try_get("why_since")?,
-            row: before,
-        };
         let (reading, all, own) = match seen {
             Seen::Reading(now_read) => {
                 keep_reading(&mut tx, space, id, &before, kind, now_read, now).await?
@@ -467,6 +453,24 @@ struct Before {
 }
 
 impl Before {
+    async fn read(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Self> {
+        let row = sqlx::query("SELECT * FROM artifacts WHERE space=? AND id=?")
+            .bind(space)
+            .bind(id)
+            .fetch_one(tx)
+            .await?;
+        Ok(Self {
+            number: row.try_get("reading")?,
+            version: row.try_get("version")?,
+            known: values(row.try_get("known")?)?,
+            kind: row.try_get("kind")?,
+            gone: row.try_get("gone")?,
+            digest: row.try_get("digest")?,
+            why_since: row.try_get("why_since")?,
+            row,
+        })
+    }
+
     /// When the look began that is kept now.
     fn began(&self, now: i64) -> Result<i64> {
         Ok(self
@@ -474,6 +478,19 @@ impl Before {
             .try_get::<Option<i64>, _>("asked_at")?
             .unwrap_or(now))
     }
+}
+
+/// The first reading of one that is linked only to see what would come of it.
+pub(crate) async fn keep_first(
+    tx: &mut SqliteConnection,
+    (space, id): (&str, &str),
+    kind: &OfKind,
+    look: &Look,
+    now: i64,
+) -> Result<()> {
+    let before = Before::read(tx, space, id).await?;
+    keep_reading(tx, space, id, &before, kind, look, now).await?;
+    Ok(())
 }
 
 async fn keep_reading(

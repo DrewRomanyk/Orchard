@@ -195,6 +195,13 @@ export type ActionRule = {
  */
 export type ActionState = "asks" | "declined" | "outdated" | "running" | "asked" | "did" | "refused" | "unsure" | "did_not";
 
+export type ActsThen = {
+  /** The title of the action. */
+  title: string,
+  /** Whether it happens right away. Absent if nobody could read what that rests on. */
+  atOnce?: boolean,
+};
+
 /** Adds one accepted result to the owner's repository. */
 export type AddBranch = {
   requestId: string,
@@ -439,6 +446,11 @@ export type ArtifactLink = {
   number: number,
   /** The news goes only to this phase. */
   phaseId?: string,
+  /**
+   * What rules of the owner do by themselves once they confirm it. Only at one artifact, and only
+   * if there is any.
+   */
+  byItself?: Array<ActsThen>,
 };
 
 export type ArtifactNews = {
@@ -4156,6 +4168,11 @@ export type WorkflowPhase = {
   accept?: SuggestedAccept,
 };
 
+/** What rules of the owner do by themselves at an artifact as soon as it is linked to a task. */
+export type WouldAct = {
+  byItself: Array<ActsThen>,
+};
+
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
 export type WouldBring = {
   /** The branch as the owner knows it. */
@@ -4234,7 +4251,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
-  ArtifactLink: { wants: "Wanted", by: "ActionBy" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
   ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
@@ -4424,6 +4441,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase" },
   WorkflowPhase: { accept: "SuggestedAccept" },
+  WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo" },
 };

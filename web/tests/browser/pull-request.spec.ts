@@ -592,7 +592,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   byItself(mock, "merge");
   mock.github = "lost";
   const part = await look(page, orchard);
-  const says = "What you allowed in this project for “Pull request” counts for it at once. Merge can then happen by itself, by your rule.";
+  const says = "What you allowed in this project for “Pull request” counts for it at once. Merge can then happen by itself, by your rule, right away if all that it waits for is so.";
   await expect(part).toContainText(`it merges nothing with this tap.From then on Orchard follows it under this task. ${says}`);
   await part.getByRole("button", { name: "Send it to tide/timer" }).click();
   await expect(part).toContainText("is sending it");
@@ -603,7 +603,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   Object.assign(task.pullRequest!.becomes!, { byItself: ["Close without a merge", "Merge"] });
   mock.changed([task.id], [task.projectId]);
   await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules.");
+  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, right away if all that they wait for is so.");
   await part.getByRole("button", { name: "I read what changed" }).click();
   mock.github = "takes";
   await part.getByRole("button", { name: "Finish" }).click();
@@ -616,7 +616,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   task.pullRequest!.resultId = "res-older";
   mock.changed([task.id], [task.projectId]);
   await part.getByRole("button", { name: "Send the later result…" }).click();
-  await expect(part).toContainText("it merges nothing with this tap.Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once. Close without a merge and Merge can then happen by themselves, by your rules.");
+  await expect(part).toContainText("it merges nothing with this tap.Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once. Close without a merge and Merge can then happen by themselves, by your rules, right away if all that they wait for is so.");
   await expect(part).toContainText("Orchard adds the commit to the branch of #7, as you on GitHub.");
   await expect(part).toContainText("Mails about it cannot be taken back.");
   await audit(page);

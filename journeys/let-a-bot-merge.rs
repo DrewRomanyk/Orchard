@@ -54,6 +54,12 @@ impl Acme {
         Self { host, task }
     }
 
+    fn would(&self, theirs: &str) -> Value {
+        let task = &self.task;
+        let of = format!("task={task}&kind=orchard%2Fpull-request&theirs={theirs}");
+        self.host.get(&format!("/api/artifacts/would?{of}"))
+    }
+
     /// Pastes the link and adds what it is to the task, as on the page.
     fn add(&self, number: u32) -> String {
         let link = format!("https://github.com/acme/site/pull/{number}");
@@ -107,6 +113,14 @@ impl Acme {
 #[test]
 fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_failure() {
     let acme = Acme::demo();
+    // What counts at this place is known only after a look, and all of it is said before the link.
+    let of = "/api/artifacts/find?text=https://github.com/acme/site/pull/41";
+    let found = acme.host.get(of)["found"][0]["theirs"].clone();
+    let merges = json!([{"title": "Merge with the bot", "atOnce": true}]);
+    assert_eq!(acme.would(text(&found))["byItself"], merges);
+    // Nobody can read where this one is. So it can be where the bot merges.
+    let merges = json!([{"title": "Merge with the bot"}]);
+    assert_eq!(acme.would("github.com/nothing")["byItself"], merges);
     let (flaky, real) = (acme.add(41), acme.add(42));
 
     // Only the machines failed. Nobody is asked, and Orchard says when it asks again.

@@ -11,6 +11,8 @@ async function add(page: Page, link: string) {
   if (!await field.isVisible()) await main.getByText("Add an artifact").click();
   await field.fill(link);
   await page.getByRole("button", { name: "Look what it is" }).click();
+  // The owner's rule counts as soon as it is there, so this stands before the tap.
+  await expect(page.getByText("Merge with the bot then happens by itself right away, by your rule.")).toBeVisible();
   await page.getByRole("button", { name: "Add it to this task" }).click();
 }
 

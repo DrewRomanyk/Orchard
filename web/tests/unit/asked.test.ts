@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ArtifactAction, AskedOutside } from "../../src/api/types.ts";
 import { openRequest, requestFacts, requestNeedsYou, requestSaid } from "../../src/ui/asked.ts";
+import { actsThen } from "../../src/ui/words.ts";
 import { ruleSaid, standing, whoIn, withWho } from "../../src/ui/kinds.ts";
 
 const request = (more: Partial<AskedOutside>): AskedOutside => ({ state: "asked", also: [], tries: [{ actionId: "a", at: "2026-12-01T08:00:00Z", state: "asked" }], ...more });
@@ -63,4 +64,12 @@ test("each condition that does not hold has what is there now, and one that coun
   const conditions = [{ says: "“Checks” is “passed”", holds: false }, { says: "“Open” is “yes”", holds: true }, { says: "“acme/merge” is “missing”", holds: false }, { says: "“acme/e2e” is “passed”" }];
   assert.deepEqual(standing({ conditions, waitsFor: [{ title: "Checks", needs: "“passed”", is: "failed" }, { title: "acme/e2e", needs: "“passed”" }] }).map(({ says, now }) => [says, now]),
     [["“Checks” is “passed”", "failed"], ["“Open” is “yes”", undefined], ["“acme/e2e” is “passed”", "not known"]]);
+});
+
+test("what rules do by themselves is one sentence, however many there are", () => {
+  assert.equal(actsThen([]), "");
+  assert.equal(actsThen([{ title: "Merge", atOnce: true }]), "Merge then happens by itself right away, by your rule.");
+  assert.equal(actsThen([{ title: "Close", atOnce: true }, { title: "Merge", atOnce: true }]), "Close and Merge then happen by themselves right away, by your rules.");
+  assert.equal(actsThen([{ title: "Merge", atOnce: false }]), "Merge can then happen by itself, but not right away, by your rule.");
+  assert.equal(actsThen([{ title: "Close", atOnce: true }, { title: "Merge" }]), "Close then happens by itself right away, and Merge can then happen by itself, and Orchard cannot tell whether right away, by your rules.");
 });

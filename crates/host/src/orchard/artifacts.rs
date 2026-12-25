@@ -11,7 +11,8 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{GAP, GONE, Of, Type, Value, Values, shown},
+    artifact::{GAP, GONE, Look, Of, Type, Value, Values, shown},
+    effective::Where,
     request::State,
 };
 use orchard_packs::{
@@ -19,8 +20,8 @@ use orchard_packs::{
     Tone as ToneOfKind,
 };
 use orchard_store::{
-    self as store, About, ArtifactNewsView, ArtifactView, EntryView, LinkView, LinkedBy, NewLink,
-    NewsWaitView, ToLook,
+    self as store, About, ArtifactNewsView, ArtifactView, EntryView, Kept, LinkView, LinkedBy,
+    NewLink, NewsWaitView, ToLook,
 };
 use tokio::{runtime::Handle, sync::OwnedMutexGuard};
 
@@ -83,9 +84,42 @@ struct Parts {
     asked: Vec<Follow>,
     /// Each at the version that is there, and whether it only reports about a request.
     present: Vec<(String, bool)>,
+    /// Its program was asked with the values of another place before.
+    anew: bool,
 }
 
 impl Parts {
+    fn of(
+        known: &Known,
+        there: &ArtifactView,
+        asked: Vec<Follow>,
+        rules: Vec<store::RuleHere>,
+    ) -> Self {
+        let mut present = vec![];
+        if known.kind.parts.is_some() {
+            let acts = known.of_kind(there).acts;
+            for store::ComesLater { later, holds } in
+                acts.values().filter_map(|act| act.later.as_ref())
+            {
+                let parts = later.parts();
+                present.extend(parts.map(|name| (name.clone(), *holds && later.is_own(name))));
+            }
+            let conditions = rules.into_iter().flat_map(|one| one.rule.choice.conditions);
+            present.extend(conditions.filter_map(|condition| match condition.of {
+                Of::Part(name) => Some((name, false)),
+                Of::Field(_) => None,
+            }));
+        }
+        Self {
+            id: there.theirs.clone(),
+            settings: known.settings_in(known.place(there)),
+            version: there.version.clone(),
+            asked,
+            present,
+            anew: false,
+        }
+    }
+
     fn at(&self, version: &str) -> packs::ToLook {
         let mut follow: Vec<Follow> = vec![];
         let present = self.present.iter().map(|(name, own)| Follow {
@@ -271,6 +305,7 @@ impl Orchard {
             let why = "Orchard is stopping, so nobody looked.";
             return Err(Refusal::new(Problem::Blocked, why));
         }
+        let mut different = Vec::new();
         for ((one, look), there) in begun.into_iter().zip(views) {
             let missing = || {
                 let why = why.clone();
@@ -287,50 +322,80 @@ impl Orchard {
             };
             let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
-            kept.await?;
+            let kept = kept.await?;
+            // The first reading of one is no change of it.
+            if matches!(kept, Kept::Kept { reading, .. } if there.reading > 0 && reading != there.reading)
+            {
+                different.push(one.id);
+            }
         }
         self.changed();
+        if !different.is_empty() {
+            self.follow_soon(different);
+        }
         Ok(looks)
     }
 
     /// What a look has to say and to ask besides the artifact itself.
     async fn parts_of(&self, known: &Known, there: &ArtifactView) -> Reply<Parts> {
-        let mut all = Parts {
-            id: there.theirs.clone(),
-            settings: known.settings_in(known.place(there)),
-            version: there.version.clone(),
-            asked: vec![],
-            present: vec![],
-        };
+        let mut asked_for = vec![];
         if known.kind.parts.is_none() {
-            return Ok(all);
+            return Ok(Parts::of(known, there, asked_for, vec![]));
         }
         for asked in self.store.to_follow(SPACE, &there.id).await? {
             let store::ComesLater { later, holds } = &asked.outcome;
-            all.asked.extend(later.parts().map(|name| Follow {
+            asked_for.extend(later.parts().map(|name| Follow {
                 name: name.clone(),
                 version: asked.version.clone(),
                 own: *holds && later.is_own(name),
             }));
         }
         let of_kind = known.of_kind(there);
-        for store::ComesLater { later, holds } in
-            (of_kind.acts.values()).filter_map(|act| act.later.as_ref())
-        {
-            let parts = later.parts();
-            all.present
-                .extend(parts.map(|name| (name.clone(), *holds && later.is_own(name))));
-        }
         let rules = self.store.rules_here(SPACE, &there.id, &of_kind, now());
-        for here in rules.await? {
-            let conditions = here.rule.choice.conditions.into_iter();
-            all.present
-                .extend(conditions.filter_map(|condition| match condition.of {
-                    Of::Part(name) => Some((name, false)),
-                    Of::Field(_) => None,
-                }));
+        Ok(Parts::of(known, there, asked_for, rules.await?))
+    }
+
+    /// The same look as the first one after linking it, but nothing of it is kept. Without an answer
+    /// the reason is at the artifact.
+    pub(super) async fn look_before_link(
+        &self,
+        known: &Arc<Known>,
+        mut there: ArtifactView,
+        task: &str,
+    ) -> Reply<(ArtifactView, Option<Look>)> {
+        let mut parts = Parts::of(known, &there, vec![], vec![]);
+        let mut read: Option<Look> = None;
+        // Where it is and which version is there is known only after the first one.
+        for _ in 0..2 {
+            let (mut seen, why) = self.see(known, vec![parts.at(&there.version)]).await;
+            let look = match seen.remove(&there.theirs) {
+                Some(Seen::Reading(look)) => look,
+                // The first answer stands, but not with the values of another place.
+                _ if read.is_some() && !parts.anew => break,
+                Some(Seen::Unknown(why, _) | Seen::Gone(why)) => {
+                    there.why = Some(why);
+                    return Ok((there, None));
+                }
+                None => {
+                    there.why = Some(why.unwrap_or_else(|| "Nobody looked at it.".into()));
+                    return Ok((there, None));
+                }
+            };
+            let before = parts.at(&there.version).follow;
+            there.place = Where::default().after(look.place.as_deref());
+            there.version.clone_from(&look.reading.version);
+            there.fields.clone_from(&look.reading.fields);
+            let of_kind = known.of_kind(&there);
+            let rules = (self.rules_if_linked(&of_kind, &there, task, Some(&look))).await?;
+            read = Some(*look);
+            let mut next = Parts::of(known, &there, vec![], rules);
+            next.anew = next.settings != parts.settings;
+            if !next.anew && next.at(&there.version).follow == before {
+                break;
+            }
+            parts = next;
         }
-        Ok(all)
+        Ok((there, read))
     }
 
     /// Asks the program about these, and answers with why it could read none.
@@ -611,8 +676,19 @@ impl Orchard {
         let known = all.named(&whole.artifact.kind);
         let version = &whole.artifact.version;
         let there = &whole.artifact;
+        let mut summary = summary(all, there);
+        // The owner's yes to such a link is what lets their rules act.
+        if let Some(known) = known.filter(|known| known.may_run())
+            && summary.links.iter().any(|link| !link.confirmed)
+            && self.store.acts_by_itself(SPACE).await?
+        {
+            for link in summary.links.iter_mut().filter(|link| !link.confirmed) {
+                let then = self.acts_then(known, there, &link.task_id, None).await?;
+                link.by_itself = Some(then).filter(|then| !then.is_empty());
+            }
+        }
         Ok(Artifact {
-            summary: summary(all, &whole.artifact),
+            summary,
             entries: (whole.entries.iter())
                 .map(|one| entry(known, version, one))
                 .collect(),
@@ -881,6 +957,7 @@ fn link(view: &LinkView) -> ArtifactLink {
         confirmed: view.confirmed,
         number: view.number,
         phase_id: view.phase.clone(),
+        by_itself: None,
     }
 }
 

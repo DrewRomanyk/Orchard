@@ -2202,6 +2202,20 @@ pub fn artifact_link() -> ArtifactLink {
         confirmed: false,
         number: 1,
         phase_id: Some(s("p-1")),
+        by_itself: Some(vec![acts_then()]),
+    }
+}
+
+pub fn would_act() -> WouldAct {
+    WouldAct {
+        by_itself: vec![acts_then()],
+    }
+}
+
+pub fn acts_then() -> ActsThen {
+    ActsThen {
+        title: s("Change the switch"),
+        at_once: Some(true),
     }
 }
 

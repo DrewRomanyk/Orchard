@@ -392,6 +392,16 @@ class ContractTests(unittest.TestCase):
             }),
         })
 
+    def test_what_a_panel_hears_of_the_actions(self):
+        schema = load("artifact", "panel.schema.json")
+        heard = Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/actions"})
+        text = (CONTRACTS / "artifact/README.md").read_text(encoding="utf-8")
+        example = json.loads(text.split("\nThe artifact:\n\n```json\n")[1].split("```")[0])
+        heard.validate(example["actions"])
+        # Who may trigger one is nothing for a panel.
+        for no in [{"merge": {"input": {}, "who": "owner"}}, {"merge": {"input": {"a": {}}}}, {"merge": {}}]:
+            self.assertFalse(heard.is_valid(no))
+
     def test_what_is_different_for_an_owner(self):
         """Whether a text fits its kind only Orchard can say, and crates/packs reads the same list."""
         override = validator("artifact", "override.schema.json")

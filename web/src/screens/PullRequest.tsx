@@ -92,7 +92,7 @@ function Counts({ of: { title, byItself }, follows }: { of: Becomes; follows: st
   return (
     <p>
       {follows} What you allowed in this project for “<Inert text={title} />” counts for it at once.
-      {byItself.length > 0 && <> <b><Inert text={list(byItself)} /> can then happen by {many ? "themselves" : "itself"}, by your {many ? "rules" : "rule"}.</b></>}
+      {byItself.length > 0 && <> <b><Inert text={list(byItself)} /> can then happen by {many ? "themselves, by your rules, right away if all that they wait for is so" : "itself, by your rule, right away if all that it waits for is so"}.</b></>}
     </p>
   );
 }

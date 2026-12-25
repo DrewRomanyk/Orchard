@@ -137,7 +137,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
       {chosen.who !== "owner" && <Conditions artifact={artifact} action={action} ready={ready} chosen={chosen.conditions} set={(conditions) => set({ conditions })} />}
       {chosen.who !== "owner" && action.input.length > 0 && <Limits artifact={artifact} action={action} chosen={chosen} set={set} />}
       {chosen.who === "by_itself" && chosen.again && <IfItFails again={chosen.again} set={(again) => set({ again })} />}
-      <fieldset className="grid justify-items-start gap-1.5">
+      <fieldset className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
         <legend className="mb-1.5 font-semibold">Where does this count?</legend>
         <Segmented aria-label="Where does this count?" options={Object.fromEntries(SCOPES.filter((one) => (one !== "task" || taskId !== undefined) && (one !== "place" || place !== undefined)).map((one) => [one, scopeWord(one, place)])) as Record<Scope, string>} value={chosen.scope} onValueChange={(scope) => set({ scope })} />
         <p className="text-sm text-muted-foreground">{now ? `Now the choice ${now.scope === "project" ? "for the whole project" : now.scope === "task" ? "for this task" : "for this one"} counts.` : wide ? `Now the choice${wide === "everywhere" ? " for" : ""}${whereWord(wide, place)} counts.` : "Now nobody chose anything, so only you may."} The narrowest one always counts.{beyond && " This one counts in every project that has no choice of its own."}</p>

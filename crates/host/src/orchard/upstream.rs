@@ -27,7 +27,7 @@ pub(super) enum Wants {
     InTurn,
     /// For a start.
     JustNow,
-    /// Read after they asked, because something is known now that an older answer cannot have.
+    /// Asked after they came, because something is known now that an older answer cannot have.
     Anew,
 }
 /// Asked once a minute, and less and less often while it fails.

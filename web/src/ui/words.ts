@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -216,6 +216,20 @@ export const short = (commit: string) => plain(commit).slice(0, 7);
 
 export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+/** Which rules of the owner act by themselves then, and whether right away, in one sentence. */
+export function actsThen(all: ActsThen[]): string {
+  const of = (atOnce: boolean | undefined) => all.filter((one) => one.atOnce === atOnce).map(({ title }) => title);
+  const [now, later, unsure] = [of(true), of(false), of(undefined)];
+  const by = (titles: string[]) => (titles.length > 1 ? "themselves" : "itself");
+  const rules = `by your ${all.length > 1 ? "rules" : "rule"}`;
+  const said = [
+    now.length && `${list(now)} then ${now.length > 1 ? "happen" : "happens"} by ${by(now)} right away`,
+    later.length && `${list(later)} can then happen by ${by(later)}, but not right away`,
+    unsure.length && `${list(unsure)} can then happen by ${by(unsure)}, and Orchard cannot tell whether right away`,
+  ].filter(Boolean);
+  return said.length ? `${said.join(", and ")}, ${rules}.` : "";
 }
 
 /** Whether somebody else wrote to the agents of a result. No more than that: it says nothing about another session that changed the same files. */

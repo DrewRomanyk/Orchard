@@ -579,11 +579,14 @@ The artifact:
   "entries": [{ "id": "c1", "sort": "Comment", "text": "…", "by": "Kim", "at": "…", "link": "https://…", "place": "src/menu.ts:12", "replyTo": "c0", "edited": false, "ours": false }],
   "news": [{ "event": "changed", "says": "The switch was changed", "at": "…", "version": "v7", "was": 5, "is": 10 }],
   "drafts": [{ "id": "…", "action": "set_percent", "input": { "percent": 25 }, "why": "…" }],
+  "actions": { "set_percent": { "input": { "percent": 10 } } },
   "data": {}
 }
 ```
 
 `state` is `new`, `known`, `unknown` or `gone`. With `unknown` everything else is from `readAt`, so a panel should not show it as new. A field without a value is absent. `entries` have the newest `at` first. Those without a time come in no order that you can rely on, so sort them yourself, such as by `place`. `data` is what the program gave, and `null` without it. `news` are the newest 20 [events](#events) that Orchard made, the newest first. With an entry, `entry` is its ID. It may be closed and opened at any time, so what the owner types in it can be lost.
+
+**`actions` has every action that the owner has here, with what Orchard’s own question about it begins with at this place.** That is the owner’s value if they chose one, or else what the kind says. An action that they hid is absent, and so is an input that has no first value or that is [fixed](#what-is-different-for-the-owner). So do not make up a value that only counts in some places, such as the way to merge: take it from here, or leave it out, and Orchard fills in the same. An older Orchard sends no `actions`, and a panel that does not know them can go on as before. Whatever a panel suggests only stands in the question. It never takes the place of a fixed value, and the owner sees it before anything happens.
 
 ### How to write one
 

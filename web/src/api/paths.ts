@@ -96,6 +96,8 @@ export const read = {
   artifacts: artifacts as Read<T.ArtifactSummary[]>,
   /** Asks the kinds about a pasted text, which can take a minute. */
   find: (text: string) => `${artifacts}/find?text=${encodeURIComponent(text)}` as Read<T.Found>,
+  /** What the owner's rules do by themselves at one that a kind found, once it is linked to this task. Can take a minute too. */
+  would: (taskId: T.Id, kind: T.Id, theirs: T.Id) => `${artifacts}/would?task=${encodeURIComponent(taskId)}&kind=${encodeURIComponent(kind)}&theirs=${encodeURIComponent(theirs)}` as Read<T.WouldAct>,
   artifact: (id: T.Id) => artifact(id) as Read<T.Artifact>,
   /** Who may trigger which action in a project. */
   rules: (id: T.Id) => `${project(id)}/rules` as Read<T.Rules>,
