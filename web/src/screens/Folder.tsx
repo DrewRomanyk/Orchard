@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { FolderRead, ReadAt, Repository } from "../api/types.ts";
+import type { Account, FolderRead, ReadAt, Repository } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Input } from "../components/input.tsx";
@@ -20,6 +20,7 @@ export function folderChanged(was: FolderShown | undefined, now: FolderShown | u
   if (now?.git === undefined) return "that the folder has no repository";
   return was.git !== now.git || was.inside !== now.inside ? `that the folder belongs to the repository at ${now.git}`
     : was.branch !== now.branch ? "the branch that the folder stands on"
+    : was.commit !== now.commit ? `the last commit of the folder${now.commit === undefined ? "" : `, which is ${short(now.commit)} now`}`
     : undefined;
 }
 
@@ -38,12 +39,13 @@ export function notFound({ path, found }: ReturnType<typeof useFolder>, confirme
     : !path.startsWith("/") ? "Enter the full path of the folder, starting with “/”."
     : !found.value ? found.refusal ? "Off until the folder has a repository, or none is given." : "Orchard looks at the folder first."
     : found.value.branch === undefined ? "The folder stands on no branch, so Orchard cannot tell its last commit."
+    : found.value.commit === undefined ? "Orchard cannot tell the last commit of the folder."
     : !found.value.inside && !confirmed ? "First confirm which repository this is."
     : undefined;
 }
 
-export function FolderField({ typed, folder: { found }, onType, confirmed, mayConfirm, onConfirm }: {
-  typed: string; folder: ReturnType<typeof useFolder>; onType: (typed: string) => void; confirmed: boolean; mayConfirm: boolean; onConfirm: (yes: boolean) => void;
+export function FolderField({ typed, account, folder: { found }, onType, confirmed, mayConfirm, onConfirm }: {
+  typed: string; account: Account | undefined; folder: ReturnType<typeof useFolder>; onType: (typed: string) => void; confirmed: boolean; mayConfirm: boolean; onConfirm: (yes: boolean) => void;
 }) {
   const [open, setOpen] = useState(Boolean(typed));
   if (!open) return <Button variant="outline" size="sm" onClick={() => { setOpen(true); focusOn("folder"); }}>Give it a folder to read</Button>;
@@ -54,10 +56,13 @@ export function FolderField({ typed, folder: { found }, onType, confirmed, mayCo
       <Input id="folder" value={typed} placeholder="/Users/you/code/project" spellCheck={false} autoCapitalize="off" autoComplete="off"
         aria-describedby="about-folder" onChange={(event) => onType(event.target.value)} />
       <p id="about-folder" className="text-sm text-muted-foreground">
-        The full path of a folder with Git on this computer. The agent gets a copy of everything in its last commit and cannot change the folder. Leave it empty, and the agent gets no files.
+        The full path of a folder with Git on this computer. The agent gets a copy of its last commit and cannot change the folder. Leave it empty, and the agent gets no files.
       </p>
-      {value?.branch !== undefined && <p>It stands on <code><Inert text={value.branch} /></code>. The agent gets the last commit there. Changes without a commit are missing.</p>}
+      {value?.branch !== undefined && value.commit !== undefined && (
+        <p>The agent gets <Commit at={{ branch: value.branch, commit: value.commit }} />, the last one there. Changes without a commit are missing. <Goes account={account} /></p>
+      )}
       {value && value.branch === undefined && <p>It stands on no branch. Check one out there first.</p>}
+      {value?.branch !== undefined && value.commit === undefined && <p>The branch <code><Inert text={value.branch} /></code> has no commit that Orchard can find. Make one there first.</p>}
       {value && !value.inside && (
         <div role="group" aria-label="Another repository" className="grid grid-cols-[minmax(0,1fr)] gap-1">
           <p className="wrap-anywhere">This folder belongs to a repository somewhere else: <code><Inert text={value.git} /></code>. That is right for a second folder made with <code>git worktree</code>. If you got this folder from someone else, do not let an agent read it.</p>
@@ -76,6 +81,11 @@ export function FolderField({ typed, folder: { found }, onType, confirmed, mayCo
       )}
     </div>
   );
+}
+
+/** Who gets to see the files. A copy on this computer sounds as if they stayed here. */
+export function Goes({ account }: { account: Account | undefined }) {
+  return <>Everything in that commit goes to the company behind {account ? <Inert text={account.name} /> : "the account that you choose"}.</>;
 }
 
 /** What the newest run in a thread has or had of it. */

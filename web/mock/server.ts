@@ -309,7 +309,11 @@ export class Mock {
     if (no) throw new Refused(...no);
     this.#maySend(body);
     const { folder } = body;
-    if (folder !== undefined && this.#repository(folder).git !== body.git) throw outdated(`This folder belongs to the repository at ${this.#repository(folder).git} now, not to the one the page showed.`);
+    if (folder !== undefined) {
+      const { git, commit } = this.#repository(folder);
+      if (git !== body.git) throw outdated(`This folder belongs to the repository at ${git}, not to the one the page showed.`);
+      if (commit !== body.commit) throw outdated("This folder has another last commit now than the one the page showed.");
+    }
     const one = this.threads.start(body, folder === undefined ? undefined : { folder, at: this.#readAt(folder) });
     this.#answersIn(one);
     this.changed([], [], [one.id]);
@@ -1284,9 +1288,9 @@ export class Mock {
 
   /** The last commit where it stands. */
   #readAt(folder: string): T.ReadAt {
-    const { branch } = this.#repository(folder);
-    if (branch === undefined) throw new Refused("blocked", `${folder} stands on no branch, so Orchard cannot tell its last commit. Check out a branch there first.`);
-    return { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" };
+    const { branch, commit } = this.#repository(folder);
+    if (branch === undefined || commit === undefined) throw new Refused("blocked", `${folder} stands on no branch, so Orchard cannot tell its last commit. Check out a branch there first.`);
+    return { branch, commit };
   }
 
   #repository(folder: string): T.Repository {
@@ -1294,7 +1298,7 @@ export class Mock {
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
-    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch }) };
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
   }
 
   #newProject(body: T.NewProject): T.Project {

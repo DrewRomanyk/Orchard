@@ -16,7 +16,7 @@ import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, 
 import { accountName, modelWord, threadWord, tooLong } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
-import { FolderField, folderChanged, notFound, Reads, useFolder } from "./Folder.tsx";
+import { FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { Pays, usePayer } from "./Payer.tsx";
@@ -115,7 +115,7 @@ function Begin({ last }: { last: Thread | undefined }) {
       <fieldset disabled={change.busy || unsure} className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
         <label htmlFor="new-thread" className="font-semibold">What do you want to think over?</label>
         <Textarea id="new-thread" rows={5} value={draft.text} onChange={(event) => set({ text: event.target.value })} />
-        {!demo && <FolderField typed={draft.folder ?? ""} folder={folder} onType={(folder) => set({ folder })} confirmed={confirmed} mayConfirm={!shown.changed.length}
+        {!demo && <FolderField typed={draft.folder ?? ""} account={account} folder={folder} onType={(folder) => set({ folder })} confirmed={confirmed} mayConfirm={!shown.changed.length}
           onConfirm={(yes) => { setSure(yes); confirm(git); }} />}
         <Pays group="new-thread" accounts={accounts} payer={paying} pick={(id) => set({ account: id !== before?.accountId ? id : undefined })} />
       </fieldset>
@@ -128,7 +128,8 @@ function Begin({ last }: { last: Thread | undefined }) {
       <Act look="go" change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const by = payer.of(was.payer);
         if (!by) return;
-        const reads = was.folder?.git !== undefined && { folder: was.folder.path, git: was.folder.git };
+        const { path, git, commit } = was.folder ?? {};
+        const reads = path !== undefined && git !== undefined && commit !== undefined && { folder: path, git, commit };
         const now = told ?? { text, ...chosenAccount(by), ...payer.more, ...reads };
         tell(now);
         void change.send<Thread, StartThread>(paths.threads, now, {
@@ -243,6 +244,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
         off={isEnding ? "Orchard still cleans up after the last run. That takes a moment." : undefined}
         done={done}>
         <fieldset disabled={change.busy || written.told !== undefined} className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
+          {thread.reads && <p>It gets the last commit that is in the folder by then. <Goes account={paying.payer.account} /></p>}
           <Pays group={key} accounts={accounts} payer={paying} pick={(account) => pick(account === run.accountId ? undefined : account)} />
         </fieldset>
       </Send>

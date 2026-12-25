@@ -333,22 +333,41 @@ const givesFolder = async (page: Page, path: string) => {
 test("a thread reads one folder, and each answer says which commit it rests on", async ({ page, orchard }) => {
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/bells");
-  await expect(page.getByText("It stands on main. The agent gets the last commit there. Changes without a commit are missing.")).toBeVisible();
+  await expect(page.getByText("The agent gets commit a41f09c on main, the last one there. Changes without a commit are missing. Everything in that commit goes to the company behind Claude Code.")).toBeVisible();
   await page.getByRole("button", { name: "Send and start" }).click();
   await expect(page.locator("h1")).toHaveText("What is this?");
-  expect(sentTo(orchard, "/threads")).toEqual([expect.objectContaining({ folder: "/Users/drew/bells", git: "/Users/drew/bells/.git" })]);
+  expect(sentTo(orchard, "/threads")).toEqual([expect.objectContaining({ folder: "/Users/drew/bells", git: "/Users/drew/bells/.git", commit: "a41f09c2be70a41f09c2be70a41f09c2be70a41f" })]);
   await expect(page.getByText("It reads /Users/drew/bells. The last run got commit a41f09c on main")).toBeVisible();
   orchard.mock.agentReplies("h3", "A bell.");
   const log = page.getByRole("log");
   await expect(log.getByText("It had read commit a41f09c on main.")).toBeVisible();
   // The next run gets what is there by then. The first answer still rests on the older one.
   orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
+  await expect(page.getByText("It gets the last commit that is in the folder by then. Everything in that commit goes to the company behind Claude Code.")).toBeVisible();
   await field(page).fill("And now?");
   await page.getByRole("button", { name: "Send and start" }).click();
   await expect(page.getByText("The last run got commit bbbbbbb on main")).toBeVisible();
   orchard.mock.agentReplies("h3", "Two bells.");
   await expect(log.getByText("It had read commit bbbbbbb on main.")).toBeVisible();
   await expect(log.getByText("It had read commit a41f09c on main.")).toBeVisible();
+});
+
+test("a commit that the owner makes while they write is named before anything gets it", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
+  await givesFolder(page, "/Users/drew/bells");
+  const send = page.getByRole("button", { name: "Send and start" });
+  await expect(send).toBeEnabled();
+  // Nothing tells the page of it, so the Host refuses, and then the page looks again.
+  orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
+  await send.click();
+  await expect(page.getByRole("alert")).toContainText("another last commit");
+  await expect(page.getByText("the last commit of the folder, which is bbbbbbb now")).toBeVisible();
+  expect(orchard.mock.threads.all).toHaveLength(2);
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await expect(page.getByText("The agent gets commit bbbbbbb on main")).toBeVisible();
+  await send.click();
+  await expect(page.locator("h1")).toHaveText("What is this?");
+  expect(sentTo(orchard, "/threads").at(-1)).toEqual(expect.objectContaining({ commit: "bbbbbbbbbbbb" }));
 });
 
 test("a folder without Git says why it cannot be read and how to change that, and a thread can do without", async ({ page, orchard }) => {
