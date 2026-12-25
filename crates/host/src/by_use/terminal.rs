@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use orchard_runner::{OnlyGateway, Reach};
+use orchard_runner::{OnlyGateway, Reach, Route};
 
 use super::{ByUse, CAN_STILL, Found, Kept, Program, Setup, new_token};
 use crate::{PORT, link::port_in};
@@ -365,7 +365,7 @@ fn never(account: &ByUse, port: u16, is_enforced: bool) -> Option<String> {
             "{server} is on this computer, so --place is `this-computer`."
         ));
     }
-    let why = OnlyGateway::never(&server, place, port).filter(|_| is_enforced)?;
+    let why = OnlyGateway::never(&server, &Route::Direct(place), port).filter(|_| is_enforced)?;
     Some(format!("{why}. Let the gateway listen at another number."))
 }
 

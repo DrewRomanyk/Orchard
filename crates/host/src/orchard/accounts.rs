@@ -10,7 +10,7 @@ use std::{
 use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy, beforehand::runs_as};
 use orchard_runner::{
     Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, OnlyGateway, Reach as Where,
-    Reader, RunFolder, StandIn, WhyNot,
+    Reader, Route, RunFolder, StandIn, WhyNot,
 };
 use orchard_store::{AccountView, Reach};
 
@@ -190,7 +190,7 @@ impl Held {
         } = &self.holder;
         let goal = Goal {
             server: &self.server,
-            reach: self.place,
+            route: Route::Direct(self.place),
             tools,
             run,
         };
@@ -211,15 +211,18 @@ impl Bill {
             helper,
             port,
         } = holder?;
-        let port = port.get().copied().unwrap_or_default();
-        if let Some(why) = OnlyGateway::never(server, place, port) {
+        let (route, port) = (
+            Route::Direct(place),
+            port.get().copied().unwrap_or_default(),
+        );
+        if let Some(why) = OnlyGateway::never(server, &route, port) {
             let text = format!(
                 "Nothing starts on this account. {why}. Let the gateway listen at another number, and \
                  add the account again with that"
             );
             return Some(WhyNot { text, passing });
         }
-        if let Some(mut why) = OnlyGateway::why_not_there(server, place, LOOKS) {
+        if let Some(mut why) = OnlyGateway::why_not_there(server, &route, LOOKS) {
             if !why.passing {
                 let hint = "Nothing starts on this account until it is there again. If it stays \
                             there, add the account again with the same `orchard account add`";
