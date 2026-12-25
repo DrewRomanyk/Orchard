@@ -434,14 +434,15 @@ fn the_demo_has_things_outside_that_really_change() {
     let artifacts = loop {
         let task = orchard.task(&id);
         let artifacts = task["artifacts"].as_array().unwrap();
-        if artifacts.len() == 2 {
+        let read = |one: &&Value| one["artifact"]["version"].is_string();
+        if artifacts.iter().filter(read).count() == 2 {
             break artifacts.clone();
         }
         assert!(began.elapsed().as_secs() < 60, "{artifacts:?}");
         sleep(Duration::from_millis(100));
     };
     let of = |kind: &str| {
-        let mut all = artifacts.iter();
+        let mut all = artifacts.iter().map(|one| &one["artifact"]);
         let one = all.find(|one| one["kindId"] == kind).unwrap();
         format!("/api/artifacts/{}", text(&one["id"]))
     };
@@ -449,12 +450,12 @@ fn the_demo_has_things_outside_that_really_change() {
         let mut fields = artifact["fields"].as_array().unwrap().iter();
         fields.find(|one| one["name"] == name).unwrap()["value"].clone()
     };
-    let act = |at: &str, action: &str, input: Value| {
+    let act = |at: &str, action: &str, input: Value, proposal: Option<&Value>| {
         let (artifact, kinds) = (orchard.get(at), orchard.get("/api/kinds"));
         let mut kinds = kinds["attached"].as_array().unwrap().iter();
         let kind = kinds.find(|kind| kind["id"] == artifact["kindId"]).unwrap();
         let tap = json!({
-            "action": action, "input": input,
+            "action": action, "input": input, "proposal": proposal,
             "version": artifact["version"], "shown": kind["shown"],
         });
         let done = orchard.tap(&format!("{at}/act"), &tap);
@@ -465,7 +466,7 @@ fn the_demo_has_things_outside_that_really_change() {
     let flag = of("orchard/flag-file");
     let share =
         json!([{ "name": "variant", "value": "hours" }, { "name": "percent", "value": 40 }]);
-    let after = act(&flag, "set_share", share);
+    let after = act(&flag, "set_share", share, None);
     assert_eq!(field(&after, "percent"), 40.0, "{after}");
     let repo = orchard.get("/api/projects")[0]["repo"].clone();
     let file = Path::new(text(&repo)).with_file_name("flags/flags.json");
@@ -473,12 +474,19 @@ fn the_demo_has_things_outside_that_really_change() {
     let rule = flags["flags"]["long-times"]["targeting"].to_string();
     assert!(rule.contains(r#"["hours",40]"#), "{rule}");
 
-    // What the owner answers settles the only open conversation, and the approval comes with it.
+    // The worker leaves an answer as a draft. Sent, it settles the only open conversation, and the
+    // approval comes with it.
     let pull = of("orchard/pull-request");
-    let said = json!([
-        { "name": "comment", "value": "line-9001" }, { "name": "text", "value": "It shows 1:00:00." },
-    ]);
-    let after = act(&pull, "answer", said);
+    let draft = loop {
+        let artifact = orchard.get(&pull);
+        let mut actions = artifact["actions"].as_array().unwrap().iter();
+        if let Some(draft) = actions.find(|one| one["state"] == "asks") {
+            break draft.clone();
+        }
+        assert!(began.elapsed().as_secs() < 90, "{artifact}");
+        sleep(Duration::from_millis(100));
+    };
+    let after = act(&pull, "answer", draft["input"].clone(), Some(&draft["id"]));
     assert_eq!(field(&after, "open_conversations"), 0, "{after}");
     assert_eq!(field(&after, "review"), "approved", "{after}");
     assert!(orchard.stop().success());

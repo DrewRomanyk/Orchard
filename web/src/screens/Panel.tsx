@@ -32,7 +32,7 @@ const LOUD = 60;
 const CLOSED = {
   left: "This page ended while the panel was open, so Orchard does not open it by itself again.",
   silent: "The panel did not answer.",
-  took: "The panel took the keyboard while you were typing somewhere else, so Orchard closed it. What you typed is still there.",
+  took: "The panel took the keyboard while you were typing somewhere else, so Orchard closed it. What you typed is still there, but one letter may be missing.",
   loud: "The panel sent more messages than anybody can read, so Orchard closed it.",
   closed: "You closed the panel.",
 } as const;
@@ -243,7 +243,8 @@ function useTap() {
 /**
  * Once somebody tapped in a panel, no browser keeps it from taking the keyboard later, and what the owner types
  * somewhere else would go to it. So while they type, an invisible pane lies over the panel. Moving the mouse onto it, or a
- * tap, takes it away. If the keyboard goes into the panel although it is there, the panel took it.
+ * tap, takes it away. If the keyboard goes into the panel although it is there, the panel took it. A key that falls into
+ * the moment before the page takes it back goes to the panel. No browser lets a page prevent that, also not with `inert`.
  */
 function useShield(frame: RefObject<HTMLIFrameElement | null>, took: () => void) {
   const pane = useRef<HTMLDivElement>(null);
