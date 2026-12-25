@@ -614,14 +614,18 @@ test("where an agent may write a comment, the page says that bots listen there",
 
 for (const late of ["kinds", "artifacts/art-flag"]) {
   test(`a yes names the words on screen, also while ${late} is still the old answer`, async ({ page, orchard }) => {
-    const { artifacts } = orchard.mock;
+    const { mock } = orchard;
+    const { artifacts } = mock;
     await orchard.open(FLAG);
     await doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" }).click();
     const ask = question(page);
     let go = () => {};
     const waits = new Promise<void>((done) => { go = done; });
-    const held = page.waitForRequest((request) => request.url().endsWith(`/api/${late}`));
-    await page.route(`**/api/${late}`, async (route) => { await waits; await route.continue(); });
+    let asked = () => {};
+    const held = new Promise<void>((done) => { asked = done; });
+    // In the mock, because WebKit asks past a route of Playwright.
+    const answer = mock.handle.bind(mock);
+    mock.handle = async (req, res) => { if (req.url === `/api/${late}`) { asked(); await waits; } return answer(req, res); };
     const other = page.waitForResponse((answer) => answer.url().endsWith(late === "kinds" ? "/api/artifacts/art-flag" : "/api/kinds"));
     artifacts.change(["kinds", "orchard/flag-file", "override"], {
       text: JSON.stringify({ format: 1, kind: "orchard/flag-file", defaults: { actions: { switch: { says: "It is loud." } } } }), after: 0, files: "files-of-flag-file",
