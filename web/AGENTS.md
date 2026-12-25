@@ -17,7 +17,7 @@ Run these in `web`, each after `mise exec --`.
 | `pnpm dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
 | `node scripts/check.mjs` | The types, the unit tests and the build. `pnpm typecheck`, `pnpm test` and `pnpm build` do one each. |
 | `pnpm test:browser` | Builds, then runs every journey and every component at desktop and phone size against the mock |
-| `pnpm exec playwright test --config playwright.panel.config.ts` | Tries every way out of the closed frame of a panel, in Chrome and WebKit. Get that one once with `pnpm exec playwright install webkit` |
+| `pnpm test:panel` | Tries every way out of the closed frame of a panel in Chrome and in Safari's engine, and walks the page around a panel in that one too. The first time it loads that engine into `node_modules` |
 | `pnpm test:host` | Builds everything, then walks the main path against the real Host with a stand-in agent |
 
 ## Rules

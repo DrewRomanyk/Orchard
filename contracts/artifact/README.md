@@ -253,10 +253,14 @@ The artifact:
 
 ### How to write one
 
-- **Scripts stand in `<script>` elements of the file.** Orchard allows exactly those. `onclick="…"`, `eval`, scripts added later and modules from elsewhere do not run. Pictures and fonts are `data:` addresses.
+- **Scripts stand in `<script>` elements of the file.** Orchard allows exactly those. `onclick="…"`, `eval`, scripts added later and an `import` do not run. Pictures and fonts are `data:` addresses.
+- **Write `<script type="module">`.** In any other script names such as `top`, `status` and `name` belong to the browser already, and one that takes them ends with an error or does something else.
 - **Text of others is data.** Use `textContent`, never `innerHTML`.
 - **Orchard’s green and amber are not among the colors.** They mean “Orchard” and “needs you”, so a panel uses its own or none.
 - **It works with the keyboard, at 320 pixels and in both themes.** The owner may be on a phone.
+- **Draw first, then say how high it is.** Only the last height before Orchard shows the panel counts, which is a moment after `ui/notifications/initialized`.
+- **A new `tool-result` can come at any time.** Compare it with the last one and draw only what is different. If everything is drawn anew, the owner loses what they try out, and the keyboard its place.
+- **A suggestion can wait.** For five seconds after a tap somewhere else on the page nobody can tell where the last tap was. Orchard then shows a line that the panel wants something, and its question only after a tap on that.
 - **It says its first word within six seconds.** Otherwise, and if it sends more than 60 messages in a second, takes the keyboard while the owner types elsewhere or hangs the page, Orchard closes it and does not open it by itself again. A message has 64 KB at most.
 - **Before the owner’s tap nothing has happened.** So its buttons say “Suggest” or end with “…”, and never “Done”.
 

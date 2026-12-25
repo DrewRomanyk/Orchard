@@ -50,7 +50,7 @@ test("the owner changes what an agent prepared, and sends exactly that", async (
   await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
   await expect(ask).toBeHidden();
   await expect(draft).toBeHidden();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/act", body: { action: "answer", proposal: "act-draft", input: expect.arrayContaining([{ name: "text", value: "It wraps now." }, { name: "comment", value: "line-501" }]) } });
+  expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ path: "/api/artifacts/art-pull/act", body: { action: "answer", proposal: "act-draft", input: expect.arrayContaining([{ name: "text", value: "It wraps now." }, { name: "comment", value: "line-501" }]) } });
   await expect(page.locator("section", { has: page.locator("#happened") })).toContainText("Answer a comment on a line");
 });
 

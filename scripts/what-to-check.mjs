@@ -3,11 +3,12 @@
 
 import { readdirSync } from "node:fs";
 
-/** Each file with browser tests, by its name, and the tests against a real Host. */
+/** Each file with browser tests, by its name, the tests against a real Host, and those of a panel's closed frame. */
 export const EVERY_SPEC = [
   ...readdirSync(new URL("../web/tests/browser", import.meta.url))
     .filter(name => name.endsWith(".spec.ts")).map(name => name.slice(0, -".spec.ts".length)),
   "host",
+  "panel",
 ];
 
 /**
@@ -27,6 +28,11 @@ const TABLE = [
   // `check-repo.mjs` looks at every page, and it always runs.
   [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/[^/]+\.md$/, {}],
 
+  // The page's mock reads the kinds as they are.
+  [/^kinds\//, { contracts: true, web: true, rust: ["orchard-packs"], browser: ["artifacts"] }],
+
+  // The policy of the frame and Orchard's own lines in it, which the mock sends too.
+  [/^crates\/host\/src\/panel/, { killed: true, rust: ["orchard-host"], browser: ["host", "panel", "artifacts"] }],
   [/^crates\/host\//, { killed: true, rust: ["orchard-host"], browser: ["host"] }],
   [/^crates\/runner\//, { killed: true, rust: ["orchard-runner"] }],
   [/^crates\/store\/src\/((schema|host)\.sql|(read|runs|workers)\.rs)$/, { killed: true, rust: ["orchard-store"] }],
@@ -43,6 +49,7 @@ const TABLE = [
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
+  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|mock\/panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
   [/^web\/tests\/unit\//, { web: true }],
   [/^web\/src\/screens\//, { web: true, browser: EVERY_SPEC.filter(name => !["components", "search", "sidebar"].includes(name)) }],
   // The Host's tests compare these with its own types and answers.
