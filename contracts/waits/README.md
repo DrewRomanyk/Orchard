@@ -12,8 +12,8 @@
 |---|---|
 | `design_approved` | Orchard |
 | `accepted`: every phase has an accepted result, or [the owner left it out](../../docs/decisions/012-who-decides.md#going-on-without-a-phase) | Orchard |
-| `merged` | The project's repository, a connector or the owner |
-| `flag_some`, `flag_everyone` | A connector or the owner |
+| `merged` | The project's repository or the owner |
+| `flag_some`, `flag_everyone` | The owner |
 | `done`: merged, and on for everyone if there is a flag | Worked out from the others |
 
 A point is reached only if every point before it is reached too. A wait counts for its step and for every step after it.
@@ -40,7 +40,7 @@ Each word about a point outside Orchard is kept with its source, its number, the
 
 **The owner's yes is a yes to every point before it,** and their no takes every later point with it. Before the tap, the page shows each point that it sets and each no that it overrules.
 
-A connector adds a source and changes no rule. It reports what it saw and never that a step may start.
+**A program is no source yet.** The data has a place for one, `connector`, and nothing writes it. A [kind of artifact](../artifact/README.md) that reads a flag does not move a wait. If it ever does, it adds a source and changes no rule.
 
 **A merge brings its code only to a step that starts from the base branch,** which is the first phase of a task. A later phase starts from the accepted work before it, and Continue from its last save. So the Host asks git whether that commit contains each accepted commit that the task waited for. If one is missing, or nobody can tell, as after a squash, `startsWithout` names it, nothing starts by itself (`asksFirst`), and the owner can start it all the same. If the merge is clearly missing, they are asked at every phase, otherwise once. Orchard does not bring the merge in.
 

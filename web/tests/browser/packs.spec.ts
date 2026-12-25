@@ -27,7 +27,7 @@ test("a refused folder comes first and says what to do", async ({ page, orchard 
   await expect(bundles).toContainText("example-tools 1.0.0");
   await expect(bundles).toContainText("/Users/drew/example-tools");
   // Nobody may wait for a connector that nothing starts.
-  await expect(bundles.getByRole("term")).toHaveText(["Folder", "Packs", "Comes later"]);
+  await expect(bundles.getByRole("term")).toHaveText(["Folder", "Packs", "Not used"]);
   await expect(bundles.getByRole("definition").last()).toContainText("None of them runs.");
   await expect(bundles.getByRole("definition").last()).toContainText("Connector incident-desk");
 });

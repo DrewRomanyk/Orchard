@@ -1,6 +1,6 @@
 # 018 · Artifacts and their kinds
 
-**Decided on 2026-12-25.** The format is in [the contract](../../contracts/artifact/README.md). This has the reasons. It replaces the subscriptions of [decision 002](002-artifacts.md) and the kinds of artifacts of [decision 010](010-private-extensions.md).
+**Decided on 2026-12-25.** The format is in [the contract](../../contracts/artifact/README.md). This has the reasons. It replaced the subscriptions of [decision 002](002-artifacts.md), and the kinds and connectors of [decision 010](010-private-extensions.md).
 
 ## Why
 
@@ -25,6 +25,16 @@ The fourth row is the price. For work that waits for a state to change it is the
 **Orchard draws and records each approval itself.** No kind, panel, agent or text can give one. A yes is for one artifact, action, input and version, with these files of the kind, and it is stored before the program runs.
 
 **An installed program is trusted, and what it says is not.** It runs with the owner's rights, also while it only looks. Orchard cannot see what it really does and says so where the owner allows it. That yes counts for exactly the files that were there. What the program says is text of others: only closed fields pass to an agent as facts.
+
+## A panel of its own
+
+Fields and entries are enough to decide, but not to understand a stack of pull requests or a rollout. So a kind can bring a page of its own. Before, foreign markup was refused altogether, because it could draw a false approval. It still can, and these make that worth nothing:
+
+- **Its channel has no word for yes.** It can only suggest an action. Orchard then opens its own question outside of the frame.
+- **The frame has an origin of its own and no network,** and it gets one artifact. It cannot name another.
+- **Orchard's words stand around it:** whose panel it is, the fields, and every decision. Nothing there moves because of the panel, so no tap lands on something else.
+
+The price is a border that a panel cannot cross even where it would be nice, and [what Safari does not close](../../contracts/artifact/README.md#what-the-frame-cannot-close).
 
 ## Who may trigger an action
 

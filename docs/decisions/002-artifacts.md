@@ -1,6 +1,6 @@
 # 002 · Attach context independently of automation
 
-**[Decision 018](018-artifacts.md) replaces what stands here about artifacts, links and subscriptions,** and that is built. Gates and stacked changes are still proposed. Only the dependency graph algorithm has executable coverage. See the [phase inbox proposal](../phase-inbox.md) for delivery, attention and recovery.
+**[Decision 018](018-artifacts.md) replaces what stands here about artifacts, links and subscriptions,** and that is built. Gates and stacked changes are still proposed. Only the dependency graph algorithm has executable coverage. See the [phase inbox proposal](../phase-inbox.md) for attention and recovery.
 
 A link answers what matters to a task, and which changes deserve attention. A gate answers what must be true before a particular action. A link allows nothing.
 

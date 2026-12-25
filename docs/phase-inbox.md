@@ -1,6 +1,6 @@
-# Proposal · Durable delivery to phases
+# Proposal · The inbox, recovery and stacks
 
-Design for discussion. The current repository tests PR ancestry, dispatch policy and SQLite approval recovery separately. There is no live subscription service yet.
+Design for discussion. How news of something outside reaches a phase stood here too. [Decision 018](decisions/018-artifacts.md) has that now, and it is built.
 
 ## Ownership and attention
 
@@ -21,22 +21,9 @@ The default Inbox is a view over decisions, work and personal preferences. Keep 
 
 A task can keep working while one phase needs you. Promote that decision to the top and leave independent work running. Snoozing does not pause execution. Freezing pauses new execution and fences an old worker. Neither loses evidence.
 
-## One observation, many recipients
-
-1. A connector identifies an [artifact](decisions/002-artifacts.md) by connection and stable source ID. Its type defines supported event kinds, revision semantics and available inspector views. Share upstream observation within the same authorized scope. Keep separate subscriptions for each interested phase.
-2. Save the source delivery ID, immutable event, source revision and local sequence before acknowledging a webhook. Deduplicate by connection and delivery ID. Polling advances its source cursor only with durable ingestion. Reconcile missed notifications against authoritative state. A timestamp alone can skip events that arrive late or share the same time.
-3. Match authorized subscriptions by artifact, event kind and condition, such as a required check changing on the current head. Use deterministic filters. Persist a unique delivery per subscription and event. Commit routing progress with the resulting deliveries. Register waits with a cursor and reconcile already-arrived events so a check finishing just before registration still wakes the right phase.
-4. Default to a digest at the next safe boundary. Coalesce superseded status updates by artifact and revision, keeping transitions needed to explain a failure or recovery. Bound batch age and size. Never collapse decisions, revocations, independent comments or exposure changes into a single latest value.
-5. Urgent events can wake a waiting owner or request a safe interruption if supported. Only trusted policy assigns priority. A revoked grant or breached release guardrail should block the affected Host action immediately even if the model is busy or unavailable. Priority changes delivery timing only. It cannot bypass [dispatch policy](decisions/003-dispatch.md).
-6. Lease a batch to a phase attempt. Persist the recovery point, resulting commands and acknowledgement together. Acknowledge only records actually handled. For out-of-order urgent delivery use per-delivery acknowledgements and advance the contiguous cursor only over settled entries. Retry expired deliveries and quarantine repeated failures with a visible recovery action.
-
-Keep three independent facts. The connector knows what it last fetched and when. The phase knows which deliveries it processed. The recipient knows which summary or decision was already surfaced. Acknowledging one must never suppress another. Preserve a stable summary ID per recipient and material change.
-
 ## Recovery exercise
 
-A verifier watches PR B. A second phase watches the same PR for merge. While verification runs, three CI updates arrive and a new head replaces the old one. Send the verifier one digest identifying the invalidated proof and new head. Do not wake the merge waiter for CI noise. Block stale actions immediately.
-
-Freeze the verifier after it reads the batch but before it commits a recovery point. Stop renewing its lease and reject writes from its old generation. Reconcile any uncertain provider effects. Resume with a different compatible runner using the approved revision, plan, branch and commit, workspace changes, evidence, unresolved decisions, unacknowledged deliveries and remaining budget. A replacement needs the real working state or must report what is missing. Never assume another harness can resume the original chat. Redelivery is expected. Deduplicate external effects by stable action identity.
+A verifier works on a pull request. Freeze it after it read a batch of news but before it commits a recovery point. Stop renewing its lease and reject writes from its old generation. Reconcile any uncertain provider effects. Resume with a different compatible runner using the approved revision, plan, branch and commit, workspace changes, evidence, unresolved decisions, unacknowledged deliveries and remaining budget. A replacement needs the real working state or must report what is missing. Never assume another harness can resume the original chat. Redelivery is expected. Deduplicate external effects by stable action identity.
 
 ## Tools and escalation
 

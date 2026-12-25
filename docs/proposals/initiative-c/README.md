@@ -1,14 +1,6 @@
-# Proposal · Delivery and handoff
+# Proposal · Handoff
 
-What is left of the design that the owner accepted on 2026-12-21. The rest is built or stands in the [decisions](../../decisions/005-join.md). This part goes too once the decision on artifacts has it. No connector uses it yet.
-
-## Delivery
-
-- Every delivery belongs to one phase. A worker can acknowledge only what was handed to its own attempt. Progress and acknowledgements commit together. Each save names the one it builds on, so a delayed or repeated save cannot undo a later one.
-- An event is a hint. The Host reads the current head from the source, so a late "head changed" cannot bring back an old one.
-- A digest line covers one artifact, revision and check, such as "ui: fail, then pass". Answers, comments, revocations and exposure changes never collapse.
-- A running worker receives the typed changes it subscribed to. Comments and reviews follow [their own rules](../../decisions/003-dispatch.md#who-can-start-work-automatically).
-- Only Host policy interrupts. A revoked grant blocks the action in the Host without waiting for a model to read a message.
+What is left of the design that the owner accepted on 2026-12-21. The rest is built or stands in the [decisions](../../decisions/005-join.md). How news is delivered is in [decision 018](../../decisions/018-artifacts.md).
 
 ## Handoff
 
