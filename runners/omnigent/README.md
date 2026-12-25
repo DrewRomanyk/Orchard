@@ -49,18 +49,35 @@ The first line links to the session in Omnigent. After it comes what Orchard's o
 | A command that failed | A line of its own: "A command from before ended with code 1", and the last 800 characters that it printed. Omnigent keeps the code only as the end of what it printed, and cuts that off after 1 MB. So a failure with more output than that is not told. |
 | Changed files | One path in each line, never what changed. Omnigent does not say if a change failed. |
 | An image that the agent looked at | Its path |
-| A message of a person | "Somebody wrote in Omnigent: …" |
+| A message of a person, or an order such as `/tidy` | "Somebody wrote in Omnigent: …" |
 | A command of a person with `!` | "Somebody ran a command with ! in Omnigent: …", and then "It was refused." or that nothing shows that. What it printed is not shown. |
 | An error or a notice | Its text |
 | Any other tool | Its name |
 
 - **Calls of Orchard's own tools are not in it,** because Omnigent keeps none of them. What they saved shows in Orchard anyway.
 - **A text ends after 20,000 characters and one item after 60 lines,** and the log says that the rest is only in Omnigent.
-- **What cannot be read is a gap.** That is an item that is gone, longer than 16 MB, too slow or of a strange form. Then the log says that lines are missing. If its place is lost, it goes on from the newest item.
+- **What cannot be read is a gap.** That is an item that is gone, longer than 16 MB, too slow, of a strange form, or one with which Omnigent fails again and again. Then the log says that lines are missing. If its place is lost, it goes on from the newest item.
 - **The state of a run waits for no line.** Each look first asks how the run is, and then reads the log for at most three seconds. If the last lines cannot be read, Orchard asks for half a minute and then says that some may be missing.
 - **The last line stays the last one.** Before `over`, Omnigent confirmed that everything has ended which sends it the agent's items. The plugin waits two more seconds for what was on its way, and only then says `over`. What arrives more than two seconds after the end is not in the log. If Omnigent did not confirm the end, for example because you stopped the run, the log says at its end that lines can be missing.
 - **One line can be missing without a gap.** Omnigent keeps a message back that somebody sends while the session starts, and later puts it at its old place. If the log was past that place, the message is not in it. Nothing else that the log shows can change or come in before an older item. This was read in Omnigent's source, not tried.
 - **Both sign-ins become "[hidden]"** wherever they stand as they are written. In another form or in two parts nobody finds them. So this is no wall, and only the sandbox is one. If Codex on this computer gets another sign-in during a run, the plugin no longer knows what to hide. Then the log shows no text of that run from there on, and says why. That happens if you sign out or in, and also **if Codex renews its sign-in by itself** while you use it.
+
+## Whether a person wrote to the agent
+
+The plugin says it in `steered`, as the [contract](../../contracts/runner/README.md) has it:
+
+- **Yes, as soon as it reads it.** That is a message, an order such as `/tidy`, or a command with `!` that ran. It stays yes. A command that was refused does not count.
+- **No, only at the end,** and only if nothing is left open. After Omnigent confirmed the end, the plugin reads everything once more from the beginning. So it also finds what Omnigent had kept back. Each item has to be of a known kind and a clear author, Orchard's own message has to be there exactly once, and every command with `!` has to be refused. No message may wait, be dropped or have failed, and the room may have had no other session.
+- **Otherwise unknown.** That is the case while the agent works, after you stopped the run, and if something cannot be read or is not clear.
+- **A shortened conversation is no message.** Codex mostly shortens it by itself. A person can order it with `/compact`, but that takes no words along. Omnigent deletes nothing for it, so messages from before still count. The plugin also looks into what Codex kept: if that holds anything sent besides Orchard's message, or not the whole of that message, or if Omnigent does not say what was kept, the answer stays unknown. So it does after a task of more than about 64,000 tokens, because Codex cuts that, and in some cases from 20,000.
+- **What a look saw is not forgotten.** Omnigent keeps questions and waiting messages mostly in its memory, and never who answered. So after a question, or a waiting message that is not Orchard's, it stays unknown. The same holds if nobody looked for more than 30 seconds, for example because Orchard was off.
+- **Two things stay invisible.** One is a question that comes and is answered between two looks, normally within a second or two. The other is a side chat that somebody opens with `/side` in Codex's own window: Codex keeps it only in its memory, and Omnigent passes it over. The second was read in the source of both, not tried.
+- **Codex cannot ask a person in Omnigent.** Its own tools for that are off in the room, because nobody would hear of the answer. The agent asks through Orchard, and its question goes to the Lead first.
+- **A permission is only shown, never decided here.** Its text is what Omnigent says, not the whole request. Two with the same words count as one if Omnigent gives them no number. So the text has to become the whole request before this plugin ever takes `decide`.
+
+## No sign of life
+
+Orchard cannot see here whether the model hangs. While the agent thinks for long or runs a command that prints nothing, all that a look can ask for stands still, just as it does if the connection to the model hangs. Codex gives up a silent connection by itself, after about half an hour, and after up to an hour if it changes the kind of connection. This is calculated from its defaults, not measured. Then the run fails, and Orchard says so.
 
 ## Codex's sandbox
 

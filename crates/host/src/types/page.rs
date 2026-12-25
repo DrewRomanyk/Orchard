@@ -180,6 +180,9 @@ const COUNTED: &str = "added after approval attempt choice commits draft drafts 
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";
 
+/// The runner holds it as one byte.
+const SMALL: &str = "left";
+
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
 #[test]
@@ -199,7 +202,8 @@ fn no_number_loses_digits_in_the_page() {
         .filter(|(_, of)| is_number(of))
         .map(|(name, _)| name.trim_end_matches('?'))
         .collect();
-    let known = COUNTED.split_whitespace().chain([WRITTEN]).collect();
+    let known = COUNTED.split_whitespace().chain([WRITTEN, SMALL]);
+    let known = known.collect();
     assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");
 
     let contract = include_str!("../../../../contracts/worker-tools/finish_phase.schema.json");

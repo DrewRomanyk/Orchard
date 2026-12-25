@@ -95,8 +95,8 @@ export async function ask(server, path, {
   return { status: answer.status, said: said ?? {} };
 }
 
-const strange = (server, status) =>
-  new Away(`${place(server)} answered in a way that this plugin does not know (HTTP ${status}).`);
+const strange = (server, status) => Object.assign(
+  new Away(`${place(server)} answered in a way that this plugin does not know (HTTP ${status}).`), { status });
 
 // Something in between can answer with these numbers, too.
 const isItsOwn = (said) => isText(said.error?.code) || isText(said.login_url) || Array.isArray(said.detail);
@@ -187,7 +187,7 @@ export const isMessage = ({ type }) => type === "message";
 // What this plugin reads of each kind has to be a text, if it is there.
 const TEXTS = {
   message: ["role"], function_call: ["name", "arguments"], function_call_output: ["output"],
-  terminal_command: ["kind", "input", "stdout"], error: ["message", "level"],
+  terminal_command: ["kind", "input", "stdout"], slash_command: ["name", "arguments"], error: ["message", "level"],
 };
 const isFit = (one) => {
   if (!isText(one?.id) || label(one.id, 150) !== one.id || !isText(one.type)) return false;
@@ -366,6 +366,19 @@ export class Omnigent {
     const its = data.find(({ host_id: one }) => one === host);
     if (!its && data.length >= MANY) throw new Away("Omnigent has too many sessions to find the one of this run.");
     return its?.id ?? null;
+  }
+
+  /** Whether this room had no other session. After `/clear` Omnigent makes a new one that names no host, only the
+   * same runner, and its list leaves out side chats. It begins with the newest, so none is missing once the one of
+   * this run is there. */
+  async isAlone(session, host, runner) {
+    const sides = await this.call("GET", `${path(session)}/side_chats?limit=1`);
+    const { data } = await this.call("GET", `/v1/sessions?include_archived=true&kind=any&limit=${MANY}`, null,
+      { most: HISTORY }) ?? {};
+    if (!Array.isArray(sides?.data) || sides.data.length || !Array.isArray(data)) return false;
+    const isElsewhere = (one) => isText(one?.id) && one.host_id !== host && one.runner_id !== runner
+      && one.parent_session_id !== session;
+    return data.some((one) => one?.id === session) && data.every((one) => one?.id === session || isElsewhere(one));
   }
 
   /** Ends Codex there. Omnigent answers once its program in the room is gone. */

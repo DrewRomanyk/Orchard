@@ -14,6 +14,7 @@ import { accountName, count, howItEnded, leadAccepts, list, messageWord, modelWo
 import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
+import { LeftOn } from "./Left.tsx";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import { Unseen, useAsksAboutUnseen } from "./OutOfSight.tsx";
@@ -258,6 +259,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           </Choices>
         )}
       </fieldset>
+      {accounts?.filter((a) => (a.available || a.limit) && a.kind !== "stand_in").map((a) => <LeftOn key={a.id} account={a} />)}
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       <Facts rows={what(account, task, phase)} />

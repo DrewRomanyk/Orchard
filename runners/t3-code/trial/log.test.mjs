@@ -4,12 +4,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { cut } from "../clean.mjs";
-import { endOf, permission, question, take } from "../log.mjs";
+import { endOf, isFromNobody, isFromSomebody, permission, question, take } from "../log.mjs";
 
 const item = (position, type, text, more) => ({
   position, type, text, title: null, status: "completed", runId: "run-1", itemId: `i-${position}`,
   ...more,
 });
+const app = { createdBy: "user", creationSource: "web" };
+const tool = { createdBy: "agent", creationSource: "mcp" };
 const options = [{ label: "Left", description: "Goes left", value: "l" }, { label: "Right" }];
 const which = { id: "which", question: "Which one?", options, allowCustomAnswer: false };
 
@@ -62,12 +64,42 @@ test("long texts keep every character, and lines stay below their limits", () =>
 
 test("somebody else's words and a second turn are told", () => {
   const items = [
-    item(0, "user_message", "Do it"), item(1, "user_message", "Hurry"),
-    item(2, "notification", "T3 Code restarted", { runId: "run-2" }),
+    item(0, "user_message", "Do it", tool), item(1, "user_message", "Hurry", app),
+    item(2, "user_message", "Which one?\nLeft", tool),
+    item(3, "notification", "T3 Code restarted", { runId: "run-2" }),
+    item(4, "user_message", null, app), item(5, "user_message", " ", tool),
   ];
   assert.deepEqual(take(items, "run-1", true).lines.map(({ kind, text }) => [kind, text]), [
-    ["said", "Somebody wrote in T3 Code: Hurry"], ["problem", "T3 Code restarted"],
+    ["said", "Somebody wrote in T3 Code: Hurry"], ["said", "Written to the agent: Which one?\nLeft"],
+    ["problem", "T3 Code restarted"], ["said", "Somebody wrote in T3 Code: a message without text"],
+    ["said", "Written to the agent: a message without text"],
   ]);
+});
+
+test("only what was written in the app is certainly from a person", () => {
+  const says = (position, type, more) => {
+    const one = item(position, type, "Hurry", more);
+    return [isFromSomebody(one), isFromNobody(one)];
+  };
+  assert.deepEqual(says(0, "user_message", tool), [false, true]);
+  assert.deepEqual(says(1, "command_execution"), [false, true]);
+  assert.deepEqual(says(1, "user_message", app), [true, false]);
+  assert.deepEqual(says(0, "user_message", app), [true, false]);
+  for (const more of [tool, {}, { ...app, creationSource: "server" }, { createdBy: "user" }]) {
+    assert.deepEqual(says(1, "user_message", more), [false, false]);
+  }
+  // Orchard's own message is the first one, and it says who sent it.
+  for (const [type, more] of [["user_message", {}], ["command_execution", tool]]) {
+    assert.deepEqual(says(0, type, more), [false, false]);
+  }
+  // The last one is made up, as one that a later T3 Code could bring.
+  for (const type of [
+    "user_input_request", "approval_request", "secret_request", "subagent", "notification",
+    "user_command",
+  ]) {
+    assert.deepEqual(says(1, type), [false, false]);
+  }
+  assert.deepEqual(says(1, "command_execution", app), [false, false]);
 });
 
 test("why it failed is read from the words of T3 Code", () => {

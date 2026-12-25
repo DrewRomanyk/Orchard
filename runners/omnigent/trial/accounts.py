@@ -488,6 +488,7 @@ class Accounts(Case):
             (lambda one: shows.calls(one, "web_search", "found", query="q"), [("ran", "web_search")]),
             (lambda one: shows.calls(one, "turn_diff", "+ a secret line"), []),
             (lambda one: shows.says(one, "user", "Take the other one."), [("said", "Somebody wrote in Omnigent: Take the other one.")]),
+            (lambda one: shows.does(one, "slash_command", name="tidy", arguments="now"), [("said", "Somebody wrote in Omnigent: /tidy now")]),
             (lambda one: shows.says(one, "user", "for the model", is_meta=True), []),
             (lambda one: shows.does(one, "error", message="stream lost"), [("problem", "stream lost")]),
             (lambda one: shows.does(one, "error", message="a new thread", level="info"), [("orchard", "a new thread")]),
@@ -612,6 +613,28 @@ class Accounts(Case):
         self.assertEqual(said, ["nothing", "nothing", "lines", "nothing"])
         self.server.says(self.session, "assistant", "three")
         self.assertEqual(self.read_on(run, now["next"])[0], [("said", "three")])
+
+    def test_an_item_with_which_the_server_always_fails_is_a_gap_and_one_failure_is_none(self):
+        run = self.begin()
+        self.server.says(self.session, "assistant", "one")
+        _, now = self.read_on(run)
+        self.server.fails = {self.server.says(self.session, "assistant", "two")["id"]}
+        for _ in range(8):
+            now = self.look(run, now["next"])
+            self.assertEqual((now["state"]["is"], now["lines"], now["missing"]), ("working", [], "nothing"))
+        self.server.fails = set()
+        said, now = self.read_on(run, now["next"])
+        self.assertEqual((said, now["missing"]), ([("said", "two")], "nothing"))
+        self.server.fails = {self.server.says(self.session, "assistant", "three")["id"]}
+        self.server.says(self.session, "assistant", "four")
+        missing = []
+        for _ in range(10):
+            now = self.look(run, now["next"])
+            self.assertEqual((now["state"]["is"], now["lines"]), ("working", []))
+            missing.append(now["missing"])
+        self.assertEqual(missing, ["nothing"] * 8 + ["lines", "nothing"])
+        self.server.says(self.session, "assistant", "five")
+        self.assertEqual(self.read_on(run, now["next"])[0], [("said", "five")])
 
     def test_the_newest_item_can_be_too_long_and_the_gap_is_told_once(self):
         run = self.begin()
@@ -786,6 +809,32 @@ class Accounts(Case):
         self.assertEqual(first["text"], "Run: echo [hidden]")
         self.sign_in_to_codex()
         self.assertEqual(self.look(run)["state"]["on"], [first])
+
+    def test_two_permissions_without_a_number_keep_their_own_texts(self):
+        run = self.begin()
+        self.session["status"] = "waiting"
+        for wishes in (["first"], ["rm everything"], ["first", "rm everything"]):
+            self.server.wishes = [{"params": {"message": f"Run: {one}"}} for one in wishes]
+            shown = self.look(run)["state"]["on"]
+            self.assertEqual([one["text"] for one in shown], [f"Run: {one}" for one in wishes])
+            self.assertEqual(len({one["id"] for one in shown}), len(wishes))
+
+    def test_a_stop_gets_past_a_look_that_waits_for_the_last_items(self):
+        run = self.begin()
+        self.ends()
+        halted, seen = threading.Event(), []
+        self.server.on_stop = halted.set
+        looks = threading.Thread(target=lambda: seen.append(self.look(run)))
+        looks.start()
+        self.assertTrue(halted.wait(10))
+        time.sleep(0.3)
+        self.server.leave(self.host)
+        began = time.monotonic()
+        self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+        self.assertLess(time.monotonic() - began, 1.2)
+        self.assertEqual(seen, [])
+        looks.join()
+        self.assertEqual(seen[0]["state"]["end"], {"is": "completed"})
 
     def test_the_end_of_a_session_that_is_gone_stays_too(self):
         run = self.begin()
@@ -996,6 +1045,297 @@ class Accounts(Case):
                     self.assertEqual(now["lines"][-1]["text"], "It was refused.")
                 else:
                     self.is_ended_by_a_command(now)
+
+    def ends(self):
+        """With the answer to Orchard's message, whatever somebody wrote meanwhile."""
+        self.server.says(self.session, "assistant", "Done", phase="final_answer", response_id="codex_1")
+        self.session["status"] = "idle"
+
+    def steered(self, now):
+        return now["facts"]["steered"]
+
+    def says_who_wrote(self, *cases):
+        """Each has what happens in the run, and what it says about that while it works and at its end. The last one
+        happens only just before the end."""
+        for name, act, meanwhile, at_the_end, *last in cases:
+            with self.subTest(name):
+                self.server.sessions.clear()
+                self.server.lists = None
+                run = self.begin()
+                self.assertIsNone(self.steered(self.look(run)))
+                if act:
+                    act()
+                _, now = self.read_on(run)
+                self.assertEqual((now["state"]["is"] == "over", self.steered(now)), (False, meanwhile))
+                # Nothing of it can be seen any more.
+                self.session.update(said=[], asks=None, runner="r-" + self.host)
+                self.server.on_stop = last[0] if last else None
+                self.ends()
+                _, now = self.read_to_the_end(run, now["next"])
+                self.assertIs(self.steered(now), at_the_end)
+                # What it said once needs no server.
+                self.server.sessions.clear()
+                self.assertIs(self.steered(self.look(run, now["next"])), at_the_end)
+
+    def writes(self, text="Leave it.", **more):
+        return lambda: self.server.says(self.session, "user", text, **more)
+
+    def long_talk(self):
+        for n in range(120):
+            self.server.says(self.session, "assistant", f"{n}")
+
+    def test_a_run_in_which_nobody_wrote_says_so_only_at_its_end(self):
+        self.says_who_wrote(
+            ("nobody", lambda: None, None, False),
+            ("more than one page of the agent", self.long_talk, None, False),
+            ("a refused command", lambda: self.person_runs(REFUSED), None, False),
+        )
+
+    def test_words_of_a_person_are_told_at_once_and_stay(self):
+        self.says_who_wrote(
+            ("a message", self.writes(), True, True),
+            ("a message behind many", lambda: (self.long_talk(), self.writes()()), True, True),
+            ("a skill", self.writes(is_meta=True, user_authored=True), True, True),
+            ("an order", lambda: self.server.does(self.session, "slash_command", name="tidy", arguments="now"), True, True),
+        )
+
+    def test_nobody_says_no_for_an_author_that_is_not_clear(self):
+        says = lambda role, **more: lambda: self.server.says(self.session, role, "Leave it.", **more)  # noqa: E731
+        does = lambda kind, **more: lambda: self.server.does(self.session, kind, **more)  # noqa: E731
+        self.says_who_wrote(*((name, act, None, None) for name, act in (
+            ("Orchard's own words once more", self.writes("works")),
+            ("an unknown kind", does("note")),
+            ("an unknown kind of a person", does("note", role="user", user_authored=True)),
+            ("a role that nobody knows", says("human")),
+            ("the agent's words, marked as a person's", says("assistant", user_authored=True)),
+            ("the agent's words, sent by something else", says("assistant", origin="loop")),
+        )))
+
+    def test_nobody_says_no_for_an_item_that_is_not_clear(self):
+        does = lambda kind, **more: lambda: self.server.does(self.session, kind, **more)  # noqa: E731
+        image = [{"type": "text", "text": "works"}, {"type": "image"}]
+        self.says_who_wrote(*((name, act, None, None) for name, act in (
+            ("no role", does("message", content=[])),
+            ("what Omnigent takes for Codex's by its text", self.writes(is_meta=True)),
+            ("Orchard's own words with an image", does("message", role="user", content=image)),
+            ("a call, marked as a person's", does("function_call", name="x", arguments="{}", user_authored=True)),
+            ("an order of a strange form", does("slash_command", name=["tidy"])),
+        )))
+
+    def shortens(self, *kept):
+        """As Codex 0.180.0 wrote it in a run by hand, and as Omnigent hands it on."""
+        return lambda: self.server.does(self.session, "compaction", summary="[Codex compaction]", last_item_id="i-1",
+                                        model="unknown", token_count=0, compacted_messages=list(kept))
+
+    @staticmethod
+    def kept(text, *kinds, role="user"):
+        return {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}],
+                "internal_chat_message_metadata_passthrough": {"turn_id": "t", "content_item_kinds": list(kinds)}}
+
+    def test_a_shorter_conversation_alone_is_no_word_of_a_person(self):
+        kept, orchards = self.kept, self.kept("works", "user.text")
+        codexs = [
+            {"type": "additional_tools", "role": "developer", "tools": []},
+            kept("You are Codex.", "model.base_instructions", role="developer"),
+            kept("# AGENTS.md", "agents_md.instructions"), kept("<cwd>", "environments.environment_context"),
+        ]
+        end = {"type": "compaction", "encrypted_content": "x"}
+        summary = kept("Another model began.", "compaction.summary")
+        once, before = self.shortens(*codexs, orchards, end), self.writes()
+        self.says_who_wrote(
+            ("alone", once, None, False),
+            ("twice", lambda: (once(), self.long_talk(), once()), None, False),
+            ("with a summary to read", self.shortens(orchards, *codexs, summary), None, False),
+            ("a person before it", lambda: (before(), once()), True, True),
+            ("a person before it, whom Codex kept", lambda: (
+                before(), self.shortens(orchards, kept("Leave it.", "user.text"), end)()), True, True),
+            ("a person after it", lambda: (once(), before()), True, True),
+        )
+
+    def test_nobody_says_no_for_a_shorter_conversation_that_holds_more(self):
+        kept, orchards = self.kept, self.kept("works", "user.text")
+        end = {"type": "compaction", "encrypted_content": "x"}
+        does = lambda **more: lambda: self.server.does(self.session, "compaction", summary="All.", **more)  # noqa: E731
+        self.says_who_wrote(*((name, act, None, None) for name, act in (
+            ("a person who is in no item any more", self.shortens(orchards, kept("Leave it.", "user.text"), end)),
+            ("the same words once more", self.shortens(orchards, orchards, end)),
+            ("only a person", self.shortens(kept("Leave it.", "user.text"), end)),
+            ("a picture", self.shortens(orchards, kept("", "user.image"), end)),
+            ("a picture that Codex replaced", self.shortens(orchards, kept("[image]", "images.unsupported"), end)),
+            ("a source that Codex does not know", self.shortens(orchards, kept("Leave it.", "unknown"), end)),
+            ("no source", self.shortens(orchards, kept("Leave it."), end)),
+            ("a source for one of two parts", self.shortens(orchards, {
+                **kept("", "compaction.summary"), "content": [{"text": "All."}, {"text": "Leave it."}]}, end)),
+            ("two parts, one of a person", self.shortens(orchards, {
+                **kept("", "environments.x", "user.text"), "content": [{"text": "<cwd>"}, {"text": "Leave it."}]}, end)),
+            ("a message without a part", self.shortens(orchards, {**kept(""), "content": []}, end)),
+            ("Orchard's words in a role that nobody knows", self.shortens(kept("works", "user.text", role="human"), end)),
+            ("a role that nobody knows", self.shortens(orchards, kept("Leave it.", "user.text", role="human"), end)),
+            ("another kind of a person", self.shortens(orchards, {"type": "note", "role": "user"}, end)),
+            ("something of a strange form", self.shortens(orchards, None, end)),
+            ("Orchard's message cut", self.shortens(kept("wor", "user.text"), end)),
+            ("nothing that was sent", self.shortens(end)),
+            ("no word of what was kept", does()),
+            ("a strange word of it", does(compacted_messages={"0": orchards})),
+            ("marked as a person's", does(compacted_messages=[orchards, end], user_authored=True)),
+        )))
+
+    def test_nobody_says_no_after_a_look_that_saw_or_missed_something(self):
+        now = lambda **more: lambda: self.session.update(more)  # noqa: E731
+        waits = lambda text: [{"pending_id": "p-1", "content": [{"type": "text", "text": text}]}]  # noqa: E731
+        notes = lambda change: lambda: self.change_notes(change)  # noqa: E731
+
+        def earlier(which, by):
+            return notes(lambda its: its["looked"].__setitem__(which, its["looked"][which] - by))
+        self.says_who_wrote(*((name, act, None, at_the_end) for name, act, at_the_end in (
+            ("a message that waits", now(said=waits("Leave it.")), None),
+            ("Orchard's own message still waits", now(said=waits("works")), False),
+            ("the same twice", now(said=waits("works") * 2), None),
+            ("one of a strange form", now(said=[None]), None),
+            ("a question of a strange form", now(asks=["?"]), None),
+            ("no word about questions", now(asks={}), None),
+        )))
+        self.says_who_wrote(*((name, act, None, at_the_end) for name, act, at_the_end in (
+            ("another runner", now(runner="r-2"), None),
+            ("a short pause", earlier(0, 15_000), False),
+            ("nobody looked for a minute", earlier(0, 60_000), None),
+            ("the clock was set back over that minute", earlier(1, 60_000), None),
+            ("the clock was set back", earlier(0, -60_000), None),
+            ("notes of an older build", notes(lambda its: its.pop("looked")), None),
+        )))
+
+    def test_nobody_says_no_for_what_waits_or_got_lost_at_the_end(self):
+        now = lambda **more: lambda: self.session.update(more)  # noqa: E731
+        self.says_who_wrote(*((name, None, None, None, act) for name, act in (
+            ("a message that waits", now(said=[{"pending_id": "p-1", "content": []}])),
+            ("Orchard's own", now(said=[{"pending_id": "p-1", "content": [{"type": "text", "text": "works"}]}])),
+            ("one that was dropped", now(dropped=1)),
+            ("one that never got there", now(failed=[{"pending_id": "p-1"}])),
+            ("no word about those that were dropped", now(dropped=None)),
+        )))
+
+    def test_nobody_says_no_for_a_room_with_another_session(self):
+        def another(**more):
+            its = self.session
+            host, runner = its["host"], its["runner"]
+            one = {**its, "items": [], "id": uuid.uuid4().hex, "host": None, "runner": None}
+            one |= {"parent": None} | {name: {"host": host, "runner": runner, "this": its["id"]}[value]
+                                       for name, value in more.items()}
+            self.server.sessions[one["id"]] = one
+        lists = lambda said: lambda: setattr(self.server, "lists", said)  # noqa: E731
+        self.says_who_wrote(*((name, None, None, at_the_end, act) for name, act, at_the_end in (
+            ("one elsewhere", another, False),
+            ("one in this room", lambda: another(host="host"), None),
+            ("one after /clear, which names no host", lambda: another(runner="runner"), None),
+            ("a helper", lambda: another(parent="this"), None),
+            ("a side chat", lambda: another(side_of="this"), None),
+            ("a list without this one", lists({"data": []}), None),
+            ("no list", lists({}), None),
+        )))
+
+    def test_a_question_counts_also_if_the_run_ends_for_something_else_at_once(self):
+        run = self.begin()
+        self.session.update(status="waiting", args=["--yolo"])
+        self.assertIn("Somebody changed", self.look(run)["state"]["end"]["detail"])
+        self.session["status"] = "idle"
+        self.assertIsNone(self.steered(self.read_to_the_end(run)[1]))
+
+    def test_an_order_that_the_log_never_read_is_found_at_the_end(self):
+        def lost():
+            order = self.server.does(self.session, "slash_command", name="tidy", arguments="")
+            self.session["items"].remove(order)
+            self.session["items"].insert(2, order)
+        for name, talks in (("at an old place", self.long_talk), ("behind the place that is lost", lambda: None)):
+            with self.subTest(name):
+                self.server.sessions.clear()
+                run = self.begin()
+                talks()
+                self.server.says(self.session, "assistant", "I go on.")
+                _, now = self.read_on(run)
+                lost()
+                self.ends()
+                after = now["next"] if talks == self.long_talk else "another place"
+                said, now = self.read_to_the_end(run, after)
+                self.assertNotIn("tidy", json.dumps(said))
+                self.assertIs(self.steered(now), True)
+
+    def test_the_end_does_not_wait_longer_if_the_clock_is_set_back(self):
+        run = self.begin()
+        self.ends()
+        self.server.log = "fails"
+        self.look(run)
+        self.change_notes(lambda notes: (notes.pop("over"), notes.update(ended=notes["ended"] + 3_600_000)))
+        began = time.monotonic()
+        self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
+        self.assertLess(time.monotonic() - began, 4)
+        self.server.log = None
+        self.assertTrue(self.read_to_the_end(run)[1]["last"])
+
+    def test_a_command_of_a_person_counts_only_once_it_ran(self):
+        for outputs, told in ((("a secret line",), True), ((), None), (({"a": REFUSED},), None)):
+            with self.subTest(outputs):
+                self.server.sessions.clear()
+                run = self.begin()
+                self.ends()
+                self.server.on_stop, self.server.log = lambda: self.person_runs(*outputs), "fails"  # noqa: B023
+                now = self.look(run)
+                self.is_ended_by_a_command(now)
+                self.assertIs(self.steered(now), told)
+                self.server.on_stop = self.server.log = None
+                time.sleep(2)
+                self.assertIs(self.steered(self.look(run)), told)
+
+    def test_a_message_that_comes_in_at_an_old_place_is_found_at_the_end(self):
+        run = self.begin()
+        # Far behind the first page.
+        self.long_talk()
+        _, now = self.read_on(run)
+        late = self.server.says(self.session, "user", "Take the other one.")
+        self.session["items"].remove(late)
+        self.session["items"].insert(100, late)
+        self.ends()
+        said, now = self.read_to_the_end(run, now["next"])
+        self.assertNotIn("Take the other one", json.dumps(said))
+        self.assertIs(self.steered(now), True)
+
+    def test_a_run_that_was_ended_for_another_reason_still_looks_for_commands(self):
+        run = self.begin()
+        self.person_runs("a secret line")
+        self.session["args"] = ["--yolo"]
+        self.server.log = "fails"
+        now = self.look(run)
+        self.assertIn("Somebody changed", now["state"]["end"]["detail"])
+        self.assertIsNone(self.steered(now))
+        time.sleep(2)
+        self.assertIs(self.steered(self.look(run)), True)
+
+    def test_what_is_not_sure_at_the_end_stays_unknown_until_it_is(self):
+        with self.subTest("the messages cannot be read"):
+            run = self.begin()
+            self.ends()
+            self.server.on_stop = lambda: setattr(self.server, "lists", {})
+            now = self.read_to_the_end(run)[1]
+            self.assertIsNone(self.steered(now))
+            self.server.on_stop = self.server.lists = None
+            self.assertIs(self.steered(self.look(run, now["next"])), False)
+        with self.subTest("the owner stopped it"):
+            self.server.sessions.clear()
+            run = self.begin()
+            self.look(run)
+            self.server.leave(self.host)
+            self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+            for wait in (0, 2.1, 0):
+                time.sleep(wait)
+                now = self.look(run)
+                self.assertEqual((now["state"]["is"], self.steered(now)), ("over", None))
+
+    def test_a_question_that_waited_leaves_it_unknown(self):
+        run = self.begin()
+        self.session["status"] = "waiting"
+        self.assertEqual(self.look(run)["state"]["is"], "waiting")
+        self.session["status"] = "running"
+        self.ends()
+        self.assertIsNone(self.steered(self.read_to_the_end(run)[1]))
 
     def test_an_end_that_was_noted_still_needs_the_last_look_at_the_commands(self):
         run = self.begin()
