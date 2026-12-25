@@ -23,8 +23,13 @@ pub const LIMITED: &str = "limited";
 /// The largest file a worker or a check may write.
 const LARGEST_FILE: u64 = 8 * 1024 * 1024 * 1024;
 /// How many more processes than now may run. The system counts all of the owner's together, and
-/// Linux counts every thread as one.
-const MORE_PROCESSES: u64 = 1000;
+/// Linux counts every thread as one. So whatever the owner starts later uses this up as well, and
+/// builds and browsers beside a long run start thousands of threads.
+const MORE_PROCESSES: u64 = if cfg!(target_os = "linux") {
+    4000
+} else {
+    1000
+};
 /// Left for the owner, and for finding and stopping what runs away.
 const SPARE: u64 = 200;
 /// With less than this an agent would only fail in ways that nobody understands.
@@ -127,7 +132,12 @@ mod tests {
 
     #[test]
     fn a_limit_leaves_enough_or_is_told() {
-        assert_eq!(processes(400, u64::MAX).unwrap(), 1400);
+        let most = if cfg!(target_os = "linux") {
+            4400
+        } else {
+            1400
+        };
+        assert_eq!(processes(400, u64::MAX).unwrap(), most);
         assert_eq!(processes(400, 1000).unwrap(), 800);
         assert_eq!(processes(400, 700).unwrap(), 500);
         for allowed in [0, 200, 400, 699] {

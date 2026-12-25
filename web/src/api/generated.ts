@@ -636,12 +636,28 @@ export type FileKind = "program" | "ordinary" | "link";
 
 export type FileWas = "added" | "changed" | "removed";
 
+/** Words of a reviewer who read what somebody else wrote. The place was in the reviewed commit. */
+export type Finding = {
+  weight: Weight,
+  /** What is wrong and who it hurts. */
+  text: string,
+  /** How the reviewer knows. */
+  evidence: string,
+  place?: FoundAt,
+};
+
 export type FinishPullRequest = {
   requestId: string,
   shown: SendingShown,
 };
 
 export type FolderKind = "bundle" | "pack" | "runner";
+
+export type FoundAt = {
+  file: string,
+  /** Of the whole file, from 1. */
+  line?: number,
+};
 
 /** The project goes on, and with it what starts by itself. */
 export type GoOn = {
@@ -930,6 +946,8 @@ export type LeadOffer = {
   because?: string,
   /** What the Lead wrote when it left it to the owner. */
   note?: string,
+  /** What the Lead would ask the worker to change. The worker gets only what the owner sends. */
+  repair?: string,
 };
 
 export type LeadShown = {
@@ -1357,6 +1375,8 @@ export type PhaseResult = {
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
   review?: Reviewed,
+  /** What the review of a pull request found, the heaviest first. Absent if it has no such list. */
+  findings?: Array<Finding>,
 };
 
 /**
@@ -1836,8 +1856,24 @@ export type Review = {
 };
 
 /**
+ * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
+ * Each part is Markdown in which no word of the reviewer does anything on GitHub.
+ */
+export type ReviewText = {
+  /** Which commit it is about, and what the review says. */
+  start: string,
+  /**
+   * The summary, each finding with the heaviest first, and what could not be checked. If
+   * `Review.whose` is `others_copy`, the owner chooses each one.
+   */
+  parts: Array<string>,
+  /** That a model wrote it. */
+  end: string,
+};
+
+/**
  * - `clear`: nothing has to be repaired before going on.
- * - `findings`: something has to be, or could not be checked. `gaps` names each one.
+ * - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
  */
 export type ReviewWord = "clear" | "findings";
 
@@ -2758,6 +2794,13 @@ export type WarnedTask = {
   /** What stays as it is, or when it was last checked. */
   says: string,
 };
+
+/**
+ * - `blocks`: it must not be taken like this.
+ * - `matters`: it should be repaired.
+ * - `small`: it can stay, also beside the word `clear`.
+ */
+export type Weight = "blocks" | "matters" | "small";
 
 /**
  * Who accepts the results of each workflow in a project, as the owner set it. Without a setting

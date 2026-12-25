@@ -90,6 +90,19 @@ pub fn repository_of(folder: &Path) -> Reply<Repository> {
     }
 }
 
+/// It, if it still is the one that the owner saw and confirmed.
+pub async fn same_repository(folder: &Path, git: &str) -> Reply<Repository> {
+    let folder = folder.to_owned();
+    let found = blocking(move || repository_of(&folder)).await??;
+    if found.git.to_str() == Some(git) {
+        return Ok(found);
+    }
+    let now = found.git.display();
+    Err(outdated(&format!(
+        "This folder belongs to the repository at {now}, not to the one the page showed."
+    )))
+}
+
 pub fn check_new(name: &str, checks: &[CheckCommand]) -> Reply<()> {
     if name.trim().is_empty() || name.chars().count() > 100 {
         return refuse("Give the project a name of at most 100 characters.");
@@ -169,6 +182,16 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 }
 
 impl Orchard {
+    /// A demo touches nothing of the owner's.
+    pub(super) fn not_in_a_demo(&self, folder: &Path) -> Reply<()> {
+        if self.options.demo.as_ref().is_none_or(|own| *own == folder) {
+            return Ok(());
+        }
+        let why = "This is a demo, and it works only in its own project. Start Orchard without \
+                   --demo to add a repository of yours.";
+        Err(Refusal::new(Problem::Blocked, why))
+    }
+
     /// Orchard's copy of a project. It is made again if it is missing, because it holds nothing
     /// that the owner's repository and the saves do not.
     pub(super) async fn copy_of(&self, project: &str) -> Reply<Project> {

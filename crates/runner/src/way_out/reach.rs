@@ -83,7 +83,7 @@ impl Here {
 
     /// `None` for what no room ever reaches: the addresses of a single cable, where clouds answer
     /// with sign-ins, those of many computers at once, and those that nobody has.
-    fn kind(&self, address: IpAddr) -> Option<Reach> {
+    pub fn kind(&self, address: IpAddr) -> Option<Reach> {
         let known = match address {
             IpAddr::V4(four) => kind_of_four(four),
             IpAddr::V6(six) => match four_in(six) {

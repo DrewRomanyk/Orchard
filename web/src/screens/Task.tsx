@@ -24,6 +24,7 @@ import { PausedTask } from "./Pause.tsx";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
 import { LeftOutPart } from "./LeftOut.tsx";
+import { ReviewTextPart } from "./ReviewText.tsx";
 import { PullRequestPart, StaysSent } from "./PullRequest.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
@@ -176,6 +177,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             {held && <WaitsFor task={task} first />}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
             <LeftOutPart task={task} />
+            <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />
             <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
             {/* The card that starts a worker says itself what the plan says. */}
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}

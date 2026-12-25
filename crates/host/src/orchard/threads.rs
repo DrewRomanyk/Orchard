@@ -6,9 +6,9 @@ use orchard_store::{self as store, LeadStatus as Status, TalkShown, TalkView, Th
 use super::{
     Orchard, Reply, SPACE,
     asks::{self, For},
-    blocking, fault, nothing_here,
+    fault, nothing_here,
     owner::{Did, did, fits, needs_words, outdated, tap},
-    projects::{real_folder, repository_of},
+    projects::{real_folder, same_repository},
     runner,
     runs::Why,
     show,
@@ -82,12 +82,8 @@ impl Orchard {
         let asks = asks::asked(start.asks.as_ref());
         let mut reads = None;
         if !self.store.was_made(tap).await? {
-            let folder = self.folder_to_read(&start).await?;
             self.may_begin(&start.account_id, &asks).await?;
-            if let Some(folder) = folder {
-                let at = self.read_folder(&folder).await?;
-                reads = Some(store::FolderRead { folder, at });
-            }
+            reads = self.folder_to_read(&start).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let (account, base) = if self.store.was_made(tap).await? {
@@ -189,31 +185,31 @@ impl Orchard {
         self.can_ask(&account, asks, For::Tap).await
     }
 
-    /// The folder that a new thread reads, if it still is the one on screen.
-    async fn folder_to_read(&self, start: &StartThread) -> Reply<Option<store::Folder>> {
-        let (folder, git) = match (&start.folder, &start.git) {
-            (None, None) => return Ok(None),
-            (Some(folder), Some(git)) => (folder.clone(), git.clone()),
+    /// The folder that a new thread reads, by the same rules as one of a project, and the commit that
+    /// the owner saw. That is what the first run gets.
+    async fn folder_to_read(&self, start: &StartThread) -> Reply<Option<store::FolderRead>> {
+        let (folder, git, commit) = match (&start.folder, &start.git, &start.commit) {
+            (None, None, None) => return Ok(None),
+            (Some(folder), Some(git), Some(commit)) => (folder, git, commit),
             _ => {
-                let why = "A thread that reads a folder needs `folder` and `git`.";
+                let why = "A thread that reads a folder needs `folder`, `git` and `commit`.";
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         };
-        let real = blocking(move || real_folder(&folder)).await??;
-        if self.options.demo.as_ref().is_some_and(|own| *own != real) {
-            let why = "This is a demo, and it reads only its own project. Start Orchard without \
-                       --demo to choose a folder of yours.";
-            return Err(Refusal::new(Problem::Blocked, why));
+        let real = real_folder(folder)?;
+        self.not_in_a_demo(&real)?;
+        same_repository(&real, git).await?;
+        let folder = store::Folder {
+            path: real.to_string_lossy().into_owned(),
+            git: git.clone(),
+        };
+        let at = self.read_folder(&folder).await?;
+        if at.commit != *commit {
+            return Err(outdated(
+                "This folder has another last commit now than the one the page showed.",
+            ));
         }
-        let path = real.to_string_lossy().into_owned();
-        let found = blocking(move || repository_of(&real)).await??;
-        if found.git.to_str() != Some(&git) {
-            return Err(outdated(&format!(
-                "This folder belongs to the repository at {} now, not to the one the page showed.",
-                found.git.display()
-            )));
-        }
-        Ok(Some(store::Folder { path, git }))
+        Ok(Some(store::FolderRead { folder, at }))
     }
 
     /// The commit that every run in a thread begins with.

@@ -201,11 +201,13 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 with: With::Lead,
                 because: None,
                 note: None,
+                repair: None,
             }),
             Some(ResultVerdict::SentBack) => Some(LeadOffer {
                 with: With::Owner,
                 because: Some(s("The Lead leaves it to you.")),
                 note: Some(s("The words on the button are a matter of taste.")),
+                repair: Some(s("Test the alarm at 23:00.")),
             }),
             Some(ResultVerdict::Accepted) => None,
         },
@@ -220,6 +222,20 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 ResultVerdict::SentBack => ReviewWord::Findings,
             },
             generation: 1,
+        }),
+        findings: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            let found = |weight, place| Finding {
+                weight,
+                text: s("It rings late."),
+                evidence: s("Ran it."),
+                place,
+            };
+            let (file, line) = (s("ring.txt"), Some(3));
+            vec![
+                found(Weight::Blocks, Some(FoundAt { file, line })),
+                found(Weight::Matters, None),
+                found(Weight::Small, None),
+            ]
         }),
     }
 }
@@ -828,6 +844,7 @@ pub fn repository(branch: Option<&str>) -> Repository {
         git: s("/code/orchard/.git"),
         inside: true,
         branch: branch.map(s),
+        commit: branch.map(|_| read_at().commit),
     }
 }
 
@@ -1583,6 +1600,14 @@ pub fn would_bring() -> WouldBring {
         commits: 3,
         conflicts: vec![s("src/lib.rs")],
         taken_back: vec![s("src/bell.rs")],
+    }
+}
+
+pub fn review_text() -> ReviewText {
+    ReviewText {
+        start: s("**Review of commit c1.**"),
+        parts: vec![s("It rings late.")],
+        end: s("A model wrote it."),
     }
 }
 
