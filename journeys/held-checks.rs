@@ -76,9 +76,25 @@ struct Checked {
 
 impl Checked {
     fn new(checks: &Value) -> Self {
+        Self::on(checks, Orchard::start)
+    }
+
+    /// Its Host waits at `point` from the first check on.
+    fn and_hold_at(point: &str, checks: &Value) -> (Self, Hold) {
+        let mut hold = None;
+        let story = Self::on(checks, |place| {
+            let (host, its) = Orchard::start_and_hold_at(place, point);
+            its.on();
+            hold = Some(its);
+            host
+        });
+        (story, hold.unwrap())
+    }
+
+    fn on(checks: &Value, start: impl FnOnce(&Place) -> Orchard) -> Self {
         let place = Place::new();
         place.script("implement", FINISH);
-        let host = Orchard::start(&place);
+        let host = start(&place);
         let project = host.add_project_with(&place, checks);
         let task = host.add_task(&project, "Quiet hours");
         host.start_phase(&task, BUILD);
@@ -288,16 +304,14 @@ fn a_worker_finishes_a_task_that_has_no_checks() {
 #[test]
 fn the_owner_stops_one_check_and_the_others_go_on() {
     let checks = json!([
-        { "name": "Hangs", "command": ["sh", "-c", "echo Waiting for the door; touch printed; sleep 600"] },
+        { "name": "Hangs", "command": ["sh", "-c", "echo Waiting for the door; sleep 600"] },
         { "name": "Quick", "command": ["true"] },
     ]);
-    let story = Checked::new(&checks);
+    let (story, hold) = Checked::and_hold_at("check printed", &checks);
     let host = story.host();
     host.until_status(&story.task, BUILD, "result");
-    let printed = |folder: &PathBuf| folder.join("copy/printed").exists();
-    wait_for("it hangs", || story.attempts().iter().any(printed));
-    // What it printed needs a moment to get here.
-    sleep(Duration::from_secs(1));
+    hold.until_there();
+    hold.go_on();
     let task = host.get(&format!("/api/tasks/{}", story.task));
     let implement = phase(&task, BUILD);
     let (hangs, quick) = (&implement["checks"][0], &implement["checks"][1]);

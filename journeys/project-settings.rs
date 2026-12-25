@@ -33,8 +33,12 @@ impl Settings {
     }
 
     fn on(place: Place, checks: &Value) -> Self {
-        place.script("implement", FINISH);
         let orchard = Orchard::start(&place);
+        Self::with(place, orchard, checks)
+    }
+
+    fn with(place: Place, orchard: Orchard, checks: &Value) -> Self {
+        place.script("implement", FINISH);
         let project = orchard.add_project_with(&place, checks);
         Self {
             place,
@@ -257,12 +261,15 @@ fn a_check_is_named_until_it_passed_or_failed_once() {
 
 #[test]
 fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
-    let settings = Settings::new(&json!([]));
+    let place = Place::new();
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "check printed");
+    hold.on();
+    let settings = Settings::with(place, orchard, &json!([]));
     let (orchard, path) = (&settings.orchard, settings.trials());
     let wrong = json!({ "check": { "name": "Trial", "command": [] }, "base": "main" });
     assert_eq!(orchard.refused(&path, &wrong).0, 400);
 
-    let waits = "echo Waiting for the door; touch printed; sleep 600";
+    let waits = "echo Waiting for the door; sleep 600";
     let slow = settings.trial("main", check("Slow", waits));
     let id = &slow["requestId"];
     orchard.tap(&path, &slow);
@@ -278,18 +285,8 @@ fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     other.as_object_mut().unwrap().remove("newest");
     assert_eq!(orchard.refused(&path, &other).0, 409);
 
-    let began = Instant::now();
-    let printed = || {
-        let folders = fs::read_dir(settings.place.data().join("checks"));
-        let mut folders = folders.into_iter().flatten().map(Result::unwrap);
-        folders.any(|folder| folder.path().join("copy/printed").exists())
-    };
-    while !printed() {
-        assert!(began.elapsed().as_secs() < 20);
-        sleep(Duration::from_millis(20));
-    }
-    // What it printed needs a moment to get here.
-    sleep(Duration::from_secs(1));
+    hold.until_there();
+    hold.go_on();
     assert!(orchard.get(&path)[0].get("commit").is_some());
     let stop = format!("{path}/stop");
     assert_eq!(orchard.refused(&stop, &json!({ "trialId": "x" })).0, 404);

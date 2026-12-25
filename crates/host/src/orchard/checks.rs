@@ -496,6 +496,7 @@ fn in_room(
     let ran = extension.run(&job, &mut |told| {
         if let Some(output) = &told.output {
             printed.clone_from(output);
+            fault::point("check printed");
         }
     });
     Ok((ran, printed))
