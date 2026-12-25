@@ -258,6 +258,14 @@ impl Place {
         });
     }
 
+    /// One number from Orchard's database, for what no page shows.
+    pub fn number(&self, question: &str) -> Option<i64> {
+        self.in_database(async |database| {
+            let asked = sqlx::query_scalar(question);
+            asked.fetch_one(database).await.unwrap()
+        })
+    }
+
     /// Writes for that long and lets nobody else write, as on a very busy computer. `begun` hears
     /// when it starts.
     pub fn write_for(&self, time: Duration, begun: &std::sync::mpsc::Sender<()>) {

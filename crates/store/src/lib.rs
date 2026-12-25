@@ -144,7 +144,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = 39;
+const VERSION: i64 = 40;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -451,6 +451,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> '')",
         ),
         ("plugin_runs", "room", "TEXT CHECK (room <> '')"),
+        (
+            "plugin_runs",
+            "steered",
+            "INTEGER CHECK (steered IN (0, 1))",
+        ),
         (
             "log_lines",
             "from_room",

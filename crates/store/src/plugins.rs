@@ -594,6 +594,30 @@ impl Store {
         Ok(self.change(add).await?.rows_affected() == 1)
     }
 
+    /// Keeps what a plugin said about whether a person wrote to the agent in its product. A yes
+    /// stays for good. Anything else counts only if it came with the end of the agent, because
+    /// somebody can write until then. Returns whether that is news.
+    pub async fn record_steered(
+        &self,
+        worker: &Worker,
+        steered: Option<bool>,
+        is_over: bool,
+    ) -> Result<bool> {
+        if steered != Some(true) && !is_over {
+            return Ok(false);
+        }
+        let sql = format!(
+            "UPDATE plugin_runs SET steered=?4
+            WHERE {OF} AND steered IS NOT 1 AND steered IS NOT ?4"
+        );
+        let change = sqlx::query(&sql)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .bind(steered);
+        Ok(self.change(change).await?.rows_affected() == 1)
+    }
+
     /// Add what a plugin said since `after` to the log, together with the place to go on from. So
     /// no line is lost or there twice. False, with nothing added, if that place has moved, or if
     /// there are lines and it stays: the next call would bring them again.

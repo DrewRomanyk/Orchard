@@ -222,7 +222,8 @@
           "description": "Helpers of the agent that run now. Zero only if the runner knows that there is none.",
           "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
         },
-        "commands": { "description": "Commands in the background now. Zero only if the runner knows that there is none.", "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] }
+        "commands": { "description": "Commands in the background now. Zero only if the runner knows that there is none.", "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+        "steered": { "description": "Whether a person wrote to this agent in the runner's own product during this run. False only if the runner read everything that was written so far.", "oneOf": [{ "type": "boolean" }, { "type": "null" }] }
       }
     },
     "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
