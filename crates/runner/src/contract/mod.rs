@@ -1,5 +1,5 @@
-//! The contract between Orchard and whatever runs agents, as `contracts/runner` describes it.
-//! The Host ends runs of plugins through it. See decision 008 for the steps.
+//! See `contracts/runner`, and decision 008 for the steps. The Host ends runs of plugins through
+//! it.
 
 mod answers;
 mod bridge;
@@ -82,7 +82,7 @@ pub trait Runner: Send + Sync {
     }
 }
 
-/// Gives a request to the runner in this process. A separate program does the same with one line.
+/// A separate program does the same with one line.
 pub fn ask(runner: &dyn Runner, request: &Request, limit: &Limit) -> Result<Answer, NoAnswer> {
     Ok(match request {
         Request::Describe => Answer::Describe(runner.describe(limit)?),

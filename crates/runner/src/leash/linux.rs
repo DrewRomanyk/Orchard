@@ -145,7 +145,6 @@ impl Leash {
         !read.is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
     }
 
-    /// Comes back once it is gone.
     pub(crate) fn wait(mut self) {
         while !self.is_gone() {
             let mut end = [PollFd::from_borrowed_fd(self.0.as_fd(), PollFlags::IN)];

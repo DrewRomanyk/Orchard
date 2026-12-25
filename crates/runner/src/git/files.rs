@@ -21,11 +21,11 @@ use crate::{
 /// Larger files are left out of a save, and named.
 const LARGEST: u64 = 50 * 1024 * 1024;
 const LISTED: usize = 50;
-/// How much a save may hold beyond what the project held before.
+/// Beyond what the project held before.
 const MORE_BYTES: u64 = 200 * 1024 * 1024;
 const MORE_FILES: usize = 20_000;
-/// The largest file of which lines are counted, since that reads it into the memory. As much as the
-/// page shows of all changes together.
+/// Counting lines reads the file into the memory. As much as the page shows of all changes
+/// together.
 const COUNTED: u64 = 2 * 1024 * 1024;
 /// What must stay free on the disk.
 const FREE: u64 = 2 * 1024 * 1024 * 1024;
@@ -36,7 +36,7 @@ pub struct LeftOut {
     /// Paths matched by a `.gitignore`, folders as one entry. At most 50 are named.
     pub ignored: Vec<String>,
     pub more_ignored: usize,
-    /// Everything else, which someone should look at.
+    /// Someone should look at these.
     pub other: Vec<(String, Reason)>,
 }
 
@@ -64,7 +64,6 @@ pub struct Snapshot {
     pub left_out: LeftOut,
 }
 
-/// What one path in the folder holds right now.
 enum Found {
     File { mode: &'static str, size: u64 },
     Nothing,
@@ -79,9 +78,9 @@ pub(super) struct Entry {
 }
 
 impl Project {
-    /// Turns the folder into a tree without running git inside it. Git only lists names here.
-    /// The bytes are read by us, never through a link, so a worker that swaps a folder for a
-    /// link while this runs cannot make the Host read a file outside.
+    /// Without running git inside the folder. Git only lists names here. The bytes are read by us,
+    /// never through a link, so a worker that swaps a folder for a link while this runs cannot make
+    /// the Host read a file outside.
     pub(super) fn snapshot(&self, folder: &Path, last: &Commit) -> Result<Snapshot> {
         let index = self.scratch("index");
         let stage = self.scratch("stage");
@@ -245,8 +244,7 @@ impl Project {
         })
     }
 
-    /// The files of a commit whose name, without its folders, is wanted. No links, and none whose
-    /// path a terminal would not show as it is.
+    /// Named without its folders. No links, and none whose path a terminal would not show as it is.
     pub fn files_named(
         &self,
         commit: &Commit,
@@ -335,7 +333,6 @@ fn lines(bytes: &[u8]) -> u64 {
     ends + u64::from(bytes.last().is_some_and(|last| *last != b'\n'))
 }
 
-/// Why a place is not in a commit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Misplaced {
     NoFile,
@@ -345,7 +342,6 @@ pub enum Misplaced {
     TooLarge,
 }
 
-/// A file of a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     pub path: String,
@@ -412,7 +408,7 @@ enum Submodule {
     Kept(Reason),
 }
 
-/// The worker's folder, read one step at a time so that no link is ever followed.
+/// Read one step at a time so that no link is ever followed.
 struct Root {
     root: OwnedFd,
     /// The folder of the last file, because files come sorted.

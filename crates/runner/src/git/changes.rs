@@ -9,7 +9,7 @@ use crate::{
     group::spawning,
 };
 
-/// With what changed in them. Of all others only the names are listed.
+/// Of all others only the names are listed.
 const FILES: usize = 500;
 const PATCH: usize = 64 * 1024;
 const PATCHES: usize = 2 * 1024 * 1024;
@@ -21,21 +21,19 @@ pub struct FileChange {
     pub removed: usize,
     /// Unified. `None` when the file is binary, or too large to show.
     pub patch: Option<String>,
-    /// What kind of file it is from now on, if that is news. A binary file has no other place that
-    /// says it.
+    /// Set if that is news. A binary file has no other place that says it.
     pub becomes: Option<Becomes>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Becomes {
-    /// It can be run.
     Program,
     Ordinary,
     Link,
 }
 
 impl Becomes {
-    /// From how git lists a change: `:100644 100755 …`, with zeros for a file that is not there.
+    /// Git lists a change as `:100644 100755 …`, with zeros for a file that is not there.
     fn of(kind: &[u8]) -> Option<Self> {
         let kind = String::from_utf8_lossy(kind);
         let (old, rest) = kind.strip_prefix(':')?.split_once(' ')?;
@@ -54,11 +52,10 @@ impl Becomes {
 pub struct Changes {
     /// At most 500, in path order.
     pub files: Vec<FileChange>,
-    /// All others, without what changed in them.
+    /// Without what changed in them.
     pub more: Vec<ChangedName>,
 }
 
-/// The same as in [`FileChange`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedName {
     pub path: String,
@@ -88,7 +85,7 @@ impl From<Listed> for ChangedName {
 }
 
 impl Project {
-    /// What changed between two commits. A renamed file shows as one removed and one added.
+    /// A renamed file shows as one removed and one added.
     pub fn changes(&self, from: &Commit, to: &Commit) -> Result<Changes> {
         let counted = self.diff(&["--numstat", "-z"], from, to).run(b"")?;
         let kinds = self.diff(&["--raw", "-z"], from, to).run(b"")?;
@@ -189,7 +186,6 @@ impl Project {
             line.clear();
         }
         if early {
-            // It is still writing patches nobody will see.
             let _ = child.kill();
         }
         let complete = child.wait()?.success();

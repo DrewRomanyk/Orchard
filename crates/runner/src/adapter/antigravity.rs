@@ -21,7 +21,6 @@ use crate::{
 /// Google's Antigravity CLI. Checked with agy 1.6.1.
 pub struct Antigravity {
     pub program: PathBuf,
-    /// The owner's home folder, where its own setup is.
     pub home: PathBuf,
 }
 
@@ -33,13 +32,12 @@ const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_St
 /// time after the run, and no setting leaves them out.
 const HOOK: &str = include_str!("antigravity-hook.sh");
 
-/// What the hook says when it refuses.
 const REFUSED: &str = "Orchard does not allow this. Go on without it.";
 
 /// What the hook reads a call with. The first is part of macOS, the second a package on Linux.
 const HOOK_READERS: [&str; 2] = ["/usr/bin/plutil", "/usr/bin/jq"];
 
-/// Tools that look at files. The log says at which.
+/// The log says at which files.
 const READS: &[&str] = &[
     "read_file",
     "view_file",
@@ -52,7 +50,6 @@ const READS: &[&str] = &[
 /// refuses it. Models try it anyway and go on without it.
 const NOTES: &str = "update_steps";
 
-/// Tools that stay in the folder and need no more than their name in the log.
 const LOCAL: &[&str] = &[
     "command_status",
     "manage_task",
@@ -177,7 +174,7 @@ impl Antigravity {
         (!servers.is_empty()).then(|| WhyNot::definite(servers_in_the_way(&servers)))
     }
 
-    /// The names in the owner's own file. `None` if it is there and cannot be understood.
+    /// `None` if the file is there and cannot be understood.
     fn servers_in_file(&self) -> Option<Vec<String>> {
         let text = match fs::read_to_string(self.home.join(".gemini/config/mcp_config.json")) {
             Ok(text) if text.trim().is_empty() => return Some(vec![]),
@@ -212,7 +209,6 @@ impl Antigravity {
         self.own_files().map(WhyNot::definite)
     }
 
-    /// What its files say about hooks and rules.
     fn own_files(&self) -> Option<&'static str> {
         if fs::symlink_metadata(self.home.join(".gemini/config/hooks.json")).is_ok() {
             return Some("Antigravity has hooks, which one run cannot turn off");

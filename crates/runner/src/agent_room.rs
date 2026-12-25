@@ -1,5 +1,4 @@
-//! A closed room around the program of a plugin, held by a guard of Orchard's own. See the README
-//! of the runner contract for what belongs in it.
+//! See the README of the runner contract for what belongs in such a room.
 
 use std::{
     collections::BTreeMap,
@@ -25,13 +24,13 @@ use crate::{
     way_out::{DOOR, Route, Secret, Tools, WayOut, allows, is_another, local, proxies},
 };
 
-/// In the run's private folder. Written before anything starts, and never replaced. So a run gets
-/// one room at most, and none once it was ended.
+/// Written before anything starts, and never replaced. So a run gets one room at most, and none
+/// once it was ended.
 const NOTE: &str = "room.json";
 
 #[derive(Serialize, Deserialize)]
 struct Note {
-    /// The folder of the run, so that no other run's note counts here.
+    /// So that no other run's note counts here.
     run: PathBuf,
     /// `None` if the run was ended before it had a room.
     guard: Option<Recorded>,
@@ -65,26 +64,24 @@ impl Note {
     }
 }
 
-/// What one room is made of. All paths are real ones.
+/// All paths are real ones.
 pub struct Needs<'a> {
     pub plan: &'a RoomPlan,
-    /// What the owner agreed to.
     pub confirmed: &'a RoomPlan,
     /// Orchard's own folders and those of the other plugins.
     pub closed: &'a [&'a Path],
     pub run: &'a RunFolder,
-    /// The worker's own.
     pub folder: &'a Path,
     pub scratch: &'a Path,
-    /// What the plugin prepared as the home folder of the program.
+    /// The plugin prepared it.
     pub home: &'a Path,
-    /// What this run may read besides: its tools, and the folder with its token. The folders around a
-    /// single file are not the owner's own in there. See [`RunFolder::write_token_for_room`].
+    /// Its tools, and the folder with its token. The folders around a single file are not the
+    /// owner's own in there. See [`RunFolder::write_token_for_room`].
     pub readable: &'a [PathBuf],
-    /// For each server of the plan, the way that the owner confirmed.
+    /// As the owner confirmed it for each server of the plan.
     pub routes: &'a BTreeMap<String, Route>,
-    /// The owner's proxy, a name with a port, also if all servers are reached without it. No program
-    /// in the room gets there.
+    /// A name with a port, also if all servers are reached without it. No program in the room gets
+    /// there.
     pub proxy: Option<&'a str>,
     pub tools: Tools,
 }
@@ -94,8 +91,7 @@ pub struct Needs<'a> {
 pub struct AgentRoom(Sandbox);
 
 impl AgentRoom {
-    /// Builds one, and refuses with one reason if that does not work. `private` is Orchard's private
-    /// folder. `helper` is the same as for [`AgentRoom::start`].
+    /// `private` is Orchard's private folder. `helper` is the same as for [`AgentRoom::start`].
     pub fn try_out(private: &Path, helper: &GuardCommand) -> Result<Self> {
         Sandbox::for_agents(private, helper).map(Self)
     }
@@ -117,15 +113,14 @@ impl AgentRoom {
         Ok(home)
     }
 
-    /// Whether a room can reach a server that way. `own` is the port of the Host.
+    /// `own` is the port of the Host.
     pub fn allows_server(server: &str, route: &Route, own: u16) -> Result<()> {
         allows(server, route, own)
     }
 
-    /// Looks at everything again and starts the room. `helper` is how to run
-    /// [`crate::in_room::main`], such as `orchard room`. Whatever comes of it, [`end_room`] says
-    /// afterwards whether something is left. That this worked does not mean that the program is
-    /// ready. A run gets one room at most.
+    /// Looks at everything again. `helper` is how to run [`crate::in_room::main`], such as `orchard
+    /// room`. Whatever comes of it, [`end_room`] says afterwards whether something is left. That
+    /// this worked does not mean that the program is ready.
     pub fn start(
         &self,
         needs: &Needs<'_>,
@@ -211,7 +206,6 @@ fn not_in_a_room(error: NoAnswer) -> Error {
     }
 }
 
-/// Every server of the plan with the way there.
 fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {
     let one = |server: &str| {
         let Some(route) = needs.routes.get(server) else {

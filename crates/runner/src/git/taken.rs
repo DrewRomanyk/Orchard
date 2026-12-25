@@ -1,5 +1,5 @@
-//! What somebody took out of the base branch again after it was merged. Without a look at that, the
-//! next commit of the task would bring only what came later, and nobody would hear of the rest.
+//! Without a look at what somebody took out of the base branch again, the next commit of the task
+//! would bring only what came later, and nobody would hear of the rest.
 
 use std::{
     collections::BTreeSet,
@@ -10,10 +10,9 @@ use std::{
 use super::{Commit, Project, files::shown};
 use crate::error::Result;
 
-/// Paths as git names them.
+/// As git names them.
 pub(super) type Names = BTreeSet<Vec<u8>>;
 
-/// A commit that was sent for a task before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
     /// Its work is everything since this one.
@@ -59,7 +58,7 @@ impl Project {
         })
     }
 
-    /// The same as git names them, and the files that it cannot tell about.
+    /// As git names them, with the files that it cannot tell about.
     pub(super) fn gone(
         &self,
         limit: Duration,
@@ -120,7 +119,7 @@ impl Project {
         })
     }
 
-    /// The files that are not the same in two commits or trees. `objects` has what is not here.
+    /// `objects` has what is not here.
     pub(super) fn differ(&self, objects: Option<&Path>, one: &str, other: &str) -> Result<Names> {
         let mut git = self.git();
         if let Some(objects) = objects {

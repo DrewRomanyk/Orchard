@@ -22,8 +22,8 @@ pub(crate) fn spawning(command: &mut Command) -> io::Result<Child> {
     command.spawn()
 }
 
-/// What a program of the system lists. An error if it does not end in time. It stays in the group
-/// of whoever asks, so the leash does not take it for a part of the check that moved away.
+/// An error if it does not end in time. It stays in the group of whoever asks, so the leash does
+/// not take it for a part of the check that moved away.
 pub(crate) fn listed(command: &mut Command, limit: Duration) -> io::Result<Output> {
     let end = Instant::now() + limit;
     let quiet = command.stdin(Stdio::null()).stderr(Stdio::null());
@@ -62,8 +62,8 @@ pub(crate) fn runs(pid: u32) -> bool {
     pid.is_some_and(|pid| rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
 }
 
-/// Whether this child has ended. It is not collected, so its number, which is also its group's,
-/// cannot become somebody else's yet. An error means that nobody knows, and is no end.
+/// The child is not collected, so its number, which is also its group's, cannot become somebody
+/// else's yet. An error means that nobody knows, and is no end.
 pub(crate) fn has_ended(child: u32) -> io::Result<bool> {
     Ok(peek(child, WaitIdOptions::EXITED)?)
 }
@@ -95,14 +95,13 @@ const KILL_GRACE: Duration = Duration::from_secs(5);
 pub struct Recorded {
     /// The guard's process ID, which is also the group's.
     pub group: u32,
-    /// When the guard started, in the words of this system. A reused ID has another start.
+    /// In the words of this system. A reused ID has another start.
     pub started: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Running,
-    /// No process of the group is left.
     Gone,
     /// The number now belongs to something else, so the group is gone.
     Reused,
@@ -131,7 +130,6 @@ pub struct Seen {
 }
 
 impl Stopped {
-    /// Everything that is left is known to belong to the worker.
     pub(crate) fn left(known: Vec<Seen>) -> Self {
         Self {
             confirmed: known.is_empty(),
@@ -267,7 +265,6 @@ impl Table {
         Self::of(all)
     }
 
-    /// Only these processes.
     #[cfg(target_os = "linux")]
     fn of(all: impl Iterator<Item = io::Result<u32>>) -> io::Result<Self> {
         let own = rustix::process::getuid().as_raw();
@@ -352,7 +349,6 @@ impl Table {
         above
     }
 
-    /// Everything that descends from a process.
     pub fn below(&self, pid: u32) -> Vec<Seen> {
         let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
         for (id, process) in &self.0 {
@@ -461,8 +457,8 @@ impl Table {
         members.map(|one| one.id).collect()
     }
 
-    /// The members of a session, which is called after its first process. They keep that number from
-    /// others as long as one of them is left, also in groups of their own and without a parent.
+    /// The session is called after its first process. They keep that number from others as long as
+    /// one of them is left, also in groups of their own and without a parent.
     #[cfg(not(target_os = "linux"))]
     fn session(&self, first: u32) -> Vec<Seen> {
         let is_in = |id: u32| {
@@ -486,7 +482,7 @@ impl Table {
         self.0.get(&pid).map(|p| p.started.as_str())
     }
 
-    /// The only one, if there is just one.
+    /// None if there are several.
     #[cfg(target_os = "linux")]
     pub fn child_of(&self, parent: u32) -> Option<u32> {
         let mut children = self.0.iter().filter(|(_, p)| p.parent == parent);
@@ -563,7 +559,7 @@ fn boot_of(started: &str) -> &str {
     ticks(started).map_or("", |(_, boot)| boot)
 }
 
-/// One process, or `None` if it has ended, and whose it is.
+/// `None` if it has ended. Also whose it is.
 #[cfg(target_os = "linux")]
 fn read_stat(pid: u32, boot: &str) -> io::Result<(Option<Process>, u32)> {
     let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
@@ -719,7 +715,6 @@ impl Tree {
         members
     }
 
-    /// Those seen outside the group so far.
     pub fn outside(&self) -> Vec<Seen> {
         let outside = self.outside.iter();
         outside
@@ -826,7 +821,6 @@ fn starts_are_compared_by_the_calendar() {
 mod number_tests {
     use super::*;
 
-    /// A process, its parent, its group and when it began.
     fn table(of: &[(u32, u32, u32, &str)]) -> Table {
         let of = of.iter().map(|(id, parent, group, started)| {
             let process = Process {
@@ -999,7 +993,6 @@ mod tests {
         assert!(!child.wait().unwrap().success());
     }
 
-    /// Who started whom: a number, its parent and when it began.
     fn family(of: &[(u32, u32, u64)]) -> Table {
         let of = of.iter().map(|(id, parent, began)| {
             let process = Process {

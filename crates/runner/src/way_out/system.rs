@@ -3,7 +3,6 @@
 #[cfg(target_os = "linux")]
 pub(super) use linux::{begin, interfaces};
 
-/// One address of an interface of this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Interface {
     pub own: std::net::IpAddr,

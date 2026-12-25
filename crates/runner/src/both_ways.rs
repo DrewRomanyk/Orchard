@@ -1,5 +1,4 @@
-//! What the two doors of a room share: bytes on their way through Orchard, between somebody who
-//! opened a connection and a server.
+//! What the two doors of a room share.
 
 use std::{
     io::{self, Read, Write},
@@ -24,7 +23,7 @@ pub(crate) const LOOK: Duration = Duration::from_secs(2);
 /// How long the two sides have. As long as whoever sends is there, the server may pause however long
 /// it likes.
 pub(crate) struct Until<F> {
-    /// What the system says of a sender that has left, besides that the connection failed.
+    /// Besides that the connection failed.
     pub says: PollFlags,
     /// For what the system does not say by itself.
     pub has_left: F,
@@ -34,8 +33,8 @@ pub(crate) struct Until<F> {
     pub last_words: Option<Duration>,
 }
 
-/// Comes back when nothing goes through any more, and says how much went to the server and back.
-/// `all_sent` is called when the server has the whole upload, or its system will get it by itself.
+/// Says how much went to the server and back. `all_sent` is called when the server has the whole
+/// upload, or its system will get it by itself.
 pub(crate) fn both_ways<F: Fn(&TcpStream) -> bool + Send + 'static>(
     one: &Arc<TcpStream>,
     server: &Arc<TcpStream>,
@@ -81,7 +80,7 @@ pub(crate) fn both_ways<F: Fn(&TcpStream) -> bool + Send + 'static>(
     Ok((there.join().unwrap_or_default(), got))
 }
 
-/// Passes everything on, one way. How much, and whether that is all: then `to` gets a proper end.
+/// One way. How much, and whether that is all: then `to` gets a proper end.
 fn pass(
     mut from: &TcpStream,
     to: &TcpStream,
@@ -111,14 +110,13 @@ fn pass(
     }
 }
 
-/// Breaks this connection off, so that nobody takes a part for the whole.
+/// So that nobody takes a part for the whole.
 pub(crate) fn cut(to: &TcpStream) {
     if connect_unspec(to).is_err() {
         let _ = to.shutdown(Shutdown::Both);
     }
 }
 
-/// Waits until this connection has failed or is over in both directions, but at most so long.
 fn says(from: &TcpStream, limit: Option<Duration>) -> io::Result<()> {
     let limit = limit.map(Timespec::try_from).transpose();
     let limit = limit.map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -196,7 +194,7 @@ pub(crate) mod tests {
 
     const SHORT: Duration = Duration::from_secs(3);
 
-    /// Two ends of one connection. If it is narrow, a pause of the second one is soon felt.
+    /// If it is narrow, a pause of the second one is soon felt.
     pub(crate) fn pair(is_narrow: bool) -> (TcpStream, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         if is_narrow {
@@ -241,7 +239,6 @@ pub(crate) mod tests {
 
     type Passed = JoinHandle<(u64, u64)>;
 
-    /// Something is on its way from the first to the last, and the last one reads nothing yet.
     fn upload<F: Fn(&TcpStream) -> bool + Send + 'static>(
         until: Until<F>,
         is_narrow: bool,
