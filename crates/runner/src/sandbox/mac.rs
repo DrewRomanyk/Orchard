@@ -47,6 +47,15 @@ pub(super) fn try_agent(_: &Sandbox, _: &GuardCommand) -> Result<()> {
     refused(NEEDS_LINUX)
 }
 
+pub(super) fn try_tool(_: &Sandbox, _: &GuardCommand) -> Result<()> {
+    refused(NEEDS_LINUX)
+}
+
+pub(super) fn tool_command(_: &Sandbox, _: &Path) -> (PathBuf, Vec<PathBuf>) {
+    // Nobody gets this far, because the try before it always refuses.
+    ("/usr/bin/false".into(), Vec::new())
+}
+
 const NEEDS_LINUX: &str = "that needs Linux with bubblewrap.";
 
 pub(super) fn agent_command(

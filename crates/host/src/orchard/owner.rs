@@ -235,7 +235,7 @@ pub(super) fn new_phase(phase: &orchard_packs::Phase) -> NewPhase<'_> {
     }
 }
 
-fn needs_words(what: &str, text: &str) -> Reply<()> {
+pub(super) fn needs_words(what: &str, text: &str) -> Reply<()> {
     if text.trim().is_empty() {
         let message = format!("{what} is empty.");
         return Err(Refusal::new(Problem::Invalid, message));
@@ -244,7 +244,7 @@ fn needs_words(what: &str, text: &str) -> Reply<()> {
 }
 
 /// Counts as a browser does, so that the page can say the same before the tap.
-fn fits(what: &str, text: &str, most: usize) -> Reply<()> {
+pub(super) fn fits(what: &str, text: &str, most: usize) -> Reply<()> {
     let long = text.encode_utf16().count();
     if long <= most {
         return Ok(());
@@ -432,7 +432,7 @@ impl Orchard {
         }
     }
 
-    async fn log_of(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+    pub(super) async fn log_of(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         let lines = match part.after {
             Some(after) => self.store.log_after(SPACE, phase, after, LOG_LINES).await?,
             None => {
@@ -613,6 +613,10 @@ impl OwnerDesk for Orchard {
 
     async fn newer_base(&self, phase: &str, of: &str, save: i64) -> Reply<WouldBring> {
         self.would_bring(phase, of, save).await
+    }
+
+    async fn review_text(&self, task: &str) -> Reply<ReviewText> {
+        self.text_of_review(task).await
     }
 
     async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
@@ -1234,11 +1238,15 @@ impl OwnerDesk for Orchard {
             phases: &phases,
         };
         let _turn = self.owner_turn.lock().await;
-        let done = self.store.create_task(tap, task);
+        let done = self.store.create_task(tap, task, new.draft);
         let id = match did(done.await?)? {
             Did::Now(id) | Did::Before(id) => id,
         };
         self.changed();
+        if new.draft.is_some() {
+            // It waits no more, and that belongs to no task.
+            self.everything_changed();
+        }
         self.full_task(&id).await
     }
 
@@ -1701,12 +1709,75 @@ impl OwnerDesk for Orchard {
         Ok(self.show_account(&self.account(account).await?))
     }
 
+    async fn threads(&self) -> Reply<Vec<Thread>> {
+        self.all_threads().await
+    }
+
+    async fn thread(&self, thread: &str) -> Reply<Thread> {
+        self.show_thread(thread).await
+    }
+
+    async fn thread_talk(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
+        self.talk_in(thread, part).await
+    }
+
+    async fn thread_log(&self, thread: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        self.log_in(thread, part).await
+    }
+
+    async fn start_thread(&self, owner: &str, start: StartThread) -> Reply<Thread> {
+        self.begin_thread(owner, start).await
+    }
+
+    async fn write_in_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        write: WriteInThread,
+    ) -> Reply<Thread> {
+        self.write_there(owner, thread, write).await
+    }
+
+    async fn stop_thread(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
+        self.stop_there(owner, thread, stop).await
+    }
+
+    async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {
+        self.see_there(thread, see.newest).await
+    }
+
     async fn readers(&self) -> Reply<Vec<Reader>> {
         self.show_readers().await
     }
 
     async fn allow_reader(&self, owner: &str, allow: AllowReader) -> Reply<Vec<Reader>> {
         self.let_read(owner, &allow).await
+    }
+
+    async fn drafts(&self) -> Reply<Vec<Draft>> {
+        self.show_drafts().await
+    }
+
+    async fn let_draft(&self, owner: &str, reader: &str, set: LetDraft) -> Reply<Vec<Reader>> {
+        self.let_leave(owner, reader, &set).await
+    }
+
+    async fn opened_draft(
+        &self,
+        owner: &str,
+        draft: &str,
+        opened: OpenedDraft,
+    ) -> Reply<Vec<Draft>> {
+        self.has_opened(owner, draft, &opened).await
+    }
+
+    async fn throw_away_draft(
+        &self,
+        owner: &str,
+        draft: &str,
+        throw: ThrowAwayDraft,
+    ) -> Reply<Vec<Draft>> {
+        self.throw_away(owner, draft, &throw).await
     }
 
     async fn take_back_reader(

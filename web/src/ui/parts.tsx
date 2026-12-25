@@ -20,15 +20,17 @@ const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
  * A button that asks the Host for something, with everything that belongs to it: what changed since
  * the owner read it, why it cannot be used, and what the Host said. It hands over the facts the
  * owner read, and nothing newer. It stays focusable while it cannot be used, so the reason can be
- * read. `off` is that reason. `sending` is what it says meanwhile, and `late` what it says instead after a
+ * read. `off` is that reason. `about` is the ID of a heading
+ * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
  * few seconds, for something that can take long.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, look = "plain", sending = "Sending…", late }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", sending = "Sending…", late }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
   off?: string | false | undefined;
+  about?: string;
   look?: "go" | "plain" | "stop";
   sending?: string | undefined;
   late?: string | undefined;
@@ -57,7 +59,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
         type="button"
         className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
-        aria-describedby={reason ? id : undefined}
+        aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
         // A key that is still held down was meant for whatever had the focus before.
         onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
         onPointerDown={() => { early.current = moved(); }}
@@ -144,12 +146,12 @@ export function Place({ id }: { id: string }) {
 }
 
 /** A creation nobody confirmed. The form stays as it was sent until the Host says what happened. */
-export function Unsure({ path, what, where }: { path: string; what: string; where: string }) {
+export function Unsure({ at, what, where }: { at: string; what: string; where: string }) {
   const host = useHost();
   return (
     <div className="note">
       <p>It is not known whether this {what} was created. Send it again to find out. It will not be created twice.</p>
-      <button type="button" className="link" onClick={() => host.forget(path)}>Change it and add another one</button>
+      <button type="button" className="link" onClick={() => host.forget(at)}>Change it and add another one</button>
       <p className="quiet">Look in {where} first. If it is already there, you would have two.</p>
     </div>
   );
@@ -197,7 +199,7 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
 }
 
 /** A page about one thing. If that cannot be shown, the page says so in its heading and has a way back. */
-export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative"; children: (value: T) => ReactNode }) {
+export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread"; children: (value: T) => ReactNode }) {
   if (of.value === undefined && of.refusal) {
     const { error, message } = of.refusal;
     return error === "not_found" ? <Missing title={`This ${name} does not exist`} /> : <Missing title={`This ${name} cannot be shown`} why={message} />;
@@ -206,11 +208,12 @@ export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task
 }
 
 /** Stands where a page would be that is not there. */
-export function Missing({ title, why }: { title: string; why?: string }) {
+export function Missing({ title, why, children }: { title: string; why?: string | undefined; children?: ReactNode }) {
   return (
     <div className="page">
       <Title name="Not found">{title}</Title>
       {why && <p><Inert text={why} /></p>}
+      {children}
       <p><a href={NEEDS_YOU}>Go to what needs you</a></p>
     </div>
   );
@@ -264,23 +267,28 @@ export function CommandWords({ command }: { command: string[] }) {
   );
 }
 
-/** Something for another program, with a button that copies it. Where a browser does not allow that, the button selects it. */
-export function ToCopy({ text, what }: { text: string; what: string }) {
-  const box = useRef<HTMLElement>(null);
+/** What became of copying. If the browser refuses it, `select` marks the text for the owner's own keys. */
+export function useCopy(select: () => void): [said: string | undefined, copy: (text: string) => Promise<void>] {
   const [said, say] = useState<string>();
-  const copy = async () => {
+  return [said, async (text) => {
     try {
       await navigator.clipboard.writeText(text);
       say("Copied.");
     } catch {
-      if (box.current) getSelection()?.selectAllChildren(box.current);
+      select();
       say("It is selected now, so you can copy it yourself.");
     }
-  };
+  }];
+}
+
+/** Something for another program, with a button that copies it. Where a browser does not allow that, the button selects it. */
+export function ToCopy({ text, what }: { text: string; what: string }) {
+  const box = useRef<HTMLElement>(null);
+  const [said, copy] = useCopy(() => { if (box.current) getSelection()?.selectAllChildren(box.current); });
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <code ref={box}><Inert text={text} /></code>
-      <Button variant="outline" size="sm" onClick={() => void copy()}>Copy {what}</Button>
+      <Button variant="outline" size="sm" onClick={() => void copy(text)}>Copy {what}</Button>
       <span className="text-sm text-muted-foreground" role="status">{said}</span>
     </div>
   );

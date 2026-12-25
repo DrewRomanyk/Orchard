@@ -132,8 +132,12 @@ words! {
     enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
     /// - `clear`: nothing has to be repaired before going on.
-    /// - `findings`: something has to be, or could not be checked. `gaps` names each one.
+    /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// - `blocks`: it must not be taken like this.
+    /// - `matters`: it should be repaired.
+    /// - `small`: it can stay, also beside the word `clear`.
+    enum Weight { Blocks, Matters, Small, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
     enum AcceptNeed { ChecksPassed, IndependentReview, }
@@ -161,6 +165,8 @@ words! {
     /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
     /// `with_lead` means that the run that goes on has read it.
     enum TalkState { Waits, WithLead, Answered, }
+    /// Who wrote in a thread.
+    enum Speaker { Owner, Agent, }
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
@@ -529,6 +535,8 @@ sent! {
         left_out: LeftOut,
         /// What the owner can go on without now.
         rest: Rest,
+        /// The connected tool that wrote its first text, by the owner's name for it.
+        drafted_by: String,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
     }
@@ -879,10 +887,10 @@ sent! {
         /// Absent if the owner chose nothing.
         asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
-        /// log shows. Absent before the first time, and for a Lead. An open page hears of it once a
-        /// minute at least. A long command gives no sign, and a tool that tries again after an
-        /// error of its provider gives one. So minutes of silence are no proof that it hangs, and
-        /// a sign is none that it gets on.
+        /// log shows. Absent before the first time, for a Lead and in a thread. An open page hears of
+        /// it once a minute at least. A long command gives no sign, and a tool that tries again
+        /// after an error of its provider gives one. So minutes of silence are no proof that it
+        /// hangs, and a sign is none that it gets on.
         last_sign: String,
         ended_at: String,
         ending: Ending,
@@ -959,6 +967,28 @@ sent! {
         test_it: TestIt,
         /// Present if its phase is the independent review.
         review: Reviewed,
+        /// What the review of a pull request found, the heaviest first. Absent if it has no such list.
+        findings: Vec<Finding>,
+    }
+
+    /// Words of a reviewer who read what somebody else wrote. The place was in the reviewed commit.
+    #[derive(Deserialize)]
+    struct Finding {
+        weight: Weight,
+        /// What is wrong and who it hurts.
+        text: String,
+        /// How the reviewer knows.
+        evidence: String,
+        ;
+        place: FoundAt,
+    }
+
+    #[derive(Deserialize)]
+    struct FoundAt {
+        file: String,
+        ;
+        /// Of the whole file, from 1.
+        line: u64,
     }
 
     /// Who has a result that the owner lets the Lead accept. The owner may decide it in any case.
@@ -969,6 +999,8 @@ sent! {
         because: String,
         /// What the Lead wrote when it left it to the owner.
         note: String,
+        /// What the Lead would ask the worker to change. The worker gets only what the owner sends.
+        repair: String,
     }
 
     /// What one worker says, and never a check that passed. So show who said it.
@@ -1116,6 +1148,11 @@ sent! {
         /// The projects in which a list of new tasks waits for the owner.
         /// `GET /api/projects/:id/proposals` has it.
         proposals: Vec<Id>,
+        /// The threads in which a message waits for a tap of the owner. See `Thread.waits`.
+        threads: Vec<Id>,
+        /// The numbers of the drafts of connected tools that wait for the owner. `GET /api/drafts`
+        /// has them.
+        drafts: Vec<i64>,
         /// The paused projects in which something waits that would ask otherwise. None of it is in
         /// the numbers and lists above.
         paused: Vec<WaitsThere>,
@@ -1130,7 +1167,8 @@ sent! {
     }
 
     /// A connected tool: any tool that the owner lets read what needs them and how every project
-    /// stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+    /// stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
+    /// read the file that `command` names can do the same.
     struct Reader {
         id: Id,
         name: String,
@@ -1140,9 +1178,87 @@ sent! {
         /// Its file has no credential that counts, because Orchard could not write it at its last
         /// start or somebody changed it. It reads nothing until the owner connects it again.
         cut_off: bool,
+        /// The owner lets it leave drafts of new tasks.
+        may_draft: bool,
+        /// Goes up with each tap about that. Send it back with the next one.
+        choice: i64,
+        /// How many of its drafts wait for the owner. Taking the tool back throws them away.
+        drafts: i64,
         ;
         /// Absent if it did not read since Orchard started. Nobody writes that down.
         last_used_at: String,
+    }
+
+    /// The owner writes, an agent answers, and it goes on. It belongs to no project, and its agent
+    /// sees none. Only the owner's tap starts a run in it, and each run reads the talk anew.
+    struct Thread {
+        id: Id,
+        /// The first line of its first message, which is what the page calls it.
+        begins: String,
+        /// The number of its last message, and when that was written.
+        newest: i64,
+        at: String,
+        /// `stopped` says that the last run did not end normally, also if the owner stopped it.
+        status: LeadStatus,
+        /// Orchard still cleans up after the last run, so no other one can start yet. That takes a
+        /// moment. If it takes long, the log says why.
+        is_ending: bool,
+        /// The next run needs the owner to say that they looked at what the last one did.
+        needs_review: bool,
+        /// An agent wrote something that the owner did not have on screen yet, on any device. Never
+        /// for the owner's own words.
+        unread: bool,
+        /// The newest one.
+        run: Run,
+        ;
+        /// A message of the owner has no answer, no agent is at work and nothing of the last run is
+        /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
+        /// for it. This is when the owner wrote the oldest of them.
+        waits: String,
+    }
+
+    struct ThreadMessage {
+        n: i64,
+        from: Speaker,
+        /// The owner's name, or the ID of the account that the agent ran on.
+        by: String,
+        at: String,
+        text: String,
+        ;
+        /// Only for the owner's. `with_lead` means that the agent at work has read it.
+        state: TalkState,
+    }
+
+    /// A new task that a connected tool wrote down. It is only a text until the owner creates a task
+    /// with it. The tool also reads what workers wrote, so any of this can be their idea.
+    struct Draft {
+        number: i64,
+        reader_id: Id,
+        /// The owner's name for the tool.
+        tool: String,
+        /// What the tool named. The project can be paused by now, or not be there any more.
+        project_id: Id,
+        title: String,
+        outcome: String,
+        at: String,
+        /// It is thrown away then, if the owner does not open it before.
+        goes_at: String,
+        mentions: Mentions,
+        ;
+        /// Absent if the tool wrote none.
+        design: String,
+    }
+
+    /// What an outcome and a design say about Money, Permissions, Personal data and Release. It is
+    /// shown and decides nothing.
+    struct Mentions {
+        /// Something stands under these headings.
+        under: Vec<String>,
+        /// These words stand somewhere, in a text whose headings nobody can tell for certain.
+        somewhere: Vec<String>,
+        /// Nobody can tell the headings for certain, so one can say something that is in neither
+        /// list. Also without this, two empty lists do not mean that it says nothing.
+        unclear: bool,
     }
 
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
@@ -1507,8 +1623,8 @@ sent! {
         ;
         /// Present if it is the independent review, which ends with a word.
         review: bool,
-        /// Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
-        /// acts on it: the owner accepts every result.
+        /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
+        /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
     }
 
@@ -1541,8 +1657,12 @@ sent! {
         ;
         /// The account that the Lead has to work on. Absent if it accepts nothing.
         lead_account_id: Id,
-        /// The owner took it back. It counts for nothing.
+        /// Since then it counts for nothing: the owner took it back, gave the project another Lead
+        /// or none, or the Lead's account is gone or has other settings.
         ended_at: String,
+        /// `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
+        /// again sends it. Absent if the workflow is gone.
+        fingerprint: String,
     }
 
     /// One text, or one list of names, of a workflow or of a skill that it names.
@@ -1676,6 +1796,18 @@ sent! {
         conflicts: Vec<String>,
     }
 
+    /// What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
+    /// Each part is Markdown in which no word of the reviewer does anything on GitHub.
+    struct ReviewText {
+        /// Which commit it is about, and what the review says.
+        start: String,
+        /// The summary, each finding with the heaviest first, and what could not be checked. If
+        /// `Review.whose` is `others_copy`, the owner chooses each one.
+        parts: Vec<String>,
+        /// That a model wrote it.
+        end: String,
+    }
+
     /// The words of a pull request at GitHub. Somebody else can have written them.
     struct StaysThere { title: String, text: String, }
 
@@ -1683,9 +1815,10 @@ sent! {
     struct Refusal { error: Problem, message: String, }
 
     struct Changed {
-        /// Load these again. An empty list means load everything again.
+        /// Load these again. If all three are empty, load everything again.
         tasks: Vec<Id>,
         projects: Vec<Id>,
+        threads: Vec<Id>,
     }
 }
 
@@ -1921,9 +2054,12 @@ received! {
         phases: Vec<AcceptBy>,
         /// The account of the project's Lead on screen, if the Lead accepts anything.
         lead_account_id: Option<Id>,
-        /// The number of the workflow's newest setting on screen, also if it was taken back.
-        was: Option<i64>,
+        /// The workflow's newest setting on screen, also if it had ended.
+        was: Option<SeenSetting>,
     }
+
+    /// Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there.
+    struct SeenSetting { number: i64, ended: bool, }
 
     /// The owner accepts everything again. What the Lead accepted before stays.
     struct TakeBackAccepts {
@@ -2046,6 +2182,8 @@ received! {
         /// `Workflow.fingerprint` as it was on screen.
         fingerprint: String,
         design: String,
+        /// The draft that the owner began with. It ends with this.
+        draft: Option<i64>,
     }
 
     struct NewRevision {
@@ -2455,6 +2593,43 @@ received! {
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }
 
+    /// Begins a thread and starts its agent with the same tap.
+    struct StartThread {
+        request_id: RequestId,
+        text: String,
+        account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+    }
+
+    /// Starts the agent with the same tap, unless one is at work. Then the message waits for it.
+    struct WriteInThread {
+        request_id: RequestId,
+        /// Left out, the tap only starts an agent for the messages that have no answer.
+        text: Option<String>,
+        /// The account that this may start, which can be another one than before.
+        account_id: Id,
+        /// `Account.signedIn` on screen. Not compared if an agent was at work, because nothing
+        /// starts. The same goes for `asks`.
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+        /// `Thread.run` on screen, and whether it was at work.
+        generation: i64,
+        working: bool,
+        /// `Thread.newest` on screen.
+        newest: i64,
+        /// The owner looked at what the last run did.
+        reviewed: bool,
+    }
+
+    /// The page showed the thread. It starts nothing and approves nothing.
+    struct SeeThread {
+        request_id: RequestId,
+        /// The last message that was on screen. What came after it stays unread.
+        newest: i64,
+    }
+
     struct AllowReader {
         request_id: RequestId,
         /// The owner's own words for it. One line of at most 100 characters.
@@ -2462,6 +2637,19 @@ received! {
     }
 
     struct TakeBackReader { request_id: RequestId, }
+
+    /// Whether a connected tool may leave drafts from now on. Those that it left stay.
+    struct LetDraft {
+        request_id: RequestId,
+        allow: bool,
+        /// `Reader.choice` as it was on screen.
+        choice: i64,
+    }
+
+    /// The owner has the draft before them, so its 30 days begin again.
+    struct OpenedDraft { request_id: RequestId, }
+
+    struct ThrowAwayDraft { request_id: RequestId, }
 
     struct AgreeToPlugin {
         request_id: RequestId,

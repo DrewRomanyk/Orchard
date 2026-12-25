@@ -17,6 +17,30 @@
       "description": "Only if your brief has `review`, and required then. `clear` if nothing has to be repaired before going on: `gaps` is empty then, and something small stands in `summary`. Otherwise `findings`, with each one in `gaps`, also what you should have looked at and could not. A command that cannot run inside a run is no gap and stands in `summary`.",
       "enum": ["clear", "findings"]
     },
+    "findings": {
+      "description": "Only for the review of a pull request: what it found, at most 50, the heaviest first. If there are more, say in `gaps` what is left out. Something `small` can stand beside `clear`, anything heavier needs `findings`.",
+      "type": "array", "maxItems": 50, "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["weight", "text", "evidence"],
+        "properties": {
+          "weight": { "description": "`blocks` if it must not be taken like this, `matters` if it should be repaired, `small` if it can stay.", "enum": ["blocks", "matters", "small"] },
+          "place": {
+            "description": "Where it is in the reviewed commit. Leave it out for what the pull request removed, what has no one place or a file whose name cannot be written, and name that in `text`.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file"],
+            "properties": {
+              "file": { "description": "Its real path from the top of the repository, as `git ls-files -z` gives it, without the quotes and escapes that git puts around some names.", "type": "string", "pattern": "\\S", "maxLength": 1024 },
+              "line": { "description": "Counted from 1 in the whole file at that commit, not in the difference.", "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+            }
+          },
+          "text": { "$ref": "#/$defs/text", "description": "What is wrong and who it hurts." },
+          "evidence": { "$ref": "#/$defs/text", "description": "How you know." }
+        }
+      }
+    },
     "handled": {
       "description": "IDs of the messages from take_messages that this work dealt with.",
       "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true

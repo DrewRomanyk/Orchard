@@ -399,6 +399,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .find_map(|phase| around.stuck(phase)),
         }),
         pace: design.plan.pace,
+        drafted_by: view.drafted_by.clone(),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
             .map(|shown| StartsShown {
@@ -785,14 +786,33 @@ fn result(result: &store::ResultView) -> PhaseResult {
             },
             because: some(&offer.because),
             note: some(&offer.note),
+            repair: some(&offer.repair),
         }),
         test_it: None,
+        findings: (!result.findings.is_empty())
+            .then(|| result.findings.iter().map(finding).collect()),
         review: result.review.map(|word| Reviewed {
             word: match word {
                 Says::Clear => ReviewWord::Clear,
                 Says::Findings => ReviewWord::Findings,
             },
             generation: result.generation,
+        }),
+    }
+}
+
+fn finding(one: &store::Finding) -> Finding {
+    Finding {
+        weight: match one.weight {
+            store::Weight::Blocks => Weight::Blocks,
+            store::Weight::Matters => Weight::Matters,
+            store::Weight::Small => Weight::Small,
+        },
+        text: one.text.clone(),
+        evidence: one.evidence.clone(),
+        place: (one.place.as_ref()).map(|(file, line)| FoundAt {
+            file: file.clone(),
+            line: *line,
         }),
     }
 }
@@ -1429,7 +1449,9 @@ fn may_ask(what: Asks, paused: &[String]) -> bool {
 pub struct More {
     pub leads: Vec<Id>,
     pub proposals: Vec<Id>,
+    pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
+    pub threads: Vec<Id>,
 }
 
 /// Everything that needs the owner. What a paused project would ask is only counted.
@@ -1458,6 +1480,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
     let asks: Vec<_> = asking.map(|(id, _)| id.clone()).collect();
     more.leads.retain(|project| may(project));
     more.proposals.retain(|project| may(project));
+    more.drafts.retain(|draft| may(&draft.project));
     for item in &mut items {
         let task = known.tasks.iter().find(|task| task.id == item.task_id);
         let Some(task) = task.filter(|_| item.section == Section::NeedsYou) else {
@@ -1475,6 +1498,8 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         plugins: count(more.plugins),
         leads: more.leads,
         proposals: more.proposals,
+        threads: more.threads,
+        drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
     }
 }

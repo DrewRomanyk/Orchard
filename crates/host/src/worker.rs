@@ -7,7 +7,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    desk::{Receipt, Reply, Role, Worker, WorkerDesk},
+    desk::{AnswerPart, ReadPart, Receipt, Reply, Role, Worker, WorkerDesk},
     guard::Sent,
     schema,
     server::{Access, App, Route},
@@ -73,8 +73,47 @@ async fn call<D: WorkerDesk>(
     let arguments = schema::whole_numbers(arguments);
     schema::check(&tool.contract(), &arguments)
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}. Nothing was done.")))?;
-    let told = perform(&*app.desk, &worker, call.as_str(), tool, arguments).await?;
+    let desk = &*app.desk;
+    if let Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan = tool {
+        return in_parts(desk, &worker, tool, read(arguments)?)
+            .await
+            .map(Json);
+    }
+    let told = perform(desk, &worker, call.as_str(), tool, arguments).await?;
     Ok(Json(said(told, tool, worker.role)))
+}
+
+/// What a tool answers that only reads. An agent tool can cut a long answer in the middle and
+/// Orchard does not hear of it, so each part but the last ends with how to get the next one.
+async fn in_parts<D: WorkerDesk>(
+    desk: &D,
+    worker: &Worker,
+    tool: Tool,
+    wanted: ReadPart,
+) -> Reply<Said> {
+    let part = wanted.part.unwrap_or(1);
+    let whole = match tool {
+        // Written again for each part, so that nobody goes on with an old one.
+        Tool::GetBrief => Some(tell(desk.brief(worker).await)?),
+        // News can come at any time, and it comes with the next call.
+        _ if part > 1 => None,
+        Tool::ReadPlan => Some(tell(desk.read_plan(worker).await)?),
+        _ => Some(tell(desk.take_messages(worker).await)?),
+    };
+    let given = desk.part_of(worker, tool, whole.as_deref(), part).await?;
+    let AnswerPart { text, part, of } = given;
+    if part == of {
+        return Ok(said(text, tool, worker.role));
+    }
+    Ok(Said {
+        text: format!(
+            "{text}\n\nThis was only part {part} of {of}. Call {} with `part`: {} for the next one \
+             before you do anything else.",
+            tool.name(),
+            part + 1
+        ),
+        ended: false,
+    })
 }
 
 /// The prompt can be lost in the same summary as the brief, so the tools that a run calls again and
@@ -111,12 +150,12 @@ async fn perform<D: WorkerDesk>(
     given: Value,
 ) -> Reply<String> {
     match tool {
-        Tool::GetBrief => tell(desk.brief(worker).await),
-        Tool::TakeMessages => tell(desk.take_messages(worker).await),
+        Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan => {
+            unreachable!("it is read in parts")
+        }
         Tool::SaveProgress => tell(desk.save_progress(worker, call, read(given)?).await),
         Tool::RequestHelp => tell(desk.request_help(worker, call, read(given)?).await),
         Tool::AttachEvidence => tell(desk.attach_evidence(worker, call, read(given)?).await),
-        Tool::ReadPlan => tell(desk.read_plan(worker).await),
         Tool::ProposeTasks => tell(desk.propose_tasks(worker, call, read(given)?).await),
         Tool::AnswerQuestion => tell(desk.answer_question(worker, call, read(given)?).await),
         Tool::PassUp => tell(desk.pass_up(worker, call, read(given)?).await),
@@ -146,6 +185,9 @@ pub(crate) fn tell<T: Serialize>(answer: Reply<T>) -> Reply<String> {
 fn next_step(tool: Tool, role: Role) -> &'static str {
     match (tool, role) {
         (Tool::GetBrief, _) => "Next: call take_messages.",
+        (Tool::TakeMessages, Role::Thread) => {
+            "Next: answer with reply_to_owner what has the state `with_lead`. That is you here."
+        }
         (Tool::TakeMessages, _) => {
             "Next: deal with these, then name their IDs in `handled` when you save."
         }
@@ -155,7 +197,7 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
              New results come with take_messages. Finish when your own proof is complete. If a \
              check fails after that, the owner sees it beside your result and can send it back."
         }
-        (Tool::SaveProgress, Role::Lead) => "Saved.",
+        (Tool::SaveProgress, Role::Lead | Role::Thread) => "Saved.",
         (Tool::ReadPlan, _) => {
             "This was true a moment ago. Next: go on with what you needed it for."
         }
@@ -178,6 +220,7 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         (Tool::FinishPhase, _) => {
             "Your work is saved and proposed. This run has ended. End your turn now."
         }
+        (Tool::Finish, Role::Thread) => "This run has ended. End your turn now.",
         (Tool::Finish, _) => "Your notes are saved. This run has ended. End your turn now.",
     }
 }
@@ -337,7 +380,8 @@ mod tests {
         );
         fits::<FinishPhase>(
             Tool::FinishPhase,
-            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"]}),
+            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"],
+                "findings": [{"weight": "small", "text": "Late.", "evidence": "Read.", "place": {"file": "a.rs", "line": 1}}]}),
         );
         fits::<AnswerQuestion>(
             Tool::AnswerQuestion,
@@ -349,7 +393,10 @@ mod tests {
         fits::<ReadResult>(Tool::ReadResult, json!({"resultId": "r-1", "part": 1}));
         fits::<AnswerResult>(
             Tool::AnswerResult,
-            json!({"resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear."}),
+            json!({
+                "resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear.",
+                "repair": "Case 2 has no test.",
+            }),
         );
         fits::<ReplyToOwner>(
             Tool::ReplyToOwner,

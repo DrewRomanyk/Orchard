@@ -209,10 +209,11 @@ test("the key for a new task does nothing behind something that covers the page"
 
 test("without a project there is no button for a task", async ({ page, orchard }) => {
   Object.assign(orchard.mock.world, { projects: [], tasks: [] });
+  orchard.mock.world.threads.length = 0;
   await orchard.open();
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "New project" })).toBeVisible();
-  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "New project", "Settings"]);
+  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "New thread", "New project", "Settings"]);
   await expect(page.getByRole("link", { name: "New task" })).toHaveCount(0);
 });
 

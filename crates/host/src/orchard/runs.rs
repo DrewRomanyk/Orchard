@@ -17,8 +17,8 @@ use std::{
 use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
-    LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Stopped,
-    TokenCommand, Waiting, park, stop_guarded,
+    LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset,
+    Run, RunFolder, Seen, Stopped, TokenCommand, Waiting, park, stop_guarded,
 };
 use orchard_store::{
     Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
@@ -29,7 +29,10 @@ use tokio::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, fault, held_room::HeldRoom, lock, places, reading::Reading,
+    Orchard, Reply, SPACE, blocking, fault,
+    held_room::HeldRoom,
+    lock, places,
+    reading::{PART, Reading},
     runner, sentence,
 };
 use crate::{
@@ -64,6 +67,12 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
     if there are any, with read_result and settle it with answer_result, and answer the owner with reply_to_owner. This folder \
     holds only your own notes. End with finish, and then end your turn.";
 
+pub const THREAD: &str = "You talk with the owner of this computer in a thread of Orchard. It \
+    belongs to no project. The MCP server `orchard` offers Orchard's tools. Call get_brief first, \
+    and then take_messages, which holds what you both wrote. Answer with reply_to_owner: nothing \
+    else that you write reaches the owner. This folder is empty, and nothing in it is kept. End \
+    with finish, and then end your turn.";
+
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
@@ -75,6 +84,7 @@ pub enum Why {
     Dropped,
     Paused,
     TooLate,
+    ThreadTooLate,
     /// It began to work without Orchard's tools, and will not find them later.
     NoTools,
     Closing,
@@ -91,6 +101,10 @@ impl Why {
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
             Self::TooLate => "Stopped because a question was with it for 15 minutes.",
+            Self::ThreadTooLate => {
+                "Stopped because its time was up. A run in a thread has 30 minutes, or 15 if it \
+                 never reads your message."
+            }
             Self::NoTools => {
                 "Antigravity started without Orchard's tools. Nothing was changed. Try again."
             }
@@ -126,6 +140,25 @@ struct Watched {
     told: Option<Instant>,
     /// Only for a Lead: the results that it can read, by their IDs.
     reading: HashMap<String, Reading>,
+    /// How many bytes its agent gets whole in one answer.
+    longest: usize,
+    /// The last long answer of each tool that comes in parts.
+    answers: HashMap<Tool, Reading<String>>,
+}
+
+/// What became of the wish for one part of an answer.
+pub enum Answer {
+    Part {
+        text: String,
+        of: usize,
+    },
+    NoSuch {
+        of: usize,
+    },
+    /// The answer is another one since the run began to read it.
+    Changed,
+    /// Nothing is kept, such as after a restart.
+    NotHere,
 }
 
 /// What its agent asks Orchard to do.
@@ -164,6 +197,8 @@ impl Live {
             last_sign: None,
             told: None,
             reading: HashMap::new(),
+            longest: PART,
+            answers: HashMap::new(),
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -257,6 +292,56 @@ impl Live {
         let live = lock(&self.0);
         let reading = live.get(&key(worker))?.reading.get(result)?;
         Some(reading.missing())
+    }
+
+    fn gets_whole(&self, worker: &Worker, longest: usize) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.longest = longest;
+        }
+    }
+
+    /// Part `part` of what `tool` answers, and how many there are. `text` is the whole answer if it
+    /// was made anew. The parts come from it then, unless the run already reads the same words.
+    pub fn answer(&self, worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> Answer {
+        let mut live = lock(&self.0);
+        let Some(run) = live.get_mut(&key(worker)) else {
+            return match text {
+                Some(text) if part == 1 => Answer::Part {
+                    text: text.into(),
+                    of: 1,
+                },
+                _ => Answer::NotHere,
+            };
+        };
+        let is_same = |old: &Reading<String>| text.is_none_or(|text| old.is_of(text));
+        let is_known = run.answers.get(&tool).is_some_and(is_same);
+        match text {
+            Some(text) if !is_known => {
+                let is_other = run.answers.contains_key(&tool);
+                run.answers
+                    .insert(tool, Reading::of_text(text, run.longest));
+                if is_other && part > 1 {
+                    return Answer::Changed;
+                }
+            }
+            _ => {}
+        }
+        let Some(reading) = run.answers.get_mut(&tool) else {
+            return Answer::NotHere;
+        };
+        let of = reading.parts();
+        match reading.give(part) {
+            Some(text) => Answer::Part { text, of },
+            None => Answer::NoSuch { of },
+        }
+    }
+
+    /// The parts of the last answer of this tool that the run did not get.
+    pub fn left(&self, worker: &Worker, tool: Tool) -> Vec<usize> {
+        let live = lock(&self.0);
+        let run = live.get(&key(worker));
+        let reading = run.and_then(|run| run.answers.get(&tool));
+        reading.map(Reading::missing).unwrap_or_default()
     }
 
     pub fn has_called(&self, worker: &Worker) -> bool {
@@ -448,7 +533,7 @@ impl Orchard {
         let outside = self.outside.get().ok_or_else(|| {
             Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
         })?;
-        let file = RunFile::new(outside.port, token, &outside.key).to_json();
+        let file = RunFile::new(outside.port, token.clone(), &outside.key).to_json();
         let path = assignment.run.write_token(&file)?;
         assignment.mcp.args.push(path.to_string_lossy().into());
         assignment.token = self.tools.token(account).map(|_| TokenCommand {
@@ -465,14 +550,25 @@ impl Orchard {
             args: vec!["guard".into()],
         };
         let (reader, kind) = (adapter.reader(), adapter.kind());
+        if kind != Kind::Antigravity {
+            self.live.gets_whole(worker, LONGEST_ANSWER);
+        }
         let record = assignment.run.guard_record();
-        let start = move || {
-            Ok((
-                adapter.prepare(&assignment)?,
-                Waiting::start(&guard, &record)?,
-            ))
+        let held = self.tools.held(account)?;
+        let tools = orchard_runner::Tools {
+            port: outside.port,
+            take: outside.tools.of(&token),
         };
-        let (launch, waiting) = runner(start).await?;
+        let start = move || {
+            let launch = adapter.prepare(&assignment)?;
+            let Some(held) = held else {
+                return Ok((launch, reader, Waiting::start(&guard, &record)?));
+            };
+            let (launch, reader) = held.around(launch, reader, tools, &assignment.run)?;
+            let guard = OnlyGateway::guard(guard);
+            Ok((launch, reader, Waiting::start(&guard, &record)?))
+        };
+        let (launch, reader, waiting) = runner(start).await?;
         fault::point("guard waits");
         let recorded = waiting.recorded().clone();
         let process = Process {
@@ -541,7 +637,7 @@ impl Orchard {
                 let project = (self.copy_of(&project.id).await?, head);
                 (Role::Lead, LEAD, Some(project))
             }
-            RunFor::Thread => return Err(super::no_threads_yet()),
+            RunFor::Thread => (Role::Thread, THREAD, None),
         };
         let (folder, scratch) = (self.places.work(worker), self.places.scratch(worker));
         let (readable, private) = (self.places.readable(worker), self.places.private());
@@ -705,6 +801,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![task.to_owned()],
                 projects: vec![],
+                threads: vec![],
             });
         }
     }
@@ -915,12 +1012,13 @@ impl Orchard {
         standing.ok_or_else(|| super::nothing_here("run"))
     }
 
-    /// The repository a worker's folder comes from: the project, or a Lead's own notes.
+    /// The repository a worker's folder comes from: the project, a Lead's own notes, or the empty
+    /// one of the threads.
     pub(super) async fn copy_for(&self, standing: &Standing) -> Reply<Project> {
         match &standing.is_for {
             RunFor::Task { project, .. } => self.copy_of(project).await,
             RunFor::Lead { project } => self.notes_of(project).await,
-            RunFor::Thread => Err(super::no_threads_yet()),
+            RunFor::Thread => self.empty_place().await,
         }
     }
 
@@ -1062,8 +1160,8 @@ impl Orchard {
         Ok(())
     }
 
-    /// The task's title, the phase's name or "lead", and the option that the owner chose last in
-    /// this phase. An answer without an option is "own words". The Lead's do not count.
+    /// The task's title, the phase's name, "lead" or "thread", and the option that the owner chose
+    /// last in this phase. An answer without an option is "own words". The Lead's do not count.
     pub(super) async fn names(
         &self,
         standing: &Standing,
@@ -1072,7 +1170,7 @@ impl Orchard {
         let task = match &standing.is_for {
             RunFor::Task { task, .. } => task,
             RunFor::Lead { .. } => return Ok((String::new(), "lead".into(), None)),
-            RunFor::Thread => return Err(super::no_threads_yet()),
+            RunFor::Thread => return Ok((String::new(), "thread".into(), None)),
         };
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == *task);

@@ -16,6 +16,10 @@
     "reason": {
       "type": "string", "pattern": "\\S", "maxLength": 1200,
       "description": "What you looked at and what your answer rests on, in plain words. The owner reads it. If you leave it to them, say what you recommend and what you doubt."
+    },
+    "repair": {
+      "type": "string", "pattern": "\\S", "maxLength": 1200,
+      "description": "Only with `leave_to_owner`, if the worker should change something: what is wrong, in which file or place, and how one sees that it is repaired. Write it to the worker, in plain sentences without Markdown. The owner finds it in their field and can change it. The worker gets only what the owner sends."
     }
   }
 }

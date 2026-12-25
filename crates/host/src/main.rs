@@ -49,7 +49,7 @@ Usage:
 
   orchard mcp --reader <file>
       Let a tool read over MCP what needs the owner and how each project stands. Orchard's page
-      gives the whole line for a tool. It changes nothing.
+      gives the whole line for a tool. If the owner allows it there, it also leaves drafts.
 
   orchard token --run <file>
       Print a fresh token for one run, if its account is paid by use. Agent tools start this.
@@ -163,7 +163,7 @@ impl From<Refusal> for Stop {
 impl Serve {
     fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Stop> {
         let mut serve = Self {
-            port: 4777,
+            port: orchard_host::PORT,
             data: DataFolder::standard(),
             web: None,
             print_link: false,
@@ -442,6 +442,7 @@ fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
         args,
         standard.as_deref(),
         by_use::Setup::of,
+        |server| orchard_runner::Reach::within(Duration::from_secs(10), server),
         orchard_runner::told_to_stop,
         &mut answers,
         &mut out,

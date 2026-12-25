@@ -235,19 +235,19 @@ function Conflicts({ of: { sends, conflicts, baseReadAt } }: { of: PullRequest }
 }
 
 /** An agent wrote the first text. A field shows neither signs without a width nor what GitHub leaves out. */
-function Unseen({ title, text, clear }: { title: string; text: string; clear: () => void }) {
+export function Unseen({ title, text, clear }: { title: string; text: string; clear: () => void }) {
   const lines = [title, ...text.split("\n")].filter((line) => seen(line) !== line);
   return (
     <>
       {lines.length > 0 && (
         <div className="note bad">
-          <p><b>It has signs that one cannot see.</b> They would be sent too. Here they are marked:</p>
+          <p><b>It has signs that one cannot see.</b> They would go out too. Here they are marked:</p>
           <ul className="pl-4.5">{lines.slice(0, MOST).map((line, i) => <li key={i}><Inert text={line} /></li>)}</ul>
           {lines.length > MOST && <p>And in {count(lines.length - MOST, "more line")}.</p>}
           <Button variant="outline" className="mt-2" onClick={clear}>Take them out</Button>
         </div>
       )}
-      {text.includes("<!--") && <p className="note bad"><b>GitHub does not show what stands behind <code>{"<!--"}</code>.</b> It is sent all the same, and whoever can read the repository can get it.</p>}
+      {text.includes("<!--") && <p className="note bad"><b>GitHub does not show what stands behind <code>{"<!--"}</code>.</b> It goes out all the same, and whoever can read the repository can get it.</p>}
     </>
   );
 }

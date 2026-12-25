@@ -160,7 +160,7 @@ function Lost({ path, sent: { start, name }, change, send }: { path: string; sen
   const shown = useNothingShown();
   return (
     <>
-      <Unsure path={path} what="review" where="the project" />
+      <Unsure at={path} what="review" where="the project" />
       <Act look="go" change={change} shown={shown} onAct={send}><span>Start the review of #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
       <OneCommit version={start.version} />
     </>
@@ -255,7 +255,7 @@ function From({ whose, copy }: { whose: Whose; copy: string | undefined }) {
 const Author = ({ author }: { author?: string | undefined }) => (author === undefined ? <>Somebody whose account was removed</> : <Inert text={author} />);
 
 /** The Host made it from the number. Anything else would be somebody's words. */
-const Link = ({ host, link }: { host: string; link: string }) => (link.startsWith(`https://${host}/`)
+export const Link = ({ host, link }: { host: string; link: string }) => (link.startsWith(`https://${host}/`)
   ? <a className="break-all text-primary" href={link} target="_blank" rel="noreferrer">{link}</a> : <Inert text={link} />);
 
 function About({ of }: { of: Incoming }) {

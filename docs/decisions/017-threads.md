@@ -1,21 +1,24 @@
 # 017 · A thread that belongs to no project
 
-Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built is only the first [step](#steps):** a run says what it is for. No thread can be started.
+Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are the first three [steps](#steps):** the owner can start a thread on the page, write in it and read it. It has no folder yet, and nothing turns it into a task.
 
 Not every thought starts as a task. In a thread, the owner writes, an agent answers, and it goes on. If it becomes work, the owner hands it to a Lead.
 
-**It uses what a Lead has:** the talk, the run and its log, an account with its budget, the choice of model and effort, "Stop", "Ask again" and "I looked at its log". Each message is a new run that reads the whole talk again. No run belongs to two threads.
+**It uses what a Lead has:** the talk, the run and its log, an account with its budget, the choice of model and effort, "Stop", "Ask again" and "I looked at its log". Each message is a new run that reads the talk again: the last 200 messages with at most 60,000 characters together, and every message that waits for an answer, also if it is older or longer. Of those that wait it gets 20 at a time, the oldest first. The agent is told how many messages between these are missing, and how many still wait. No run belongs to two threads.
+
+**A run has the same time as one of a Lead:** 30 minutes, or 15 if it never reads the message. Then Orchard stops it, and the message waits for a tap. Otherwise a run that hangs would hold its account for ever, and the owner would not hear of it.
 
 ## What it reaches
 
 - **At first only the talk,** in an empty folder.
 - **Then also one folder,** which the owner names at the start. The agent gets a copy of its last commit to read, and cannot change the folder. The page says that changes without a commit are missing. The talk names the commit that the agent read, also when a later message reads a newer one.
 - **No tool of Orchard that shows or changes a project.** An agent that reads a stranger's text could otherwise carry it into every project.
+- **It gives no feedback on Orchard for now.** That is shown with a project, so nobody would see it.
 - **The page says what the tool itself can do as the owner,** as it does at every start.
 
 ## What starts one
 
-Only the owner's tap, on every account. "Send and start" says who pays. A message to an agent at work starts nothing, and the agent reads it before it ends. If the agent ends before that, the message waits for a tap.
+Only the owner's tap, on every account. "Send and start" says who pays. A message to an agent at work starts nothing, and the agent reads it before it ends. If the agent ends before that, the message waits for a tap. A pause belongs to a project, so it never holds a thread.
 
 ## Turning it into a task
 
@@ -35,7 +38,7 @@ Only the owner's tap, on every account. "Send and start" says who pays. A messag
 
 ## Where it stands on the page
 
-The sidebar has a section "Threads" with "+" and "All threads". A thread with a new answer is bold until it was read. An answer is not amber, because nothing waits for the owner. "Needs you" shows a thread only if its run stopped or a message waits for a tap. A thread belongs to no initiative.
+The sidebar has a section "Threads" with "+" and "All threads". A thread with a new answer is bold until it was read, on any device. What was on screen counts as read, and nothing that came after it. An answer is not amber, because nothing waits for the owner. "Needs you" shows a thread only if a message has no answer, nothing of a run is left and so a tap can start the next one, also after a stop. A thread belongs to no initiative.
 
 **The word "thread" is only for this one.** The way in for other tools ([issue 108](https://github.com/DrewRomanyk/Orchard/issues/108)) is the opposite: a chat outside of Orchard that sees every project. The page calls that "a connected tool". What it suggests goes to a Lead in the same way, marked as text from outside.
 

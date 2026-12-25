@@ -3,6 +3,9 @@
     "asks": [
       "i-1"
     ],
+    "drafts": [
+      7
+    ],
     "items": [
       {
         "at": "2026-12-21T22:20:00Z",
@@ -212,6 +215,9 @@
     "plugins": 1,
     "proposals": [
       "project-1"
+    ],
+    "threads": [
+      "h1"
     ]
   }
 ]

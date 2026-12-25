@@ -99,7 +99,7 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
         };
-        Ok(done(self.one.create_task(tap(), task).await?))
+        Ok(done(self.one.create_task(tap(), task, None).await?))
     }
 
     async fn approve(&self, task: &str) -> Result<()> {
@@ -724,7 +724,8 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let before = "ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
-        ALTER TABLE accounts DROP COLUMN by_use; ALTER TABLE accounts DROP COLUMN choice;";
+        ALTER TABLE accounts DROP COLUMN by_use; ALTER TABLE accounts DROP COLUMN choice;
+        ALTER TABLE results DROP COLUMN findings;";
     let lead = desk
         .one
         .set_lead(tap(), &desk.project, Some("codex"), false, None, None);
@@ -944,6 +945,21 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
             false => (Misfit::NoReview, Some(Word::Clear), None),
         };
         assert_eq!(finish(wrong).await?, Finished::Misfit(misfit));
+        // Only the review of a pull request has a list of findings.
+        let saving = Saving {
+            after: 0,
+            files: "c1",
+            note: "",
+            handled: &[],
+        };
+        let listed = [Finding {
+            weight: Weight::Small,
+            place: None,
+            text: "A word".into(),
+            evidence: "Read it".into(),
+        }];
+        let review = (desk.one).finish_review(&worker, saving, "Read it", &[], right, &listed);
+        assert_eq!(review.await?, Finished::NoList);
         assert_eq!(desk.phase(task, 1).await?.save, None, "nothing was saved");
         let Finished::Proposed(result) = finish(right).await? else {
             panic!("not proposed")

@@ -1,7 +1,7 @@
 //! The Host: sign-in, HTTP, the event stream, worker sessions and the MCP bridge.
 //!
 //! The owner's side is in [`owner`], a run's side in [`worker`], and that of a connected tool,
-//! which only reads, in [`reader`]. They share no route, no credential and no code path. What they
+//! which reads and leaves drafts, in [`reader`]. They share no route, no credential and no code path. What they
 //! do is behind [`desk`].
 
 pub mod bridge;
@@ -41,6 +41,9 @@ pub use run_file::RunFile;
 pub use secret::hash;
 pub use server::{Access, Host, Settings, own_name, routes};
 pub use tools::Tool;
+
+/// Where a Host listens if nobody says another number.
+pub const PORT: u16 = 4777;
 
 /// What a client may cost and how long things last.
 #[derive(Clone, Debug)]
