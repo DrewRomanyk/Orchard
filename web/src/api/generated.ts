@@ -1870,6 +1870,14 @@ export type Review = {
   follows?: string,
 };
 
+/** The same words twice. Orchard's own link to the line stands only in `text`. */
+export type ReviewPart = {
+  /** For the owner to read before they choose it. */
+  read: string,
+  /** What goes into the text. */
+  text: string,
+};
+
 /**
  * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
  * Each part is Markdown in which no word of the reviewer does anything on GitHub.
@@ -1881,7 +1889,7 @@ export type ReviewText = {
    * The summary, each finding with the heaviest first, and what could not be checked. If
    * `Review.whose` is `others_copy`, the owner chooses each one.
    */
-  parts: Array<string>,
+  parts: Array<ReviewPart>,
   /** That a model wrote it. */
   end: string,
 };

@@ -1620,7 +1620,10 @@ pub fn would_bring() -> WouldBring {
 pub fn review_text() -> ReviewText {
     ReviewText {
         start: s("**Review of commit c1.**"),
-        parts: vec![s("It rings late.")],
+        parts: vec![ReviewPart {
+            read: s("**Small** `ring.sh`"),
+            text: s("**Small** [`ring.sh`](https://github.com/tide/timer/blob/c1/ring.sh)"),
+        }],
         end: s("A model wrote it."),
     }
 }

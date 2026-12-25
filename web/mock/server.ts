@@ -1025,14 +1025,17 @@ export class Mock {
     const { result } = found(phaseDetails.at(-1));
     if (!review || result?.decision?.kind !== "accepted") throw new Refused("blocked", "Only an accepted review of a pull request has a text to copy.");
     const names = { blocks: "Blocks", matters: "Should be repaired", small: "Small" };
-    const place = ({ place }: T.Finding) => place && `[\`${place.file}\`${place.line ? `, line ${place.line}` : ""}](https://${review.host}/${review.id.scope}/blob/${review.version}/${place.file}${place.line ? `#L${place.line}` : ""})`;
+    const read = ({ place }: T.Finding) => place ? `\`${place.file}\`${place.line ? `, line ${place.line}` : ""}` : "";
+    const link = ({ place, ...one }: T.Finding) => place ? `[${read({ place, ...one })}](https://${review.host}/${review.id.scope}/blob/${review.version}/${place.file}${place.line ? `#L${place.line}` : ""})` : "";
+    const same = (text: string) => ({ read: text, text });
+    const words = (one: T.Finding, place: string) => `**${names[one.weight]}** ${place}\n\n${one.text}\n\nEvidence:\n${one.evidence}`;
     const says = result.review?.word === "clear" ? "It found nothing that has to be repaired. This is no approval." : "It found something that has to be repaired or could not be checked.";
     return {
       start: `**Review of commit ${review.version.slice(0, 7)}.** ${says}`,
       parts: [
-        result.summary,
-        ...(result.findings ?? []).map((one) => `**${names[one.weight]}** ${place(one) ?? ""}\n\n${one.text}\n\nEvidence:\n${one.evidence}`),
-        ...(result.gaps.length ? [`**Not checked**\n\n${result.gaps.map((gap) => `- ${gap}`).join("\n")}`] : []),
+        same(result.summary),
+        ...(result.findings ?? []).map((one) => ({ read: words(one, read(one)), text: words(one, link(one)) })),
+        ...(result.gaps.length ? [same(`**Not checked**\n\n${result.gaps.map((gap) => `- ${gap}`).join("\n")}`)] : []),
       ],
       end: "A model wrote this review with Orchard. I read it before I sent it.",
     };

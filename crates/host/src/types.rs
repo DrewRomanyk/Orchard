@@ -1821,9 +1821,17 @@ sent! {
         start: String,
         /// The summary, each finding with the heaviest first, and what could not be checked. If
         /// `Review.whose` is `others_copy`, the owner chooses each one.
-        parts: Vec<String>,
+        parts: Vec<ReviewPart>,
         /// That a model wrote it.
         end: String,
+    }
+
+    /// The same words twice. Orchard's own link to the line stands only in `text`.
+    struct ReviewPart {
+        /// For the owner to read before they choose it.
+        read: String,
+        /// What goes into the text.
+        text: String,
     }
 
     /// The words of a pull request at GitHub. Somebody else can have written them.
