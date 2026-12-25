@@ -135,6 +135,9 @@ pub(crate) struct WayOut {
 struct Shared {
     /// By name and port, exactly as they were confirmed. A proxy on the way to one is none of them.
     servers: BTreeMap<String, Route>,
+    /// Where nobody in the room may get to, by whatever name, because each would connect them to
+    /// anything.
+    proxies: BTreeSet<String>,
     /// This computer is set up to reach others through a proxy.
     behind_a_proxy: bool,
     state: Mutex<State>,
@@ -192,10 +195,11 @@ impl WayOut {
     }
 
     /// Waits in `folder`, which has to be new, for the ports of the room: those of [`local`], and one
-    /// for everything else.
+    /// for everything else. `proxy` is the owner's, also if it is on the way to none of the servers.
     pub(crate) fn open(
         folder: &Path,
         servers: BTreeMap<String, Route>,
+        proxy: Option<&str>,
         tools: Option<Tools>,
         files: Files,
         secret: Secret,
@@ -205,6 +209,7 @@ impl WayOut {
         let door = Arc::new(through(folder, UnixListener::bind)?);
         let (send, news) = channel();
         let shared = Arc::new(Shared {
+            proxies: proxies(&servers, proxy).map(str::to_owned).collect(),
             servers,
             behind_a_proxy: behind_a_proxy(),
             state: Mutex::new(State {
@@ -254,6 +259,23 @@ pub(crate) fn local(servers: &BTreeMap<String, Route>, tools: Option<&Tools>) ->
     ports(servers, tools).into_keys().collect()
 }
 
+/// All proxies that belong to a room.
+pub(crate) fn proxies<'a>(
+    servers: &'a BTreeMap<String, Route>,
+    named: Option<&'a str>,
+) -> impl Iterator<Item = &'a str> {
+    let on_the_way = servers.values().filter_map(|route| match route {
+        Route::Proxy { server, .. } => Some(&**server),
+        Route::Direct(_) => None,
+    });
+    on_the_way.chain(named)
+}
+
+fn port_of(server: &str) -> Option<u16> {
+    let (_, port) = server.rsplit_once(':')?;
+    port.parse().ok()
+}
+
 /// Whether a room can reach a server that way. `tools` is the port of the Host.
 pub(crate) fn allows(server: &str, route: &Route, tools: u16) -> Result<()> {
     let Next {
@@ -263,12 +285,16 @@ pub(crate) fn allows(server: &str, route: &Route, tools: u16) -> Result<()> {
     } = route.next(server);
     if is_proxy {
         proxy::fits(server, next)?;
+        // Only there can a proxy lead to this computer, by a name that nobody else knows.
+        if reach == Reach::ThisComputer && port_of(server) == Some(tools) {
+            return refused(format!(
+                "{server} has the number of Orchard itself, and your proxy is on this computer. So \
+                 it could lead to Orchard"
+            ));
+        }
     }
     let server = next;
-    let port: Option<u16> = server
-        .rsplit_once(':')
-        .and_then(|(_, port)| port.parse().ok());
-    if let Some(port) = port.filter(|_| reach == Reach::ThisComputer) {
+    if let Some(port) = port_of(server).filter(|_| reach == Reach::ThisComputer) {
         if port == tools {
             return refused(format!(
                 "{server} is Orchard itself. A room reaches only its tools"
@@ -661,6 +687,10 @@ impl Placed {
             ));
             return Err(No::NotConfirmed);
         }
+        let found = match next.is_proxy {
+            true => found,
+            false => self.not_a_proxy(&shown, found, &here, end)?,
+        };
         for (others, address) in (0..found.len()).rev().zip(&found) {
             // Each gets the same share of what is left, so a silent one leaves time for the others.
             let left = end.saturating_duration_since(Instant::now());
@@ -673,6 +703,41 @@ impl Placed {
         }
         shared.say_once(no_answer(next, "did not answer", shared.behind_a_proxy));
         Err(No::NotThere)
+    }
+
+    /// Leaves out where the owner's proxy is by now. A name can come to lead there while the room
+    /// is open.
+    fn not_a_proxy(
+        &self,
+        shown: &str,
+        mut found: Vec<SocketAddr>,
+        here: &Here,
+        end: Instant,
+    ) -> std::result::Result<Vec<SocketAddr>, No> {
+        let shared = &self.shared;
+        for proxy in &shared.proxies {
+            // Another number is another program, whatever the addresses are.
+            if !found.iter().any(|one| port_of(proxy) == Some(one.port())) {
+                continue;
+            }
+            let Ok(its) = self.look_up(proxy, end.min(Instant::now() + PATIENCE)) else {
+                if !shared.state().is_closed {
+                    shared.say_once(format!(
+                        "Orchard could not find your proxy {proxy}. So nobody can tell whether \
+                         {shown} leads to it now, and Orchard did not connect."
+                    ));
+                }
+                return Err(No::NotThere);
+            };
+            found = here.apart_from(&its, found);
+            if found.is_empty() {
+                shared.say_once(format!(
+                    "{shown} leads to your proxy {proxy} now, so Orchard did not connect."
+                ));
+                return Err(No::NotConfirmed);
+            }
+        }
+        Ok(found)
     }
 
     /// All addresses of this server, asked for once. The system looks for them on a thread of its

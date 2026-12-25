@@ -98,6 +98,15 @@ impl Proxy {
         }
     }
 
+    /// What the owner has to know about where `name` leads. More of the sentence can follow.
+    pub fn decides(&self, name: &str) -> String {
+        let here = match self.place {
+            Reach::ThisComputer => " or on this computer",
+            _ => "",
+        };
+        format!("The proxy decides where {name} leads, also to a server inside your company{here}")
+    }
+
     /// The name and the port in such an address. An error does not repeat it, because a password can
     /// be in there.
     pub fn server_in(address: &str) -> Result<String, &'static str> {

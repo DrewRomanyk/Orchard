@@ -351,9 +351,9 @@ test("the owner reads all that is in the closed room of an agent before they con
   const now = roomy();
   const [near, far] = now.room!.servers;
   near!.place = "This server is in your own network. Orchard connects to it directly, and not through your proxy.";
-  far!.place = "Through your proxy proxy.example:3128. Only the proxy knows where this server is.";
+  far!.place = "Through your proxy proxy.example:3128. The proxy decides where this name leads.";
   const decides = "The proxy decides where such a name leads, also to a server inside your company, and Orchard cannot check or prevent that.";
-  now.room!.warnings.splice(1, 0, `Through your proxy proxy.example:3128, which is in your own network, go the connections to chatgpt.com:443. ${decides} If this proxy opens encrypted connections, its operator can read your token and work, change replies and steer the agent. Orchard cannot tell whether it does this.`);
+  now.room!.warnings.splice(1, 0, `Your proxy proxy.example:3128 is a computer in your own network that passes your connections on. Through it go the connections to chatgpt.com:443. ${decides} If this proxy opens encrypted connections, its operator can read your token and work, change replies and steer the agent. Orchard cannot tell whether it does this.`);
   plugin.accounts = [{ ...now, shown: "r2" }];
   orchard.mock.changed();
   const use = account.getByRole("button", { name: "Use Codex through t3-code" });

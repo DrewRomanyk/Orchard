@@ -46,14 +46,14 @@ orchard account add claude --name Work \
 ```
 
 - **You confirm the proxy and where it is.** Orchard looks that up, shows it, and looks again before a start and at each connection. The address of the gateway it never looks up, because on such a computer often only the proxy can.
-- **The proxy decides where the gateway's name leads,** also to a server inside your company. Orchard cannot check or prevent that. The tool still gets to nothing but this one name.
+- **The proxy decides where the gateway's name leads,** also to a server inside your company, or on this computer if the proxy is here. Orchard cannot check or prevent that. The tool still gets to nothing but this one name.
 - **If the proxy opens encrypted connections, its operator can read your token and work, change replies and steer the agent.** Orchard cannot tell whether it does this. Some companies do that on purpose. Then it works only if the tool trusts the company's certificate, and nobody tried that yet.
 - **There is no other way.** If the proxy does not answer or refuses, the run fails, and its log names the proxy with the reason.
 - **Another proxy, or none, is a change of the same account.** It keeps its budget choice, asks you again before a start, and what you approved beforehand ends.
 - **With a laptop that moves,** add two accounts with two names, one with the proxy and one without.
 - **On Linux only.** On a Mac, Orchard cannot make sure that the tool uses the proxy, so nothing starts on such an account there.
 - **What does not work yet:** a sign-in at the proxy, and one with `https://` or SOCKS. A small helper on this computer that signs in for you is a proxy like any other. It may listen at any number but the one of Orchard itself.
-- **What is refused:** an address of this computer or of a private network, because a proxy would look for it elsewhere.
+- **What is refused:** an address of this computer or of a private network, because a proxy would look for it elsewhere. If the proxy is on this computer, also an address with the number of Orchard itself.
 - **Orchard takes no proxy from your environment.** `HTTPS_PROXY` changes nothing here.
 - **This is for the accounts on this page.** For the closed rooms of plugins you [name the proxy when you start Orchard](start-on-linux.md#6-keep-it-running).
 - **If your company's settings on this computer name a proxy for Claude Code,** nothing starts, also if it is the same one. With Codex nobody tried that.

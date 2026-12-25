@@ -22,7 +22,7 @@ use crate::{
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Route, Secret, Tools, WayOut, allows, is_another, local},
+    way_out::{DOOR, Route, Secret, Tools, WayOut, allows, is_another, local, proxies},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -83,6 +83,9 @@ pub struct Needs<'a> {
     pub readable: &'a [PathBuf],
     /// For each server of the plan, the way that the owner confirmed.
     pub routes: &'a BTreeMap<String, Route>,
+    /// The owner's proxy, a name with a port, also if all servers are reached without it. No program
+    /// in the room gets there.
+    pub proxy: Option<&'a str>,
     pub tools: Tools,
 }
 
@@ -185,7 +188,14 @@ impl AgentRoom {
             return refused("This run had a room already, or was ended before it got one");
         }
         // Only now, so that no second start gets as far as this.
-        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files, secret)?;
+        let way_out = WayOut::open(
+            &door,
+            servers,
+            needs.proxy,
+            Some(needs.tools.clone()),
+            files,
+            secret,
+        )?;
         let said = Said {
             last: String::new(),
             way_out,
@@ -209,10 +219,8 @@ fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {
         };
         allows(server, route, needs.tools.port)?;
         // Also one that a program would get to directly.
-        for other in needs.routes.values() {
-            if let Route::Proxy { server: proxy, .. } = other {
-                is_another(server, proxy)?;
-            }
+        for proxy in proxies(needs.routes, needs.proxy) {
+            is_another(server, proxy)?;
         }
         Ok((server.to_owned(), route.clone()))
     };

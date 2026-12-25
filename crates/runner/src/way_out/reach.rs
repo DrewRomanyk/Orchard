@@ -72,19 +72,23 @@ impl LeadsTo {
         Ok(Some(Self { reach, addresses }))
     }
 
-    /// Whether both can be the same program, whatever their names are. On this computer the port
-    /// decides, because one program can listen at all its addresses.
+    /// Whether both can be the same program, whatever their names are.
     pub fn meets(&self, other: &Self) -> bool {
         let here = Some(Reach::ThisComputer);
         let are_here = self.reach == here && other.reach == here;
-        self.addresses.iter().any(|one| {
-            let same = |two: &SocketAddr| {
-                one.port() == two.port()
-                    && (are_here || one.ip().to_canonical() == two.ip().to_canonical())
-            };
-            other.addresses.iter().any(same)
-        })
+        let mut pairs = (self.addresses.iter())
+            .flat_map(|one| other.addresses.iter().map(move |other| (one, other)));
+        pairs.any(|(one, other)| can_be_one(one, other, are_here))
     }
+}
+
+/// On this computer the port decides, because one program can listen at all its addresses.
+fn can_be_one(one: &SocketAddr, other: &SocketAddr, are_here: bool) -> bool {
+    let plain = |address: IpAddr| match address {
+        IpAddr::V6(six) => four_in(six).map_or(address, IpAddr::V4),
+        four @ IpAddr::V4(_) => four,
+    };
+    one.port() == other.port() && (are_here || plain(one.ip()) == plain(other.ip()))
 }
 
 /// Which addresses this computer has, and which are on a cable with it. A device at home usually has
@@ -103,6 +107,16 @@ impl Here {
     pub fn only(&self, confirmed: Reach, all: Vec<SocketAddr>) -> Vec<SocketAddr> {
         let fits = |one: &SocketAddr| self.kind(one.ip()) == Some(confirmed);
         all.into_iter().filter(fits).collect()
+    }
+
+    /// Those that cannot be the program at any of these `others`.
+    pub fn apart_from(&self, others: &[SocketAddr], all: Vec<SocketAddr>) -> Vec<SocketAddr> {
+        let is_here = |one: &SocketAddr| self.kind(one.ip()) == Some(Reach::ThisComputer);
+        let is_one = |one: &SocketAddr, other: &SocketAddr| {
+            can_be_one(one, other, is_here(one) && is_here(other))
+        };
+        let is_apart = |one: &SocketAddr| !others.iter().any(|other| is_one(one, other));
+        all.into_iter().filter(is_apart).collect()
     }
 
     fn kinds(&self, all: &[SocketAddr]) -> Vec<Option<Reach>> {
@@ -279,6 +293,36 @@ mod tests {
         assert!(far.meets(&found(Reach::OwnNetwork, "[::ffff:10.255.0.1]:3128")));
         assert!(!far.meets(&found(Reach::OwnNetwork, "10.255.0.2:3128")));
         assert!(!far.meets(&near));
+    }
+
+    #[test]
+    fn a_name_that_leads_to_the_proxy_by_now_loses_that_address() {
+        let of = |all: &str| -> Vec<SocketAddr> {
+            let all = all.split_whitespace();
+            all.map(|one| one.parse().unwrap()).collect()
+        };
+        for (proxy, all, left) in [
+            (
+                "10.1.1.1:3128",
+                "10.1.1.1:3128 10.1.1.2:3128",
+                "10.1.1.2:3128",
+            ),
+            (
+                "10.1.1.1:3128",
+                "[::ffff:10.1.1.1]:3128 [64:ff9b::10.1.1.1]:3128",
+                "",
+            ),
+            ("10.1.1.1:3128", "10.1.1.1:443", "10.1.1.1:443"),
+            // This computer has several addresses, and the proxy can listen at each.
+            (
+                "127.0.0.1:3128",
+                "[::1]:3128 10.255.0.7:3128 127.0.0.1:4000",
+                "127.0.0.1:4000",
+            ),
+            ("10.1.1.3:3128 [::1]:3128", "127.0.0.1:3128", ""),
+        ] {
+            assert_eq!(here().apart_from(&of(proxy), of(all)), of(left), "{all}");
+        }
     }
 
     #[test]

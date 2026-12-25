@@ -67,6 +67,8 @@ struct Stage {
     servers: BTreeMap<String, Reach>,
     /// The way to those on the internet, if it is not the direct one.
     by: Option<Route>,
+    /// The owner's, also if nothing goes through it.
+    proxy: Option<String>,
     tools: Tools,
 }
 
@@ -93,6 +95,7 @@ impl Stage {
             instead: None,
             servers: BTreeMap::new(),
             by: None,
+            proxy: None,
             // Nobody has this one here.
             tools: Tools {
                 port: 4567,
@@ -153,6 +156,7 @@ impl Stage {
                 home: &own("private/notes/home"),
                 readable: &[token],
                 routes: &routes,
+                proxy: self.proxy.as_deref(),
                 tools: self.tools.clone(),
             },
             &guard(),

@@ -803,7 +803,7 @@ impl Orchard {
         Ok(())
     }
 
-    fn confirmed(&self) -> Vec<PluginAccount> {
+    pub(super) fn confirmed(&self) -> Vec<PluginAccount> {
         lock(&self.confirmed).clone()
     }
 

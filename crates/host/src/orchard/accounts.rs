@@ -1500,6 +1500,12 @@ mod tests {
             (BEHIND, "127.0.0.1:4777", "is Orchard itself"),
             (BEHIND, "127.0.0.1:4777", "with another one"),
             (near, "127.0.0.1:3128", "not on the internet"),
+            // By a name that only the proxy knows, it could lead there.
+            (
+                "gateway.invalid:4777",
+                "127.0.0.1:3128",
+                "the number of Orchard itself, and your proxy is on this computer",
+            ),
         ] {
             let why = why_not_behind(proxy, server, Where::ThisComputer, true);
             assert!(why.contains(says), "{server} by {proxy}: {why}");

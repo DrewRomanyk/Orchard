@@ -61,7 +61,7 @@ impl Orchard {
         let confirmed = super::attached::confirmed_room(known);
         let confirmed =
             confirmed.ok_or_else(|| blocked("You did not confirm its closed room.".into()))?;
-        let now = self.find_room(&known.plugin, account).await;
+        let now = self.find_room(&known.plugin, account, &confirmed).await;
         let now = now.ok_or_else(super::plugins::closed)?;
         let (room, now) = now.map_err(blocked)?;
         let changed = now.changed(&confirmed);
@@ -119,6 +119,7 @@ impl Orchard {
         };
         let (guard, helper) = (command("guard"), command("room"));
         let closed = self.closed_to(plugin);
+        let proxy = self.options.room_proxy.clone();
         let (home, readable) = (own.home, own.readable);
         let (folder, scratch, run) = (
             own.assignment.folder.clone(),
@@ -137,6 +138,7 @@ impl Orchard {
                 home: &home,
                 readable: &readable,
                 routes: &routes,
+                proxy: proxy.as_deref(),
                 tools,
             };
             room.start(&needs, &guard, &helper)

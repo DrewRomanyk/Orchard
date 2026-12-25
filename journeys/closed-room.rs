@@ -106,6 +106,7 @@ impl Stage {
             home: &at("private/home"),
             readable: &[],
             routes: &BTreeMap::<String, Route>::new(),
+            proxy: None,
             tools: Tools {
                 port: self.host.port,
                 take: self.host.room_tools.of_one_session(WORKER, tell),

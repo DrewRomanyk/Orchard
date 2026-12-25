@@ -956,7 +956,7 @@ fn an_agent_in_a_room_reaches_the_internet_through_the_proxy_that_the_owner_conf
     let shop = Workshop::with(&product, &format!("calls {server}"), WORKS);
     let room = shop.host.get("/api/plugins")["attached"][0]["accounts"][0]["room"].clone();
     let place =
-        format!("Through your proxy localhost:{port}. Only the proxy knows where this server is.");
+        format!("Through your proxy localhost:{port}. The proxy decides where this name leads.");
     let direct = "This server is on this computer. Orchard connects to it directly, and not through \
                   your proxy.";
     let servers = json!([
@@ -965,9 +965,10 @@ fn an_agent_in_a_room_reaches_the_internet_through_the_proxy_that_the_owner_conf
     ]);
     assert_eq!(room["servers"], servers);
     let warning = format!(
-        "Through your proxy localhost:{port}, which is on this computer, go the connections to \
-         {server}. The proxy decides where such a name leads, also to a server inside your company, \
-         and Orchard cannot check or prevent that. If this proxy opens encrypted connections, its \
+        "Your proxy localhost:{port} is a program on this computer that passes your connections on. \
+         Through it go the connections to {server}. The proxy decides where such a name leads, also \
+         to a server inside your company or on this computer, and Orchard cannot check or prevent \
+         that. If this proxy opens encrypted connections, its \
          operator can read"
     );
     let warnings = room["warnings"].as_array().unwrap();
@@ -983,6 +984,48 @@ fn an_agent_in_a_room_reaches_the_internet_through_the_proxy_that_the_owner_conf
     assert!(log.contains("It got HTTP/1.1 200"), "{log}");
     let question = format!("CONNECT {server} HTTP/1.1\r\nHost: {server}\r\n\r\n");
     assert_eq!(*asked.lock().unwrap(), [question]);
+    shop.host.stop();
+}
+
+/// The near server never goes through the proxy, and the owner is not asked again.
+#[test]
+fn a_near_server_that_nobody_finds_for_a_moment_holds_back_the_start_and_nothing_else() {
+    let (port, asked) = proxy();
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let near = near.local_addr().unwrap().port();
+    let near = format!("localhost:{near}");
+    let proxy = format!("http://localhost:{port}");
+    let product = json!({ "servers": ["gateway.invalid:443", near], "proxy": proxy });
+    let mut shop = Workshop::with(&product, "", WORKS);
+    shop.host.stop();
+    let lost = shop.place.path("lost");
+    shop.host = again(&shop.place, &[("ORCHARD_LOST", lost.to_str().unwrap())]);
+    let task = shop.host.add_task(&shop.project, "Quiet hours");
+
+    fs::write(&lost, &near).unwrap();
+    let says =
+        format!("Orchard cannot find {near} now. You confirmed that it is on this computer,");
+    let plugin = plugin_when(&shop.host, "without it", |plugin| {
+        let why = plugin["accounts"][0]["why"].as_str();
+        why.is_some_and(|why| why.starts_with(&says))
+    });
+    let account = &plugin["accounts"][0];
+    assert!(account["account"].is_string(), "{plugin:#}");
+    assert_eq!(account["changed"], Value::Null, "{plugin:#}");
+    let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+    assert_eq!(shop.host.refused(&path, &body).0, 422);
+    assert_eq!(shop.count("prepared"), 0);
+
+    // Nobody asks the owner, and it goes on by itself.
+    fs::remove_file(&lost).unwrap();
+    plugin_when(&shop.host, "found again", |plugin| {
+        let account = &plugin["accounts"][0];
+        account["why"].is_null() && account["changed"].is_null()
+    });
+    let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+    shop.host.tap(&path, &body);
+    shop.host.until_status(&task, "Implement", "result");
+    assert_eq!(asked.lock().unwrap().len(), 0);
     shop.host.stop();
 }
 
