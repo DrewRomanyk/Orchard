@@ -123,7 +123,7 @@ impl Trial {
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
         };
-        let task = done(self.desk.store.create_task(tap(), task).await?);
+        let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
             revision: 1,
             newest: 1,
