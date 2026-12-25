@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeftOf } from "../../src/api/types.ts";
-import { age, lowest, nextReset, stillLeft } from "../../src/screens/whatIsLeft.ts";
+import { age, looksAgain, lowest, stillLeft } from "../../src/screens/whatIsLeft.ts";
 
 const READ = "2026-12-24T21:30:00Z";
 const at = (time: string) => Date.parse(`2026-12-${time}:00Z`);
@@ -21,17 +21,23 @@ test("one limit counts for each group, whichever the tool names first", () => {
 
 test("a number is gone once its limit started again, and the next one counts", () => {
   const limits = [limit("Five hours", 3, "24T22:00"), limit("Weekly", 42, "29T01:42"), limit("Monthly", 60)];
-  const read = { limits, more: false, readAt: READ };
-  assert.equal(nextReset(read, at("24T21:59")), at("24T22:00"));
+  const read = { limits, more: false, reading: false, readAt: READ };
   assert.deepEqual(names(stillLeft(read, at("24T21:59"))), ["- Five hours", "- Weekly", "- Monthly"]);
   assert.deepEqual(names(stillLeft(read, at("24T22:00"))), ["- Weekly", "- Monthly"]);
-  assert.equal(nextReset(read, at("24T22:00")), at("29T01:42"));
   assert.deepEqual(names(stillLeft(read, at("30T00:00"))), ["- Monthly"]);
-  assert.equal(nextReset(read, at("30T00:00")), undefined);
   // It was over already when the tool said this number. What that means is the tool's affair, and nobody asks it over and over.
   const odd = { ...read, limits: [limit("Weekly", 42, "24T21:00")] };
   assert.deepEqual(names(stillLeft(odd, at("24T21:31"))), ["- Weekly"]);
-  assert.equal(nextReset(odd, at("24T21:31")), undefined);
+  assert.equal(looksAgain(odd), undefined);
+});
+
+test("a page looks once more after the first limit started again, and not sooner than the Host does", () => {
+  const read = (...limits: LeftOf[]) => ({ limits, more: false, reading: false, readAt: READ });
+  assert.equal(looksAgain(read(limit("Weekly", 42, "29T01:42"), limit("Five hours", 3, "24T22:00"))), at("24T22:00") + 1000);
+  // Five seconds after the reading.
+  assert.equal(looksAgain(read({ name: "Five hours", left: 3, resets: "2026-12-24T21:30:05Z" })), at("24T21:31") + 1000);
+  assert.equal(looksAgain(read(limit("Monthly", 60))), undefined);
+  assert.equal(looksAgain({ limits: [], more: false, reading: true }), undefined);
 });
 
 test("a reading says how old it is, plainly after ten minutes", () => {

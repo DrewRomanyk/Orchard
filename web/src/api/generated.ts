@@ -2984,10 +2984,15 @@ export type Weight = "blocks" | "matters" | "small";
 
 /** What an account's tool says about its limits. Orchard keeps it in memory only. */
 export type WhatIsLeft = {
-  /** In the tool's order. Empty if nobody knows, and then `why` says so. */
+  /** In the tool's order. Empty if nobody knows. Then `why` says so, or it is being read. */
   limits: Array<LeftOf>,
   /** The tool said something else that can matter, and Orchard does not know what it means. */
   more: boolean,
+  /**
+   * Orchard asks the tool right now, and nobody waits for that. Pages hear when it is done, like
+   * of any change. What stands here meanwhile is from the last time.
+   */
+  reading: boolean,
   /**
    * When Orchard asked, also without an answer that it understands. Absent if it did not,
    * because the account is not ready or its tool does not say this.

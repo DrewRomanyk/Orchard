@@ -278,7 +278,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         read_at: None,
         ..unread.clone()
     };
-    let read = [what_is_left(), unread, not_asked];
+    let being_read = WhatIsLeft {
+        reading: true,
+        why: None,
+        ..not_asked.clone()
+    };
+    let read = [what_is_left(), unread, not_asked, being_read];
     add("WhatIsLeft", read.iter().map(json).collect());
     let alone = LeftOf {
         of: None,

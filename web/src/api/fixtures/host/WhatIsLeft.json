@@ -14,17 +14,25 @@
       }
     ],
     "more": true,
-    "readAt": "2026-12-21T22:20:00Z"
+    "readAt": "2026-12-21T22:20:00Z",
+    "reading": false
   },
   {
     "limits": [],
     "more": false,
     "readAt": "2026-12-21T22:20:00Z",
+    "reading": false,
     "why": "Orchard could not read from Codex what is left."
   },
   {
     "limits": [],
     "more": false,
+    "reading": false,
     "why": "Orchard could not read from Codex what is left."
+  },
+  {
+    "limits": [],
+    "more": false,
+    "reading": true
   }
 ]

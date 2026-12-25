@@ -731,6 +731,7 @@ impl OwnerDesk for Orchard {
         let unknown = |why: &str| WhatIsLeft {
             limits: vec![],
             more: false,
+            reading: false,
             read_at: None,
             why: Some(why.into()),
         };
@@ -739,20 +740,30 @@ impl OwnerDesk for Orchard {
             return Ok(unknown(why));
         }
         let now = self.store.now().await?;
-        let (orchard, account) = (self.clone(), account.to_owned());
-        let read = blocking(move || orchard.tools.what_is_left(&account, &now)).await?;
-        let read = match read {
-            Ok(read) => read,
+        let known = match self.tools.left(account) {
+            Ok(known) => known,
             Err(why) => return Ok(unknown(&why)),
         };
+        if let Some(begins) = known.begins {
+            self.begin_to_read_left(account, begins, now);
+        }
         let mut shown = WhatIsLeft {
             limits: vec![],
             more: false,
-            read_at: Some(read.at),
+            reading: known.is_reading,
+            read_at: None,
             why: None,
         };
+        let Some(read) = known.last else {
+            return Ok(shown);
+        };
+        shown.read_at = Some(read.at);
         match read.found {
-            Err(why) => shown.why = Some(why),
+            Err(why) => {
+                shown.why = Some(super::sentence(&why.text));
+                // It never says this, so there was no reading.
+                shown.read_at = shown.read_at.filter(|_| why.passing);
+            }
             Ok(found) => {
                 shown.more = found.more;
                 for one in found.limits {
@@ -1995,6 +2006,8 @@ impl OwnerDesk for Orchard {
                 self.ask_in_time(account).await;
                 let (orchard, id) = (self.clone(), account.to_owned());
                 blocking(move || orchard.tools.owner_asked(&id)).await?;
+                // What was left is not known any more, and the store cannot tell that.
+                self.everything_changed();
                 self.maybe_free.notify_one();
                 self.tools.answered_since(account, called)
             }

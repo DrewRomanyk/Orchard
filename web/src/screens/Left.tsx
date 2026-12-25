@@ -1,17 +1,17 @@
-import { Fragment, useEffect, useReducer } from "react";
+import { Fragment, useEffect, useReducer, useRef } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, LeftOf, WhatIsLeft } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { useHost, useRead, useStatus } from "../ui/use.ts";
-import { age, lowest, nextReset, stillLeft } from "./whatIsLeft.ts";
+import { age, looksAgain, lowest, stillLeft } from "./whatIsLeft.ts";
 
-/** The Host asks a tool at most once a minute, and gives the last answer until then. */
-const AGAIN = 61_000;
+/** A browser's clocks stand still while the computer sleeps, so none of these waits is longer. */
+const LOOK = 60_000;
 
 /**
  * What is left of an account's limits, by the Host's clock. Nothing says that a reading gets older or that a limit
- * starts again, so this looks at the clock by itself, and has the Host read once more after a limit started again.
+ * starts again, so this looks at the clock by itself, and asks the Host once more after a limit started again.
  */
 function useLeft(account: Account) {
   const host = useHost();
@@ -19,23 +19,28 @@ function useLeft(account: Account) {
   const path = paths.read.left(account.id);
   const { value, refusal } = useRead(path);
   const [, look] = useReducer((times: number) => times + 1, 0);
+  const askedAfter = useRef<string>(undefined);
   const now = host.time();
+  // After each time that something is drawn, so nothing that is drawn meanwhile can put it off for good.
   useEffect(() => {
-    if (!online || value?.readAt === undefined) return undefined;
-    const timer = setTimeout(look, now === undefined ? 2000 : 60_050 - (Math.max(0, now - Date.parse(value.readAt)) % 60_000));
+    const readAt = value?.readAt;
+    if (!online || value === undefined || readAt === undefined) return undefined;
+    if (now === undefined) {
+      const timer = setTimeout(look, 2000);
+      return () => clearTimeout(timer);
+    }
+    const again = askedAfter.current === readAt ? undefined : looksAgain(value);
+    const older = LOOK + 50 - (Math.max(0, now - Date.parse(readAt)) % LOOK);
+    const timer = setTimeout(() => {
+      const at = host.time();
+      if (again !== undefined && at !== undefined && at >= again) {
+        askedAfter.current = readAt;
+        void host.again(path);
+      }
+      look();
+    }, Math.max(0, Math.min(older, again === undefined ? older : again - now)));
     return () => clearTimeout(timer);
   });
-  const next = value && now !== undefined ? nextReset(value, now) : undefined;
-  const readAt = value?.readAt;
-  useEffect(() => {
-    const now = host.time();
-    if (next === undefined || readAt === undefined || now === undefined) return undefined;
-    const at = Math.max(next + 1000, Date.parse(readAt) + AGAIN);
-    // A browser cannot wait longer than this, and a page is not open for so long.
-    if (at - now >= 2 ** 31) return undefined;
-    const timer = setTimeout(() => void host.again(path), at - now);
-    return () => clearTimeout(timer);
-  }, [host, path, next, readAt]);
   return { value, refusal, now };
 }
 
@@ -81,7 +86,8 @@ export function LeftOn({ account }: { account: Account }) {
 /** Every limit, for the page of the accounts. */
 export function AllLeft({ account }: { account: Account }) {
   const { value, refusal, now } = useLeft(account);
-  if (!value) return refusal ? <Inert text={refusal.message} /> : <span aria-busy="true">Orchard is asking its tool…</span>;
+  if (!value && refusal) return <Inert text={refusal.message} />;
+  if (!value || (value.reading && !value.limits.length && value.why === undefined)) return <span aria-busy="true">Orchard is asking its tool…</span>;
   const { readAt } = value;
   const all = readAt === undefined ? [] : stillLeft(value, now ?? Date.parse(readAt));
   return (

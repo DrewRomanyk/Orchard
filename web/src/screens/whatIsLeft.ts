@@ -15,11 +15,17 @@ export function stillLeft({ limits, readAt }: WhatIsLeft, now: number): LeftOf[]
   return limits.filter((one) => !isGone(one, Date.parse(readAt ?? ""), now));
 }
 
-/** When the next of them starts again, so that a page can look once more. */
-export function nextReset({ limits, readAt }: WhatIsLeft, now: number): number | undefined {
-  const at = limits.flatMap(({ resets }) => (resets === undefined ? [] : [Date.parse(resets)]));
-  const next = Math.min(...at.filter((one) => one > now && one > Date.parse(readAt ?? "")));
-  return Number.isFinite(next) ? next : undefined;
+/** The Host asks a tool at most once a minute, and gives the last answer until then. */
+const AGAIN = 61_000;
+
+/**
+ * When a page has to look once more, because a limit starts again after this reading. It does not matter how long ago
+ * that was: a page can sleep through it.
+ */
+export function looksAgain({ limits, readAt }: WhatIsLeft): number | undefined {
+  const read = Date.parse(readAt ?? "");
+  const after = limits.map(({ resets }) => Date.parse(resets ?? "")).filter((at) => at > read);
+  return after.length ? Math.max(Math.min(...after) + 1000, read + AGAIN) : undefined;
 }
 
 /**

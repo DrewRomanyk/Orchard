@@ -549,7 +549,6 @@ mod tests {
         sqlx::query(change).execute(&store.1).await.unwrap();
     }
 
-    /// One writer without a break kept the others out until they gave up, after 5 seconds.
     #[tokio::test]
     async fn a_moment_of_somebody_else_is_written_like_all_others() {
         let (_dir, store) = store().await;
@@ -558,6 +557,7 @@ mod tests {
         assert_eq!(store.moment(i64::MAX).await.unwrap(), None);
     }
 
+    /// One writer without a break kept the others out until they gave up, after 5 seconds.
     #[tokio::test]
     async fn changes_are_written_in_the_order_they_came() {
         let (_dir, store) = store().await;
