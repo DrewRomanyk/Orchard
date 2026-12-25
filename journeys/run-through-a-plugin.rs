@@ -536,6 +536,61 @@ hang
     shop.host.stop();
 }
 
+/// Orchard cannot set how much of an answer the tool behind a plugin passes on. One that cuts the
+/// middle out keeps the end, so only parts that nobody cuts show the agent that there is more.
+#[test]
+fn an_agent_behind_a_plugin_gets_a_long_brief_in_parts_and_cannot_finish_before_the_last() {
+    let shop = Workshop::new("yes", "hang\n");
+    let line = "Between 22 and 7 nothing rings.\n";
+    let design = format!(
+        "# Quiet hours\n\n{}\nlast-code",
+        line.repeat(20_000 / line.len())
+    );
+    let project = shop.host.add_project(&shop.place);
+    let task = (shop.host).add_task_of(&project, "Quiet hours", BUILD_A_CHANGE, &design);
+    shop.on_it(start(&shop.host.task(&task), "Implement"));
+    let view = shop.host.until_status(&task, "Implement", "working");
+    let build = phase(&view, "Implement");
+    let say = |tool: &str, given: Value| told(&shop.place, build, tool, &given);
+    let finish = || say("finish_phase", json!({ "summary": "Done", "gaps": [] }));
+
+    let first = say("get_brief", json!({})).unwrap();
+    for needed in [
+        "At night nothing rings.",
+        "\"purpose\"",
+        "\"proof\"",
+        "\"readOnly\"",
+    ] {
+        assert!(first.contains(needed), "{needed}");
+    }
+    assert!(!first.contains("last-code"));
+    let (mut brief, mut part, mut said) = (String::new(), 1, first);
+    let of = loop {
+        assert!(said.len() < 20_000, "{}", said.len());
+        let (text, end) = said.rsplit_once("\n\n").unwrap();
+        brief += text;
+        let Some(of) = end.strip_prefix(&format!("This was only part {part} of ")) else {
+            break part;
+        };
+        assert!(of.contains(&format!("`part`: {}", part + 1)), "{of}");
+        let why = finish().unwrap_err();
+        let missing = format!(
+            "You have not read all of get_brief, so nothing was saved. Call \
+             get_brief with `part`: {}",
+            part + 1
+        );
+        assert!(why.starts_with(&missing), "{why}");
+        part += 1;
+        said = say("get_brief", json!({ "part": part })).unwrap();
+    };
+    assert!(of > 1);
+    let brief: Value = serde_json::from_str(&brief).unwrap();
+    assert_eq!(brief["design"]["text"], design);
+    finish().unwrap();
+    shop.host.until_status(&task, "Implement", "result");
+    shop.host.stop();
+}
+
 /// Without a list the owner has to know the name of a model by heart.
 #[test]
 fn a_plugin_is_asked_for_its_models_when_the_owner_looks_and_its_list_forbids_nothing() {
