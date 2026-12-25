@@ -662,7 +662,9 @@ class RunnerCases(unittest.TestCase):
 
     def test_what_nobody_reported_is_unknown_and_not_zero(self):
         now = self.world("finishes").begin().until("over")
-        self.assertEqual(set(now["facts"].values()), {None}, now["facts"])
+        # `asked` names what the product was asked for, and never who answered.
+        facts = {name: fact for name, fact in now["facts"].items() if name != "asked"}
+        self.assertEqual({name: fact for name, fact in facts.items() if fact is not None}, {})
 
     # The optional calls.
 
