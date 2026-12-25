@@ -1,13 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { expect } from "@playwright/test";
-import { test } from "./real.ts";
+import { expect, test } from "./orchard.ts";
 
-test("the owner asks something without any project, reads the answer and asks on", async ({ page, real }) => {
-  await page.goto(real.link);
-  await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${real.url}#/threads/new`);
+test("the owner asks something without any project, reads the answer and asks on", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Why is the export slow?\nIt was fast.");
   await page.getByRole("radio", { name: /Stand-in/ }).check();
   await expect(page.getByText("Only the folder that Orchard gives it")).toBeVisible();
@@ -23,7 +18,7 @@ test("the owner asks something without any project, reads the answer and asks on
   await expect(talk.getByText("Answered.")).toHaveCount(2);
 
   // The page showed both answers, so none of them is new.
-  await page.goto(`${real.url}#/threads`);
+  await page.goto(`${orchard.url}#/threads`);
   const row = page.getByRole("main").getByRole("link", { name: /^Why is the export slow\?/ });
   await expect(row).toBeVisible();
   await expect(row).not.toContainText("New answer");
@@ -32,30 +27,28 @@ test("the owner asks something without any project, reads the answer and asks on
   await row.click();
   await page.getByRole("button", { name: "Put away" }).click();
   await expect(page.getByText(/^You put this thread away at/)).toBeVisible();
-  await page.goto(`${real.url}#/threads`);
+  await page.goto(`${orchard.url}#/threads`);
   await expect(row).toHaveCount(0);
   await page.getByText("Put away (1)").click();
   await row.click();
   await page.getByRole("textbox", { name: "Write back" }).fill("And then?");
   await page.getByRole("button", { name: "Send and start" }).click();
   await expect(talk.getByText("Then it is fast again.")).toBeVisible();
-  await page.goto(`${real.url}#/threads`);
+  await page.goto(`${orchard.url}#/threads`);
   await expect(row).toBeVisible();
   await expect(page.getByText(/^Put away/)).toHaveCount(0);
-  await page.goto(`${real.url}#/needs-you`);
+  await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("h1")).toHaveText(/Nothing needs you/);
 });
 
-test("a thread reads the last commit of a folder, and each answer says which one", async ({ page, real }) => {
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Kim", "-c", "user.email=kim@example.com", ...args], { cwd: real.repo, encoding: "utf8" }).trim();
+test("a thread reads the last commit of a folder, and each answer says which one", async ({ page, orchard }) => {
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Kim", "-c", "user.email=kim@example.com", ...args], { cwd: orchard.repo, encoding: "utf8" }).trim();
   const last = () => git("rev-parse", "--short=7", "HEAD");
   const first = last();
-  await page.goto(real.link);
-  await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${real.url}#/threads/new`);
+  await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("What is this?");
   await page.getByRole("button", { name: "Give it a folder to read" }).click();
-  await page.getByLabel("A folder to read").fill(real.repo);
+  await page.getByLabel("A folder to read").fill(orchard.repo);
   await expect(page.getByText(`The agent gets commit ${first} on main`)).toBeVisible();
   await page.getByRole("radio", { name: /Stand-in/ }).check();
   await page.getByRole("button", { name: "Send and start" }).click();
@@ -72,10 +65,8 @@ test("a thread reads the last commit of a folder, and each answer says which one
   await expect(talk.getByText(`It had read commit ${first} on main.`)).toBeVisible();
 });
 
-test("a thread becomes a task: a new project, its first Lead, the Lead's list and the owner's yes", async ({ page, real }) => {
-  await page.goto(real.link);
-  await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${real.url}#/threads/new`);
+test("a thread becomes a task: a new project, its first Lead, the Lead's list and the owner's yes", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Why is the export slow?\nIt was fast.");
   await page.getByRole("radio", { name: /Stand-in/ }).check();
   await page.getByRole("button", { name: "Send and start" }).click();
@@ -85,7 +76,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await page.getByRole("link", { name: "Turn into a task" }).click();
   await page.getByRole("link", { name: "Add a project" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Bells");
-  await page.getByLabel("Repository folder").fill(real.repo);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
@@ -93,7 +84,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await page.getByRole("button", { name: "Make it the Lead" }).click();
 
   const list = { why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
-  writeFileSync(join(real.repo, "../scripts/lead.txt"), `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
+  orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
   await page.getByRole("textbox", { name: "What do you want from the Lead?" }).fill("Make it fast again.");
   await expect(page.getByText(/up to the answer of Stand-in at/)).toBeVisible();
   await expect(page.getByText("“The cache is missing.”")).toBeVisible();
@@ -102,7 +93,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByText("One task waits for you.")).toBeVisible();
 
   const project = new URL(page.url().replace("#/", "")).pathname.replace(/\/lead$/, "");
-  await page.goto(`${real.url}#${project}/proposal`);
+  await page.goto(`${orchard.url}#${project}/proposal`);
   await expect(page.getByText(/^From the thread/)).toHaveText("From the thread Why is the export slow?");
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("link", { name: "Cache the export" }).first().click();
