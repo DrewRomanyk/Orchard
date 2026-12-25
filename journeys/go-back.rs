@@ -150,6 +150,7 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     let done = orchard.until_status(&task, PART, "result");
     let log = orchard.log_text(phase(&done, PART));
     assert!(!log.contains("no worker of this phase saved"), "{log}");
+    orchard.until_checked(&task, PART);
     let accepted = orchard.accept(&task, PART, true);
     let branch = text(&phase(&accepted, PART)["branch"]).to_owned();
     let files = place.git(&["ls-tree", "--name-only", &branch]);
