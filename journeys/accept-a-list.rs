@@ -20,8 +20,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Accept, Aim, Asks, Completing, Ending, Line, LineWait, List, Misfit, NotAccepted, On, Order,
-    Proposed, Refusal, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo,
-    Word, Worker, Workflow, WorkflowPhase,
+    Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit,
+    UpTo, Word, Worker, Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -828,9 +828,9 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         list.tasks[1].thread = Some(thread.into());
         list
     };
-    let refused = async |thread: &str| -> Result<()> {
+    let refused = async |lead: &Worker, thread: &str| -> Result<()> {
         let (list, workflows) = (from(thread), workflows());
-        let sent = store.propose(&lead, "c0", &list, &workflows);
+        let sent = store.propose(lead, "c0", &list, &workflows);
         let why = Misfit {
             line: "button".into(),
             why: Unfit::NotGiven(thread.into()),
@@ -839,10 +839,13 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         Ok(())
     };
     // It has not read it yet.
-    refused(&slow).await?;
-    store.talk_for_lead(&lead, 20).await?.unwrap();
-    refused(&other).await?;
-    refused("h99").await?;
+    refused(&lead, &slow).await?;
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    refused(&lead, &other).await?;
+    refused(&lead, "h99").await?;
+    // Another Lead's first run got nothing by that.
+    let elsewhere = new_project(store).await?;
+    refused(&desk.lead_of(&elsewhere).await?, &slow).await?;
     let number = desk.sends(&lead, "c1", &from(&slow)).await?;
     let shown = store.proposal("home", number).await?.unwrap();
     let begins = BTreeMap::from([(slow.clone(), "Why is it slow?".to_owned())]);
@@ -856,5 +859,32 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     assert_eq!(format.came_from, None);
     let became = store.thread("home", &slow).await?.unwrap().became;
     assert_eq!((became.len(), &became[0].task), (1, &tasks["button"]));
+
+    // Neither has the next run, until it reads for itself.
+    let last = talk.lines[0].seq;
+    store.reply_to_owner(&lead, "c2", last, "Done").await?;
+    let after = store.standing(&lead).await?.unwrap().after;
+    let saving = Saving {
+        after,
+        files: "base",
+        handled: &[],
+        note: "",
+    };
+    store.finish_lead(&lead, saving).await?;
+    assert!(store.confirm_stopped(&lead).await?);
+    store.set_aside(&lead, None).await?;
+    let said = store.talk_before("home", &desk.project, None, 1).await?;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: false,
+        reviewed: true,
+        newest: said[0].seq,
+    };
+    let says = Some("And now?".into());
+    let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
+    let next = done(wrote.await?).unwrap().worker;
+    refused(&next, &slow).await?;
+    store.talk_for_lead(&next, 20).await?.unwrap();
+    desk.sends(&next, "c3", &from(&slow)).await?;
     Ok(())
 }

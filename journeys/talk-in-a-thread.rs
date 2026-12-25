@@ -9,8 +9,8 @@ use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
     Asks, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET,
-    NewFolder, Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown,
-    TalkState, Tapped, ThreadForLead, ThreadView, UpTo, Word, Worker,
+    NewFolder, Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkForLead,
+    TalkShown, TalkState, TalkView, Tapped, ThreadForLead, ThreadView, UpTo, Word, Worker,
 };
 use sqlx::Result;
 
@@ -682,5 +682,106 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
     assert_eq!(talk.threads[0].left_out, 3);
     let handed = desk.thread(&id).await?.handed_to;
     assert_eq!((handed.len(), handed[0].newest), (1, newest));
+    Ok(())
+}
+
+/// Nothing is missing in silence. A thread whose message waits has room before the others.
+#[tokio::test]
+async fn threads_that_are_too_long_together_still_all_have_an_entry() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let mut threads = vec![];
+    for long in [3_000, 59_000] {
+        let (id, agent) = desk.begin("Why?", order()).await?;
+        desk.answers(&agent, &"b".repeat(long)).await?;
+        let newest = desk.thread(&id).await?.newest;
+        threads.push((id, newest));
+    }
+    let [(short, _), (long, _)] = &threads[..] else {
+        unreachable!()
+    };
+    let hand = async |(thread, newest): &(String, i64), shown| -> Result<Option<Worker>> {
+        let word = Word {
+            says: "Do it",
+            thread: Some(UpTo {
+                thread,
+                newest: *newest,
+            }),
+        };
+        let wrote = store.write_to_lead(tap(), &desk.project, Some(word), shown, "base", order());
+        Ok(done(wrote.await?).map(|handed| handed.worker))
+    };
+    let lead = (hand(&threads[0], TalkShown::default()).await?).unwrap();
+    let read = async || store.talk_for_lead(&lead, 20).await.map(Option::unwrap);
+    let entries = |talk: &TalkForLead| -> Vec<(String, usize, i64)> {
+        let entry = |one: &ThreadForLead| (one.thread.clone(), one.lines.len(), one.left_out);
+        talk.threads.iter().map(entry).collect()
+    };
+    let seen = |newest| TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest,
+        ..TalkShown::default()
+    };
+    let talk = read().await?;
+    assert_eq!(entries(&talk), [(short.clone(), 2, 0)]);
+    hand(&threads[1], seen(talk.lines[0].seq)).await?;
+
+    // Both wait, so the one handed over last is first. It leaves room for one word of the other.
+    let talk = read().await?;
+    let both = [(long.clone(), 2, 0), (short.clone(), 0, 2)];
+    assert_eq!(entries(&talk), both);
+    // Once the owner has an answer to that one too, only what they write next waits.
+    let last = talk.lines[1].seq;
+    store.reply_to_owner(&lead, "c", last, "Done").await?;
+    hand(&threads[0], seen(last + 1)).await?;
+    let talk = read().await?;
+    let both = [(short.clone(), 2, 0), (long.clone(), 0, 2)];
+    assert_eq!(entries(&talk), both);
+    Ok(())
+}
+
+/// An old page can hand over less than before. That takes nothing away from the Lead.
+#[tokio::test]
+async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let (id, agent) = desk.begin("Why?", order()).await?;
+    let early = desk.thread(&id).await?.newest;
+    desk.answers(&agent, "No cache.").await?;
+    let late = desk.thread(&id).await?.newest;
+    let hand = |newest| Word {
+        says: "Do it",
+        thread: Some(UpTo {
+            thread: &id,
+            newest,
+        }),
+    };
+    let shown = TalkShown::default();
+    let wrote = store.write_to_lead(tap(), project, Some(hand(late)), shown, "base", order());
+    let lead = done(wrote.await?).unwrap().worker;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest: store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq,
+        ..shown
+    };
+    let wrote = store.write_to_lead(tap(), project, Some(hand(early)), shown, "base", order());
+    done(wrote.await?);
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let newest = |line: &TalkView| line.thread.as_ref().unwrap().newest;
+    let handed: Vec<_> = talk.lines.iter().map(newest).collect();
+    assert_eq!(handed, [late, early]);
+    let [thread] = &talk.threads[..] else {
+        panic!("{:?}", talk.threads)
+    };
+    assert_eq!((thread.lines.len(), thread.left_out), (2, 0));
+    let handed = desk.thread(&id).await?.handed_to;
+    assert_eq!((handed.len(), handed[0].newest), (1, late));
     Ok(())
 }

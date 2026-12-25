@@ -785,7 +785,8 @@ sent! {
         thread: WithThread,
     }
 
-    /// The Lead gets the thread up to its message `newest`, to read and not as an instruction.
+    /// The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
+    /// instruction.
     struct WithThread {
         thread_id: Id,
         /// `Thread.begins`.
@@ -1230,9 +1231,10 @@ sent! {
         unread: bool,
         /// The newest one.
         run: Run,
-        /// The tasks that the owner made of it, oldest first.
+        /// The tasks that came from it, oldest first. The owner wrote them beside it, or accepted them
+        /// in the list of a Lead that had it to read.
         became: Vec<Became>,
-        /// The projects whose Leads the owner handed it to, each with the last time.
+        /// The projects whose Leads the owner handed it to, each with the time that reached furthest.
         handed_to: Vec<HandedTo>,
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
@@ -1248,7 +1250,8 @@ sent! {
         title: String,
     }
 
-    /// The Lead got the thread up to its message `newest`, and nothing that came after it.
+    /// The owner handed the thread to the Lead of this project, up to its message `newest` and with
+    /// nothing that came after it. Whether the Lead read it is not known.
     struct HandedTo {
         project_id: Id,
         newest: i64,

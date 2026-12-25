@@ -156,7 +156,7 @@ pub enum Unfit {
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),
-    /// The run that made the list was not given this thread.
+    /// The run that made the list got no message of this thread.
     NotGiven(String),
     /// It waits for this task, which the owner dropped.
     Dropped(String),
