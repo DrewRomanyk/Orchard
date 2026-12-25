@@ -16,9 +16,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Accepts, Approve, Asked, Asking, CheckOn, CheckState, Choice, Decide, Finished, LeadAnswer,
-    LeadStarted, NewPhase, NewProject, NewTask, OfferView, Order, ProjectCheck, Receiver, Refusal,
-    Running, Saving, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Tapped, ToOffer, Verdict,
-    Wording, Worker,
+    LeadStarted, NewPhase, NewProject, NewTask, OfferView, Offered, Order, ProjectCheck, Receiver,
+    Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, Shown,
+    Tapped, ToOffer, Verdict, Wording, Worker, Yes,
 };
 use sqlx::Result;
 
@@ -78,7 +78,11 @@ impl Trial {
     }
 
     /// The owner lets the Lead accept both phases. `was` is the setting before.
-    async fn allow(&self, was: Option<i64>) -> Result<i64> {
+    async fn allow(&self, was: Option<SeenSetting>) -> Result<i64> {
+        self.allow_on("codex", was).await
+    }
+
+    async fn allow_on(&self, lead: &str, was: Option<SeenSetting>) -> Result<i64> {
         let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
             read_only: is_review,
             is_review,
@@ -96,7 +100,7 @@ impl Trial {
             workflow: "engineering/build-a-change",
             snapshot: "{}",
             phases: &phases,
-            lead: Some("codex"),
+            lead: Some(lead),
         };
         let set = (self.desk.store).set_who_accepts(tap(), &self.project, set, was);
         match done(set.await?) {
@@ -123,7 +127,7 @@ impl Trial {
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
         };
-        let task = done(self.desk.store.create_task(tap(), task).await?);
+        let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
             revision: 1,
             newest: 1,
@@ -313,6 +317,18 @@ impl Trial {
         Ok(lead.worker)
     }
 
+    /// The task reviews the pull request of a stranger, whose words the worker has read.
+    async fn reviews(&self, task: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
+            VALUES ('home',?1,'github.com','tide/timer','12',?1,'start',0,'others_copy')",
+        )
+        .bind(task)
+        .execute(&self.desk.raw)
+        .await?;
+        Ok(())
+    }
+
     async fn yes(&self, lead: &Worker, result: &str) -> Result<LeadAnswer> {
         let yes = (self.desk.store).accept_as_lead(lead, result, YES, order().policy);
         yes.await
@@ -447,6 +463,10 @@ impl Trial {
         said.await?;
         self.end_lead(&lead.worker).await
     }
+}
+
+fn seen(number: i64, ended: bool) -> Option<SeenSetting> {
+    Some(SeenSetting { number, ended })
 }
 
 fn owner_has(why: &str) -> LeadAnswer {
@@ -634,14 +654,28 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     let why = "It comes from a run that you did not start.";
     to_owner(&result, &nothing(), why).await?;
 
-    // Another account judges, and at last nobody.
+    // Another account judges, and at last nobody. The right has ended by then, so nothing is even
+    // looked at.
+    let offers = async || (trial.desk.store.results_to_offer("home", &trial.project)).await;
+    // An Orchard before this one did not end it.
+    let as_before = || {
+        sqlx::query("UPDATE who_accepts SET ended_by=NULL, ended_at=NULL").execute(&trial.desk.raw)
+    };
     trial.lead_on(Some("other"), Some("codex")).await?;
     let (_, result) = trial.built().await?;
+    assert_eq!(offers().await?, []);
+    as_before().await?;
     let why = "The Lead works on another account than when you allowed this.";
     to_owner(&result, &nothing(), why).await?;
     trial.lead_on(None, Some("other")).await?;
     let (_, result) = trial.built().await?;
-    to_owner(&result, &nothing(), "The project has no Lead.").await
+    assert_eq!(offers().await?, []);
+    as_before().await?;
+    to_owner(&result, &nothing(), "The project has no Lead.").await?;
+    trial.lead_on(Some("codex"), None).await?;
+    trial.built().await?;
+    assert_eq!(offers().await?, [], "it does not come back");
+    Ok(())
 }
 
 /// What the owner or Orchard does after the Lead read a result, and before it answers.
@@ -709,7 +743,7 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
     let back = store.take_back_who_accepts(tap(), &trial.project, &[1]);
     done(back.await?);
     assert_eq!(trial.yes(&lead, &result).await?, owner_has(""));
-    assert_eq!(trial.allow(Some(1)).await?, 2);
+    assert_eq!(trial.allow(seen(1, true)).await?, 2);
     trial.refused(&lead, &result, owner_has("")).await?;
     assert_eq!(
         store.results_to_offer("home", &trial.project).await?,
@@ -763,6 +797,108 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
         because,
         "You turned the Lead off or gave it another account."
     );
+
+    // The old account leads again. Neither this result nor the next one is its any more.
+    trial.lead_on(Some("codex"), Some("other")).await?;
+    trial.built().await?;
+    let new = store.results_to_offer("home", &trial.project).await?;
+    assert_eq!(new, []);
+    assert!(!trial.view(&result).await?.with_lead);
+    Ok(())
+}
+
+/// The same ID can come back for another provider or bill. So also the same settings, and the owner's
+/// yes for the account, do not bring back what the Lead on it could accept.
+#[tokio::test]
+async fn what_the_lead_may_accept_ends_when_its_account_goes_or_changes() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let know = async |mark| {
+        let codex = AccountKind::Codex;
+        let known = store.know_account("home", "codex", "Codex", codex, false, Some(mark));
+        known.await
+    };
+    let allow_account = async || -> Result<()> {
+        let all = store.accounts("home").await?;
+        let codex = all.into_iter().find(|one| one.id == "codex").unwrap();
+        let shown = codex.by_use.unwrap();
+        let allow = store.set_starts(tap(), "codex", true, &shown);
+        done(allow.await?);
+        let budget = store.set_budget(tap(), "codex", Budget::NoLimit, codex.budget);
+        done(budget.await?);
+        Ok(())
+    };
+    let ended = async || -> Result<_> {
+        let all = store.who_accepts("home", &trial.project).await?;
+        Ok(all[0].ended_at.is_some())
+    };
+    // It was not paid by use before.
+    know("a").await?;
+    assert!(ended().await?);
+    allow_account().await?;
+
+    let mut number = 1;
+    for next in ["a", "b"] {
+        number = trial.allow(seen(number, true)).await?;
+        let (_, result) = trial.built().await?;
+        let lead = trial.lead_with(&result).await?;
+        know("a").await?;
+        store.forget_by_use("home", "by-use-", &["codex"]).await?;
+        assert!(!ended().await?, "Orchard only started again");
+        assert!(trial.view(&result).await?.with_lead);
+
+        if next == "a" {
+            store.forget_by_use("home", "by-use-", &[]).await?;
+        } else {
+            know(next).await?;
+        }
+        assert!(ended().await?, "{next}");
+        know(next).await?;
+        allow_account().await?;
+        let why = "The settings of the Lead's account changed, or you took the account away.";
+        assert_eq!(trial.view(&result).await?.because, why);
+        trial.refused(&lead, &result, owner_has(why)).await?;
+        assert!(ended().await?, "{next}");
+        trial.built().await?;
+        assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
+    }
+    Ok(())
+}
+
+/// The yes to a plugin's account comes back as new, and so without what the Lead on it could accept.
+#[tokio::test]
+async fn what_the_lead_may_accept_ends_with_the_yes_to_its_account() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let offered = Offered {
+        plugin: "t3",
+        theirs: "abc",
+        name: "Codex through T3 Code",
+        kind: AccountKind::Codex,
+        pays: "chatgpt_plan",
+        reach: "own_logins",
+        shown: "all that it says",
+        sent: "1",
+    };
+    store.know_plugin("home", "t3", "/a").await?;
+    done(store.agree_to_plugin(tap(), "t3", "all of it", "1").await?);
+    let id = done(store.confirm_account(tap(), offered).await?);
+    let budget = store.set_budget(tap(), &id, Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    trial.lead_on(Some(&id), Some("codex")).await?;
+    trial.allow_on(&id, seen(1, true)).await?;
+    let ended = async || -> Result<_> {
+        let all = store.who_accepts("home", &trial.project).await?;
+        Ok(all[0].ended_at.is_some())
+    };
+    assert!(!ended().await?);
+
+    let at = store.plugin_accounts("home").await?.remove(0).confirmed_at;
+    let back = store.take_back(tap(), Yes::Account(&id), &at, &[]);
+    assert_eq!(done(back.await?), []);
+    assert!(ended().await?);
+    done(store.confirm_account(tap(), offered).await?);
+    assert!(ended().await?, "that was another yes");
     Ok(())
 }
 
@@ -801,7 +937,7 @@ async fn a_yes_rests_on_what_was_looked_at() -> Result<()> {
     let (_, result) = trial.built().await?;
     let new = trial.found().await?;
     done((store.take_back_who_accepts(tap(), &trial.project, &[1])).await?);
-    assert_eq!(trial.allow(Some(1)).await?, 2);
+    assert_eq!(trial.allow(seen(1, true)).await?, 2);
     assert!(!trial.offer_this(&new, &nothing()).await?);
     assert_eq!(store.result_offer("home", &result).await?, None);
     assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
@@ -930,4 +1066,23 @@ async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
     );
     assert_eq!(trial.decided(&next).await?, None);
     Ok(())
+}
+
+#[tokio::test]
+async fn only_the_owner_accepts_the_review_of_a_pull_request() -> Result<()> {
+    let trial = Trial::open().await?;
+    let why = "It reviews a pull request. Whoever wrote that can steer what the reviewer says, so \
+               only you accept it.";
+    let (task, result) = trial.built().await?;
+    trial.reviews(&task).await?;
+    assert!(!trial.offer(&result, &nothing()).await?);
+    assert_eq!(trial.view(&result).await?.because, why);
+    assert!(!matches!(trial.start_lead().await?, LeadStarted::New(_)));
+
+    // Also the step that stores a yes looks for itself, however the Lead came to the result.
+    let (task, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    trial.reviews(&task).await?;
+    let owner = LeadAnswer::OwnerHasIt(why.into());
+    trial.refused(&lead, &result, owner).await
 }

@@ -50,27 +50,51 @@ const PRINTED: &str = "The end of what it printed until then:";
 
 /// The projects that something is done for, once at a time. True means that it was asked for again
 /// meanwhile.
-#[derive(Default)]
-pub struct OneEach(Mutex<HashMap<String, bool>>);
+#[derive(Clone, Default)]
+pub struct OneEach(Arc<Mutex<HashMap<String, bool>>>);
+
+/// Whoever holds this does it for the project. Once it is gone the next one can begin, also if the
+/// work ended in a panic.
+pub struct Turn {
+    all: OneEach,
+    project: String,
+    is_over: bool,
+}
 
 impl OneEach {
-    /// False if it is done already. Then it is done once more after that.
-    pub fn begins(&self, project: &str) -> bool {
+    /// `None` if it is done already. Then it is done once more after that.
+    pub fn begins(&self, project: &str) -> Option<Turn> {
         let mut busy = lock(&self.0);
         let is_busy = busy.contains_key(project);
         busy.insert(project.into(), is_busy);
-        !is_busy
+        (!is_busy).then(|| Turn {
+            all: self.clone(),
+            project: project.into(),
+            is_over: false,
+        })
     }
+}
 
+impl Turn {
     /// Whether to do it once more. If not, the next one begins anew.
-    pub fn goes_on(&self, project: &str, is_closing: bool) -> bool {
-        let mut busy = lock(&self.0);
-        let again = !is_closing && busy.get(project) == Some(&true);
+    pub fn goes_on(&mut self, is_closing: bool) -> bool {
+        let mut busy = lock(&self.all.0);
+        let again = !is_closing && busy.get(&self.project) == Some(&true);
         match again {
-            true => busy.insert(project.into(), false),
-            false => busy.remove(project),
+            true => busy.insert(self.project.clone(), false),
+            false => busy.remove(&self.project),
         };
+        self.is_over = !again;
         again
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // After the last look it can be the turn of somebody else.
+        if !self.is_over {
+            lock(&self.all.0).remove(&self.project);
+        }
     }
 }
 
@@ -133,14 +157,14 @@ impl Outcome {
 impl Orchard {
     /// Runs whatever waits in this project. Returns at once.
     pub(super) fn check(&self, project: &str) {
-        if !self.checks.busy.begins(project) {
+        let Some(turn) = self.checks.busy.begins(project) else {
             return;
-        }
+        };
         let project = project.to_owned();
-        self.spawn(|orchard| orchard.run_checks_of(project));
+        self.spawn(|orchard| orchard.run_checks_of(project, turn));
     }
 
-    async fn run_checks_of(self, project: String) {
+    async fn run_checks_of(self, project: String, mut turn: Turn) {
         loop {
             let ran = match self.is_closing() {
                 true => Ok(false),
@@ -151,7 +175,7 @@ impl Orchard {
             }
             // A result can have waited for exactly this check, or needs none.
             self.offer_results(&project);
-            if !ran.unwrap_or(false) && !self.checks.busy.goes_on(&project, self.is_closing()) {
+            if !ran.unwrap_or(false) && !turn.goes_on(self.is_closing()) {
                 return;
             }
         }
@@ -494,6 +518,29 @@ fn outcome(seen: &Observation) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_that_panics_leaves_its_project_to_the_next_one() {
+        let each = OneEach::default();
+        let turn = each.begins("a").expect("nobody has it");
+        assert!(each.begins("a").is_none() && each.begins("b").is_some());
+        let work = std::thread::spawn(move || {
+            let _turn = turn;
+            panic!("on purpose");
+        });
+        assert!(work.join().is_err());
+
+        let mut turn = each.begins("a").expect("the one that panicked is gone");
+        assert!(each.begins("a").is_none());
+        assert!(turn.goes_on(false), "it was asked for again");
+        assert!(!turn.goes_on(false));
+        let next = each
+            .begins("a")
+            .expect("the last one looked for the last time");
+        drop(turn);
+        assert!(each.begins("a").is_none(), "that ended only its own turn");
+        drop(next);
+    }
 
     #[test]
     fn a_check_that_the_owner_stopped_is_never_a_pass() {

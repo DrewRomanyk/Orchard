@@ -95,12 +95,15 @@ desk! {
         at_work_on_plugin(plugin: &str) -> Vec<RunsNow>;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
+        /// What connected tools wrote down for the owner, the oldest first.
+        drafts() -> Vec<Draft>;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
-        /// Reads the pull request behind a link, now. It keeps its commit in Orchard's copy, and
-        /// nothing else.
+        /// Who accepts what, as the owner set it.
+        who_accepts(project: &str) -> WhoAccepts;
+        /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
@@ -109,6 +112,9 @@ desk! {
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
         set_upstream(owner: &str, project: &str, set: SetUpstream) -> Project;
         set_how_to_try(owner: &str, project: &str, set: SetHowToTry) -> Project;
+        /// Lets the Lead accept results of a workflow, or changes for which phases and when.
+        set_accepts(owner: &str, project: &str, set: SetAccepts) -> WhoAccepts;
+        take_back_accepts(owner: &str, project: &str, back: TakeBackAccepts) -> WhoAccepts;
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
@@ -129,6 +135,8 @@ desk! {
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
+        /// Only for the pull request that was looked at last.
+        start_review(owner: &str, project: &str, new: StartReview) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
         start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
@@ -139,6 +147,7 @@ desk! {
         add_note(owner: &str, phase: &str, note: Note) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
+        take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
         add_branch(owner: &str, phase: &str, add: AddBranch) -> Task;
         run_checks(owner: &str, phase: &str, checks: RunChecks) -> Task;
         stop_check(owner: &str, phase: &str, stop: StopCheck) -> Task;
@@ -157,9 +166,12 @@ desk! {
         /// From then on nothing starts there. What is at work ends, which can take a while.
         take_back_plugin(owner: &str, plugin: &str, take: TakeBackYes) -> Plugin;
         take_back_account(owner: &str, account: &str, take: TakeBackYes) -> Account;
-        /// Makes a credential that can only read, in a file that only the owner can open.
+        /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
+        let_draft(owner: &str, reader: &str, set: LetDraft) -> Vec<Reader>;
+        opened_draft(owner: &str, draft: &str, opened: OpenedDraft) -> Vec<Draft>;
+        throw_away_draft(owner: &str, draft: &str, throw: ThrowAwayDraft) -> Vec<Draft>;
         /// Asks its tool now whether it is ready.
         ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
@@ -258,6 +270,26 @@ desk! {
     }
 }
 
+desk! {
+    /// The one thing that a connected tool can leave, if the owner allows it. It stands apart from
+    /// [`ReaderDesk`], which changes nothing.
+    trait DraftDesk {
+        /// A repeat of the same `call` leaves nothing new. `token_hash` is looked at again in the step
+        /// that keeps the draft.
+        leave_draft(token_hash: &str, call: &str, draft: DraftTask) -> DraftLeft;
+    }
+}
+
+/// A new task as a connected tool writes it down.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftTask {
+    pub project: String,
+    pub title: String,
+    pub outcome: String,
+    pub design: Option<String>,
+}
+
 /// The stored answer of a change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Receipt {
@@ -275,6 +307,10 @@ pub enum WrittenBy {
     Lead,
     Worker,
     Workflow,
+    /// A connected tool, this one or another.
+    Tool,
+    /// Whoever opened a pull request. Orchard does not know whether that is the owner.
+    Others,
 }
 
 /// What a tool answers. Absent values are left out.
@@ -372,7 +408,13 @@ told! {
 
     struct Checked { name: String, state: CheckState, }
 
-    struct BriefTask { title: String, outcome: String, }
+    struct BriefTask {
+        title: String,
+        outcome: String,
+        /// Says that a connected tool wrote the first text of this task.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
+    }
 
     /// The approved revision only. A newer edit that nobody approved is never shown.
     struct ApprovedDesign {
@@ -449,6 +491,9 @@ told! {
         request: HelpRequest,
         /// The approval the question is about.
         design: ApprovedDesign,
+        /// As in the brief of a worker there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
     }
 
     /// A result that a Lead may accept. It reads it in parts, and answers after the last one.
@@ -506,6 +551,16 @@ told! {
         projects: Vec<StandingProject>,
         #[serde(skip_serializing_if = "is_zero")]
         projects_left_out: i64,
+        /// How many drafts of connected tools wait for the owner. Their words are only on the page, or
+        /// one tool could speak to another.
+        #[serde(skip_serializing_if = "is_zero")]
+        drafts: i64,
+    }
+
+    struct DraftLeft {
+        draft: i64,
+        /// Where the owner reads it and decides.
+        page: String,
     }
 
     struct Need {

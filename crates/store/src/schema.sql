@@ -175,6 +175,28 @@ CREATE TABLE IF NOT EXISTS phases (
     CHECK (project IS NOT NULL OR task IS NULL)
 ) STRICT;
 
+-- A task that reviews one commit of a pull request that somebody else wrote, as it was on the
+-- owner's screen when they started it. `version` is that commit, and `base` the one where it left
+-- the branch it is for. `read_at` is in Unix milliseconds. `follows` is the task that reviewed the
+-- same pull request before.
+CREATE TABLE IF NOT EXISTS reviews (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    host TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    base TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    author TEXT,
+    whose TEXT NOT NULL CHECK (whose IN ('place', 'own_copy', 'others_copy')),
+    copy TEXT,
+    follows TEXT,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, follows) REFERENCES tasks (space, id)
+) STRICT;
+
 CREATE UNIQUE INDEX IF NOT EXISTS one_lead ON phases (space, project) WHERE task IS NULL;
 
 CREATE TABLE IF NOT EXISTS revisions (
@@ -233,6 +255,14 @@ CREATE TABLE IF NOT EXISTS saves (
     PRIMARY KEY (space, phase, number),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
+
+-- The folder of a reviewer is not exactly the reviewed commit. So no other one can ever be its work,
+-- whoever writes it.
+CREATE TRIGGER IF NOT EXISTS a_review_saves_nothing_else BEFORE INSERT ON saves
+WHEN EXISTS (SELECT 1 FROM phases p JOIN reviews v ON v.space = p.space AND v.task = p.task
+    WHERE p.space = new.space AND p.id = new.phase AND v.version <> new.files) BEGIN
+    SELECT RAISE(ABORT, 'a review keeps the commit that it is about');
+END;
 
 CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY,
@@ -465,8 +495,10 @@ WHERE decision = 'accepted' AND superseded = 0;
 -- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
 -- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
 -- list of name, who and what has to hold, in order. `lead_account` is the account of the project's Lead
--- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A number is never used again, and a setting never
--- changes: another one takes its place, or the owner takes it back.
+-- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A
+-- number is never used again, and a setting never changes: another one takes its place, the owner takes
+-- it back, it ends with the tap that gives the project another Lead or none, or Orchard ends it because the
+-- account is gone or has other settings, or the owner took back their yes to it.
 CREATE TABLE IF NOT EXISTS who_accepts (
     space TEXT NOT NULL,
     project TEXT NOT NULL,
@@ -753,7 +785,7 @@ CREATE TABLE IF NOT EXISTS joined (
 ) STRICT;
 
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
--- previous phase was accepted at. `save` and `files` are the latest save that counts, and
+-- previous phase was accepted at, or the one that a review is about. `save` and `files` are the latest save that counts, and
 -- `started_from` is where the work that counts began.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
@@ -761,7 +793,9 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE b.space = p.space AND b.task = p.task) AS publication,
     (SELECT r.files FROM phases q JOIN results r ON r.space = q.space AND r.phase = q.id
         WHERE q.space = p.space AND q.task = p.task AND q.position = p.position - 1
-        AND r.decision = 'accepted' AND r.superseded = 0) AS base,
+        AND r.decision = 'accepted' AND r.superseded = 0
+        UNION ALL SELECT v.version FROM reviews v
+        WHERE v.space = p.space AND v.task = p.task AND p.position = 1) AS base,
     (SELECT max(w.generation) FROM workers w
         WHERE w.space = p.space AND w.phase = p.id) AS generation,
     EXISTS (SELECT 1 FROM workers w WHERE w.space = p.space AND w.phase = p.id

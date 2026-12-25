@@ -34,6 +34,38 @@ export const nextId = (checks: Typed[]) => Math.max(-1, ...checks.map((c) => c.i
 
 export const typedOf = (saved: SettingsShown): Draft => ({ was: saved, name: saved.name, base: saved.base, checks: saved.checks.map(typed) });
 
+const cellsOf = (row: string): string[] => {
+  const cells = row.startsWith("|") ? row.replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.replaceAll("\\|", "|")) : row.split("\t");
+  return cells.map((cell) => cell.trim().replace(/^(`+)(.+)\1$/, "$2").trim());
+};
+
+/**
+ * The checks in a table that the owner pasted: Markdown, or what a browser copies from one. A row that is
+ * not a name and a command stops all of it, because half a list looks like a whole one.
+ */
+export function pastedChecks(text: string): { rows: Pick<Typed, "name" | "line">[] } | { problem: string } {
+  const rows: Pick<Typed, "name" | "line">[] = [];
+  for (const [i, line] of text.split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    const cells = cellsOf(line.trim());
+    if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
+    if (rows.length === 0 && cells.join("\t").toLowerCase() === "name\tcommand") continue;
+    const [name, command] = cells;
+    if (cells.length !== 2 || !name || !command) return { problem: `Line ${i + 1} is not a name and a command. Nothing was added.` };
+    rows.push({ name, line: command });
+  }
+  return rows.length ? { rows } : { problem: "There is no check in this text." };
+}
+
+/** Those that are not there yet, as if the owner had typed them. So none of them may use a network. */
+export function added(checks: Typed[], rows: Pick<Typed, "name" | "line">[]): Typed[] {
+  const all = [...checks];
+  for (const { name, line } of rows) {
+    if (!all.some((c) => c.name.trim() === name && same(splitCommand(c.line), splitCommand(line)))) all.push({ id: nextId(all), name, line, loopback: false });
+  }
+  return all.slice(checks.length);
+}
+
 /** What a tap would save. A line that was added and never filled in counts for nothing. */
 export const wantedOf = ({ name, base, checks }: Draft): SettingsShown => ({
   name: name.trim(), base: base.trim(), checks: checks.filter((c) => c.from || !isEmpty(c)).map(commandOf),

@@ -6,6 +6,17 @@ export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 export const LONGEST_MESSAGE = 4000;
 
+/** Who accepts the result of one phase. */
+export type AcceptBy = {
+  phase: string,
+  who: AcceptWho,
+  /**
+   * What has to hold for exactly the commit of the result before the Lead can accept it. Always
+   * empty for the owner.
+   */
+  needs: Array<AcceptNeed>,
+};
+
 export type AcceptNeed = "checks_passed" | "independent_review";
 
 /** All tasks of the list on screen, or nothing. */
@@ -26,6 +37,32 @@ export type AcceptRisk = {
   /** `Risk.number` on screen, so an old screen changes nothing. */
   number: number,
 };
+
+export type AcceptSetting = {
+  number: number,
+  /** Its ID. */
+  workflow: string,
+  phases: Array<AcceptBy>,
+  at: string,
+  since: SinceSet,
+  /** What differs if `since` is `changed`. */
+  changes: Array<WorkflowChange>,
+  /** The account that the Lead has to work on. Absent if it accepts nothing. */
+  leadAccountId?: string,
+  /**
+   * Since then it counts for nothing: the owner took it back, gave the project another Lead
+   * or none, or the Lead's account is gone or has other settings, or they took back their yes to it.
+   */
+  endedAt?: string,
+  /**
+   * `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
+   * again sends it. Absent if the workflow is gone.
+   */
+  fingerprint?: string,
+};
+
+/** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
+export type AcceptWho = "owner" | "lead_when_sure";
 
 export type Account = {
   id: string,
@@ -433,9 +470,12 @@ export type Corrected = {
 
 export type Decided = {
   kind: ResultVerdict,
+  /** The account of the Lead if there is `leadSaid`. */
   by: string,
   at: string,
   note?: string,
+  /** Present if the Lead accepted it by the owner's setting. This is its own reason. */
+  leadSaid?: string,
   /**
    * Every required check as it was at that moment, by name. One can run again later. Absent
    * for a decision from before Orchard kept this.
@@ -502,6 +542,27 @@ export type Downloads = {
   more: number,
 };
 
+/**
+ * A new task that a connected tool wrote down. It is only a text until the owner creates a task
+ * with it. The tool also reads what workers wrote, so any of this can be their idea.
+ */
+export type Draft = {
+  number: number,
+  readerId: string,
+  /** The owner's name for the tool. */
+  tool: string,
+  /** What the tool named. The project can be paused by now, or not be there any more. */
+  projectId: string,
+  title: string,
+  outcome: string,
+  at: string,
+  /** It is thrown away then, if the owner does not open it before. */
+  goesAt: string,
+  mentions: Mentions,
+  /** Absent if the tool wrote none. */
+  design?: string,
+};
+
 /** Nothing of the task can start until it is taken up again. Its work is kept. */
 export type DropTask = {
   requestId: string,
@@ -520,6 +581,13 @@ export type DroppedTask = {
   at: string,
   by: string,
   note?: string,
+};
+
+export type EarlierReview = {
+  taskId: string,
+  title: string,
+  /** The commit that it was about. */
+  version: string,
 };
 
 export type Ending = "finished" | "asked" | "stopped" | "failed" | "lost";
@@ -691,6 +759,11 @@ export type Inbox = {
    */
   proposals: Array<string>,
   /**
+   * The numbers of the drafts of connected tools that wait for the owner. `GET /api/drafts`
+   * has them.
+   */
+  drafts: Array<number>,
+  /**
    * The paused projects in which something waits that would ask otherwise. None of it is in
    * the numbers and lists above.
    */
@@ -719,6 +792,8 @@ export type InboxKind = "question" | "result" | "stopped" | "continue" | "approv
  * connector will.
  */
 export type Incoming = {
+  /** This very look. Only the last one of a project can start a review, and only one. */
+  look: string,
   /** Such as `github.com`. */
   host: string,
   id: VersionOf,
@@ -741,6 +816,14 @@ export type Incoming = {
   more: number,
   /** How many of all a coding tool would follow. */
   steering: number,
+  /** What a tap on Start approves, in full. */
+  design: string,
+  /** The names of the project's checks that can run its code, if the owner wants that. */
+  checks: Array<string>,
+  /** Those that never do, because they open this computer's own network. */
+  keptOut: Array<string>,
+  /** The newest review of the same pull request, of whatever commit. */
+  earlier?: EarlierReview,
   /** Absent if that account was removed. */
   author?: string,
   /** The repository with the branch, if that is not the place. Absent if it was removed too. */
@@ -842,6 +925,15 @@ export type LeadMessage = {
   state?: TalkState,
 };
 
+/** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
+export type LeadOffer = {
+  with: With,
+  /** Why the owner has it. Absent if they took the setting back. */
+  because?: string,
+  /** What the Lead wrote when it left it to the owner. */
+  note?: string,
+};
+
 export type LeadShown = {
   accountId: string,
   startsItself: boolean,
@@ -887,6 +979,14 @@ export type LeftOut = {
   sent: boolean,
 };
 
+/** Whether a connected tool may leave drafts from now on. Those that it left stay. */
+export type LetDraft = {
+  requestId: string,
+  allow: boolean,
+  /** `Reader.choice` as it was on screen. */
+  choice: number,
+};
+
 export type LineStart = {
   key: string,
   accountId: string,
@@ -903,6 +1003,22 @@ export type LogLine = {
   at: string,
   kind: LogKind,
   text: string,
+};
+
+/**
+ * What an outcome and a design say about Money, Permissions, Personal data and Release. It is
+ * shown and decides nothing.
+ */
+export type Mentions = {
+  /** Something stands under these headings. */
+  under: Array<string>,
+  /** These words stand somewhere, in a text whose headings nobody can tell for certain. */
+  somewhere: Array<string>,
+  /**
+   * Nobody can tell the headings for certain, so one can say something that is in neither
+   * list. Also without this, two empty lists do not mean that it says nothing.
+   */
+  unclear: boolean,
 };
 
 export type Message = {
@@ -987,6 +1103,8 @@ export type NewTask = {
   /** `Workflow.fingerprint` as it was on screen. */
   fingerprint: string,
   design: string,
+  /** The draft that the owner began with. It ends with this. */
+  draft?: number,
 };
 
 export type NewWait = {
@@ -1044,9 +1162,25 @@ export type OlderChecks = {
   checks: Array<CheckCommand>,
 };
 
+/**
+ * Why no question and no result ever reaches a Lead by itself, until the owner changes that.
+ * - `plan`: the terms of its Claude plan. Only another account helps.
+ * - `plugin`: a plugin starts its agent. Only another account helps.
+ * - `spent`: the account's budget is used up.
+ * - `no_budget`: the owner set none for the account.
+ * - `account_asks`: work on the account never starts by itself, as the owner chose.
+ * - `lead_asks`: this Lead never starts by itself, as the owner chose.
+ */
+export type OnlyByTap = "plan" | "plugin" | "spent" | "no_budget" | "account_asks" | "lead_asks";
+
 export type OpenInitiative = {
   requestId: string,
   version: number,
+};
+
+/** The owner has the draft before them, so its 30 days begin again. */
+export type OpenedDraft = {
+  requestId: string,
 };
 
 export type Original = {
@@ -1170,6 +1304,11 @@ export type Phase = {
   chosenBefore?: Array<ChosenBefore>,
   blockedBy?: string,
   /**
+   * Present if the project's Lead may accept its result, as the owner set it and as the Lead
+   * can start now. These have to hold first. Every other result is only the owner's.
+   */
+  leadAcceptsIf?: Array<AcceptNeed>,
+  /**
    * Set if the next worker would start without a merge that this phase waited for, or if
    * nobody can tell. Say it beside Start and Continue.
    */
@@ -1214,6 +1353,8 @@ export type PhaseResult = {
   gaps: Array<string>,
   at: string,
   decision?: Decided,
+  /** Present if the owner lets the Lead accept such results and Orchard looked at this one. */
+  offer?: LeadOffer,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
@@ -1576,7 +1717,8 @@ export type PullRequest = {
 
 /**
  * A connected tool: any tool that the owner lets read what needs them and how every project
- * stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+ * stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
+ * read the file that `command` names can do the same.
  */
 export type Reader = {
   id: string,
@@ -1589,6 +1731,12 @@ export type Reader = {
    * start or somebody changed it. It reads nothing until the owner connects it again.
    */
   cutOff: boolean,
+  /** The owner lets it leave drafts of new tasks. */
+  mayDraft: boolean,
+  /** Goes up with each tap about that. Send it back with the next one. */
+  choice: number,
+  /** How many of its drafts wait for the owner. Taking the tool back throws them away. */
+  drafts: number,
   /** Absent if it did not read since Orchard started. Nobody writes that down. */
   lastUsedAt?: string,
 };
@@ -1676,6 +1824,24 @@ export type ResultDecision = {
 };
 
 export type ResultVerdict = "accepted" | "sent_back";
+
+/** The pull request that a task reviews, as it was when the owner started it. */
+export type Review = {
+  host: string,
+  id: VersionOf,
+  /** The commit. The whole task is about exactly this one. */
+  version: string,
+  base: string,
+  link: string,
+  readAt: string,
+  whose: Whose,
+  /** The names of the checks that run its code. */
+  checks: Array<string>,
+  author?: string,
+  copy?: string,
+  /** The task that reviewed it before. */
+  follows?: string,
+};
 
 /**
  * - `clear`: nothing has to be repaired before going on.
@@ -1841,6 +2007,12 @@ export type SeenSave = {
   number: number,
 };
 
+/** Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there. */
+export type SeenSetting = {
+  number: number,
+  ended: boolean,
+};
+
 export type SeenStart = {
   phaseId: string,
   approval: number,
@@ -1982,6 +2154,23 @@ export type Session = {
   demo?: boolean,
 };
 
+/**
+ * Starts nothing. It is only for results that come after it, of tasks that keep exactly this
+ * text of the workflow. Without a Lead nobody can choose it.
+ */
+export type SetAccepts = {
+  requestId: string,
+  workflow: string,
+  /** `Workflow.fingerprint` as it was on screen. */
+  fingerprint: string,
+  /** Every phase of the workflow, in order. */
+  phases: Array<AcceptBy>,
+  /** The account of the project's Lead on screen, if the Lead accepts anything. */
+  leadAccountId?: string,
+  /** The workflow's newest setting on screen, also if it had ended. */
+  was?: SeenSetting,
+};
+
 export type SetAside = {
   ref: string,
   files: number,
@@ -2057,6 +2246,13 @@ export type SignIn = {
   code: string,
 };
 
+/**
+ * Whether the workflow is still what the owner saw when they set who accepts.
+ * - `changed`: new tasks ask the owner for everything. Tasks from before keep the setting.
+ * - `gone`: no pack has it any more. Tasks from before keep the setting.
+ */
+export type SinceSet = "same" | "changed" | "gone";
+
 export type Skill = {
   name: string,
   description: string,
@@ -2124,6 +2320,29 @@ export type StartPreview = {
   howToTry: HowToTry,
   /** The one that `GET /api/previews` showed. Absent if there was none. */
   newest?: string,
+};
+
+/**
+ * One tap for a review: the task, its design as shown, and its first worker. Everything is
+ * `Incoming` as it was on screen.
+ */
+export type StartReview = {
+  requestId: string,
+  look: string,
+  id: VersionOf,
+  version: string,
+  design: string,
+  /** `Incoming.checks`, or empty if none of them should run its code. */
+  checks: Array<string>,
+  accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
+  /**
+   * `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
+   * the project is not paused.
+   */
+  pause?: number,
+  asks?: Asks,
 };
 
 export type Starts = "ask" | "balanced";
@@ -2216,6 +2435,13 @@ export type Take = {
   version: number,
 };
 
+/** The owner accepts everything again. What the Lead accepted before stays. */
+export type TakeBackAccepts = {
+  requestId: string,
+  /** `AcceptSetting.number` of each. */
+  numbers: Array<number>,
+};
+
 export type TakeBackReader = {
   requestId: string,
 };
@@ -2230,6 +2456,12 @@ export type TakeBackYes = {
   at: string,
   /** The workers on screen. All of them end. If another one began since, the tap is outdated. */
   stops: Array<SeenWorker>,
+};
+
+/** The owner decides a result themselves that is with the Lead. */
+export type TakeResult = {
+  requestId: string,
+  resultId: string,
 };
 
 export type TakeUpTask = {
@@ -2269,6 +2501,10 @@ export type Task = {
   leftOut?: LeftOut,
   /** What the owner can go on without now. */
   rest?: Rest,
+  /** The connected tool that wrote its first text, by the owner's name for it. */
+  draftedBy?: string,
+  /** Set if the task reviews what somebody else wrote. */
+  review?: Review,
   id: string,
   projectId: string,
   title: string,
@@ -2280,6 +2516,8 @@ export type Task = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 
@@ -2326,6 +2564,8 @@ export type TaskSummary = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 
@@ -2347,6 +2587,10 @@ export type TheirFile = {
   holds: FileHolds,
   /** A coding tool would follow what it says, such as `AGENTS.md`. */
   steers: boolean,
+};
+
+export type ThrowAwayDraft = {
+  requestId: string,
 };
 
 /** What came of asking a tool now. */
@@ -2471,6 +2715,20 @@ export type WarnedTask = {
 };
 
 /**
+ * Who accepts the results of each workflow in a project, as the owner set it. Without a setting
+ * the owner does.
+ */
+export type WhoAccepts = {
+  /** The newest one of each workflow, also one that was taken back. */
+  settings: Array<AcceptSetting>,
+  /**
+   * Absent also if the project has no Lead. As long as it is there, every result comes to the
+   * owner, whatever they set.
+   */
+  onlyByTap?: OnlyByTap,
+};
+
+/**
  * Whose repository the branch of a pull request is in. In the project's `place` only people
  * with the right to do so can push. An `own_copy` belongs to the same owner, and anybody can
  * have an `others_copy`.
@@ -2523,6 +2781,16 @@ export type Workflow = {
   phases: Array<WorkflowPhase>,
 };
 
+/** One text, or one list of names, of a workflow or of a skill that it names. */
+export type WorkflowChange = {
+  /** Where it is, such as `workflow`, `phases`, `Implement`, `purpose`. */
+  place: Array<string>,
+  /** Absent if it is new. */
+  was?: string,
+  /** Absent if it is gone. */
+  now?: string,
+};
+
 export type WorkflowPhase = {
   name: string,
   purpose: string,
@@ -2532,8 +2800,8 @@ export type WorkflowPhase = {
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
   /**
-   * Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
-   * acts on it: the owner accepts every result.
+   * Whom the workflow suggests to accept its result. Absent if that is the owner. It
+   * counts only once the owner chose it for a project.
    */
   accept?: SuggestedAccept,
 };

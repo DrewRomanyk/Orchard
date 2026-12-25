@@ -59,8 +59,8 @@ function StartsItself({ account }: { account: Account }) {
   return (
     <>
       <p className="quiet">
-        {may ? "You let this account start by itself. A worker’s question may start the Lead of a project on it"
-          : "This account asks you first. If you let it start by itself, a worker’s question may start the Lead of a project on it"}, but
+        {may ? "You let this account start by itself. A worker’s question, or a result that you let the Lead accept, may start the Lead of a project on it"
+          : "This account asks you first. If you let it start by itself, a worker’s question, or a result that you let the Lead accept, may start the Lead of a project on it"}, but
         only where you also allow that in the project. <b>Each run costs money, and Orchard does not count it.</b>
       </p>
       {budget === "not_set" && <p className="note">Nothing {may ? "starts" : "would start"} by itself yet, because you did not allow this account without a limit.</p>}

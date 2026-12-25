@@ -148,6 +148,7 @@ pub fn phase() -> Phase {
         purpose: s("Make it work"),
         proof: s("The cases"),
         read_only: false,
+        lead_accepts_if: None,
         status: PhaseStatus::Ready,
         base_moved: false,
         needs_review: false,
@@ -187,12 +188,27 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             by: s("Drew"),
             at: s(AT),
             note: Some(s("Again, please.")),
+            lead_said: (kind == ResultVerdict::Accepted)
+                .then(|| s("It does what Scope says. I read all six files.")),
             checks: Some(vec![CheckThen {
                 name: s("test"),
                 state: CheckState::Pass,
                 attempt: 1,
             }]),
         }),
+        offer: match decision {
+            None => Some(LeadOffer {
+                with: With::Lead,
+                because: None,
+                note: None,
+            }),
+            Some(ResultVerdict::SentBack) => Some(LeadOffer {
+                with: With::Owner,
+                because: Some(s("The Lead leaves it to you.")),
+                note: Some(s("The words on the button are a matter of taste.")),
+            }),
+            Some(ResultVerdict::Accepted) => None,
+        },
         test_it: decision.is_none().then(|| TestIt {
             folder: s("/tide-try-c1"),
             take: s("git …"),
@@ -210,6 +226,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
 
 pub fn full_phase() -> Phase {
     Phase {
+        lead_accepts_if: Some(AcceptNeed::ALL.to_vec()),
         history: vec![ended(Ending::Stopped)],
         checks: checks(),
         evidence: vec![Evidence {
@@ -332,6 +349,7 @@ pub fn summary() -> TaskSummary {
             says: s("Build waits until “Alarms” is merged."),
         }],
         waited_for_by: vec![s("t-3")],
+        only_reads: false,
         initiative_id: None,
     }
 }
@@ -518,6 +536,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pull_request: None,
         left_out: None,
         rest: None,
+        drafted_by: None,
+        review: None,
     }
 }
 
@@ -594,6 +614,58 @@ pub fn pausing() -> Pausing {
     }
 }
 
+pub fn accept_by(who: AcceptWho) -> AcceptBy {
+    AcceptBy {
+        phase: s("Review"),
+        who,
+        needs: match who {
+            AcceptWho::Owner => vec![],
+            AcceptWho::LeadWhenSure => AcceptNeed::ALL.into(),
+        },
+    }
+}
+
+pub fn accept_setting(since: SinceSet) -> AcceptSetting {
+    let counts = since == SinceSet::Same;
+    AcceptSetting {
+        number: 2,
+        workflow: s("engineering/build-a-change"),
+        phases: all(AcceptWho::ALL, accept_by),
+        at: s(AT),
+        since,
+        changes: match since {
+            SinceSet::Changed => vec![
+                WorkflowChange {
+                    place: ["workflow", "phases", "Review", "purpose"].map(s).into(),
+                    was: Some(s("Look for mistakes.")),
+                    now: Some(s("Look for mistakes and for what is missing.")),
+                },
+                WorkflowChange {
+                    place: ["skills", "review", "text"].map(s).into(),
+                    was: None,
+                    now: Some(s("# Review")),
+                },
+                WorkflowChange {
+                    place: ["workflow", "design"].map(s).into(),
+                    was: Some(s("owner")),
+                    now: None,
+                },
+            ],
+            SinceSet::Same | SinceSet::Gone => vec![],
+        },
+        lead_account_id: counts.then(|| s("codex")),
+        ended_at: (!counts).then(|| s(AT)),
+        fingerprint: (since != SinceSet::Gone).then(|| s("f1")),
+    }
+}
+
+pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
+    WhoAccepts {
+        settings: all(SinceSet::ALL, accept_setting),
+        only_by_tap: Some(why),
+    }
+}
+
 pub fn how_to_try() -> HowToTry {
     HowToTry {
         command: ["pnpm", "exec", "vite"].map(s).into(),
@@ -650,6 +722,35 @@ pub fn downloads() -> Downloads {
     }
 }
 
+pub fn review() -> Review {
+    let Incoming {
+        host,
+        id,
+        version,
+        base,
+        link,
+        read_at,
+        whose,
+        checks,
+        author,
+        copy,
+        ..
+    } = incoming();
+    Review {
+        host,
+        id,
+        version,
+        base,
+        link,
+        read_at,
+        whose,
+        checks,
+        author,
+        copy,
+        follows: Some(s("t1")),
+    }
+}
+
 pub fn incoming() -> Incoming {
     let file = |path, was, holds, steers| TheirFile {
         path: s(path),
@@ -658,6 +759,7 @@ pub fn incoming() -> Incoming {
         steers,
     };
     Incoming {
+        look: s("look-1"),
         host: s("github.com"),
         id: VersionOf {
             scope: s("tide/timer"),
@@ -680,6 +782,14 @@ pub fn incoming() -> Incoming {
         ],
         more: 0,
         steering: 1,
+        design: s("What is wrong with it?"),
+        checks: vec![s("Tests")],
+        kept_out: vec![s("Browser")],
+        earlier: Some(EarlierReview {
+            task_id: s("t1"),
+            title: s("Review #12: Ring later"),
+            version: "c3".repeat(20),
+        }),
         author: Some(s("sam")),
         copy: Some(s("sam/timer")),
     }
@@ -896,7 +1006,29 @@ pub fn reader() -> Reader {
             s("/Users/drew/.orchard/private/readers/e1"),
         ],
         cut_off: false,
+        may_draft: true,
+        choice: 1,
+        drafts: 1,
         last_used_at: Some(s("2026-07-28T10:00:00.000Z")),
+    }
+}
+
+pub fn draft() -> Draft {
+    Draft {
+        number: 7,
+        reader_id: s("e1"),
+        tool: s("Claude Code"),
+        project_id: s("project-1"),
+        title: s("Quiet hours"),
+        outcome: s("Nothing rings at night."),
+        at: s("2026-07-28T10:00:00.000Z"),
+        goes_at: s("2026-08-27T10:00:00.000Z"),
+        mentions: Mentions {
+            under: vec![s("Money")],
+            somewhere: vec![s("Release")],
+            unclear: true,
+        },
+        design: Some(s("## Outcome\n\nNothing rings at night.")),
     }
 }
 
@@ -1015,6 +1147,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("TakeBackReader", json!({"requestId": "1"})),
         (
+            "LetDraft",
+            json!({"requestId": "1", "allow": true, "choice": 0}),
+        ),
+        ("OpenedDraft", json!({"requestId": "1"})),
+        ("ThrowAwayDraft", json!({"requestId": "1"})),
+        (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
         ),
@@ -1074,9 +1212,23 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "asks": asks()}),
         ),
         (
+            "SetAccepts",
+            json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
+            "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
+            "leadAccountId": "codex", "was": {"number": 2, "ended": true}}),
+        ),
+        ("TakeBackAccepts", json!({"requestId": "1", "numbers": [2]})),
+        ("TakeResult", json!({"requestId": "1", "resultId": "r-1"})),
+        (
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
-            "design": "# d"}),
+            "design": "# d", "draft": 7}),
+        ),
+        (
+            "StartReview",
+            json!({"requestId": "1", "look": "l", "id": {"scope": "tide/timer", "name": "12"}, "version": "a",
+            "design": "# d", "checks": ["c"], "accountId": "a", "signedIn": "m1", "pause": 1,
+            "asks": asks()}),
         ),
         (
             "NewRevision",
@@ -1090,6 +1242,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "asks": asks()}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
+        ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
         (
             "NewInitiative",
@@ -1502,6 +1655,8 @@ pub fn full_task() -> Task {
             phase_ids: vec![s("p-2")],
             last: Some(s("l-1")),
         }),
+        drafted_by: Some(s("Claude Code")),
+        review: Some(review()),
         ..task
     }
 }

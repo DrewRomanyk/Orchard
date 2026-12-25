@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
@@ -11,6 +12,7 @@ import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
 import { ConnectedToolsPage } from "./screens/ConnectedTools.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
+import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
 import { WorkPage } from "./screens/Work.tsx";
@@ -34,11 +36,13 @@ const ROUTES = [
   route("projects", () => <ProjectsPage />),
   route("projects/new", () => <NewProjectPage />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }) => <NewTaskPage projectId={project} />),
+  route("projects/:project/new", ({ project }, query) => <NewTaskPage key={query.get("draft")} projectId={project} draft={query.get("draft")} />),
+  route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
   route("projects/:project/proposal", ({ project }) => <ProposalPage key={project} id={project} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
+  route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
   route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),

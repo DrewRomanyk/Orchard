@@ -16,11 +16,13 @@ use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
+    board::{tell, tick},
     checks::{CheckState, ProjectCheck, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::{Lead, may_act, withdraw_refused},
     results::{Decided, Proposal},
+    reviews::is_of_pull_request,
     values::{from_json, json},
     who_accepts::{InForce, in_force},
     workers::Worker,
@@ -79,6 +81,8 @@ pub(crate) enum Which<'a> {
     TakenIn(&'a str),
     HeldIn(&'a str),
     With(&'a str),
+    /// With a Lead that works on this account, in any project.
+    OnAccount(&'a str),
     OfTask(&'a str),
     /// With this Lead or with any, and due by this second.
     Due(Option<&'a str>, i64),
@@ -102,6 +106,11 @@ pub(crate) async fn to_owner(
             i64::MAX,
         ),
         Which::With(id) => ("lead=?3", Some(id), i64::MAX),
+        Which::OnAccount(id) => (
+            "project IN (SELECT id FROM projects WHERE space=?2 AND lead_account=?3)",
+            Some(id),
+            i64::MAX,
+        ),
         Which::OfTask(id) => (
             "asks IN (SELECT id FROM phases WHERE space=?2 AND task=?3)",
             Some(id),
@@ -358,6 +367,18 @@ impl Store {
             reason,
         };
         found.decide(&mut tx, space, result, &decided).await?;
+        let (phase, title): (String, String) = sqlx::query_as(
+            "SELECT p.name, t.title FROM phases p JOIN tasks t ON t.space=p.space AND t.id=p.task
+            WHERE p.space=? AND p.id=?",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        // Nobody asks the owner about it, so they hear that it happened.
+        let says = format!("The Lead accepted {phase} of “{title}”.");
+        let now = tick(&mut tx).await?;
+        tell(&mut tx, space, &says, now, &[found.task().into()]).await?;
         tx.commit().await?;
         Ok(LeadAnswer::Done)
     }
@@ -592,6 +613,7 @@ async fn why_owner(
     .fetch_one(&mut *tx)
     .await?;
     let seen = Seen {
+        of_pull_request: is_of_pull_request(tx, space, found.task()).await?,
         checks,
         review,
         found_something: (reviews.iter()).any(|(_, word, _)| word == Word::Findings.name()),

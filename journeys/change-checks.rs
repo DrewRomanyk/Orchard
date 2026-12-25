@@ -99,7 +99,7 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
         };
-        Ok(done(self.one.create_task(tap(), task).await?))
+        Ok(done(self.one.create_task(tap(), task, None).await?))
     }
 
     async fn approve(&self, task: &str) -> Result<()> {
@@ -781,6 +781,120 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let work = known(&store).await?;
     assert_eq!((work.balanced, work.budget), (true, no_limit));
     assert_eq!(work.by_use.unwrap().mark, "a");
+    Ok(())
+}
+
+/// The code of somebody else: one commit, and only the checks that the owner chose for it.
+#[tokio::test]
+async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
+    let page = ProjectCheck {
+        loopback: true,
+        ..check("page", "page")
+    };
+    let old = [check("test", "test"), page.clone()];
+    let new = [check("test", "other")];
+    let desk = Desk::open(&old).await?;
+    let phase = |read_only| NewPhase {
+        name: "Review",
+        purpose: "",
+        proof: "",
+        read_only,
+        review: true,
+        skills: &[],
+    };
+    let start = async |tap, read_only, checks: &[ProjectCheck]| {
+        let task = NewTask {
+            project: &desk.project,
+            title: "Review #12",
+            outcome: "Safe",
+            design: "# Look",
+            workflow: "w",
+            snapshot: "{}",
+            phases: &[phase(read_only)],
+        };
+        let review = NewReview {
+            host: "github.com",
+            scope: "tide/timer",
+            name: "12",
+            version: "theirs",
+            base: "base",
+            read_at: 1,
+            author: None,
+            whose: Whose::OthersCopy(None),
+            checks,
+        };
+        let order = Order {
+            account: "codex",
+            publication: 0,
+            plan: 0,
+            pause: PauseShown::default(),
+            policy: OPEN,
+            reach: Reach::HostOnly,
+            asks: &orchard_store::Asks::NOTHING,
+        };
+        (desk
+            .one
+            .create_review(tap, &desk.project, "sent", Some((task, review)), order))
+        .await
+    };
+    for (read_only, checks, why) in [
+        (false, &old[..1], Refusal::Missing),
+        (true, &old, Refusal::Outdated),
+        (true, &old[1..], Refusal::Outdated),
+        // The same name, with another command than the one on screen.
+        (true, &new, Refusal::Outdated),
+    ] {
+        let refused = start(tap(), read_only, checks).await?;
+        assert_eq!(refused, Tapped::Refused(why), "{checks:?}");
+    }
+    assert_eq!(desk.one.task_lines("home", None).await?, []);
+
+    let once = tap();
+    let (task, handed) = done(start(once, true, &old[..1]).await?);
+    assert_eq!(
+        start(once, true, &old[..1]).await?,
+        Tapped::Repeat(task.clone())
+    );
+    assert_eq!(handed.files, "theirs");
+    let standing = desk.one.standing(&handed.worker).await?.unwrap();
+    assert_eq!(standing.before.as_deref(), Some("base"));
+    let saving = |files| Saving {
+        after: 0,
+        files,
+        note: "",
+        handled: &[],
+    };
+    let worker = &handed.worker;
+    let other = desk
+        .one
+        .finish(worker, saving("mine"), "Done", &[], Some(Word::Clear))
+        .await;
+    assert!(
+        other
+            .unwrap_err()
+            .to_string()
+            .contains("a review keeps the commit")
+    );
+    let finished = desk
+        .one
+        .finish(worker, saving("theirs"), "Done", &[], Some(Word::Clear))
+        .await?;
+    assert!(matches!(finished, Finished::Proposed(_)), "{finished:?}");
+
+    desk.change(&new, &old).await?;
+    let refused = desk.one.renew_checks(tap(), &task, &new, &old).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::ReviewKeepsChecks));
+    assert_eq!(desk.view().await?.older, [], "nothing to bring up to date");
+    assert_eq!(desk.run_all().await?, [check("test", "test")]);
+
+    let (task, handed) = done(start(tap(), true, &[]).await?);
+    let done = saving("theirs");
+    desk.one
+        .finish(&handed.worker, done, "Done", &[], Some(Word::Clear))
+        .await?;
+    assert_eq!(desk.run_all().await?, [], "the owner wanted none");
+    let review = desk.one.task("home", &task).await?.unwrap().review.unwrap();
+    assert!(review.follows.is_some() && review.checks.is_empty());
     Ok(())
 }
 

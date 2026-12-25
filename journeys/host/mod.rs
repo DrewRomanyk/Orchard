@@ -178,7 +178,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], paused: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], drafts: vec![], paused: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -187,6 +187,7 @@ impl OwnerDesk for Desk {
         show bundles() -> Bundles = samples::bundles();
         show plugins() -> Plugins = samples::plugins();
         show readers() -> Vec<Reader> = vec![samples::reader()];
+        show drafts() -> Vec<Draft> = vec![samples::draft()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
@@ -202,6 +203,7 @@ impl OwnerDesk for Desk {
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read downloads(project: &str) -> Downloads = samples::downloads();
+        read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -213,6 +215,9 @@ impl OwnerDesk for Desk {
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
+        tap let_draft(LetDraft) -> Vec<Reader> = vec![samples::reader()];
+        tap opened_draft(OpenedDraft) -> Vec<Draft> = vec![samples::draft()];
+        tap throw_away_draft(ThrowAwayDraft) -> Vec<Draft> = vec![samples::draft()];
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap take_back_plugin(TakeBackYes) -> Plugin = samples::plugin();
         tap take_back_account(TakeBackYes) -> Account = samples::an_account();
@@ -223,6 +228,9 @@ impl OwnerDesk for Desk {
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
+        tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
+        tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
         tap choose_task(InPause) -> Task = samples::full_task();
@@ -233,6 +241,7 @@ impl OwnerDesk for Desk {
         tap start_preview(StartPreview) -> Vec<Preview> =
             vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
+        tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();
@@ -343,12 +352,23 @@ impl ReaderDesk for Desk {
             left_out: 0,
             projects: vec![],
             projects_left_out: 0,
+            drafts: 0,
         })
     }
 
     async fn plan_to_read(&self, project: &str) -> Reply<PlanToRead> {
         self.note(format!("plan_to_read {project}"));
         Err(Refusal::new(Problem::NotFound, "There is no such project."))
+    }
+}
+
+impl DraftDesk for Desk {
+    async fn leave_draft(&self, _: &str, call: &str, draft: DraftTask) -> Reply<DraftLeft> {
+        self.note(format!("leave_draft {} {call}", draft.project));
+        Ok(DraftLeft {
+            draft: 7,
+            page: "http://orchard.localhost/#/projects/x/new?draft=7".into(),
+        })
     }
 }
 

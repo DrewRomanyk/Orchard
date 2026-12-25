@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase), [the word of a review](#the-word-of-a-review), and in the store [the setting and what a decision rested on](#the-first-version).** Nothing acts on any of it, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
+Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase), [the word of a review](#the-word-of-a-review), and in the store [the setting and what a decision rested on](#the-first-version).** The [Lead's tools](#the-first-version), the [routes](../../crates/host/src/orchard/accepts.rs) and the [page](../../web/src/screens/Accepts.tsx) for the setting are built too. Until the owner chooses something else there, they decide everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
 
 ## Three choices
 
@@ -147,7 +147,7 @@ The page then says "Accepted by the Lead", with this below it. Such decisions ar
 
 ### Ways around the owner
 
-What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built, and so is the [step that stores the answer](../../crates/store/src/lead_accepts.rs), with a [test](../../journeys/lead-accepts.rs) for each way that ends there. The Lead's [tool](../../contracts/worker-tools/README.md#the-lead-and-a-result) ends in it. No page and no route can give the right yet, so nothing comes to it.
+What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built, and so is the [step that stores the answer](../../crates/store/src/lead_accepts.rs), with a [test](../../journeys/lead-accepts.rs) for each way that ends there. The Lead's [tool](../../contracts/worker-tools/README.md#the-lead-and-a-result) ends in it. Only a tap of the owner gives the right, on the page "Who accepts results".
 
 | Way | What stops it |
 |---|---|
@@ -157,6 +157,7 @@ What a Lead, or a text that it reads, could try. The [rules](../../crates/core/s
 | Accept despite a check | Its tool has no word for it, and any check that did not pass goes to the owner |
 | Accept its own work | Only a worker of a phase makes a result, and only the project's Lead has the tool. A run never changes between the two. |
 | Steer the review, or accept what rests on its own answer | An answer of the Lead in that phase sends the result to the owner, until the owner answered it themselves |
+| Accept the review of a pull request, whose author can steer what the reviewer says | [Only the owner accepts it](016-review-of-others.md#the-code-of-somebody-else), whatever the setting says |
 | Pass over a doubt | [The Host looks for the signs](#what-unsure-is), not the Lead |
 | Give itself the right | No tool changes a setting. A list of tasks or a pack only suggests. |
 | Tire the owner out | After three times "no" the owner decides. This comes with the "no" of the Lead. |
@@ -164,7 +165,7 @@ What a Lead, or a text that it reads, could try. The [rules](../../crates/core/s
 | Start more than the owner allowed | A yes starts nothing, except what the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). It sends nothing. |
 | Go on while the project or the task is paused, or after the task was dropped | It gets no result then, and what it already has goes to the owner. It does not come back afterwards. |
 | Decide while the owner is at it | Whoever is stored first counts. After a decision, a note or "I decide this" of the owner the Lead is refused, and its answer is not kept for later. If the Lead was first, the owner can reopen it. That a page is open is no sign, because Orchard cannot tell who looks. |
-| Work on another account than the owner had in mind | The setting names the account. On another one the owner decides until they give the right again. |
+| Work on another account than the owner had in mind | The setting names the account. The tap that gives the project another Lead or none ends it in the same step, and what this Lead has goes to the owner. The same happens when an account that is paid by use goes away or gets other settings, which can be another provider or bill. It never comes back by itself, also not with the old account, and not by a tap on a screen from before it ended. |
 
 ### What a worker can weaken
 
@@ -196,8 +197,8 @@ They fit in as a list after the last phase, each with its own choice and conditi
 Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choice yet. Four pull requests, in this order:
 
 1. **The word of a review.** Built.
-2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs). Still nobody but the owner decides. The page says so, and shows what a workflow suggests. **It does not offer the setting yet.** A tap on it would do nothing today and would become a real right with an update, without another look.
-3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page. The yes and the handing up are built. "No" comes as its own step.
+2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs), with the [routes](../../crates/host/src/orchard/accepts.rs) to see it, set it and take it back. They also say why no result ever reaches the Lead by itself, by the same rule that starts it, and what is different in a workflow that was edited since. The [page](../../web/src/screens/Accepts.tsx) came after the Lead's tool, because a tap on it would have done nothing before and would have become a real right with an update, without another look. It asks about untried results only in a project without checks, and sends the checks as a condition everywhere else. If the workflow is another one since, it shows what changed, and one tap gives the same for exactly the text that these changes lead to. What ended stays on the page as what was before, and one tap gives it again as a new right.
+3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. The yes and the handing up are built. "No" comes as its own step.
 4. **A fourth choice, "the checks",** so that it can be left out.
 
 | Question | For now |

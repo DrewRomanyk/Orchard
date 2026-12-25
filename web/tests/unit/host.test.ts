@@ -262,6 +262,32 @@ test("a question that goes on to GitHub keeps nobody offline, and events do not 
   assert.deepEqual(host.peek(slow).value, { n: 5 });
 });
 
+test("a pull request is looked at once, and again only when the owner says so", async () => {
+  const { wire, host } = await open();
+  const look = "/api/projects/p/pull-request?link=x" as Read<{ n: number }>;
+  const asked = () => wire.calls.filter(({ path }) => path === look).length;
+  const cut = async () => {
+    wire.streams.at(-1)!.drop();
+    await settle();
+    await settle();
+    assert.equal(host.status().online, true);
+  };
+  wire.held.add(`GET ${look}`);
+  host.watch(look);
+  await cut();
+  assert.equal(asked(), 2, "the first answer was lost with the connection");
+  wire.held.clear();
+  wire.calls.at(-1)!.answer(200, { n: 5 });
+  await settle();
+  await cut();
+  await host.change("/api/thing", {});
+  await settle();
+  assert.equal(asked(), 2);
+  assert.deepEqual(host.peek(look).value, { n: 5 });
+  await host.again(look);
+  assert.equal(asked(), 3);
+});
+
 test("a tool that hangs over the list of its models keeps nobody offline, and events ask again", async () => {
   const { wire, host } = await open();
   const slow = "/api/accounts/a/models" as Read<{ n: number }>;

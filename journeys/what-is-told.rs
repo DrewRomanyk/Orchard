@@ -1,6 +1,7 @@
 //! What a worker and the owner are told is what happened, also when it went wrong. Every case
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 
+mod github;
 mod program;
 mod taps;
 
@@ -11,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use github::*;
 use orchard_core::{
     point::{Point, Source},
     wait::Step,
@@ -1715,6 +1717,19 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     );
 }
 
+/// Somebody else opened a pull request at the project's place.
+fn tap_a_review(taps: &mut Taps, place: &Place, project: &str) {
+    let github = GitHub::new(place);
+    github.install(place);
+    fs::write(github.copy.join("ring.txt"), "Later\n").unwrap();
+    github.push();
+    let id = project.trim_start_matches("/api/projects/");
+    let shown = taps.orchard.get(&asking(id, LINK));
+    let path = format!("{project}/reviews");
+    let start = starting(&shown, &shown["checks"]);
+    taps.tap("POST /api/projects/:id/reviews", &path, &start);
+}
+
 /// Taps that are sent with every compared field wrong once, before they are sent as they are.
 struct Taps<'a> {
     orchard: &'a Orchard,
@@ -1758,6 +1773,57 @@ fn paid_by_use(orchard: &Orchard) -> Value {
     let known = orchard.get("/api/accounts");
     let mut known = known.as_array().unwrap().iter();
     known.find(|one| one["name"] == "Work").unwrap().clone()
+}
+
+/// The owner lets the Lead accept, takes a result over from it, and takes the right back.
+fn tap_who_accepts(taps: &mut Taps, place: &Place) {
+    let orchard = taps.orchard;
+    place.git(&["branch", "quiet"]);
+    let new = json!({
+        "name": "Quiet bells", "repo": place.repo(), "git": place.repo().join(".git"),
+        "base": "quiet", "checks": [],
+    });
+    let project = orchard.tap("/api/projects", &new)["id"].clone();
+    let project = text(&project);
+    orchard.tap(
+        &format!("/api/projects/{project}/lead"),
+        &json!({ "accountId": STAND_IN, "startsItself": true }),
+    );
+    let phases = ["Implement", "Verify", "Review"].map(|phase| {
+        let who = match phase {
+            "Implement" => "lead_when_sure",
+            _ => "owner",
+        };
+        json!({ "phase": phase, "who": who, "needs": [] })
+    });
+    let mut set = json!({
+        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "phases": phases, "leadAccountId": STAND_IN,
+    });
+    let path = format!("/api/projects/{project}/accepts");
+    orchard.tap(&path, &set);
+    set["was"] = json!({ "number": 1, "ended": false });
+    let accepts = taps.tap("POST /api/projects/:id/accepts", &path, &set);
+    let number = &accepts["settings"][0]["number"];
+    assert_eq!(number, 2, "sent twice, it is one setting");
+
+    let task = orchard.add_task(project, "Quiet at noon");
+    orchard.start_phase(&task, "Implement");
+    let with = |phase: &Value, who: &str| phase["result"]["offer"]["with"] == who;
+    let said = orchard.until(&task, "Implement", |phase| with(phase, "lead"));
+    let implement = phase(&said, "Implement");
+    let take = json!({ "resultId": implement["result"]["id"] });
+    let route = "POST /api/phases/:id/result/take";
+    let taken = format!("/api/phases/{}/result/take", text(&implement["id"]));
+    let taken = taps.tap(route, &taken, &take);
+    let offer = &phase(&taken, "Implement")["result"]["offer"];
+    let expected = json!({ "with": "owner", "because": "You took it over from the Lead." });
+    assert_eq!(*offer, expected);
+
+    let back = json!({ "numbers": [number] });
+    let route = "POST /api/projects/:id/accepts/take-back";
+    let back = taps.tap(route, &format!("{path}/take-back"), &back);
+    assert!(back["settings"][0]["endedAt"].is_string(), "{back:#}");
 }
 
 /// The owner agrees to a plugin and then to an account that it offers, takes both back and says yes
@@ -2001,6 +2067,21 @@ finish
     tap_a_plugin(&mut taps, &place);
     let connect = json!({ "name": "Claude Code" });
     let readers = taps.tap("POST /api/readers", "/api/readers", &connect);
+    let path = format!("/api/readers/{}/drafts", text(&readers[0]["id"]));
+    let allow = json!({ "allow": true, "choice": 0 });
+    let may = taps.tap("POST /api/readers/:id/drafts", &path, &allow);
+    assert_eq!(may[0]["mayDraft"], true);
+    for call in ["a", "b"] {
+        place.rows(&format!(
+            "INSERT INTO drafts(space,reader,call,project,title,outcome,design)
+            SELECT space,id,'{call}','p1','Bells','They ring.','' FROM readers"
+        ));
+    }
+    for (what, left) in [("opened", 2), ("throw-away", 1)] {
+        let route = format!("POST /api/drafts/:id/{what}");
+        let drafts = taps.tap(&route, &format!("/api/drafts/1/{what}"), &json!({}));
+        assert_eq!(drafts.as_array().unwrap().len(), left, "{route}");
+    }
     let path = format!("/api/readers/{}/take-back", text(&readers[0]["id"]));
     let left = taps.tap("POST /api/readers/:id/take-back", &path, &json!({}));
     assert_eq!(left, json!([]), "sent twice, it connected one tool");
@@ -2205,7 +2286,9 @@ finish
     taps.tap("POST /api/phases/:id/reopen", &path, &reopen);
     place.script("default", QUICK);
     place.script("implement", QUICK);
+    tap_who_accepts(&mut taps, &place);
     tap_a_pull_request(&mut taps, &place, &project, &upstream);
+    tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();

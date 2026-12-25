@@ -25,6 +25,7 @@ use crate::{
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     results::CheckShown,
+    reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
     values::{FACTS, PhaseFacts, from_json, is_for},
@@ -202,7 +203,20 @@ pub struct ResultView {
     /// How it ended if it is a review.
     pub review: Option<Word>,
     pub at: String,
+    /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
+    pub offer: Option<Offer>,
     pub decision: Option<Decision>,
+}
+
+/// Who has a result that the owner lets the Lead accept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// It waits for the Lead's answer. The owner may still decide it.
+    pub with_lead: bool,
+    /// Why the owner has it. Empty also if they took the setting back.
+    pub because: String,
+    /// What the Lead wrote when it handed it up.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,6 +225,9 @@ pub struct Decision {
     pub by: String,
     pub at: String,
     pub note: String,
+    /// The Lead's own reason, if it accepted this by the owner's setting. `by` is then the account
+    /// that it worked on.
+    pub lead_said: Option<String>,
     /// It was accepted although not every check had passed.
     pub despite_checks: bool,
     /// What it rested on. `None` for one from before Orchard kept that.
@@ -251,6 +268,8 @@ pub struct TaskLine {
     /// Behind which its change ships.
     pub flag: Option<String>,
     pub initiative: Option<String>,
+    /// It reviews a commit of somebody else, so accepted is its end.
+    pub only_reads: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,6 +323,8 @@ pub struct PhaseSummary {
 pub struct TaskView {
     pub summary: TaskSummary,
     pub outcome: String,
+    /// The connected tool whose draft the owner made this task of, by the owner's name for it.
+    pub drafted_by: Option<String>,
     /// The workflow as it was when the task was created.
     pub snapshot: String,
     pub revisions: Vec<Revision>,
@@ -317,6 +338,8 @@ pub struct TaskView {
     pub phases: Vec<PhaseView>,
     /// What was sent to the place of the project.
     pub sending: Option<SendingView>,
+    /// The pull request of somebody else that it reviews.
+    pub review: Option<ReviewView>,
     /// What the owner went on without, and what they could go on without now.
     pub left_out: Option<LeftOut>,
     pub rest: Option<Rest>,
@@ -791,7 +814,17 @@ impl Store {
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
         let sending = sending(&mut tx, space, task).await?;
+        let drafted_by = sqlx::query_scalar(
+            "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
+            WHERE d.space=? AND d.task=?",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_optional(&mut *tx)
+        .await?;
         Ok(Some(TaskView {
+            drafted_by,
+            review: review(&mut tx, space, task).await?,
             left_out: left_out(&mut tx, space, task).await?,
             rest: rest(&mut tx, space, task).await?,
             sending,
@@ -1045,6 +1078,7 @@ async fn older_checks(
             ON t.space=k.space AND t.id=k.task
         JOIN projects j ON j.space=t.space AND j.id=t.project
         WHERE t.space=? AND t.project=? AND k.checks<>j.checks
+        AND NOT EXISTS (SELECT 1 FROM reviews v WHERE v.space=t.space AND v.task=t.id)
         AND EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=t.space AND f.task=t.id
             AND f.accepted=0 AND f.left_out=0)
         AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id
@@ -1131,6 +1165,7 @@ pub(crate) async fn lines(
             waits: look.missing(known),
             waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
             flag: known.flag.clone(),
+            only_reads: known.only_reads,
             initiative: members.remove(&id),
             id,
         })
@@ -1225,6 +1260,7 @@ impl TaskSummary {
             waited_for_by: self.plan.waited_for_by.clone(),
             flag: self.plan.flag.clone(),
             initiative: self.initiative.clone(),
+            only_reads: self.plan.only_reads,
         }
     }
 }
@@ -1296,6 +1332,7 @@ impl ResultView {
                 by: row.try_get("decided_by")?,
                 at: row.try_get("decided_at")?,
                 note: row.try_get("note")?,
+                lead_said: row.try_get("lead_said")?,
                 despite_checks: row.try_get("despite_checks")?,
                 rested_on: RestedOn::from(row)?,
             }),
@@ -1313,6 +1350,14 @@ impl ResultView {
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
             at: row.try_get("at")?,
+            offer: match row.try_get("was_offered")? {
+                true => Some(Offer {
+                    with_lead: row.try_get("with_lead")?,
+                    because: row.try_get("offer_because")?,
+                    note: row.try_get("offer_note")?,
+                }),
+                false => None,
+            },
             decision,
         })
     }
@@ -1404,10 +1449,15 @@ async fn phase_summaries(
     }
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
-        d.reviews AS rested_reviews
+        d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
+        o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
+        coalesce(o.lead_note,'') AS offer_note, o.result IS NOT NULL AND o.owner_because IS NULL
+            AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
+                WHERE q.space=r.space AND q.result=r.id) AS with_lead
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
+        LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
     )
     .bind(space)

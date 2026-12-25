@@ -220,7 +220,19 @@ pub fn mise_trust(project: &Path, scratch: &Path) -> Vec<(String, String)> {
     ]
 }
 
-/// The same for the start of a command in a shell. `None` if the project does not need it.
+/// The opposite, for a folder that somebody else can have written. `mise exec` and `mise run` trust
+/// the folder they start in without asking, and then run what its settings say. With the first
+/// variable mise reads no settings there. The second one covers a copy of them in another place:
+/// mise trusts nothing by itself. Neither gives a right, so an agent tool can get them too.
+pub fn mise_ignores(folder: &Path) -> [(String, String); 2] {
+    let folder = folder.to_string_lossy().into_owned();
+    [
+        ("MISE_IGNORED_CONFIG_PATHS".into(), folder),
+        ("MISE_PARANOID".into(), "1".into()),
+    ]
+}
+
+/// [`mise_trust`] for the start of a command in a shell. `None` if the project does not need it.
 pub fn before_mise(project: &Path, scratch: &Path) -> Option<String> {
     let set = mise_trust(project, scratch);
     let set = set.iter().map(|(name, value)| {

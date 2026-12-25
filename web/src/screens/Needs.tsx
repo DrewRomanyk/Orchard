@@ -18,6 +18,7 @@ import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { LeadWaits } from "./LeadWaits.tsx";
 import { PausedThere } from "./Pause.tsx";
+import { DraftWaits } from "./Drafts.tsx";
 import { Holding } from "./Plugins.tsx";
 import { ListWaits } from "./Proposal.tsx";
 import { Chosen, TakeOver } from "./Question.tsx";
@@ -33,9 +34,9 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", start: "Work to start", lead: "Messages to a Lead", initiative: "Initiatives" };
+const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", lead: "Messages to a Lead", initiative: "Initiatives" };
 /** The sign its rows have. */
-const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", start: "start", lead: "start", initiative: "complete" };
+const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", draft: "approve_design", start: "start", lead: "start", initiative: "complete" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
@@ -64,12 +65,15 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const completes = asks.filter((one) => (kind === undefined || kind === "initiative") && (only === undefined || one.projectId === only));
   const talks = inbox.value?.leads.filter((project) => (kind === undefined || kind === "lead") && (only === undefined || project === only)) ?? [];
   const lists = inbox.value?.proposals.filter((project) => (kind === undefined || kind === "list") && (only === undefined || project === only)) ?? [];
-  const many = (shown?.length ?? 0) + lists.length + talks.length + completes.length;
-  const about = [(shown?.length || lists.length) && "Task", talks.length && "Lead", completes.length && "Initiative"].filter((one) => typeof one === "string");
+  const written = useRead(inbox.value?.drafts.length ? paths.read.drafts : undefined);
+  const left = kind !== undefined && kind !== "draft" ? [] : (inbox.value?.drafts ?? []).map((number) => ({ number, draft: written.value?.find((one) => one.number === number) }))
+    .filter(({ draft }) => only === undefined || draft?.projectId === only);
+  const many = (shown?.length ?? 0) + lists.length + left.length + talks.length + completes.length;
+  const about = [(shown?.length || lists.length || left.length) && "Task", talks.length && "Lead", completes.length && "Initiative"].filter((one) => typeof one === "string");
   // Only the inbox says how many initiatives ask. Until their list is here, nobody can say that there is nothing of a kind.
   const all = inbox.value !== undefined && (inbox.value.asks.length === 0 || work.initiatives.value !== undefined);
-  const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || item.kind === "question" && item.section === "waiting") ?? [];
-  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.asks.length ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : one === "list" ? inbox.value?.proposals.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
+  const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || isFirst(item) && item.section === "waiting") ?? [];
+  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.asks.length ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : one === "list" ? inbox.value?.proposals.length ?? 0 : one === "draft" ? inbox.value?.drafts.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
     .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
@@ -107,12 +111,13 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
               <Things name={{ "aria-label": "Needs you" }} of={about.map((one, i) => (i ? one.replace("Init", "init") : one)).join(" or ")} what="What you decide" at="Waiting since">
                 {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
                 {lists.map((id) => <ListWaits key={id} id={id} project={work.projects?.find((one) => one.id === id)} />)}
+                {left.map(({ number, draft }) => <DraftWaits key={number} number={number} draft={draft} project={work.projects?.find((one) => one.id === draft?.projectId)} />)}
                 {talks.map((id) => <LeadWaits key={id} id={id} project={work.projects?.find((one) => one.id === id)} />)}
                 <AsksComplete initiatives={completes} projects={work.projects} />
               </Things>
             ) : all && n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
             {inbox.value!.asks.length > 0 && !work.initiatives.value && <Wait of={work.initiatives} what="initiatives">{() => null}</Wait>}
-            <Lead items={lead.filter((item) => (kind === undefined || kind === "question") && fitsProject(item))} tasks={tasks} />
+            <Lead items={lead.filter((item) => (kind === undefined || kind === (item.kind === "result" ? "result" : "question")) && fitsProject(item))} tasks={tasks} />
           </>);
         }}
       </Wait>
@@ -205,6 +210,11 @@ export function Line({ id: link, to, where, name, state, title, at, children }: 
 /** So many are shown at first, those it looks at before those it answered. Each reads its task, and a project gathers more and more of them. */
 const MOST = 5;
 
+function resultOf(item: InboxItem, task: TaskSummary | undefined): ReactNode {
+  const phase = task?.phases.find((one) => one.id === item.phaseId)?.name;
+  return phase === undefined ? <>{stateWord.result}: <Inert text={item.title} /></> : <>The result of <Inert text={phase} /></>;
+}
+
 /** What the Lead took care of, or is looking at. It needs nothing, but the owner may want to step in. */
 function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSummary> }) {
   const [most, setMost] = useState(MOST);
@@ -215,11 +225,15 @@ function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSum
   return (
     <section aria-labelledby="with-lead" className="grid gap-1 pt-5">
       <h2 id="with-lead" className="font-sans text-lg font-semibold">What the Lead takes care of</h2>
-      <Things name={{ "aria-labelledby": "with-lead" }} what="Question" at="When">
+      <Things name={{ "aria-labelledby": "with-lead" }} what="What it is about" at="When">
         {all.slice(0, most).map((item) => item.kind === "question" ? (
           <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="waiting" title={<Inert text={item.title} />}>
             <p className="text-sm text-muted-foreground">The Lead is looking at it</p>
             <Take item={item} />
+          </Row>
+        ) : item.kind === "result" ? (
+          <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="waiting" title={resultOf(item, tasks.get(item.taskId))}>
+            <p className="text-sm text-muted-foreground">The Lead is looking at it</p>
           </Row>
         ) : (
           <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="done" title={<Inert text={item.title} />}>
@@ -233,7 +247,7 @@ function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSum
           setMost(most + 20);
           // The button may be gone then, and the first new one is what the owner asked for.
           setTimeout(() => document.getElementById(`i-${next.id}`)?.focus());
-        }}>Show {Math.min(20, all.length - most)} more of {all.length} questions</Button>
+        }}>Show {Math.min(20, all.length - most)} more of {all.length}</Button>
       )}
     </section>
   );

@@ -318,15 +318,29 @@ impl Tool {
             let fields = schema.pointer_mut(place).and_then(Value::as_object_mut);
             fields.map(|fields| fields.remove(field));
         }
+        let seen = match self {
+            Self::RequestHelp
+            | Self::AttachEvidence
+            | Self::FinishPhase
+            | Self::AnswerQuestion
+            | Self::PassUp
+            | Self::AnswerResult
+            | Self::ReplyToOwner => AS_THE_OWNER_SEES_IT,
+            _ => "",
+        };
         json!({
             "name": about.name,
-            "description": format!("{description}{}", limits(&schema)),
+            "description": format!("{description}{seen}{}", limits(&schema)),
             "inputSchema": schema,
             // Claude Code puts a longer answer than its own limit into a file. Others ignore this.
             "_meta": { "anthropic/maxResultSizeChars": LONGEST_ANSWER },
         })
     }
 }
+
+/// For each tool whose words the owner reads. An agent gets these numbers, and the page shows none of them.
+const AS_THE_OWNER_SEES_IT: &str = " The owner reads your words on a page without approval numbers \
+    and message IDs. So name a design by its `revision`, such as r2, and say what a message is about.";
 
 /// Each text by how long it may be. `within` is what the fields of `schema` belong to.
 fn find_limits(within: &str, schema: &Value, by_limit: &mut BTreeMap<u64, Vec<String>>) {
@@ -405,6 +419,31 @@ mod tests {
         );
         assert_eq!(Tool::named("answer_question", Role::Worker), None);
         assert_eq!(Tool::named("request_help", Role::Lead), None);
+    }
+
+    /// A worker once asked the owner about "Publication 1" and "Review m19", which no page shows.
+    #[test]
+    fn whoever_writes_to_the_owner_hears_which_names_the_owner_knows() {
+        let told = |role| {
+            let own = Tool::ALL.into_iter().filter(move |tool| tool.is_for(role));
+            let told = own.filter(move |tool| {
+                let listed = tool.listed(role)["description"].to_string();
+                listed.contains("without approval numbers and message IDs")
+                    && listed.contains("by its `revision`, such as r2")
+            });
+            told.map(Tool::name).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            told(Role::Worker),
+            ["request_help", "attach_evidence", "finish_phase"]
+        );
+        let lead = [
+            "answer_question",
+            "pass_up",
+            "answer_result",
+            "reply_to_owner",
+        ];
+        assert_eq!(told(Role::Lead), lead);
     }
 
     /// The Claude API refuses a tool whose schema has one of these at the top.

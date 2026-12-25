@@ -523,7 +523,10 @@ try:
         ready = check.stdout.readline()
         if ready != "ready\n":
             print(ready, end="")
-        seen = running(left)
+        # While a program starts, it has no command line for a moment, and on a busy computer for a longer one.
+        end = time.monotonic() + 10
+        while not (seen := running(left)) and time.monotonic() < end:
+            time.sleep(0.01)
         if by_force:
             check.kill()
         else:

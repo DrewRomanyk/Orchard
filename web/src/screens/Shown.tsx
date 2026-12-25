@@ -35,7 +35,7 @@ export function Shown({ id, view, phase, show, revision, of, reading }: {
       {show === "checks" && !dropped && <div className="mb-4 font-sans text-base empty:hidden"><OlderChecks task={view.task} project={view.project} focus={id} /></div>}
       {show === "design" ? <DesignView task={view.task} project={view.project} projectUnread={view.projectUnread} accounts={view.accounts} revision={revision} show={view.show} open={view.open} heading={id} kept={reading} />
         : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
-        : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} />
+        : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} reviewed={view.task.review !== undefined} />
         : show === "checks" ? <Checks key={phase.id} phase={phase} project={view.project} dropped={dropped} />
         : <PhaseLog key={phase.id} phase={phase} />}
     </div>
@@ -68,7 +68,7 @@ const Which = ({ on, choose, children }: { on: boolean; choose: () => void; chil
 );
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
-function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; show: TaskView["show"] }) {
+function Changes({ phase, of, show, reviewed }: { phase: Phase; of: string | undefined; show: TaskView["show"]; reviewed: boolean }) {
   const runs = [phase.run!, ...phase.history].filter((run) => run.setAside);
   const aside = runs.find((run) => run.setAside!.ref === of);
   const newest = phase.save;
@@ -97,7 +97,7 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
                 From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}
                 {saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
               </p>
-              {answer.files.length ? <Files changes={answer} /> : <p>No file changed.</p>}
+              {answer.files.length ? <Files changes={answer} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}
             </>
           )}
         </Wait>

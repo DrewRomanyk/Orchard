@@ -7,6 +7,7 @@ use std::{
 
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
+    accept::Need,
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     handoff::Blocked,
     initiative::Standing,
@@ -38,6 +39,8 @@ pub struct Around {
     pub given: BTreeMap<String, String>,
     /// What the owner chose before for phases of these names.
     pub chosen: Vec<store::ChosenBefore>,
+    /// The phases whose results the Lead may accept, with what has to hold first.
+    pub by_lead: BTreeMap<String, Vec<Need>>,
     /// The check that runs in the project now.
     pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
@@ -162,6 +165,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
             })
             .collect(),
         waited_for_by: task.waited_for_by.clone(),
+        only_reads: task.only_reads,
         initiative_id: task.initiative.clone(),
     }
 }
@@ -395,6 +399,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .find_map(|phase| around.stuck(phase)),
         }),
         pace: design.plan.pace,
+        drafted_by: view.drafted_by.clone(),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
             .map(|shown| StartsShown {
@@ -418,6 +423,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             phase_ids: rest.phases.clone(),
             last: rest.last.clone(),
         }),
+        review: view.review.as_ref().map(super::reviews::shown),
     }
 }
 
@@ -608,17 +614,22 @@ fn phase(
             }),
             _ => None,
         },
+        lead_accepts_if: (around.by_lead.get(&line.id))
+            .map(|needs| needs.iter().map(|need| accept_need(*need)).collect()),
         starts_without: around.without.get(&line.id).map(StartsWithout::shown),
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
+        // A review is about its own commit, wherever the project is by now.
         base_moved: first
             .zip(around.starts_at())
+            .filter(|_| view.review.is_none())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
         base_problem: (around.head.as_ref())
             .filter(|_| position == 0 && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
         newer_base: (around.starts_at())
-            .filter(|head| first != Some(head) && newer::can_get(view, position))
+            .filter(|head| first != Some(head) && view.review.is_none())
+            .filter(|_| newer::can_get(view, position))
             .cloned(),
         base_commit,
         needs_review: full.needs_review,
@@ -757,6 +768,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             by: decision.by.clone(),
             at: decision.at.clone(),
             note: some(&decision.note),
+            lead_said: decision.lead_said.clone(),
             checks: decision.rested_on.as_ref().map(|then| {
                 let checks = then.checks.iter();
                 let checks = checks.map(|(name, state, attempt)| CheckThen {
@@ -766,6 +778,14 @@ fn result(result: &store::ResultView) -> PhaseResult {
                 });
                 checks.collect()
             }),
+        }),
+        offer: result.offer.as_ref().map(|offer| LeadOffer {
+            with: match offer.with_lead {
+                true => With::Lead,
+                false => With::Owner,
+            },
+            because: some(&offer.because),
+            note: some(&offer.note),
         }),
         test_it: None,
         review: result.review.map(|word| Reviewed {
@@ -1208,6 +1228,13 @@ pub fn kind(shown: AccountKind) -> Plan {
     }
 }
 
+pub fn accept_need(need: Need) -> AcceptNeed {
+    match need {
+        Need::ChecksPassed => AcceptNeed::ChecksPassed,
+        Need::IndependentReview => AcceptNeed::IndependentReview,
+    }
+}
+
 fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
     let needs = accept.needs.iter().flatten();
     let needs = needs.map(|need| match need {
@@ -1411,6 +1438,7 @@ fn may_ask(what: Asks, paused: &[String]) -> bool {
 pub struct More {
     pub leads: Vec<Id>,
     pub proposals: Vec<Id>,
+    pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
 }
 
@@ -1440,6 +1468,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
     let asks: Vec<_> = asking.map(|(id, _)| id.clone()).collect();
     more.leads.retain(|project| may(project));
     more.proposals.retain(|project| may(project));
+    more.drafts.retain(|draft| may(&draft.project));
     for item in &mut items {
         let task = known.tasks.iter().find(|task| task.id == item.task_id);
         let Some(task) = task.filter(|_| item.section == Section::NeedsYou) else {
@@ -1457,6 +1486,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         plugins: count(more.plugins),
         leads: more.leads,
         proposals: more.proposals,
+        drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
     }
 }
@@ -1581,6 +1611,10 @@ fn phase_item(
             let result = phase.result.as_ref()?;
             InboxItem {
                 kind: InboxKind::Result,
+                section: match &result.offer {
+                    Some(offer) if offer.with_lead => Section::Waiting,
+                    _ => Section::NeedsYou,
+                },
                 detail: result.summary.clone(),
                 at: result.at.clone(),
                 ..base

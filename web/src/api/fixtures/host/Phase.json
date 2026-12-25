@@ -125,6 +125,10 @@
       }
     ],
     "id": "p-1",
+    "leadAcceptsIf": [
+      "checks_passed",
+      "independent_review"
+    ],
     "name": "Build",
     "needsReview": false,
     "newerBase": "c9",
@@ -138,6 +142,9 @@
         "Windows"
       ],
       "id": "r-1",
+      "offer": {
+        "with": "lead"
+      },
       "publication": 3,
       "revision": 1,
       "summary": "Done.",

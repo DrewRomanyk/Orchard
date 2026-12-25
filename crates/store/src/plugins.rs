@@ -11,6 +11,7 @@ use crate::{
     projects::kind_name,
     runs::{AtWork, Of, add_lines, at_work, cut_off},
     values::json,
+    who_accepts::end_with_account,
     workers::{Worker, is_active},
 };
 
@@ -467,6 +468,8 @@ impl Store {
                 .await?;
             let risk = risk_of(&mut tx, space, &account).await?;
             change_risk(&mut tx, space, &account, risk.unwrap_or_default(), false).await?;
+            let why = "You took back your yes to the Lead's account.";
+            end_with_account(&mut tx, space, &account, why).await?;
         }
         if let Some(plugin) = plugin {
             sqlx::query(
