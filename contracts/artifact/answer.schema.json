@@ -23,9 +23,8 @@
               "maxLength": 500
             },
             "title": {
-              "description": "Words of others. Orchard drops hidden characters and direction marks.",
-              "type": "string",
-              "maxLength": 300
+              "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 300 characters.",
+              "type": "string"
             },
             "link": {
               "$ref": "#/$defs/link"
@@ -42,9 +41,8 @@
       ],
       "properties": {
         "not_mine": {
-          "description": "Words of others. Orchard drops hidden characters and direction marks.",
-          "type": "string",
-          "maxLength": 500
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+          "type": "string"
         }
       }
     },
@@ -56,9 +54,8 @@
       ],
       "properties": {
         "failed": {
-          "description": "Words of others. Orchard drops hidden characters and direction marks.",
-          "type": "string",
-          "maxLength": 500
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+          "type": "string"
         }
       }
     },
@@ -85,9 +82,8 @@
           ],
           "properties": {
             "title": {
-              "description": "Words of others. Orchard drops hidden characters and direction marks.",
-              "type": "string",
-              "maxLength": 300
+              "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 300 characters.",
+              "type": "string"
             },
             "link": {
               "$ref": "#/$defs/link"
@@ -147,16 +143,14 @@
                         "maxLength": 200
                       },
                       "name": {
-                        "description": "Words of others. Orchard drops hidden characters and direction marks.",
-                        "type": "string",
-                        "maxLength": 200
+                        "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 200 characters.",
+                        "type": "string"
                       }
                     }
                   },
                   "text": {
-                    "description": "Words of others. Orchard drops hidden characters and direction marks.",
-                    "type": "string",
-                    "maxLength": 16000
+                    "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 16000 characters.",
+                    "type": "string"
                   },
                   "at": {
                     "$ref": "#/$defs/time"
@@ -166,6 +160,16 @@
                   },
                   "about": {
                     "description": "The version that it is about.",
+                    "$ref": "#/$defs/text",
+                    "maxLength": 200
+                  },
+                  "where": {
+                    "description": "Where in the artifact it stands, such as `src/menu.ts:12`.",
+                    "$ref": "#/$defs/text",
+                    "maxLength": 300
+                  },
+                  "replyTo": {
+                    "description": "The ID of the entry that it answers.",
                     "$ref": "#/$defs/text",
                     "maxLength": 200
                   }
@@ -203,9 +207,12 @@
           "maxLength": 500
         },
         "unknown": {
-          "description": "Words of others. Orchard drops hidden characters and direction marks.",
-          "type": "string",
-          "maxLength": 500
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+          "type": "string"
+        },
+        "notBefore": {
+          "description": "Orchard does not ask about it earlier, one day at most. Such as when a limit of the source is over.",
+          "$ref": "#/$defs/time"
         }
       }
     },
@@ -223,9 +230,8 @@
           "maxLength": 500
         },
         "gone": {
-          "description": "Words of others. Orchard drops hidden characters and direction marks.",
-          "type": "string",
-          "maxLength": 500
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+          "type": "string"
         }
       }
     },
@@ -244,9 +250,8 @@
           ],
           "properties": {
             "says": {
-              "description": "Words of others. Orchard drops hidden characters and direction marks.",
-              "type": "string",
-              "maxLength": 500
+              "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+              "type": "string"
             },
             "version": {
               "description": "The version after it.",
@@ -268,9 +273,8 @@
                   "maxLength": 500
                 },
                 "title": {
-                  "description": "Words of others. Orchard drops hidden characters and direction marks.",
-                  "type": "string",
-                  "maxLength": 300
+                  "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 300 characters.",
+                  "type": "string"
                 },
                 "link": {
                   "$ref": "#/$defs/link"
@@ -294,9 +298,8 @@
       ],
       "properties": {
         "refused": {
-          "description": "Words of others. Orchard drops hidden characters and direction marks.",
-          "type": "string",
-          "maxLength": 500
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+          "type": "string"
         }
       }
     },
@@ -308,9 +311,8 @@
       ],
       "properties": {
         "unsure": {
-          "description": "Words of others. Orchard drops hidden characters and direction marks.",
-          "type": "string",
-          "maxLength": 500
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+          "type": "string"
         }
       }
     },
@@ -322,9 +324,8 @@
       ],
       "properties": {
         "did_not": {
-          "description": "Words of others. Orchard drops hidden characters and direction marks.",
-          "type": "string",
-          "maxLength": 500
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+          "type": "string"
         }
       }
     },
@@ -360,9 +361,8 @@
                 }
               },
               "why": {
-                "description": "Words of others. Orchard drops hidden characters and direction marks.",
-                "type": "string",
-                "maxLength": 500
+                "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
+                "type": "string"
               }
             }
           }

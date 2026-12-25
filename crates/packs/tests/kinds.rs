@@ -1,0 +1,297 @@
+//! The example of the contract, and what a kind must not say.
+#![cfg(unix)]
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
+
+use orchard_core::artifact::{Value as Plain, Values};
+use orchard_packs::{
+    Act, Acted, Ask, Find, Kind, Misfit, Seen, check_kind_of_artifact, load_kinds, value_of,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+fn contract() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/artifact")
+}
+
+fn read(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// A copy of the example that a test can change.
+fn example() -> TempDir {
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let (from, to) = (
+                entry.as_ref().unwrap().path(),
+                to.join(entry.unwrap().file_name()),
+            );
+            match from.is_dir() {
+                true => copy(&from, &to),
+                false => drop(fs::copy(&from, &to).unwrap()),
+            }
+        }
+    }
+    let folder = TempDir::new().unwrap();
+    copy(&contract().join("example"), folder.path());
+    folder
+}
+
+fn change(folder: &TempDir, file: &str, change: impl FnOnce(&mut Value)) {
+    let path = folder.path().join(file);
+    let mut value = read(&path);
+    change(&mut value);
+    fs::write(path, value.to_string()).unwrap();
+}
+
+fn check(folder: &TempDir) -> Result<(usize, usize), Vec<Misfit>> {
+    let work = TempDir::new().unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let fits = check_kind_of_artifact(folder.path(), work.path(), &path)?;
+    Ok((fits.cases, fits.steps))
+}
+
+fn why(folder: &TempDir) -> String {
+    let all = check(folder).unwrap_err();
+    let all: Vec<_> = all
+        .iter()
+        .map(|one| format!("{}: {}", one.place, one.why))
+        .collect();
+    all.join("\n")
+}
+
+#[test]
+fn the_example_fits() {
+    assert_eq!(check(&example()).unwrap(), (6, 20));
+}
+
+#[test]
+fn a_kind_that_the_contract_refuses_does_not_load() {
+    let refused = read(&contract().join("refused.json"));
+    let mut tried = 0;
+    for one in refused.as_array().unwrap() {
+        if one["file"] == "kind.json" {
+            let folder = example();
+            change(&folder, "kind.json", |kind| {
+                let changes = one["change"].as_object().unwrap().clone();
+                kind.as_object_mut().unwrap().extend(changes);
+            });
+            let loaded = Kind::load(folder.path());
+            assert!(loaded.is_err(), "{}", one["why"]);
+            tried += 1;
+        }
+    }
+    assert!(tried > 10);
+}
+
+/// The Host makes an unknown of it, and `check-kind` tells the author.
+#[test]
+fn a_reading_that_the_contract_refuses_is_unknown_and_fails_its_case() {
+    let refused = read(&contract().join("refused.json"));
+    let mut tried = 0;
+    for one in refused.as_array().unwrap() {
+        if one["file"] == "reading" {
+            let folder = example();
+            let mut reading = json!({"title": "A", "version": "1", "fields": {}});
+            let changes = one["change"].as_object().unwrap().clone();
+            reading.as_object_mut().unwrap().extend(changes);
+            let line = json!({"id": "a", "reading": reading});
+            let program = format!(
+                "console.log({:?}); console.log('{{\"done\":true}}')",
+                line.to_string()
+            );
+            fs::write(folder.path().join("main.mjs"), program).unwrap();
+            let kind = Kind::load(folder.path()).unwrap();
+            let seen = asked(|ask| kind.look(ask, &["a".into()]).unwrap());
+            assert!(
+                matches!(&seen["a"], Seen::Unknown(why, None) if why.contains("refuses")),
+                "{one}: {seen:?}"
+            );
+            tried += 1;
+        }
+    }
+    assert!(tried > 5);
+}
+
+fn asked<T>(ask: impl FnOnce(Ask<'_>) -> T) -> T {
+    let env = [("PATH".into(), std::env::var("PATH").unwrap())];
+    ask(Ask {
+        env: &env,
+        stop: &AtomicBool::new(false),
+    })
+}
+
+#[test]
+fn one_answer_that_does_not_fit_leaves_the_others_alone() {
+    let folder = example();
+    let lines = [
+        json!({"id": "a", "reading": {"title": "A\u{202e}", "version": "1", "fields": {"percent": 5, "owner": "Kim\nand others"}}}),
+        json!({"id": "b", "reading": {"title": "B", "version": "1", "fields": {"percent": "5"}}}),
+        json!({"id": "d", "unknown": "Too many requests.", "notBefore": "2026-12-25T09:00:00Z"}),
+        json!({"done": true}),
+    ];
+    let program: String = lines
+        .iter()
+        .map(|line| format!("console.log({:?});\n", line.to_string()))
+        .collect();
+    fs::write(
+        folder.path().join("main.mjs"),
+        program.replace("\\u{202e}", "\u{202e}"),
+    )
+    .unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let seen = asked(|ask| {
+        kind.look(ask, &["a", "b", "c", "d"].map(Into::into))
+            .unwrap()
+    });
+    let Seen::Reading(a) = &seen["a"] else {
+        panic!("{seen:?}");
+    };
+    assert_eq!(a.title, "A");
+    assert_eq!(
+        a.reading.fields["owner"],
+        Plain::Text("Kim and others".into())
+    );
+    assert_eq!(a.reading.fields["percent"], Plain::Number(5.0));
+    assert!(
+        matches!(&seen["b"], Seen::Unknown(why, None) if why.contains("percent must be a number"))
+    );
+    assert!(matches!(&seen["c"], Seen::Unknown(why, None) if why.contains("said nothing")));
+    assert!(matches!(&seen["d"], Seen::Unknown(_, Some(at)) if at == "2026-12-25T09:00:00Z"));
+}
+
+/// A program that dies may have done it before.
+#[test]
+fn only_a_program_that_never_started_did_surely_nothing() {
+    let folder = example();
+    let input = Values::from([("percent".into(), Plain::Number(25.0))]);
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &input,
+        operation: "op-1",
+    };
+    fs::write(folder.path().join("main.mjs"), "process.exit(3)").unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let (acted, _) = asked(|ask| kind.act(ask, &act));
+    assert!(matches!(acted, Acted::Unsure(_)), "{acted:?}");
+    let nowhere = [("PATH".into(), "/nowhere".into())];
+    let ask = Ask {
+        env: &nowhere,
+        stop: &AtomicBool::new(false),
+    };
+    assert!(matches!(kind.act(ask, &act).0, Acted::Refused(_)));
+    // Whether it happened is still open, although this question never ran.
+    assert!(matches!(kind.did_it(ask, &act).0, Acted::Unsure(_)));
+}
+
+#[test]
+fn finding_one_gives_its_lasting_name() {
+    let folder = example();
+    let place = folder.path().join("menu.switch.json");
+    fs::write(&place, r#"{"title":"Menu","on":true,"percent":1}"#).unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let text = place.display().to_string();
+    assert!(kind.may_know(&text) && !kind.may_know("https://example.com/1"));
+    let found = asked(|ask| kind.find(ask, &text).unwrap());
+    let id = place.canonicalize().unwrap().display().to_string();
+    assert!(matches!(found, Find::Found(one) if one.id == id && one.title == "Menu"));
+    let loaded = load_kinds(&[folder.path().into()]);
+    assert_eq!(loaded.ready.len(), 1);
+    assert_eq!(value_of(&json!([1])), None);
+}
+
+#[test]
+fn a_kind_that_says_something_else_than_its_cases_does_not_fit() {
+    let folder = example();
+    change(&folder, "cases/act.json", |case| {
+        case["steps"][0]["filesAfter"]["menu.switch.json"]["percent"] = 26.into()
+    });
+    assert!(
+        why(&folder).starts_with("cases/act.json, step 1: the file menu.switch.json differ"),
+        "{}",
+        why(&folder)
+    );
+
+    let folder = example();
+    change(&folder, "cases/news.json", |case| {
+        case["steps"][2]["events"] = json!(["changed"])
+    });
+    assert!(why(&folder).contains("half_way"));
+
+    let folder = example();
+    change(&folder, "cases/find.json", |case| {
+        case["steps"][0]["ask"]["now"] = true.into()
+    });
+    assert!(why(&folder).contains("no question of Orchard"));
+
+    let folder = example();
+    change(&folder, "cases/act.json", |case| {
+        case["steps"].as_array_mut().unwrap().truncate(3);
+    });
+    let why = why(&folder);
+    assert!(
+        why.contains("set_percent is refused for an older version")
+            && why.contains("`did_it` for set_percent without a trace"),
+        "{why}"
+    );
+}
+
+/// Asks the outside with `fetch`, and says what it got as the title.
+const FETCHES: &str = r#"
+import { readFileSync } from "node:fs";
+const asked = JSON.parse(readFileSync(0, "utf8"));
+const at = (url) => `${process.env.ORCHARD_OUTSIDE}/${url}`;
+const [one, other] = await Promise.all([
+  fetch(at("https://api.example.com/items/7?part=1")).then((r) => r.json()),
+  fetch(at("https://api.example.com/items"), { method: "POST", body: JSON.stringify({ a: 1 }) }),
+]);
+console.log(JSON.stringify({ found: { id: asked.text, title: `${one.title} ${other.status} ${other.headers.get("x-left")}` } }));
+console.log('{"done":true}');
+"#;
+
+#[test]
+fn requests_to_the_outside_are_the_recorded_ones() {
+    let folder = example();
+    fs::write(folder.path().join("main.mjs"), FETCHES).unwrap();
+    for file in ["act", "moment", "news", "test-again", "unknown"] {
+        fs::remove_file(folder.path().join(format!("cases/{file}.json"))).unwrap();
+    }
+    let outside = json!([
+        {"url": "https://api.example.com/items/7?part=1", "status": 200, "body": {"title": "Seven"}},
+        {"method": "POST", "url": "https://api.example.com/items", "sends": {"a": 1.0}, "status": 403, "headers": {"x-left": "4"}},
+    ]);
+    change(&folder, "cases/find.json", |case| {
+        *case = json!({"why": "Two at once", "steps": [{
+            "outside": outside,
+            "ask": {"question": "find", "text": "{folder}"},
+            "answers": [{"found": {"id": "{folder}", "title": "Seven 403 4"}}],
+        }]});
+    });
+    // Every case fits, so what is left is what nobody recorded.
+    let missing = why(&folder);
+    assert!(
+        missing.starts_with("cases: No case shows a reading."),
+        "{missing}"
+    );
+
+    change(&folder, "cases/find.json", |case| {
+        let outside = &mut case["steps"][0]["outside"];
+        outside[1]["sends"] = json!({"a": 2});
+    });
+    let differs = why(&folder);
+    assert!(
+        differs.contains(r#"sent POST https://api.example.com/items with {"a":1}, which"#),
+        "{differs}"
+    );
+    assert!(
+        differs.contains(r#"did not send POST https://api.example.com/items with {"a":2}."#),
+        "{differs}"
+    );
+}

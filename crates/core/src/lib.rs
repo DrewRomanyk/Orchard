@@ -1,4 +1,5 @@
 pub mod accept;
+pub mod artifact;
 pub mod beforehand;
 #[cfg(test)]
 mod cases;

@@ -23,7 +23,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "129e41bbf7d0",
+            "version": "5d0f9289f63d",
             "fields": {
               "state": "on",
               "percent": 10,
@@ -81,7 +81,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "129e41bbf7d0",
+            "version": "5d0f9289f63d",
             "fields": {
               "state": "on",
               "percent": 10,

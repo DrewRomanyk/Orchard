@@ -5,11 +5,11 @@ import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
 const asked = JSON.parse(readFileSync(0, "utf8"));
 
-/** The version is what the file says without the parts that people write and that a test writes. */
+/** The version is what the file says without the parts that people write and that a test writes. The order of its fields does not count. */
 function read(path) {
   const all = JSON.parse(readFileSync(path, "utf8"));
   const { remarks = [], test, last, ...own } = all;
-  const version = createHash("sha256").update(JSON.stringify(own)).digest("hex").slice(0, 12);
+  const version = createHash("sha256").update(JSON.stringify(Object.entries(own).sort())).digest("hex").slice(0, 12);
   return { all, own, remarks, test, last, version };
 }
 

@@ -373,6 +373,10 @@ export type ArtifactEntry = {
   link?: string,
   /** It is about this version, which is not the present one. */
   olderVersion?: string,
+  /** Where it stands in the artifact, such as `src/menu.ts:12`. */
+  place?: string,
+  /** The entry that it answers. It may be one that is not here. */
+  replyTo?: string,
 };
 
 /** Its value is absent if nobody knows it now. */
@@ -938,7 +942,8 @@ export type Feedback = {
   phaseName?: string,
 };
 
-export type FieldType = "number" | "choice" | "time" | "yes_no" | "text" | "link";
+/** `long_text` can have several lines, and only an input is one. */
+export type FieldType = "number" | "choice" | "time" | "yes_no" | "text" | "long_text" | "link";
 
 export type FileChange = {
   path: string,
@@ -3821,7 +3826,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
   Ending: ["finished", "asked", "stopped", "failed", "lost"],
-  FieldType: ["number", "choice", "time", "yes_no", "text", "link"],
+  FieldType: ["number", "choice", "time", "yes_no", "text", "long_text", "link"],
   FileChange: { becomes: "FileKind" },
   FileHolds: ["ordinary", "program", "link", "submodule"],
   FileKind: ["program", "ordinary", "link"],

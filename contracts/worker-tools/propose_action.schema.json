@@ -41,7 +41,7 @@
           },
           "value": {
             "type": "string",
-            "maxLength": 2000
+            "maxLength": 16000
           }
         }
       }

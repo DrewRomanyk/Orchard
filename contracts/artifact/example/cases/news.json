@@ -23,7 +23,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "129e41bbf7d0",
+            "version": "5d0f9289f63d",
             "fields": {
               "state": "on",
               "percent": 10,
@@ -53,7 +53,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "129e41bbf7d0",
+            "version": "5d0f9289f63d",
             "fields": {
               "state": "on",
               "percent": 10,
@@ -91,7 +91,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "d25278efe309",
+            "version": "7ba1d892c9fe",
             "fields": {
               "state": "on",
               "percent": 60,
@@ -142,7 +142,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "2d3fde454546",
+            "version": "8e3e2193fd34",
             "fields": {
               "state": "off",
               "percent": 10,
@@ -204,7 +204,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "2d3fde454546",
+            "version": "8e3e2193fd34",
             "fields": {
               "state": "off",
               "percent": 10,

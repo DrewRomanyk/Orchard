@@ -1302,12 +1302,11 @@ impl Events {
 fn task(id: &str) -> Changed {
     Changed {
         tasks: vec![id.into()],
-        projects: vec![],
-        threads: vec![],
+        ..Changed::default()
     }
 }
 
-const EVERYTHING: &str = r#"{"tasks":[],"projects":[],"threads":[]}"#;
+const EVERYTHING: &str = r#"{"tasks":[],"projects":[],"threads":[],"artifacts":[]}"#;
 
 #[tokio::test]
 async fn a_page_follows_changes_and_resumes_where_it_was() {
@@ -1318,7 +1317,10 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     assert_eq!(first, EVERYTHING);
     host.feed.changed(task("a"));
     let (cursor, data) = events.next().await;
-    assert_eq!(data, r#"{"tasks":["a"],"projects":[],"threads":[]}"#);
+    assert_eq!(
+        data,
+        r#"{"tasks":["a"],"projects":[],"threads":[],"artifacts":[]}"#
+    );
     drop(events);
 
     host.feed.changed(task("b"));
@@ -1326,12 +1328,12 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     let mut events = Events::open(&host, &signed, Some(&cursor)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["b","c"],"projects":[],"threads":[]}"#
+        r#"{"tasks":["b","c"],"projects":[],"threads":[],"artifacts":[]}"#
     );
     let mut events = Events::open(&host, &signed, Some(&start)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["a","b","c"],"projects":[],"threads":[]}"#
+        r#"{"tasks":["a","b","c"],"projects":[],"threads":[],"artifacts":[]}"#
     );
     // From before a restart, or made up.
     let other = Running::start(Limits::default());
