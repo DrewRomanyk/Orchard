@@ -11,11 +11,12 @@ import { ThreadGlyph } from "../frame/Glyph.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Act, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
+import { useConfirmed, useShown } from "../ui/shown.ts";
+import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
 import { accountName, modelWord, threadWord, tooLong } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
+import { FolderField, folderChanged, notFound, Reads, useFolder } from "./Folder.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { Pays, usePayer } from "./Payer.tsx";
@@ -55,8 +56,8 @@ export function ThreadsPage() {
   );
 }
 
-/** What the owner began to write, and on which account it shall start. */
-interface Draft { text: string; account?: string }
+/** What the owner began to write, on which account it shall start and what it may read. */
+interface Draft { text: string; account?: string; folder?: string }
 
 export function NewThreadPage() {
   const threads = useRead(paths.read.threads);
@@ -65,7 +66,7 @@ export function NewThreadPage() {
       <div className="grid gap-1">
         <p className="text-sm"><a className="text-primary" href={href(["threads"])}>Threads</a></p>
         <Title name="New thread" className={HEADING}>New thread</Title>
-        <p className="text-muted-foreground">Think something over with an agent. It sees none of your projects and gets no files. No task comes of it by itself.</p>
+        <p className="text-muted-foreground">Think something over with an agent. It sees none of your projects, and only files that you give it. No task comes of it by itself.</p>
       </div>
       <Wait of={threads} what="your last thread">{([last]) => <Begin last={last} />}</Wait>
     </div>
@@ -82,7 +83,12 @@ function Begin({ last }: { last: Thread | undefined }) {
   const [told, tell] = useDraft<Omit<StartThread, "requestId">>("new-thread sent");
   const over = told !== undefined && !unsure && !sending;
   useEffect(() => { if (over) tell(undefined); }, [over, tell]);
-  const set = (next: Draft) => keep(next.text || next.account !== undefined ? next : undefined);
+  const set = (more: Partial<Draft>) => {
+    const next = { ...draft, ...more };
+    keep(next.text || next.account !== undefined || next.folder ? next : undefined);
+  };
+  const demo = useDemo();
+  const folder = useFolder(draft.folder ?? "");
   // Whoever began a thread before goes on with the same account. The first time, the owner has to choose. It is the thread that
   // was the last one when they came here: one that is newer by now changes nothing under them.
   const [first] = useState(() => last && { accountId: last.run.accountId, asks: last.run.asks });
@@ -91,16 +97,27 @@ function Begin({ last }: { last: Thread | undefined }) {
   const { payer, choosing } = paying;
   const { account } = payer;
   const text = draft.text.trim();
-  const shown = useShown(accounts && { payer: payer.facts }, { payer: (was, now) => (text ? payer.changed(was, now, true) : undefined) });
+  const shown = useShown(accounts && { payer: payer.facts, folder: folder.shown }, {
+    payer: (was, now) => (text ? payer.changed(was, now, true) : undefined), folder: folderChanged,
+  });
+  // A yes is for one repository only, wherever the owner points it next.
+  const [sure, setSure] = useConfirmed(shown);
+  const [leadsTo, confirm] = useState<string>();
+  const { git } = folder.found.value ?? {};
+  const confirmed = sure && leadsTo === git;
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (!text ? "Write your message first."
     : !account ? "Choose an account first."
-    : notReady(account) ?? payer.off);
+    : notReady(account) ?? payer.off
+    // What was sent once is asked for again as it was, wherever the folder stands by now.
+    ?? (told ? undefined : notFound(folder, confirmed)));
   return (
     <section aria-label="Your first message" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
       <fieldset disabled={change.busy || unsure} className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
         <label htmlFor="new-thread" className="font-semibold">What do you want to think over?</label>
-        <Textarea id="new-thread" rows={5} value={draft.text} onChange={(event) => set({ ...draft, text: event.target.value })} />
-        <Pays group="new-thread" accounts={accounts} payer={paying} pick={(id) => set({ text: draft.text, ...(id !== before?.accountId && { account: id }) })} />
+        <Textarea id="new-thread" rows={5} value={draft.text} onChange={(event) => set({ text: event.target.value })} />
+        {!demo && <FolderField typed={draft.folder ?? ""} folder={folder} onType={(folder) => set({ folder })} confirmed={confirmed} mayConfirm={!shown.changed.length}
+          onConfirm={(yes) => { setSure(yes); confirm(git); }} />}
+        <Pays group="new-thread" accounts={accounts} payer={paying} pick={(id) => set({ account: id !== before?.accountId ? id : undefined })} />
       </fieldset>
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="thread" />}
@@ -111,7 +128,8 @@ function Begin({ last }: { last: Thread | undefined }) {
       <Act look="go" change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const by = payer.of(was.payer);
         if (!by) return;
-        const now = told ?? { text, ...chosenAccount(by), ...payer.more };
+        const reads = was.folder?.git !== undefined && { folder: was.folder.path, git: was.folder.git };
+        const now = told ?? { text, ...chosenAccount(by), ...payer.more, ...reads };
         tell(now);
         void change.send<Thread, StartThread>(paths.threads, now, {
           say: "The agent has started and gets your message", sent: "new-thread", done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
@@ -146,13 +164,14 @@ export function ThreadPage({ id }: { id: string }) {
   );
 }
 
-function Now({ thread: { id, status, run }, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
+function Now({ thread: { id, status, run, reads }, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
   const model = modelWord(run);
   return (
     <>
       <p className="text-muted-foreground">
         {status === "working" ? <><span className="font-semibold text-working">At work</span> on</> : "Not at work. Last on"} <Inert text={accountName(accounts, run.accountId)} />.{model && <> <Inert text={model} />.</>}
       </p>
+      {reads && <Reads reads={reads} />}
       {status === "working" && <StopIt key={run.generation} id={id} generation={run.generation} />}
       <More title="The log of its runs">{() => <Log path={paths.read.threadLog(id)} run={run} />}</More>
     </>
