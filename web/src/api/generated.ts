@@ -372,6 +372,8 @@ export type ArtifactAction = {
   made?: string,
   /** It is another try of this one, of which nobody knows whether it happened. */
   againOf?: string,
+  /** A draft with words that do the same as this other action, which the owner gave the same ones. */
+  sameAs?: string,
 };
 
 /** What somebody wrote or did there. Never show it as words of Orchard. */
@@ -1726,9 +1728,10 @@ export type LookAgain = {
   requestId: string,
 };
 
+/** Without `text` it is what taking all of it away would change. */
 export type LookAtOverride = {
   requestId: string,
-  text: string,
+  text?: string,
 };
 
 /**
@@ -2566,6 +2569,8 @@ export type RemoveOverride = {
   requestId: string,
   /** `KindOverride.number` on screen. */
   after: number,
+  /** `Kind.shown` on screen. */
+  files: string,
 };
 
 /** Lets the project's present checks count for a task that keeps older ones. */

@@ -596,7 +596,7 @@ impl OwnerDesk for Orchard {
         kind: &str,
         look: LookAtOverride,
     ) -> Reply<OverrideLook> {
-        self.would_change(kind, &look.text).await
+        self.would_change(kind, look.text.as_deref()).await
     }
 
     async fn set_override(&self, owner: &str, kind: &str, new: SetOverride) -> Reply<Kinds> {

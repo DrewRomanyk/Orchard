@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path};
 
-use orchard_core::effective::{Place, effective};
+use orchard_core::effective::{Place, resolve};
 use orchard_packs::{Kind, NoFit, parse_override, read_override, rests};
 use serde_json::{Value, json};
 
@@ -38,7 +38,7 @@ fn a_whole_override_fits() {
     let kind = pull_request();
     let over = read_override(&kind, WHOLE).unwrap();
     let names = |place| -> Vec<(String, String)> {
-        let all = effective(&kind.actions, &kind.fields, Some(&over), place);
+        let all = resolve(kind.says(), Some(&over), place).actions;
         all.into_iter().map(|one| (one.name, one.runs)).collect()
     };
     let has = |all: &[(String, String)], name: &str, runs: &str| {
@@ -101,4 +101,21 @@ fn what_the_kind_lost_rests_and_the_text_stays_readable() {
     assert_eq!(at, ["defaults.actions.merge", "defaults.actions.run_ci"]);
     kind.place = None;
     assert_eq!(rests(&kind, &over).last().unwrap().at, ["places"]);
+}
+
+#[test]
+fn a_condition_that_the_kind_lost_lets_one_action_rest() {
+    let mut kind = pull_request();
+    kind.fields.retain(|one| one.field.name != "approvals");
+    let over = parse_override(&kind, WHOLE).unwrap();
+    for place in [Place::Everywhere, Place::Unknown] {
+        let all = resolve(kind.says(), Some(&over), place).actions;
+        let rests = all.iter().filter(|one| one.rests.is_some());
+        let rests: Vec<_> = rests.map(|one| &*one.name).collect();
+        assert_eq!(rests, ["merge"]);
+    }
+    let all = rests(&kind, &over);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].at.join("."), "defaults.actions.merge");
+    assert!(all[0].why.contains("approvals"), "{all:?}");
 }

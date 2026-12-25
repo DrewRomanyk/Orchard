@@ -8,7 +8,9 @@ use orchard_core::{
     effective::Effective,
 };
 use orchard_packs::{Act, Acted};
-use orchard_store::{self as store, ActionEnd, ActionView, ActionWords, MadeArtifact, NewAction};
+use orchard_store::{
+    self as store, ActionEnd, ActionView, ActionWords, MadeArtifact, NewAction, SentYes,
+};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use super::{
@@ -62,27 +64,39 @@ impl Orchard {
         // Nobody looks and nobody else acts until it is known how this one ended. Where it is can change
         // with a look, and with that what the action does.
         let turn = self.artifacts.turn(artifact).await;
+        let tap = tap(owner, &new.request_id);
+        let given = read_values(new.input)?;
+        // The same tap again only wants to know what came of it, whatever changed since.
+        let sent_yes = SentYes {
+            artifact,
+            action: &new.action,
+            given: &given,
+            version: &new.version,
+            reading: new.reading,
+            shown: &new.shown,
+            proposal: new.proposal.as_deref(),
+            again_of: new.again_of.as_deref(),
+        };
+        if let Some(before) = self.store.acted_before(tap, sent_yes).await?
+            && let Did::Before(id) | Did::Now(id) = did(before)?
+        {
+            return self.show_action(&id).await;
+        }
         let all = self.all_kinds().await?;
         let there = self.store.artifact(SPACE, artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-        let tap = tap(owner, &new.request_id);
-        // The same tap again only wants to know what came of it, whatever changed since.
-        let again = self.store.was_made(tap).await?;
-        let known = match again {
-            true => all.named(&there.kind).ok_or_else(|| nothing_here("kind"))?,
-            false => all.usable(&there.kind)?,
-        };
+        let known = all.usable(&there.kind)?;
         let action = known.action_at(&there, &new.action);
         let action = action.ok_or_else(|| nothing_here("action"))?;
-        if new.shown != known.shown(&action) && !again {
+        if new.shown != known.shown(&action) {
             return Err(outdated("What this does has changed since."));
         }
         can_happen(&action)?;
-        let given = read_values(new.input)?;
-        let input = sent(&action, &given, &new.version)?;
-        if !again {
-            self.still_named(artifact, &action, &given).await?;
+        if let Some(why) = known.impossible(&there, &action) {
+            return Err(cannot(&action, &why));
         }
+        let input = sent(&action, &given, &new.version)?;
+        self.still_named(artifact, &action, &given).await?;
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
         let of_kind = known.of_kind(&there);
@@ -286,9 +300,26 @@ impl Orchard {
         there.map(shown).ok_or_else(|| nothing_here("action"))
     }
 
-    pub(super) async fn actions_here(&self, artifact: &str) -> Reply<Vec<ArtifactAction>> {
-        let all = self.store.actions_of(SPACE, artifact).await?;
-        Ok(all.into_iter().map(shown).collect())
+    pub(super) async fn actions_here(
+        &self,
+        known: Option<&Arc<Known>>,
+        there: &store::ArtifactView,
+    ) -> Reply<Vec<ArtifactAction>> {
+        let all = self.store.actions_of(SPACE, &there.id).await?.into_iter();
+        let all = all.map(|view| {
+            let same_as = known
+                .filter(|_| view.state == store::ActionState::Asks)
+                .and_then(|known| {
+                    let action = known.action_at(there, &view.action)?;
+                    let given = action.given(&view.input);
+                    known.same_as(there, (&action, &given), &|_| false)
+                });
+            ArtifactAction {
+                same_as,
+                ..shown(view)
+            }
+        });
+        Ok(all.collect())
     }
 }
 
@@ -311,11 +342,13 @@ pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>)
 pub(super) fn can_happen(action: &Effective) -> Reply<()> {
     match &action.rests {
         None => Ok(()),
-        Some(why) => {
-            let why = format!("“{}” cannot be done now. {why}", action.title);
-            Err(Refusal::new(Problem::Blocked, why))
-        }
+        Some(why) => Err(cannot(action, why)),
     }
+}
+
+fn cannot(action: &Effective, why: &str) -> Refusal {
+    let why = format!("“{}” cannot be done now. {why}", action.title);
+    Refusal::new(Problem::Blocked, why)
 }
 
 /// All that the program gets, if the action takes what somebody said.
@@ -377,6 +410,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
         says: view.says,
         made: view.made,
         again_of: view.again_of,
+        same_as: None,
     }
 }
 

@@ -45,7 +45,7 @@ pub use action_rules::{
 };
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
-    Wanted, WantedAction,
+    SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,

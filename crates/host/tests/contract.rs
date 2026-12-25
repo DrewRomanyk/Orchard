@@ -490,6 +490,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         says: None,
         made: None,
         again_of: None,
+        same_as: None,
         ..artifact_action(ActionState::Asks)
     };
     let actions = all(ActionState::ALL, |state| json(&artifact_action(state)));

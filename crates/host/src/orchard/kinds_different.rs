@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use orchard_core::{
     artifact::{Asker, Choice, Reach, Values, Who, shown},
-    effective::{Effective, Layer, Override, Place},
+    effective::{Effective, Layer, Override, Place, Resolved, resolve},
 };
 use orchard_packs::{self as packs, NoFit, json_of, parse_override, read_override};
 use orchard_store::{ArtifactView, OverrideView, RuleHere};
@@ -71,119 +71,166 @@ pub(super) fn stands_for(files: &str, action: &Effective) -> String {
     let fixed: Vec<_> = fixed
         .map(|(input, value)| (&input.name, json_of(value)))
         .collect();
-    let starts = action.starts.iter();
-    let starts: Vec<_> = starts.map(|(name, value)| (name, json_of(value))).collect();
+    let said = |values: &Values| -> Vec<_> {
+        let values = values.iter();
+        values
+            .map(|(name, value)| (name.clone(), json_of(value)))
+            .collect()
+    };
     let all = json!([
         files,
         [&action.name, &action.runs, &action.title, &action.says],
         fixed,
-        starts,
+        said(&action.starts),
+        said(&action.settings),
         action.may_differ,
     ]);
     secret::hex(&Sha256::digest(all.to_string()))
 }
 
-/// A sentence for each thing that is different, everywhere first.
+/// A sentence for each thing that is different: everywhere from the kind, and at a place from everywhere.
 fn changes(known: &Known, over: &Override) -> Vec<String> {
-    let kind = &known.kind;
-    let mut all = Vec::new();
-    let everywhere = (Place::Everywhere, String::new(), &over.defaults);
-    let places = over.places.iter();
-    let places = places.map(|(name, overlay)| (Place::At(name), format!("For {name}: "), overlay));
-    for (place, before, overlay) in [everywhere].into_iter().chain(places) {
-        // These sentences name the place themselves.
-        let mut allowed = Vec::new();
-        let mut say = |what: String| all.push(format!("{before}{what}"));
-        for (name, value) in &overlay.settings {
-            if let Some((input, _)) = kind.settings.iter().find(|(one, _)| one.name == *name) {
-                let value = shown(value, &input.value_titles);
-                say(format!("“{}” is “{value}”.", input.title));
-            }
-        }
-        for (name, one) in &overlay.fields {
-            let Some(field) = kind.fields.iter().find(|field| field.field.name == *name) else {
-                continue;
-            };
-            if let Some(title) = &one.title {
-                say(format!("“{}” is called “{title}”.", field.title));
-            }
-            let title = one.title.as_ref().unwrap_or(&field.title);
-            for (value, new) in &one.value_titles {
-                let was = field.value_titles.get(value).unwrap_or(value);
-                say(format!("At “{title}”, “{was}” is called “{new}”."));
-            }
-        }
-        for (name, said) in &overlay.actions {
-            let own = kind.action(name);
-            let Some(action) = known.action_in(place, name) else {
-                // A narrower place can say something more about one that is hidden everywhere.
-                if said.hide == Some(true) {
-                    let title = own.map_or(name, |own| &own.title);
-                    say(format!(
-                        "Nobody can see or trigger “{title}”, not even you."
-                    ));
-                }
-                continue;
-            };
-            let title = &action.title;
-            let runs = kind
-                .action(&action.runs)
-                .map_or(&action.runs, |runs| &runs.title);
-            let mut with: Vec<_> = (action.fixed.iter())
-                .map(|(input, value)| {
-                    format!(
-                        "“{}” is always “{}”",
-                        input.title,
-                        shown(value, &input.value_titles)
-                    )
-                })
-                .collect();
-            with.extend(action.starts.iter().filter_map(|(name, value)| {
-                let input = action.inputs.iter().find(|input| input.name == *name)?;
-                let value = shown(value, &input.value_titles);
-                Some(format!("“{}” begins with “{value}”", input.title))
-            }));
-            let with = match with.is_empty() {
-                true => String::new(),
-                false => format!(" There {}.", with.join(", and ")),
-            };
-            match (own, &action.stands_in_for) {
-                _ if said.says_only_who() => {}
-                (_, Some(_)) => {
-                    let instead = own.map_or(name, |own| &own.title);
-                    let more = action.unprotected.as_deref().unwrap_or_default();
-                    say(format!(
-                        "“{title}” takes the place of “{instead}”, and nobody can reach that one. It \
-                         does “{runs}”.{with} {more}"
-                    ));
-                }
-                (None, None) => say(format!("“{title}” is new. It does “{runs}”.{with}")),
-                (Some(own), None) => {
-                    if said.does.is_some() {
-                        say(format!("“{}” is the one of the kind.", own.title));
-                    }
-                    if own.title != *title {
-                        say(format!("“{}” is called “{title}”.", own.title));
-                    } else if said.hide == Some(false) {
-                        say(format!("“{title}” is there."));
-                    }
-                    if !with.is_empty() {
-                        say(format!("“{title}” is filled in.{with}"));
-                    }
-                }
-            }
-            if said.says.is_some() {
-                say(format!("“{title}” says: {}", action.says));
-            }
-            if said.who.is_some()
-                && let Some(choice) = &action.who
-            {
-                allowed.push(action.rule(choice, reach(place), &known.fields_in(place)));
-            }
-        }
-        all.append(&mut allowed);
+    let of_kind = resolve(known.kind.says(), None, Place::Everywhere);
+    let everywhere = known.at(Place::Everywhere);
+    let mut all = differences(known, &of_kind, &everywhere, Place::Everywhere);
+    for name in over.places.keys() {
+        let place = Place::At(name);
+        let there = differences(known, &everywhere, &known.at(place), place);
+        all.extend(there);
     }
     all
+}
+
+fn differences(known: &Known, was: &Resolved, now: &Resolved, place: Place<'_>) -> Vec<String> {
+    let kind = &known.kind;
+    let mut all = Vec::new();
+    // These sentences name the place themselves.
+    let mut allowed = Vec::new();
+    let mut say = |what: String| {
+        all.push(match place {
+            Place::At(name) => format!("For {name}: {what}"),
+            _ => what,
+        });
+    };
+    for (input, _) in &kind.settings {
+        let value = &now.settings[&input.name];
+        if was.settings[&input.name] != *value {
+            let value = shown(value, &input.value_titles);
+            say(format!("“{}” is “{value}”.", input.title));
+        }
+    }
+    for (before, field) in was.fields.iter().zip(&now.fields) {
+        let title = &field.title;
+        if before.title != *title {
+            say(format!("“{}” is called “{title}”.", before.title));
+        }
+        for (value, new) in &field.value_titles {
+            let before = before.value_titles.get(value).unwrap_or(value);
+            if before != new {
+                say(format!("At “{title}”, “{before}” is called “{new}”."));
+            }
+        }
+    }
+    for one in &now.hidden {
+        if was.hidden.iter().any(|before| before.name == one.name) {
+            continue;
+        }
+        let title = was.action(&one.name).map(|one| &one.title);
+        let title = title.or(kind.action(&one.name).map(|own| &own.title));
+        let title = title.unwrap_or(&one.title);
+        say(format!(
+            "Nobody can see or trigger “{title}”, not even you."
+        ));
+    }
+    // One that rests does nothing, and stands under the reasons for that.
+    for action in now.actions.iter().filter(|one| one.rests.is_none()) {
+        let before = was.action(&action.name);
+        if before.is_some_and(|before| before.is_like(action)) {
+            continue;
+        }
+        if before.is_none_or(|before| {
+            let same_choice = Effective {
+                who: action.who.clone(),
+                ..before.clone()
+            };
+            !same_choice.is_like(action)
+        }) {
+            itself(kind, before, action, &mut say);
+        }
+        if let Some(choice) = &action.who {
+            allowed.push(action.rule(choice, reach(place), &now.fields));
+        }
+    }
+    all.append(&mut allowed);
+    all
+}
+
+/// What this action is now, besides who may trigger it.
+fn itself(
+    kind: &packs::Kind,
+    before: Option<&Effective>,
+    action: &Effective,
+    say: &mut dyn FnMut(String),
+) {
+    let title = &action.title;
+    let own = kind.action(&action.name);
+    let runs = kind.action(&action.runs);
+    let runs = runs.map_or(&action.runs, |runs| &runs.title);
+    let fixed = action.fixed.iter().map(|(input, value)| {
+        let value = shown(value, &input.value_titles);
+        format!("“{}” is always “{value}”", input.title)
+    });
+    let starts = action.starts.iter().filter_map(|(name, value)| {
+        let input = action.inputs.iter().find(|input| input.name == *name)?;
+        let value = shown(value, &input.value_titles);
+        Some(format!("“{}” begins with “{value}”", input.title))
+    });
+    let with: Vec<_> = fixed.chain(starts).collect();
+    let with = match with.is_empty() {
+        true => String::new(),
+        false => format!(" There {}.", with.join(", and ")),
+    };
+    // What it was before, unless it does another thing now.
+    let same = before.filter(|before| before.runs == action.runs);
+    let is_other = same.is_none_or(|same| {
+        (&same.title, &same.fixed, &same.starts) != (title, &action.fixed, &action.starts)
+    });
+    match (own, &action.stands_in_for) {
+        (Some(own), Some(_)) if is_other => {
+            let more = action.unprotected.as_deref().unwrap_or_default();
+            say(format!(
+                "“{title}” takes the place of “{}”, and nobody can reach that one. It does \
+                 “{runs}”.{with} {more}",
+                own.title
+            ));
+        }
+        (None, _) if is_other => {
+            let is_new = if before.is_none() { " is new. It" } else { "" };
+            say(format!("“{title}”{is_new} does “{runs}”.{with}"));
+        }
+        (Some(own), None) => {
+            if before.is_some() && same.is_none() {
+                say(format!("“{}” is the one of the kind.", own.title));
+            }
+            if before.is_none() {
+                say(format!("“{}” is there.", own.title));
+            }
+            let was = same.map_or(&own.title, |same| &same.title);
+            if was != title {
+                say(format!("“{was}” is called “{title}”."));
+            }
+            let was = same.map(|same| (&same.fixed, &same.starts));
+            if !with.is_empty() && was != Some((&action.fixed, &action.starts)) {
+                say(format!("“{title}” is filled in.{with}"));
+            }
+        }
+        _ => {}
+    }
+    let was = same.map(|same| &same.says);
+    let of_kind = kind.action(&action.runs).map(|runs| &runs.says);
+    if was.or(of_kind) != Some(&action.says) {
+        say(format!("“{title}” says: {}", action.says));
+    }
 }
 
 fn reach(place: Place<'_>) -> Reach<'_> {
@@ -203,7 +250,9 @@ impl Known {
             let may = |choice: &Choice| {
                 choice.allows(Asker::Orchard, &Values::new(), &one.fields, one.standing)
             };
+            let action = self.action_at(there, &one.rule.action);
             may(&one.rule.choice).is_ok()
+                && action.is_some_and(|action| self.impossible(there, &action).is_none())
         });
         Ok(here)
     }
@@ -255,8 +304,11 @@ impl Known {
 }
 
 impl Orchard {
-    /// The kind as it would be with this text.
-    fn with_text(known: &Known, text: &str) -> Result<Known, Vec<OverrideProblem>> {
+    /// The kind as it would be with this text, or with none.
+    fn with_text(known: &Known, text: Option<&str>) -> Result<Known, Vec<OverrideProblem>> {
+        let Some(text) = text else {
+            return Ok(known.clone().with(None));
+        };
         read_override(&known.kind, text).map_err(said)?;
         let now = known.different.as_ref().map_or(0, |one| one.view.number);
         let view = OverrideView {
@@ -270,7 +322,7 @@ impl Orchard {
         Ok(known.clone().with(Some(view)))
     }
 
-    pub(super) async fn would_change(&self, kind: &str, text: &str) -> Reply<OverrideLook> {
+    pub(super) async fn would_change(&self, kind: &str, text: Option<&str>) -> Reply<OverrideLook> {
         let all = self.all_kinds().await?;
         let known = all.named(kind).ok_or_else(|| nothing_here("kind"))?;
         let mut look = OverrideLook {
@@ -324,7 +376,7 @@ impl Orchard {
             if known.digest != new.files {
                 return Err(outdated("The files of this kind have changed since."));
             }
-            if let Err(problems) = Self::with_text(known, &new.text) {
+            if let Err(problems) = Self::with_text(known, Some(&new.text)) {
                 let all = problems
                     .into_iter()
                     .map(|one| format!("{}: {}.", one.at, one.why));
@@ -347,7 +399,16 @@ impl Orchard {
     ) -> Reply<Kinds> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &remove.request_id);
-        let set = (self.store).set_override(tap, kind, None, "", remove.after, now());
+        if !self.store.was_made(tap).await? {
+            let all = self.all_kinds().await?;
+            // Without it rules for these files can act again.
+            let other = |known: &Arc<Known>| known.digest != remove.files;
+            if all.named(kind).is_some_and(other) {
+                return Err(outdated("The files of this kind have changed since."));
+            }
+        }
+        let (files, after) = (&remove.files, remove.after);
+        let set = (self.store).set_override(tap, kind, None, files, after, now());
         did(set.await?)?;
         self.kind_is_different(kind);
         self.show_kinds().await
@@ -385,14 +446,13 @@ impl Orchard {
             .into_iter()
             .chain(places.map(|place| Place::At(place)));
         let mut all = Vec::new();
+        let everywhere = known.at(Place::Everywhere);
         for place in places {
-            let own = match place {
-                Place::At(_) => Layer::Place,
-                _ => Layer::Everywhere,
-            };
             for action in known.actions_in(place) {
+                let wider = everywhere.action(&action.name);
+                let wider = wider.filter(|_| place != Place::Everywhere);
                 let choice = action.who.as_ref().filter(|choice| {
-                    choice.who != Who::Owner && action.from.get("who") == Some(&own)
+                    choice.who != Who::Owner && wider.is_none_or(|wider| wider.who != action.who)
                 });
                 let Some(choice) = choice else { continue };
                 all.push(RuleEverywhere {

@@ -31,6 +31,7 @@
       "seenByOthers": true,
       "canBeUndone": false,
       "always": [{ "field": "ready", "is": true }, { "field": "agreed", "is": true }],
+      "possibleIf": [{ "field": "state", "is": "open" }],
       "sets": ["state"]
     },
     {

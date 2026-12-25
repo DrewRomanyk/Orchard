@@ -129,6 +129,44 @@ pub struct NewAction<'a> {
     pub again_of: Option<&'a str>,
 }
 
+/// What the owner's page sent for it. The same again is the same tap.
+#[derive(Clone, Copy, Debug)]
+pub struct SentYes<'a> {
+    pub artifact: &'a str,
+    pub action: &'a str,
+    pub given: &'a Values,
+    pub version: &'a str,
+    pub reading: i64,
+    pub shown: &'a str,
+    pub proposal: Option<&'a str>,
+    pub again_of: Option<&'a str>,
+}
+
+impl SentYes<'_> {
+    fn what(&self) -> String {
+        json(&(
+            ("act", self.artifact, self.action, values_json(self.given)),
+            (self.version, self.reading, self.shown),
+            (self.proposal, self.again_of),
+        ))
+    }
+}
+
+impl<'a> NewAction<'a> {
+    fn sent(&self) -> SentYes<'a> {
+        SentYes {
+            artifact: self.artifact,
+            action: self.action,
+            given: self.given,
+            version: self.version,
+            reading: self.reading,
+            shown: self.shown,
+            proposal: self.proposal,
+            again_of: self.again_of,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made<'a> {
     pub theirs: &'a str,
@@ -216,6 +254,19 @@ pub struct ActionView {
 }
 
 impl Store {
+    /// What this tap did before, if it did. That stays true whatever the action is called now, and also
+    /// if there is none any more.
+    pub async fn acted_before(
+        &self,
+        tap: Tap<'_>,
+        sent: SentYes<'_>,
+    ) -> Result<Option<Tapped<String>>> {
+        let mut tx = self.0.acquire().await?;
+        let what = sent.what();
+        let earlier = tap.earlier(&mut tx, &what, Touches::NoWork).await?;
+        Ok(earlier.map(Into::into))
+    }
+
     /// The owner's yes. It is saved as running, and only then its program may start. There is no
     /// second one of the same action while nobody knows whether the first happened, unless the owner
     /// names that one, and none if it was done since the reading on screen.
@@ -226,11 +277,7 @@ impl Store {
         now: i64,
     ) -> Result<Tapped<String>> {
         let input = values_json(new.input);
-        let what = json(&(
-            ("act", new.artifact, new.action, values_json(new.given)),
-            (new.version, new.reading, new.shown),
-            (new.proposal, new.again_of),
-        ));
+        let what = new.sent().what();
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());

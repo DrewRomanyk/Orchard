@@ -14,6 +14,7 @@ use orchard_core::artifact::{
     Titled, Type, VERSION, Value, ValueTitles, Values, When, check_input,
 };
 pub use orchard_core::effective::Action as KindAction;
+use orchard_core::effective::OfKind;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
@@ -413,13 +414,22 @@ struct InputFile {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ConditionFile {
-    field: String,
-    is: Option<Json>,
-    at_least: Option<f64>,
-    at_most: Option<f64>,
+    pub field: String,
+    pub is: Option<Json>,
+    pub at_least: Option<f64>,
+    pub at_most: Option<f64>,
 }
 
 impl Kind {
+    /// What the owner can change with an override, as it is without one.
+    pub fn says(&self) -> OfKind<'_> {
+        OfKind {
+            actions: &self.actions,
+            fields: &self.fields,
+            settings: &self.settings,
+        }
+    }
+
     pub fn load(folder: &Path) -> Result<Self, Invalid> {
         let kind = Self::to_copy(folder)?;
         kind.has_no_git()?;
@@ -1207,7 +1217,7 @@ pub fn to_json(values: &Values) -> Json {
     Json::Object(all.collect())
 }
 
-fn count(field: &str, is: usize, least: usize, most: usize) -> Checked {
+pub(crate) fn count(field: &str, is: usize, least: usize, most: usize) -> Checked {
     ensure((least..=most).contains(&is), || {
         format!("{field} needs {least} to {most} entries")
     })
@@ -1422,7 +1432,7 @@ fn setting(file: SettingFile) -> Result<(Input, Value), String> {
     Ok((input, value))
 }
 
-pub(crate) fn conditions(
+fn conditions(
     what: &str,
     given: Vec<ConditionFile>,
     fields: &[Titled],

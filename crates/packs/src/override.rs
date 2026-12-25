@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    artifact::{Choice, Limit, Titled, Value, Values, Who},
+    artifact::{Choice, Condition, Limit, Of, Test, Value, Values, Who},
     effective::{Misfit, OfAction, OfField, Overlay, Override, misfits},
 };
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use serde_json::Value as Json;
 
 use crate::{
     Checked, check_format, check_line, ensure,
-    kind::{ConditionFile, Kind, conditions, is_plain, value_of},
+    kind::{ConditionFile, Kind, count, is_plain, value_of},
     object_of_this_format,
 };
 
@@ -117,7 +117,7 @@ pub fn read_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
 
 /// What does not fit its kind any more, such as after an update. It rests, and the others count.
 pub fn rests(kind: &Kind, over: &Override) -> Vec<Misfit> {
-    let mut all = misfits((&kind.actions, &kind.fields, &kind.settings), over);
+    let mut all = misfits(kind.says(), over);
     if kind.place.is_none() && !over.places.is_empty() {
         let why = "This kind names no places, so nothing can be different for one.";
         all.push(Misfit {
@@ -128,7 +128,8 @@ pub fn rests(kind: &Kind, over: &Override) -> Vec<Misfit> {
     all
 }
 
-/// The same without a look at whether it fits. It was read before, and its kind can have changed.
+/// The same without a look at whether it fits. It was read before, and its kind can have changed. So
+/// nothing here may depend on what is in the kind, or an update could make all of it unreadable.
 pub fn parse_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
     let whole = |why: String| {
         let at = why.rfind(" at line ").map(|at| &why[at + 4..]);
@@ -170,7 +171,7 @@ pub fn parse_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
         }),
     );
     let mut names = BTreeSet::new();
-    let mut actions: BTreeSet<_> = kind.actions.iter().map(|one| one.name.clone()).collect();
+    let mut actions = BTreeSet::new();
     for (place, of) in &places {
         check(&["places", place], check_line("A place", place, PLACE));
         let is_new = names.insert(place.to_lowercase());
@@ -190,17 +191,12 @@ pub fn parse_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
     check(
         &[],
         ensure(actions.len() <= MOST_ACTIONS, || {
-            format!("There are more than {MOST_ACTIONS} actions together with those of the kind")
+            format!("It names more than {MOST_ACTIONS} actions")
         }),
     );
-    let defaults = overlay(
-        kind,
-        file.defaults.unwrap_or_default(),
-        &["defaults"],
-        &mut wrong,
-    );
+    let defaults = overlay(file.defaults.unwrap_or_default(), &["defaults"], &mut wrong);
     let places = places.into_iter().map(|(name, of)| {
-        let read = overlay(kind, of, &["places", &name], &mut wrong);
+        let read = overlay(of, &["places", &name], &mut wrong);
         (name, read)
     });
     let over = Override {
@@ -213,7 +209,7 @@ pub fn parse_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
     }
 }
 
-fn overlay(kind: &Kind, file: OverlayFile, at: &[&str], wrong: &mut Vec<Misfit>) -> Overlay {
+fn overlay(file: OverlayFile, at: &[&str], wrong: &mut Vec<Misfit>) -> Overlay {
     let mut add = |keys: &[&str], why: String| {
         let at = at.iter().chain(keys);
         let at = at.map(|&key| key.into()).collect();
@@ -241,7 +237,7 @@ fn overlay(kind: &Kind, file: OverlayFile, at: &[&str], wrong: &mut Vec<Misfit>)
         all.fields.insert(name, field);
     }
     for (name, file) in file.actions {
-        match action(&name, file, &kind.fields) {
+        match action(&name, file) {
             Ok(action) => drop(all.actions.insert(name, action)),
             Err(why) => add(&["actions", &name], why),
         }
@@ -249,7 +245,7 @@ fn overlay(kind: &Kind, file: OverlayFile, at: &[&str], wrong: &mut Vec<Misfit>)
     all
 }
 
-fn action(name: &str, file: ActionFile, fields: &[Titled]) -> Result<OfAction, String> {
+fn action(name: &str, file: ActionFile) -> Result<OfAction, String> {
     crate::extension::check_kind("The name of an action", name)?;
     if let Some(title) = &file.title {
         check_line("title", title, 60)?;
@@ -257,7 +253,7 @@ fn action(name: &str, file: ActionFile, fields: &[Titled]) -> Result<OfAction, S
     if let Some(says) = &file.says {
         check_line("says", says, 300)?;
     }
-    let who = file.who.map(|who| choice(who, fields)).transpose()?;
+    let who = file.who.map(choice).transpose()?;
     Ok(OfAction {
         hide: file.hide,
         title: file.title,
@@ -269,7 +265,7 @@ fn action(name: &str, file: ActionFile, fields: &[Titled]) -> Result<OfAction, S
     })
 }
 
-fn choice(file: WhoFile, fields: &[Titled]) -> Result<Choice, String> {
+fn choice(file: WhoFile) -> Result<Choice, String> {
     let limits = file.input.into_iter().map(|(name, limit)| {
         let LimitFile {
             is,
@@ -305,12 +301,29 @@ fn choice(file: WhoFile, fields: &[Titled]) -> Result<Choice, String> {
     })?;
     Ok(Choice {
         who,
-        conditions: conditions("who", file.conditions, fields)?,
+        conditions: conditions(file.conditions)?,
         input,
         every_hours: file.every_hours,
         ready: None,
         again: None,
     })
+}
+
+fn conditions(given: Vec<ConditionFile>) -> Result<Vec<Condition>, String> {
+    count("who", given.len(), 0, 12)?;
+    let all = given.into_iter().map(|one| {
+        let test = match (one.is, one.at_least, one.at_most) {
+            (Some(value), None, None) => Test::Is(plain(&value)?),
+            (None, Some(n), None) => Test::AtLeast(n),
+            (None, None, Some(n)) => Test::AtMost(n),
+            _ => return Err("who needs one of is, atLeast and atMost for each field".into()),
+        };
+        Ok(Condition {
+            of: Of::Field(one.field),
+            test,
+        })
+    });
+    all.collect()
 }
 
 fn plain(value: &Json) -> Result<Value, String> {

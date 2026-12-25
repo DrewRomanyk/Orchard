@@ -385,22 +385,23 @@ export class Artifacts {
       }
       const one = this.kind(id);
       if (part === "override") {
-        const { text = "", after, files } = body as Partial<T.SetOverride>;
+        const { text, after, files } = body as Partial<T.SetOverride>;
         if (more === "look") {
           const own = one.override;
-          const { problems, changes } = look(one, text);
+          const { problems, changes } = text === undefined ? { problems: [], changes: [] } : look(one, text);
           if (problems.length) return { problems, changes, atOnce: [] };
-          one.override = { number: 0, text, changes, rests: [], unusedPlaces: [], by: this.owner, at: at(0) };
-          const tasks = [...this.all.values()].filter((each) => each.kindId === id && this.shown(each.id).rules.some((rule) => rule.number === 0 && rule.who === "by_itself" && rule.conditions.every(({ holds: does }) => does))).flatMap(({ links }) => links.map(({ taskId }) => taskId));
+          if (text === undefined) delete one.override;
+          else one.override = { number: 0, text, changes, rests: [], unusedPlaces: [], by: this.owner, at: at(0) };
+          const tasks = [...this.all.values()].filter((each) => each.kindId === id && this.shown(each.id).rules.some((rule) => (rule.number === 0 || text === undefined) && rule.who === "by_itself" && rule.conditions.every(({ holds: does }) => does))).flatMap(({ links }) => links.map(({ taskId }) => taskId));
           if (own) one.override = own;
           else delete one.override;
           return { problems, changes, atOnce: tasks.map((taskId) => ({ taskId, title: this.titleOf(taskId) })) };
         }
         if (after !== (one.override?.number ?? 0)) throw this.#refuse("outdated", "What is different for you has changed since the page showed it.");
-        if (more === "remove") delete one.override;
+        if (files !== one.shown) throw this.#refuse("outdated", "The files of its kind changed since the page showed them.");
+        if (more === "remove" || text === undefined) delete one.override;
         else {
           const { problems, changes } = look(one, text);
-          if (files !== one.shown) throw this.#refuse("outdated", "The files of its kind changed since the page showed them.");
           if (problems[0]) throw this.#refuse("invalid", `${problems[0].at}: ${problems[0].why}.`);
           const places = Object.keys((JSON.parse(text) as { places?: object }).places ?? {});
           one.override = { number: ++this.#number, text, changes, rests: [], unusedPlaces: places.filter((place) => ![...this.all.values()].some((each) => each.place === place)), by: this.owner, at: at(0) };

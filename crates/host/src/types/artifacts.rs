@@ -541,6 +541,8 @@ sent! {
         made: Id,
         /// It is another try of this one, of which nobody knows whether it happened.
         again_of: Id,
+        /// A draft with words that do the same as this other action, which the owner gave the same ones.
+        same_as: String,
     }
 
     /// Where the frame of a panel gets its file. It has an origin of its own and no network.
@@ -637,7 +639,8 @@ received! {
         over: Option<i64>,
     }
 
-    struct LookAtOverride { request_id: RequestId, text: String, }
+    /// Without `text` it is what taking all of it away would change.
+    struct LookAtOverride { request_id: RequestId, text: Option<String>, }
 
     /// The owner's yes to exactly this text.
     struct SetOverride {
@@ -654,6 +657,8 @@ received! {
         request_id: RequestId,
         /// `KindOverride.number` on screen.
         after: i64,
+        /// `Kind.shown` on screen.
+        files: String,
     }
 
     struct ConfirmPlace {

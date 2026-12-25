@@ -51,11 +51,19 @@ export function impossible({ possibleIf, rests }: Pick<KindAction, "possibleIf" 
   if (state !== "known") return undefined;
   const no = possibleIf.find((one) => holds(fields, one) === false);
   const now = no && fields.find(({ name }) => name === no.field);
-  if (!now) return undefined;
-  const { title, type, value, valueTitle } = now;
+  return now && isNow(now);
+}
+
+const isNow = ({ title, type, value, valueTitle }: ArtifactField): string => {
   const said = within({ type, ...(valueTitle !== undefined && { valueTitles: { [String(value)]: valueTitle } }) }, value!);
   return `“${title}” is ${typeof value === "number" ? value : `“${said}”`} now.`;
-}
+};
+
+/** What every rule for this action asks for and is not so now, or nobody knows. The owner may act all the same. */
+export const notSo = ({ always }: Pick<KindAction, "always">, { fields, state, kindFields }: Pick<Artifact, "fields" | "state" | "kindFields">): string[] => always.flatMap((one) => {
+  const so = state === "known" ? holds(fields, one) : undefined;
+  return so ? [] : [so === false ? isNow(fields.find(({ name }) => name === one.field)!) : `Nobody knows whether ${conditionSaid(kindFields, one)}.`];
+});
 
 /** The same action with only the choices that its source takes now, if the reading names them. */
 export const possible = (action: KindAction, fields: ArtifactField[]): KindAction => ({ ...action, input: action.input.map((one) => {

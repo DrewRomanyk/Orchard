@@ -6,7 +6,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { changesSaid, clean, fixedNow, fromWord, impossible, valueSaid, wrong } from "../ui/kinds.ts";
+import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, wrong } from "../ui/kinds.ts";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
@@ -81,6 +81,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
         </DialogDescription>
       </DialogHeader>
       {draft?.why && <p className="border-l-3 border-input pl-3"><Quote text={draft.why} /></p>}
+      {draft && <SameAs draft={draft} />}
       {againOf !== undefined && <p className="note bad">Nobody knows whether the last try happened. If it did, this does it a second time.</p>}
       <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
       <Facts rows={[
@@ -91,6 +92,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
         ["Know that", <ul key="c" className="grid list-none gap-1">
           <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>
           {action.standsInFor && <li>It takes the place of “<Inert text={action.standsInFor} />”.</li>}
+          {notSo(action, artifact).map((one) => <li key={one}><b className="font-semibold"><Inert text={one} /></b></li>)}
           {action.unprotected && <li><Inert text={action.unprotected} /></li>}
           {action.risk && <li><Inert text={action.risk} /></li>}
           <li className="text-muted-foreground"><Inert text={action.protects} /></li>
@@ -160,6 +162,8 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
     return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? of?.fixed.find((one) => one.name === name)?.title ?? name}: ${valueSaid(field, value)}`;
   }).join(" · ");
 
+const SameAs = ({ draft }: { draft: ArtifactAction }) => (draft.sameAs === undefined ? null : <p className="note"><b>{whoProposed(draft)} wrote words that do the same as “<Inert text={draft.sameAs} />”.</b></p>);
+
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */
 export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction; artifact: Artifact; action: KindAction | undefined; ask: (question: Question) => void }) {
   const [text, ...rest] = [...draft.input].sort((a, b) => Number(typeof b.value === "string") * String(b.value).length - Number(typeof a.value === "string") * String(a.value).length);
@@ -173,6 +177,7 @@ export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction;
       </div>
       {long && <blockquote className="rounded-md bg-muted px-3 py-2.5 whitespace-pre-wrap wrap-anywhere"><Inert text={String(long.value)} /></blockquote>}
       {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
+      <SameAs draft={draft} />
       <div className="flex flex-wrap items-start gap-2.5">
         {action && <Button onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
         <Dismiss draft={draft} />

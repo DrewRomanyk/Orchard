@@ -567,8 +567,12 @@ test("what is different for the owner is one text, and they read what it changes
 
   await page.goto(`${orchard.url}#/kinds`);
   await card.getByText("What is different for you").first().click();
-  await card.getByRole("button", { name: "Take all of it away" }).click();
+  await card.getByRole("button", { name: "Take all of it away…" }).click();
+  await expect(card.getByRole("region", { name: "What would change" })).toContainText("Then “Pull request” is as it came.");
+  await audit(page);
+  await card.getByRole("button", { name: "Take all of it away", exact: true }).click();
   await expect(card.getByText("Nothing is. You use this kind as it came.")).toBeVisible();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/kinds/orchard%2Fpull-request/override/remove", body: { files: "files-of-pull-request" } });
 });
 
 test("a choice for everywhere goes into the same text, and says at which tasks something happens at once", async ({ page, orchard }) => {

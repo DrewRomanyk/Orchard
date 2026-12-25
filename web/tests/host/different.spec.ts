@@ -25,6 +25,8 @@ test("the owner says what is different for them, and takes all of it away", asyn
   await page.reload();
   await open();
   await expect(text).toHaveValue(mine("switch"));
-  await card.getByRole("button", { name: "Take all of it away" }).click();
+  await card.getByRole("button", { name: "Take all of it away…" }).click();
+  await expect(card.getByRole("region", { name: "What would change" })).toContainText("Then “Local flagd flag” is as it came.");
+  await card.getByRole("button", { name: "Take all of it away", exact: true }).click();
   await expect(card.getByText("Nothing is. You use this kind as it came.")).toBeVisible();
 });
