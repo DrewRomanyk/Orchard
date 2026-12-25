@@ -102,6 +102,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>
           {action.standsInFor && <li>It takes the place of “<Inert text={action.standsInFor} />”.</li>}
           {notSo(action, artifact).map((one) => <li key={one}><b className="font-semibold"><Inert text={one} /></b></li>)}
+          {action.unsure && <li><b className="font-semibold"><Inert text={action.unsure} /></b></li>}
           {action.unprotected && <li><Inert text={action.unprotected} /></li>}
           {action.risk && <li><Inert text={action.risk} /></li>}
           <li className="text-muted-foreground"><Inert text={action.protects} /></li>

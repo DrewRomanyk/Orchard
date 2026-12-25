@@ -219,6 +219,7 @@ impl Known {
                     .map(|(input, _)| input.name.clone())
                     .collect(),
                 runs: one.runs,
+                may_differ: one.may_differ,
                 who,
             };
             (one.name, act)
@@ -290,6 +291,9 @@ impl AllKinds {
         self.holding.iter().filter(there).cloned().collect()
     }
 }
+
+const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
+                      another one than you would want here.";
 
 /// Each folder in here that says that it is a kind.
 fn inside(folder: &Path) -> Vec<PathBuf> {
@@ -657,6 +661,7 @@ fn action(known: &Known, action: Effective) -> KindAction {
         can_ask: action.can_ask,
         stands_in_for: action.stands_in_for.as_ref().and_then(title_of),
         unprotected: action.unprotected,
+        unsure: action.may_differ.then(|| UNSURE.into()),
         rests: action.rests,
         name: action.name,
         title: action.title,

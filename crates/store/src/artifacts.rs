@@ -55,6 +55,9 @@ pub struct CanAct {
     pub fixed: Vec<String>,
     /// What the owner chose for everywhere or for this place, in an override.
     pub who: Option<ChosenOver>,
+    /// Nobody knows for sure where the artifact is, and somewhere this is another action. So only the
+    /// owner can do it, whenever a rule for it was saved.
+    pub may_differ: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -434,13 +434,17 @@ pub(super) fn who(who: Who) -> WhoMay {
 
 const CHANGED: &str = "The files of its kind, or what you changed about it, have changed. Save it again to say yes to \
                        that.";
+const UNPLACED: &str = "Nobody knows for sure where this is, and at some places you changed this action. So only you can \
+                        do it until that is known.";
 const PAUSED: &str = "The project is paused.";
 
 /// Why a rule does nothing here now, although all of its conditions may hold.
 fn rests(choice: &Choice, standing: Standing) -> Option<String> {
     let by_itself = choice.who == Who::ByItself;
     let hours = choice.every_hours.unwrap_or(0);
-    let why = if standing.rests {
+    let why = if standing.unplaced {
+        UNPLACED
+    } else if standing.rests {
         CHANGED
     } else if standing.paused {
         PAUSED

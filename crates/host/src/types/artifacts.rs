@@ -282,6 +282,9 @@ sent! {
         stands_in_for: String,
         /// What nobody can compare once this one was sent. Show it with each question and each rule.
         unprotected: String,
+        /// Nobody knows for sure where the artifact is, and somewhere the owner changed this action. Show it
+        /// with each question and each rule. Until that is known, only the owner's own tap does it.
+        unsure: String,
         /// Why nobody can do it, such as that the kind lost what it needs.
         rests: String,
         /// What it cannot protect. Show it with each question and each rule.

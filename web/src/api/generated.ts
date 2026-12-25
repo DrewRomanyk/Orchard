@@ -1469,6 +1469,11 @@ export type KindAction = {
   standsInFor?: string,
   /** What nobody can compare once this one was sent. Show it with each question and each rule. */
   unprotected?: string,
+  /**
+   * Nobody knows for sure where the artifact is, and somewhere the owner changed this action. Show it
+   * with each question and each rule. Until that is known, only the owner's own tap does it.
+   */
+  unsure?: string,
   /** Why nobody can do it, such as that the kind lost what it needs. */
   rests?: string,
   /** What it cannot protect. Show it with each question and each rule. */

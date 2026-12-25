@@ -787,6 +787,28 @@ test("what is somewhere else now waits for the owner's word", async ({ page, orc
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/place", body: { place: PLACE } });
 });
 
+test("while nobody knows the place, the question and the rule say what could be different", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  artifacts.change(["kinds", "orchard/pull-request", "override"], { text: JSON.stringify({ ...by_bot, defaults: {}, places: { [PLACE]: { actions: { merge: { hide: true } } } } }), after: 0, files: "files-of-pull-request" } as never);
+  artifacts.get("art-pull").placeBefore = "github.example/orchard/old";
+  await orchard.open(PULL);
+  const says = "Nobody knows for sure where this is, and at some places you changed this action.";
+  await page.getByRole("button", { name: "Merge…", exact: true }).click();
+  await expect(question(page)).toContainText(says);
+  await expect(question(page).getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  const rule = question(page).getByLabel("The whole rule");
+  await expect(rule).not.toContainText(says);
+  await question(page).getByRole("radio", { name: /^By itself/ }).check();
+  await expect(rule).toContainText(`${says} So it can be another one than you would want here. Until that is known, this rule does nothing here.`);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await expect(question(page)).toBeVisible();
+  await expect(question(page)).not.toContainText(says);
+});
+
 test("a yes to an update is for the owner's own words beside it too, and the page says what does not fit any more", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   const pull = artifacts.kind("orchard/pull-request");

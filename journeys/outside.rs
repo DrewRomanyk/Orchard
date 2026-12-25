@@ -91,6 +91,7 @@ fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
         runs: action.into(),
         fixed: vec![],
         who: None,
+        may_differ: false,
     }
 }
 

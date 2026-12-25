@@ -897,6 +897,7 @@ async fn standing(
         confirmed,
         paused,
         rests: (kind.acts.get(action)).is_none_or(|act| act.digest != rule.digest),
+        unplaced: (kind.acts.get(action)).is_some_and(|act| act.may_differ),
         acted_on_version,
         same_grounds: same_grounds(tx, place, rule, there, kind).await?,
         last_ago: last.map(|last| now - last),

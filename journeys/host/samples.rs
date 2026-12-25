@@ -2077,6 +2077,7 @@ pub fn kind_action() -> KindAction {
         .into(),
         can_ask: true,
         stands_in_for: Some(s("Turn it off")),
+        unsure: Some(s("Nobody knows for sure where this is.")),
         unprotected: Some(s(
             "“Turn it up” then happens with whatever is there when it runs.",
         )),
