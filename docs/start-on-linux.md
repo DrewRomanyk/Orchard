@@ -175,7 +175,7 @@ An older Orchard refuses data that a newer one has changed. So Orchard makes a c
 2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If you start Orchard with `--data`, use the same here. If it breaks off, run it again.
 3. Go back to the older program. `git reflog` in `~/orchard` shows which commit you had. Check that one out, [build it](../README.md#build) and start it.
 
-If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. The older one does not know them and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
+If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. If one of them went through a plugin that waits for your yes, first agree to that plugin on the Accounts page, because only it can end the agent. The older Orchard does not know these runs and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
 
 **What you took back since the copy counts again,** such as the access of a connected tool, an account, or your yes to work that starts by itself. That work can start, and cost, as soon as the older Orchard runs. Look there first.
 
