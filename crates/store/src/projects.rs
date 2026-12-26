@@ -496,7 +496,7 @@ impl Store {
         let space = tap.space;
         let what = json(&("agent", project, new, was));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Project(project)).await? {
             return Ok(earlier.into());
         }
         let row = sqlx::query("SELECT * FROM projects WHERE space=? AND id=?")

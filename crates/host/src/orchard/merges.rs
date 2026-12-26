@@ -254,6 +254,7 @@ impl Orchard {
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {
             self.spawn(|orchard| async move {
+                fault::point("project looked at");
                 // First, so that the branch that is read next has the commit that this names.
                 orchard
                     .ask_pull_requests(&project.id, None, Wants::InTurn)
@@ -470,6 +471,9 @@ impl Orchard {
         if (self.last_look(project)).is_some_and(|done| done.began >= wanted) {
             return;
         }
+        let Some(_held) = self.may_look(&project.id).await else {
+            return;
+        };
         let began = Instant::now();
         let worked = self.look(project, &mut looked).await.is_ok();
         if !worked {

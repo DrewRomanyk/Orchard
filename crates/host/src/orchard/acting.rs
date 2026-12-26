@@ -19,7 +19,7 @@ use super::{
     Orchard, Reply, SPACE, fault,
     kinds::{self, Known, scalar},
     nothing_here,
-    owner::{Did, did, outdated, tap},
+    owner::{Did, did, outdated, refused, tap},
     runs::now,
     show::moment,
 };
@@ -107,6 +107,10 @@ impl Orchard {
         self.still_named(artifact, &action, &given).await?;
         // Only a run that is there before the ask is known to belong to somebody else.
         if (action.later.iter()).any(|later| later.parts().next().is_some()) {
+            // Nothing outside is asked for an archived project either.
+            if self.store.only_archived(SPACE, artifact).await? {
+                return Err(refused(store::Refusal::ProjectArchived));
+            }
             self.look_with(&turn, &all, artifact).await?;
             let now = self.store.artifact(SPACE, artifact).await?;
             there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;

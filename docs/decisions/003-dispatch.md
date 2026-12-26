@@ -137,7 +137,9 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 - **Outside it does nothing either.** Orchard looks at its artifacts only for an answer that is still due, tells no kind what happened until it is back, and refuses the owner's own action from an old page if no other project has that artifact.
 - **Deleting is a second step,** only for an archived project, with its name written. It takes every row that belongs to the project, which the foreign keys say, and Orchard's own folders of it. The owner's repository and the branches in it stay. The question says how many tasks have work that is in no branch there, and the tap counts only for that number.
 - **It is refused while a worker is not proven to have stopped,** because its agent could still write, and while a task of another project waits for one in it. Without that wait the other one could start.
-- **A crash in between leaves only folders.** The store names them until the Host has removed them, also at its next start.
+- **It is refused until the edits of each stopped worker are kept,** because before that nobody can say what the owner loses. If that failed, such as on a full disk, the tap tries it once more and names the folder. After that the number of tasks with such work can be another one, so the owner looks again.
+- **It waits for the looks under way,** at most 10 seconds. From then on whoever wants a folder of the project hears that there is none, so none comes back.
+- **A crash in between leaves only folders.** The store names them until the Host has removed them, also at its next start. One that cannot go holds up no other project.
 - The copies of the data from before an upgrade still have the project, until the owner deletes those.
 
 ### A paused project
