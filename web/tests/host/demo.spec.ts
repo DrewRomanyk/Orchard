@@ -6,6 +6,8 @@ import { expect, test } from "./orchard.ts";
  * The demo as `orchard serve --demo` shows it, by the names of its buttons and texts. A document leads people through it word
  * for word, so whoever changes one of these changes that document too. What it always had is in the journey seven-steps.
  */
+// The link comes once the whole story was played, and a busy computer takes its time for that.
+test.describe.configure({ timeout: 180_000 });
 test.use({ demo: true });
 // A phone has the same buttons, and each demo keeps the computer busy for a while.
 test.skip(() => test.info().project.name === "phone", "once is enough");

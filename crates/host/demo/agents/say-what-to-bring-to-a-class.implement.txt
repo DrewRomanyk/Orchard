@@ -2,14 +2,7 @@ say I read the brief first.
 call get_brief {}
 call take_messages {}
 run cat src/timetable.js
-say The sentence can say only what to bring, or also what the gym lends. That makes it twice as long.
-call request_help {"kind": "clarification", "goal": "Write the sentence below each class", "situation": "The gyms lend shoes and harnesses. The design speaks of what to bring, and of people who buy what they could have borrowed.", "ask": "Should the sentence also say what one can borrow?", "blocking": true, "safeDefault": "Only what to bring. The phase waits."}
-finish
-
-== run 2
 say What one can borrow belongs in it, so the sentences have to be short.
-call get_brief {}
-call take_messages {}
 say One sentence for each kind of class is enough. A class without its own gets one that is true for all, so a new class is never silent.
 apply bring
 run node --test
@@ -20,7 +13,7 @@ call attach_evidence {"claim": "It fits in one line on a phone", "method": "node
 call finish_phase {"summary": "Below each class stands one sentence about what to bring and what one can borrow.", "gaps": []}
 finish
 
-== run 3
+== run 2
 say I read your note and look at what is there.
 call get_brief {}
 call take_messages {}

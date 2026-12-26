@@ -4,6 +4,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./orchard.ts";
 
 /** The demo has a repository `ridgeline/doors`, where only a bot merges. Each look lets the job of the bot go on. */
+// The link comes once the whole story was played, and a busy computer takes its time for that.
+test.describe.configure({ timeout: 180_000 });
 test.use({ demo: true });
 
 /** Orchard opens what was added: beside the task, or on a phone as a page of its own. */

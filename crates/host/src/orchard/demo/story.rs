@@ -12,7 +12,7 @@ use std::{
 use futures_util::future::try_join_all;
 use serde::Deserialize;
 use tokio::{
-    sync::{Semaphore, oneshot},
+    sync::{oneshot, watch},
     time::sleep,
 };
 
@@ -207,8 +207,8 @@ struct Visitor {
     folder: PathBuf,
     /// Tests know only one account.
     only: Option<&'static str>,
-    /// One permit for each task that goes out, once its work waits for its checks.
-    handed_in: Semaphore,
+    /// How many tasks have a result by now.
+    handed_in: watch::Sender<usize>,
 }
 
 impl Orchard {
@@ -221,7 +221,7 @@ impl Orchard {
             owner: owner.into(),
             folder: demo.folder().into(),
             only: Some(STAND_IN),
-            handed_in: Semaphore::new(0),
+            handed_in: watch::Sender::new(0),
         };
         visitor.let_spend(STAND_IN).await?;
         let web = story().projects.iter().find(|one| one.name == WEB);
@@ -250,7 +250,7 @@ impl Orchard {
             owner: owner.into(),
             folder: demo.folder().into(),
             only: None,
-            handed_in: Semaphore::new(0),
+            handed_in: watch::Sender::new(0),
         };
         let (reviewers, tells) = (visitor(), visitor());
         self.until_closing("No rule waits for the reviewers", async move {
@@ -308,14 +308,19 @@ impl Visitor {
         for project in projects.values() {
             self.set_lead(project).await?;
         }
-        let goes_out = |told: &ToDo| told.to >= Stand::Accepted;
-        let many = all.iter().filter(|(_, told)| goes_out(told)).count() as u32;
+        // Checks run one after the other. So the longest way goes first, and nobody waits for the
+        // checks of a task that only asks something.
+        let before = |told: &ToDo| {
+            let first = |other: &&(Task, &ToDo)| match other.1.to {
+                to if to >= Stand::Accepted => told.to < Stand::Accepted,
+                to => to == Stand::Result && told.to < Stand::Result,
+            };
+            all.iter().filter(first).count()
+        };
         let bring = async |task: &Task, told: &ToDo| {
-            // Checks run one after the other, and what goes out has the longest way after its own.
-            if !goes_out(told) {
-                let all = self.handed_in.acquire_many(many).await;
-                drop(all.expect("nobody closes it"));
-            }
+            let (many, mut handed_in) = (before(told), self.handed_in.subscribe());
+            let there = handed_in.wait_for(|now| *now >= many).await;
+            drop(there.expect("this one sends it"));
             let links = told.links.iter().map(|link| self.link(task, link));
             tokio::try_join!(try_join_all(links), self.bring(task, told, told.to))?;
             match &told.ask {
@@ -512,18 +517,26 @@ impl Visitor {
         }
         self.start(&task, 0, account).await?;
         if to == Stand::Working {
-            let begun = |phase: &Phase| phase.save.is_some();
-            return self.wait(&task, 0, begun).await.map(drop);
+            let begun = |phase: &Phase| match phase.status {
+                PhaseStatus::Working => phase.save.is_some(),
+                status => status == PhaseStatus::Continue && phase.handoff_blocked.is_none(),
+            };
+            let now = self.wait(&task, 0, begun).await?;
+            let phase = &now.phase_details[0];
+            return match phase.status {
+                PhaseStatus::Continue => self.go_on(&now, phase, account).await,
+                _ => Ok(()),
+            };
         }
         let asks = |phase: &Phase| {
             let answered = phase.status == PhaseStatus::Continue;
             phase.handoff_blocked.is_none()
                 && (answered || phase.status == PhaseStatus::Asks || is_proposed(phase))
         };
-        if to >= Stand::Accepted {
+        if to >= Stand::Result {
             let handed = |phase: &Phase| phase.result.is_some();
             self.wait(&task, 0, handed).await?;
-            self.handed_in.add_permits(1);
+            self.handed_in.send_modify(|now| *now += 1);
         }
         loop {
             let now = self.wait(&task, 0, asks).await?;
