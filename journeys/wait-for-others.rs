@@ -32,7 +32,7 @@ async fn a_list_says_what_was_waited_for_and_who_worked_last() -> Result<()> {
     let task = desk.ready("Update now").await?;
     let later = NewWait {
         step: Step::Phase(2),
-        ..on(&older)
+        ..until(&older, Point::DesignApproved)
     };
     let waits = [on(&older), later, on(&open)];
     done(desk.set(&task, None, &waits).await?.unwrap());
@@ -46,13 +46,13 @@ async fn a_list_says_what_was_waited_for_and_who_worked_last() -> Result<()> {
         Ok(all.remove(0))
     };
     let before = line(&task).await?;
-    assert_eq!((before.followed.len(), before.waits.len()), (0, 3));
+    assert_eq!((before.followed.len(), before.waits.len()), (0, 2));
     assert_eq!(line(&older).await?.agent, None);
 
     desk.accept_all(&older).await?;
     desk.merged(&older, true).await?;
     let after = line(&task).await?;
-    assert_eq!(after.followed, [&*older], "once, for two steps");
+    assert_eq!(after.followed, [&*older], "once, for two points");
     assert!(after.waits.iter().all(|(on, ..)| *on == open));
     assert_eq!(line(&older).await?.agent.as_deref(), Some("codex"));
     Ok(())
