@@ -862,13 +862,34 @@ test("whoever comes from the sidebar finds what waits to be sent there, and the 
   await audit(page);
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/waits-${test.info().project.name}.png` });
 
+  // Nor is a merge what to do next while an answer waits.
+  one.fields = [...one.fields.filter(({ name }) => name !== "checks" && name !== "merge"), { name: "checks", title: "Checks", type: "choice", value: "passed", tone: "good" }, { name: "merge", title: "Merge", type: "choice", value: "ready", tone: "good" }];
+  mock.artifacts.changed(one);
+  mock.changed([task.id], [task.projectId]);
+  const merge = dock(page).getByRole("button", { name: "Merge…" });
+  await expect(merge).not.toHaveClass(filled);
+  await expect(read).toHaveClass(filled);
+
   await read.click();
   const reply = page.getByRole("region", { name: "The worker drafted a reply" });
   await expect(reply.getByLabel("Reply")).toHaveValue(/A long name now wraps/);
   await reply.getByRole("button", { name: "Send reply" }).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  // Then nothing waits there, and what is wrong is next.
+  // Then nothing waits there, and the merge is next.
   await orchard.open("tasks/t-index");
-  await expect(again).toHaveClass(filled);
+  await expect(merge).toHaveClass(filled);
   await expect(waits).toHaveCount(0);
+});
+
+test("what waits to be sent leaves the filled button to another decision of the same task", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.artifacts.fill();
+  await orchard.open("tasks/t-pays");
+  const read = page.getByRole("main").getByRole("button", { name: "Read and decide" });
+  const filled = /(^| )bg-primary/;
+  await expect(read).toHaveClass(filled);
+  mock.phase("t-pays-review")[0].status = "continue";
+  mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(page.getByRole("main").getByRole("button", { name: /^Continue/ }).first()).toBeVisible();
+  await expect(read).not.toHaveClass(filled);
 });
