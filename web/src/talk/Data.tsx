@@ -27,7 +27,7 @@ function Card({ value, depth }: { value: Exclude<Value, { kind: "plain" }>; dept
         {value.kind === "table" && <thead><tr>{value.names.map((name) => <th key={name} scope="col"><Inert text={name} /></th>)}</tr></thead>}
         <tbody>
           {value.kind === "table" ? (shown as typeof value.rows).map((row, i) => <tr key={i}>{row.map((cell, n) => <td key={n}><Cell value={cell} depth={depth} /></td>)}</tr>)
-            : value.kind === "pairs" ? (shown as typeof value.all).map(([name, one], i) => <tr key={i}><th scope="row" className="w-px border-t border-border align-top whitespace-nowrap"><Inert text={name} /></th><td><Cell value={one} depth={depth} /></td></tr>)
+            : value.kind === "pairs" ? (shown as typeof value.all).map(([name, one], i) => <tr key={i}><th scope="row" className="w-px border-t border-border align-top [&_.inert]:whitespace-nowrap"><Inert text={name} /></th><td><Cell value={one} depth={depth} /></td></tr>)
             : (shown as typeof value.all).map((one, i) => <tr key={i}><td><Cell value={one} depth={depth} /></td></tr>)}
         </tbody>
       </table>
@@ -44,12 +44,18 @@ function json(value: Value): unknown {
   return value.rows.map((row) => Object.fromEntries(row.flatMap((one, i) => (one ? [[value.names[i]!, json(one)]] : []))));
 }
 
-/** The card for a text that holds data, with the text as it came below it. Nothing for any other text. */
-export function cardOf(text: string): ReactNode {
+/** The card for a text that holds data. Nothing for any other text. */
+export function dataOf(text: string): ReactNode {
   const value = valueIn(text);
-  return value && value.kind !== "plain" ? (
+  return value && value.kind !== "plain" ? <Card value={value} depth={0} /> : undefined;
+}
+
+/** The same, with the text as it came below it. */
+export function cardOf(text: string): ReactNode {
+  const card = dataOf(text);
+  return card ? (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-      <Card value={value} depth={0} />
+      {card}
       <Fold title="Raw data">{() => <Code text={text} />}</Fold>
     </div>
   ) : undefined;

@@ -116,7 +116,7 @@ test("a long log opens at its beginning, loads what is older by itself, and coun
   await page.getByRole("region", { name: "Continue Build" }).getByRole("button", { name: "Open its log" }).click();
   const log = opened(page);
   await expect(log.getByText("Line 1.", { exact: true })).toBeAttached();
-  await expect(log.getByText("Worked for")).toBeVisible();
+  await expect(log.getByText(/^Worked/)).toBeVisible();
   // Only what is near the screen is drawn.
   expect(await log.locator("[data-row]").count()).toBeLessThan(400);
   await expect(looked).toBeDisabled();

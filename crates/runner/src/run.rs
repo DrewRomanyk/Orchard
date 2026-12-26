@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     io::{Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
@@ -533,18 +534,30 @@ struct Log {
     signed: Option<Instant>,
 }
 
-/// How much of a long text fits in one line, in bytes. It ends between two words, because Orchard
-/// hides a token that a line repeats only if all of it is there.
-fn piece(text: &str) -> usize {
-    match text.char_indices().nth(LONGEST_TEXT) {
-        Some((most, _)) => (text[..most].rfind(char::is_whitespace)).map_or(most, |last| {
-            text[last..]
-                .chars()
-                .next()
-                .map_or(most, |c| last + c.len_utf8())
-        }),
-        None => text.len(),
+/// Longer than any token that Orchard takes.
+const LONGEST_WORD: usize = 20_000;
+
+/// The part of a long text for one line, and the rest for the next ones. It ends between two words,
+/// because the Host knows a token only by its beginning: the second half of one would stay
+/// readable. A longer word than any token loses its end.
+fn piece(text: &str) -> (Cow<'_, str>, &str) {
+    let Some((most, _)) = text.char_indices().nth(LONGEST_TEXT) else {
+        return (text.into(), "");
+    };
+    let begins = |(at, c): (usize, char)| at + c.len_utf8();
+    let mut blanks = text[..most].char_indices().rev();
+    if let Some(end) = blanks.find(|(_, c)| c.is_whitespace()).map(begins) {
+        let (piece, rest) = text.split_at(end);
+        return (piece.into(), rest);
     }
+    let mut blanks = text.char_indices();
+    let end = blanks.find(|(_, c)| c.is_whitespace()).map(begins);
+    let (word, rest) = text.split_at(end.unwrap_or(text.len()));
+    let piece = match word.char_indices().nth(LONGEST_WORD) {
+        Some((most, _)) => format!("{}…", &word[..most]).into(),
+        None => word.into(),
+    };
+    (piece, rest)
 }
 
 impl Log {
@@ -620,10 +633,10 @@ impl Log {
         }
         let mut rest = &*text;
         while !rest.is_empty() {
-            let (piece, more) = rest.split_at(piece(rest));
+            let (piece, more) = piece(rest);
             self.fit(LogLine {
                 text: piece.into(),
-                goes_on: line.goes_on || more.len() + piece.len() < text.len(),
+                goes_on: line.goes_on || rest.len() < text.len(),
                 ..line.clone()
             });
             rest = more;
@@ -670,15 +683,22 @@ mod tests {
         let text = word.repeat(LONGEST_TEXT / word.chars().count() * 2);
         let (mut rest, mut pieces) = (text.as_str(), vec![]);
         while !rest.is_empty() {
-            let (first, then) = rest.split_at(piece(rest));
+            let (first, then) = piece(rest);
             assert!(first.chars().count() <= LONGEST_TEXT && first.ends_with(' '));
             pieces.push(first);
             rest = then;
         }
         assert!(pieces.len() > 1);
         assert_eq!(pieces.concat(), text);
-        let one = "a".repeat(LONGEST_TEXT + 5);
-        assert_eq!(piece(&one), LONGEST_TEXT, "one word is cut anywhere");
+        // The Host finds a token only in one piece.
+        let token = "t".repeat(16 * 1024);
+        let said = format!("{} {token}\nIt failed.", "a".repeat(100));
+        let (first, rest) = piece(&said);
+        assert_eq!((first.len(), piece(rest).0.trim_end()), (101, &*token));
+        let endless = format!("{} It failed.", "a".repeat(LONGEST_WORD + 5));
+        let (first, rest) = piece(&endless);
+        assert!(first.chars().count() == LONGEST_WORD + 1 && first.ends_with('…'));
+        assert_eq!(rest, "It failed.");
     }
 
     #[test]

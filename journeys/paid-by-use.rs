@@ -631,8 +631,10 @@ fn no_part_of_a_long_token_is_shown_or_stored() {
         // The last line is the reason.
         let end = r#" {"error":"Bearer (a token)…."#;
         assert!(log.trim_end().ends_with(end), "{log}");
-        let start = r#"Refused: {"error":"Bearer (a token)…"#;
-        assert_eq!(log.matches(start).count(), 2, "{log}");
+        assert!(
+            log.contains("(a token)\"}") && !log.contains("0000"),
+            "{log}"
+        );
         assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
         host.stop();
         assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);

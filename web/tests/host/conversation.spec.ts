@@ -51,7 +51,7 @@ test("Claude Code: words as they come, helpers and background commands above the
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   // Everything it did is one closed line.
   await expect(talk.getByText("The export reads every row")).toHaveCount(0);
-  await open(page, /^Worked for .* · 2 commands · 1 file · 1 failed$/);
+  await open(page, /^Worked.* · 2 commands · 1 file · 1 failed$/);
   // Its words, with the table and the code.
   await expect(talk.getByRole("table").getByRole("row")).toHaveText(["PageRowsTime", "Calendar4,1201.9 s", "Passes960.1 s"]);
   await expect(talk.getByText("src/export.ts", { exact: true }).first()).toBeVisible();
@@ -78,10 +78,10 @@ test("Claude Code: words as they come, helpers and background commands above the
 });
 
 for (const { tool, sample, title, shows } of [
-  { tool: "codex", sample: "codex-steps.documentation", title: /^Worked for .* · 1 command$/, shows: [[/^Ran npm test/, "12 passed"], ["Look for every place", "Only src/list.ts uses it."], ["Plan, 2 of 2 done", "Change it"]] },
-  { tool: "codex", sample: "codex-finished.capture", title: /^Worked for .* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "Operation not permitted"], [/^Changed .*b\.txt/, "b.txt"]] },
-  { tool: "antigravity", sample: "antigravity-finished.capture", title: /^Worked for .* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "sh checks.sh"], [/^Changed .*b\.txt/, "b.txt"]] },
-  { tool: "antigravity", sample: "antigravity-refused-tools.capture", title: /^Worked for/, shows: [["search_web", "pomelo season"]] },
+  { tool: "codex", sample: "codex-steps.documentation", title: /^Worked.* · 1 command$/, shows: [[/^Ran npm test/, "12 passed"], ["Look for every place", "Only src/list.ts uses it."], ["Plan, 2 of 2 done", "Change it"]] },
+  { tool: "codex", sample: "codex-finished.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "Operation not permitted"], [/^Changed .*b\.txt/, "b.txt"]] },
+  { tool: "antigravity", sample: "antigravity-finished.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "sh checks.sh"], [/^Changed .*b\.txt/, "b.txt"]] },
+  { tool: "antigravity", sample: "antigravity-refused-tools.capture", title: /^Worked/, shows: [["search_web", "pomelo season"]] },
 ] as { tool: string; sample: string; title: RegExp; shows: [string | RegExp, string][] }[]) {
   test(`the lines of ${sample} become steps that one can open`, async ({ page, orchard }) => {
     const file = join(orchard.dir, "lines.jsonl");
@@ -103,7 +103,7 @@ test("a long output comes only when its step is opened, and then whole", async (
   page.on("response", (response) => { if (/\/log(\/|\?|$)/.test(response.url())) logs.push(new URL(response.url()).pathname); });
   const talk = await asks(page, orchard, `repeat codex ${file}\n${END}`);
   await expect(talk.getByText("Here is why.")).toBeVisible();
-  await open(page, /^Worked for/);
+  await open(page, /^Worked/);
   expect(logs.filter((path) => /\/log\/\d+$/.test(path))).toEqual([]);
   const command = await open(page, /^Ran cat long/);
   await expect(command.locator("pre").last()).toContainText("line 5000");

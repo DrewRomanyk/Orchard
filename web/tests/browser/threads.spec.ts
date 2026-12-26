@@ -38,7 +38,7 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
   await page.getByLabel("What do you want to think over?").fill("Is one list enough?\nI doubt it.");
   await send(page).click();
   await expect(page.locator("h1")).toHaveText("Is one list enough?");
-  await expect(page.getByText("At work on Claude Code.")).toBeVisible();
+  await works(page);
   expect(sentTo(orchard, "/threads")).toEqual([expect.objectContaining({ text: "Is one list enough?\nI doubt it.", accountId: "acc-claude" })]);
   orchard.mock.agentReplies("h3", "One is enough for the start.");
   await expect(page.getByRole("log").getByText("One is enough for the start.")).toBeVisible();
@@ -304,8 +304,10 @@ test("the first thread has no account before it, so the owner chooses one", asyn
   await closeDrawer(page);
   await page.getByRole("main").getByRole("link", { name: "New thread" }).click();
   await page.getByLabel("What do you want to think over?").fill("One");
-  await expect(page.getByText("Choose an account first.")).toBeVisible();
+  await expect(page.getByText("Choose who answers first.")).toBeVisible();
+  await page.getByRole("button", { name: "Choose who answers" }).click();
   await page.getByRole("radio", { name: /^Codex/ }).check();
+  await page.keyboard.press("Escape");
   await send(page).click();
   await expect(page.locator("h1")).toHaveText("One");
 });
@@ -331,8 +333,8 @@ test("a thread reads one folder, and each answer says which commit it rests on",
   await expect(log.getByText("It had read commit a41f09c on main.")).toBeVisible();
   // The next run gets what is there by then. The first answer still rests on the older one.
   orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
-  await expect(page.getByText("It reads /Users/drew/bells again: the last commit of whichever branch is checked out there by then. Everything in that commit goes to the company behind Claude Code.")).toBeVisible();
   await field(page).fill("And now?");
+  await expect(send(page)).toHaveAccessibleDescription(/^Reads \/Users\/drew\/bells ?\. Everything in that commit goes to the company behind Claude Code\.$/);
   await send(page).click();
   await works(page);
   orchard.mock.agentReplies("h3", "Two bells.");
@@ -415,7 +417,7 @@ test("whoever does not see the page hears what goes out, and the button says it 
   await expect(page.locator("#folder-says")).toHaveText("The folder stands on no branch. Check one out there first.");
   await page.goto(`${orchard.url}#/threads/h1`);
   await field(page).fill("And now?");
-  await expect(send(page)).toHaveAccessibleDescription(/It reads \/Users\/drew\/orchard again: the last commit of whichever branch/);
+  await expect(send(page)).toHaveAccessibleDescription(/^Reads \/Users\/drew\/orchard ?\. Everything in that commit goes to the company behind Codex\.$/);
 });
 
 test("after a lost answer the page says which commit goes out again, and what is newer beside it", async ({ page, orchard }) => {

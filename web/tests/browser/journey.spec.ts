@@ -493,7 +493,7 @@ test("the offline message stays in sight with something open beside the task", a
   test.skip(test.info().project.name === "phone", "There is no room on a phone.");
   await orchard.open("tasks/t-late?beside=log");
   const beside = page.getByRole("complementary");
-  await expect(beside).toContainText("Worked for");
+  await expect(beside).toContainText("Worked");
   orchard.mock.stop();
   const message = page.getByText("Orchard is not answering.");
   await expect(message).toBeVisible();
@@ -581,7 +581,7 @@ test("on a phone a tab takes the place of the overview, and Back gives your plac
   await expect(opened(page)).toContainText("crates/store/src/saves.rs");
   await expect(page.getByRole("tab", { name: "Changes", selected: true })).toBeInViewport({ ratio: 1 });
   await page.getByRole("tab", { name: "Log" }).click();
-  await expect(opened(page)).toContainText("Worked for");
+  await expect(opened(page)).toContainText("Worked");
   await page.goBack();
   await expect(page.getByRole("tab", { name: "Overview", selected: true })).toBeAttached();
   await expect(link).toBeFocused();

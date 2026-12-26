@@ -10,7 +10,7 @@ import { Code, Doc, Inert, OneName } from "../text/Text.tsx";
 import { useRead } from "../ui/use.ts";
 import { count, took } from "../ui/words.ts";
 import { chunked, type Chunk } from "./chunks.ts";
-import { cardOf } from "./Data.tsx";
+import { cardOf, dataOf } from "./Data.tsx";
 import { patchOf } from "./data.ts";
 import { Fold } from "./Fold.tsx";
 import { whatScrolls } from "./follow.ts";
@@ -27,7 +27,7 @@ function Printed({ text }: { text: string }) {
   const shown = all ? text : text.slice(0, LONG);
   return (
     <>
-      <Code text={shown} />
+      <Code label="output" text={shown} />
       {shown.length < text.length && <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setAll(true)}>Show the other {count(text.length - shown.length, "character")}</Button>}
     </>
   );
@@ -50,16 +50,16 @@ function Plan({ all }: { all: AgentTodo[] }) {
 const command = (text: string) => /^\S*\/(?:ba|z)?sh -l?c (['"])([\s\S]*)\1$/.exec(text)?.[2] ?? text;
 
 const VERBS: Partial<Record<AgentStep["does"], [now: string, done: string]>> = {
-  command: ["Running", "Ran"], edit: ["Changing", "Changed"], search: ["Searching", "Searched"], call: ["Calling", "Called"], helper: ["Helper", "Helper"], thought: ["Thought", "Thought"], other: ["Using", "Used"],
+  command: ["Running", "Ran"], read: ["Reading", "Read"], edit: ["Changing", "Changed"], search: ["Searching", "Searched"], call: ["Calling", "Called"], helper: ["Helper:", "Helper:"], thought: ["Thought", "Thought"], other: ["Using", "Used"],
 };
 
-/** What a closed line says about a step. Of a file that was read the text says it already. */
+/** What a closed line says about a step. */
 export function titleOf({ text, step }: StepDid, live: boolean): ReactNode {
   const verb = VERBS[step.does]?.[live && step.state === "running" ? 0 : 1];
   const files = step.edits ?? [];
   const name = step.does === "plan" ? <>Plan{step.plan && `, ${step.plan.filter(({ state }) => state === "done").length} of ${step.plan.length} done`}</>
     : step.does === "edit" && files.length > 1 ? count(files.length, "file")
-    : <span className={step.does === "command" || step.does === "edit" ? "font-mono text-xs" : undefined}><OneName text={(step.does === "command" ? command(text) : text).split("\n", 1)[0]!} /></span>;
+    : <span className={step.does === "command" || step.does === "edit" ? "font-mono text-xs" : undefined}><OneName text={(step.does === "command" ? command(text) : step.does === "read" ? text.replace(/^[a-z_]+ (?=\S)/, "") : text).split("\n", 1)[0]!} /></span>;
   return <span className="min-w-0 truncate [&_.inert]:whitespace-nowrap">{verb && `${verb} `}{name}</span>;
 }
 
@@ -105,11 +105,11 @@ export function Opened({ did, ...place }: { did: StepDid } & In) {
 
 /** Draws what is known about it. The raw texts below have everything. */
 function Step({ text, step: { does, given, got, edits = [], plan } }: { text: string; step: AgentStep }) {
-  const answer = got !== undefined && (cardOf(got) ?? <Printed text={got} />);
+  const answer = got !== undefined && (dataOf(got) ?? <Printed text={got} />);
   if (does === "command") return <><Code label="command" text={command(text)} />{answer}</>;
   if (does === "plan" && plan) return <Plan all={plan} />;
   if (does === "thought") return <Words text={got ?? text} />;
-  if (does === "helper") return <>{given !== undefined && (cardOf(given) ?? <Words text={given} />)}{got !== undefined && <Words text={got} />}</>;
+  if (does === "helper") return <>{given !== undefined && (dataOf(given) ?? <Words text={given} />)}{got !== undefined && <Words text={got} />}</>;
   if (does === "edit") {
     return (
       <>
@@ -123,7 +123,7 @@ function Step({ text, step: { does, given, got, edits = [], plan } }: { text: st
       </>
     );
   }
-  return <>{given !== undefined && (cardOf(given) ?? <Printed text={given} />)}{answer}{given === undefined && got === undefined && <Code text={text} />}</>;
+  return <>{given !== undefined && (dataOf(given) ?? <Code label="given" text={given} />)}{answer}{given === undefined && got === undefined && <Code text={text} />}</>;
 }
 
 /** Everything in a run, in order. Of thousands only what is near the screen is drawn. */

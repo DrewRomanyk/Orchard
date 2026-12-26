@@ -146,7 +146,7 @@ function Stop({ to: { is, run, stop }, focus }: { to: Answers; focus: string }) 
   const shown = useShown(run && { generation: run.generation }, { generation: "which run this is" });
   return (
     <Act look="go" className={ROUND} change={change} shown={shown} onAct={(was) =>
-      void change.send(stop.path, was, { say: `The ${is} was stopped`, focus, ...(stop.shows && { shows: stop.shows }) })}><Square /><span className="sr-only">Stop</span></Act>
+      void change.send(stop.path, was, { say: `The ${is} was stopped`, focus, ...(stop.shows && { shows: stop.shows }) })}><Square className="fill-current" /><span className="sr-only">Stop</span></Act>
   );
 }
 
@@ -216,7 +216,7 @@ export function Tool({ account, asks, who, disabled = false, children }: { accou
   return (
     <>
       <Dialog>
-        <DialogTrigger render={<Button variant="ghost" size="sm" className="font-normal text-muted-foreground" focusableWhenDisabled disabled={disabled} />}>
+        <DialogTrigger render={<Button variant="ghost" size="sm" className="font-normal text-muted-foreground data-disabled:border-transparent" focusableWhenDisabled disabled={disabled} />}>
           <ToolSign kind={account?.kind} />
           <span className="min-w-0 truncate">{account ? <Inert text={account.name} /> : "Choose who answers"}{chosen && <> · <Inert text={chosen} /></>}</span>
           <ChevronDown />

@@ -9,6 +9,8 @@ const did = (n: number, text: string, step: Partial<AgentStep> = {}): LogLine =>
 /** A thread whose agent is at work, with these lines in its log. */
 const atWork = ({ mock }: Orchard, lines: LogLine[]) => {
   const one = mock.threads.start({ text: "Think long about this", accountId: "acc-claude" });
+  // Nothing was done before the owner wrote.
+  one.talk[0]!.at = new Date(Date.parse(lines[0]!.at) - 1000).toISOString();
   mock.threads.reads(one);
   mock.world.logs.set(one.id, lines);
   return {
@@ -57,7 +59,7 @@ test("new lines come in while the owner is at the end, and a button leads there 
   await expect(log.getByText("word word")).toBeAttached();
   await expect(field(page)).toBeInViewport({ ratio: 1 });
   await expect(latest(page)).toHaveCount(0);
-  await page.mouse.move(200, 200);
+  await page.mouse.move(700, 300);
   await page.mouse.wheel(0, -1500);
   await expect(latest(page)).toBeVisible();
   const at = await page.evaluate(() => scrollY);
@@ -80,11 +82,11 @@ test("what the owner opened stays open and in its place while more comes in", as
   for (let n = 2; n < 130; n++) more(did(n, `step ${n}`));
   await expect(log.getByText(/129 commands/)).toBeVisible();
   await expect(log.getByText("12 passed")).toBeVisible();
-  // The answer folds all of it.
+  // The answer closes nothing that the owner opened.
   orchard.mock.agentReplies(one.id, "It is the cache.");
   await expect(log.getByText("It is the cache.")).toBeVisible();
-  await expect(log.getByText("12 passed")).toHaveCount(0);
-  await expect(log.getByText(/^Worked for .* 129 commands/)).toBeVisible();
+  await expect(log.getByText("12 passed")).toBeVisible();
+  await expect(log.getByText(/^Worked.* 129 commands/)).toBeVisible();
 });
 
 test("a message that is written while the agent works waits in line, and the button is Stop only without words", async ({ page, orchard }) => {
@@ -126,13 +128,13 @@ test("known data is a card, its text is one tap away, and code can be copied", a
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await orchard.open("threads/h2");
   const log = page.getByRole("log");
-  await log.getByText(/^Worked for .* · 1 command · 1 file$/).click();
+  await log.getByText(/^Worked.* · 1 command · 1 file$/).click();
   await log.getByText("orchard numbers").click();
   await expect(log.getByRole("columnheader")).toHaveText(["step", "people", "left"]);
   await expect(log.getByRole("row").nth(-3)).toContainText("Chose a folder41261");
   await log.getByText("Raw data").first().click();
-  await expect(log.locator("pre").first()).toContainText('"people":412');
-  await log.getByRole("button", { name: "Copy" }).first().click();
+  await expect(log.locator("pre")).toHaveText(['{"since":"7 days"}', /"people":412/]);
+  await log.getByRole("button", { name: "Copy" }).last().click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('"people":412');
   await audit(page);
 });

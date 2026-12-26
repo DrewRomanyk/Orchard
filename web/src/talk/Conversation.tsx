@@ -63,7 +63,7 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   return { all, begins: begins || path === undefined, older };
 }
 
-/** `foot` is where the owner writes. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
+/** `foot` is where the owner writes. What lies behind it has the color `--behind`, if it is not the page. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
 export function Conversation({ to, talk = SILENT, accounts, project, opened = false, fromTop = opened, foot }: {
   to: Partner; talk?: Line[] | undefined; accounts: Account[] | undefined; project?: string | undefined; opened?: boolean; fromTop?: boolean; foot?: ReactNode;
 }) {
@@ -101,7 +101,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
       <div ref={box} className="flex-1 [overflow-anchor:none]">
         {loaded.value || loaded.refusal ? (
           <>
-            {from !== undefined && <Older key={from} load={older} byItself={lines.length < BY_ITSELF} />}
+            {from !== undefined && <Older key={`${lines[0]?.n} ${said.all[0]?.n}`} load={older} byItself={lines.length < BY_ITSELF} />}
             {loaded.refusal && <p className="note"><Inert text={loaded.refusal.message} /></p>}
             <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
               <Stays keys={keys} box={box}>
@@ -122,7 +122,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
         ) : <p className="quiet" aria-busy="true">Loading what was said…</p>}
         {run && isOver(run) && ready && <Seen key={logOf(log, run)} run={logOf(log, run)} />}
       </div>
-      <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-4 z-1 h-0"}>
+      <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-[var(--behind,var(--ground))] px-1 pt-2 pb-4" : "sticky bottom-4 z-1 h-0"}>
         {away && <Button variant="outline" size="sm" className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-lg bg-popover shadow-pop" onClick={down}><ArrowDown />Latest</Button>}
         {foot && <Beside all={all} to={to} />}
         {foot}
@@ -261,7 +261,7 @@ const summary = (all: Did[]) => {
 
 function Worked({ all }: { all: Did[] }) {
   const lasted = Math.max(...all.slice(-50).map(({ until }) => Date.parse(until))) - Date.parse(all[0]!.at);
-  return `Worked for ${took(lasted)}${summary(all)}`;
+  return `Worked${lasted >= 1000 ? ` for ${took(lasted)}` : ""}${summary(all)}`;
 }
 
 /** How long it is since then, second by second. */
