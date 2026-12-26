@@ -92,6 +92,7 @@
     },
     "stands": "open",
     "state": "opened",
-    "title": "Alarms"
+    "title": "Alarms",
+    "wish": "w1"
   }
 ]

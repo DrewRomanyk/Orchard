@@ -65,7 +65,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer
  * POST   /api/tasks/:id/pull-request/finish FinishPullRequest → Task  Goes on with one that is half there
- * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for. The same work is not asked for again
+ * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for, and no right opens anything for the task any more
+ * POST   /api/tasks/:id/wish/put-away PutWishAway → Task  Takes one off the page that is out of date
+ * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision

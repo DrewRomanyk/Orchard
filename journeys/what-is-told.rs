@@ -1603,7 +1603,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
-        "wish" => json!("c99"),
+        "wish" | "no" => json!("c99"),
         "phaseIds" => json!("p99"),
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
@@ -1864,6 +1864,44 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     allow["number"] = now["number"].clone();
     let allowed = taps.tap("POST /api/projects/:id/may-create", &path, &allow);
     assert_eq!(allowed["now"]["says"], allow["says"]);
+
+    // What was asked for is out of date once it is opened another way, and goes off the page.
+    let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Alarms");
+    let asks = "call take_messages {}\ncall create_artifact {\"input\": [], \"why\": \"It is done.\"}\n\
+                call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+    desk.place.script("implement", asks);
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let wish = || orchard.task(&task)["wish"].clone();
+    let other = json!({ "create": { "title": "Open it" } });
+    opening::differs(&orchard, other, json!({}));
+    let old = wish();
+    assert_eq!(old["state"], "old", "{old}");
+    let path = format!("/api/tasks/{task}/wish");
+    let said = taps.tap(
+        "POST /api/tasks/:id/wish/put-away",
+        &format!("{path}/put-away"),
+        &json!({ "wish": old["id"] }),
+    );
+    assert_eq!(
+        (&said["wish"], &said["saidNo"]),
+        (&Value::Null, &Value::Null)
+    );
+
+    // After a no the right counts for the task only once the owner lets it.
+    let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Bells");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let path = format!("/api/tasks/{task}/wish");
+    let no = json!({ "wish": orchard.task(&task)["wish"]["id"] });
+    let said = orchard.tap(&format!("{path}/decline"), &no);
+    let no = &said["saidNo"];
+    let said = taps.tap(
+        "POST /api/tasks/:id/wish/let-rule-count",
+        &format!("{path}/let-rule-count"),
+        &json!({ "no": no["id"], "rule": no["rule"] }),
+    );
+    assert_eq!(said["saidNo"], Value::Null);
     *left = taps.left;
     orchard.stop();
 }

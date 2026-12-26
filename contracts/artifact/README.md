@@ -431,15 +431,16 @@ There is no `kind`, because the owner chose who opens one. The answer has `state
 
 - **The owner sees it where they decide:** under "Needs you" once the whole task is accepted, on the page of the task, and in the form of their own Create. The words of the agent stand there as the agent's. One tap puts Orchard's own in their place.
 - **Its words do nothing.** Orchard takes apart what calls people, closes issues or skips checks, before it keeps them.
-- **The same wish twice is one,** and another one of the same task takes its place. Once something was sent, the answer says how that went.
+- **The same wish twice is one,** and another one of the same task takes its place. Whoever then asks for the first one again, as after a lost answer, hears `old`. Once something was sent, the answer says how that went.
 - **It is about what this run hands in.** It is out of date, says so and cannot be sent if the result is sent or taken back, another run works on it, other files were accepted in the end, the task is dropped, or the place, who opens it there or how changes, also if the owner hides it.
-- **The owner's no is about the work.** Whoever asks for the same files again hears `declined`. After the owner reopened the task it can be asked for anew.
+- **The owner's no holds for the task.** No right of theirs opens anything for it, whatever files come later, until they send something themselves or let the right count there again. Whoever asks for the same files again hears `declined`. After something new was accepted it can be asked for anew, and that waits for the owner's tap.
+- **Putting away what is out of date decides nothing.** The tap is refused if it is not out of date any more.
 
 ### Who may open one without the owner's tap
 
-The project's settings have the choices of every action: only me, the Lead, the worker, by itself. **The owner says yes to one sentence that Orchard writes.** It names the repository, the branch, who can read it, the author, whether it is a draft, whose words are in it, and what can then happen by itself. The Lead or the worker still has to ask. By itself means every task.
+The project's settings have the choices of every action: only me, the Lead, the worker, by itself. **The owner says yes to one sentence that Orchard writes.** It names the repository, the branch, who can read it, the author, the account that opens it, whether it is a draft, whose words are in it, and what can then happen by itself. The Lead or the worker still has to ask. By itself means every task.
 
-It opens one only for a result that was accepted after the yes, or that somebody asked for since, and only the first one of a task. [Decision 014](../../docs/decisions/014-publishing.md#a-right-that-the-owner-can-give) has what else has to hold. If something speaks against it, nothing leaves, and it waits for the owner with the reason. An override cannot give this right, because it knows no place, no readers and no author: `who` of `create` can only be `owner` there.
+It opens one only for a result that was accepted after the yes, or that somebody asked for since, and only the first one of a task. [Decision 014](../../docs/decisions/014-publishing.md#a-right-that-the-owner-can-give) has what else has to hold. If something speaks against it, nothing leaves, and it waits for the owner with the reason. **Orchard asks once more after the push, right before it opens anything.** If the owner said no, changed the right or paused the project in that time, the branch is there and nothing is opened. An override cannot give this right, because it knows no place, no readers and no author: `who` of `create` can only be `owner` there.
 
 ## What is different for the owner
 

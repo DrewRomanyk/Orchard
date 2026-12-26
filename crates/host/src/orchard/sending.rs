@@ -1550,8 +1550,9 @@ impl Orchard {
     }
 
     /// Orchard has pushed the commit. The kind gets no more than where it is and what the owner wrote.
-    async fn open_through(&self, known: &Arc<Known>, project: String, what: NewSending) -> Said {
+    async fn open_through(&self, known: &Arc<Known>, project: String, one: SendingView) -> Said {
         let (orchard, host) = (self.clone(), Handle::current());
+        let what = one.what.clone();
         let address = |number| address(&what.host, &what.repository, number);
         let (first, what) = (address(0), what.clone());
         let ran = self.ask_kind(known, move |kind, ask| {
@@ -1559,6 +1560,7 @@ impl Orchard {
             let now = host.block_on(orchard.opener(&project, &what));
             let settings = now.map_err(|refusal| refusal.message)?;
             let settings = settings.map(|(_, settings)| settings).unwrap_or_default();
+            (host.block_on(orchard.may_ask_for(&project, &one))).map_err(|no| no.message)?;
             let input = input_of(&what);
             let new = Create {
                 place: &place_of_kinds(&what.host, &what.repository),
@@ -1730,19 +1732,22 @@ impl Orchard {
             return Ok((half(why), there));
         }
         let got = before(there);
-        let (orchard, what, host) = (self.clone(), one.what.clone(), Handle::current());
+        let (orchard, one, host) = (self.clone(), one.clone(), Handle::current());
         let project = project.to_owned();
         let opening = match opener {
             None => {
                 let may_open = move || {
-                    let still = host.block_on(orchard.opener(&project, &what));
-                    still.map(drop).map_err(|refusal| refusal.message)
+                    let still = async {
+                        orchard.opener(&project, &one.what).await?;
+                        orchard.may_ask_for(&project, &one).await
+                    };
+                    host.block_on(still).map_err(|refusal| refusal.message)
                 };
                 runner(move || Ok(copy.ask_for(&request, got, may_open))).await
             }
             Some((known, _)) => {
                 runner(move || {
-                    let open = || host.block_on(orchard.open_through(&known, project, what));
+                    let open = || host.block_on(orchard.open_through(&known, project, one));
                     Ok(copy.ask_for_through(&request, got, open))
                 })
                 .await

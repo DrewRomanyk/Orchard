@@ -952,7 +952,7 @@ export type DeclineProposal = {
   proposal: number,
 };
 
-/** Nobody asks again for the same work. */
+/** Nobody asks again for the same work, and no right opens anything for the task any more. */
 export type DeclineWish = {
   requestId: string,
   wish: string,
@@ -1846,6 +1846,15 @@ export type LetDraft = {
   choice: number,
 };
 
+/** The owner's right counts for this task again, for what they accept or somebody asks for from now on. */
+export type LetRuleCount = {
+  requestId: string,
+  /** `SaidNo.id` */
+  no: string,
+  /** `SaidNo.rule` */
+  rule: number,
+};
+
 export type LineStart = {
   key: string,
   accountId: string,
@@ -2721,6 +2730,12 @@ export type PutAway = {
   newest: number,
 };
 
+/** Takes one off the page that is out of date. It decides nothing. */
+export type PutWishAway = {
+  requestId: string,
+  wish: string,
+};
+
 export type ReadAt = {
   /** The one that the folder stood on when the run started. */
   branch: string,
@@ -3054,6 +3069,21 @@ export type RunsNow = {
 
 export type SaidBy = "repository" | "connector" | "owner";
 
+/**
+ * The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
+ * ask again once something new was accepted, and that waits for the owner's tap.
+ */
+export type SaidNo = {
+  /** Send it back to let the right count here again. */
+  id: string,
+  by: string,
+  at: string,
+  /** The number of the right that the project has now. Send it back too. */
+  rule?: number,
+  /** Its words. */
+  says?: string,
+};
+
 export type Save = {
   number: number,
   commit: string,
@@ -3249,6 +3279,8 @@ export type SentPullRequest = {
   notLinked: boolean,
   /** The right of the owner that sent it without a tap, in the words that they said yes to. */
   allowedBy?: string,
+  /** Only while a no still stops it. `DeclineWish` takes it. */
+  wish?: string,
   /** What it became, also if the owner took that off the task since. */
   artifactId?: string,
   /** Whose choices of the owner count once it got to the end. Only present if it did not yet. */
@@ -3747,8 +3779,10 @@ export type Task = {
   cameFrom?: CameFrom,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
-  /** What somebody else wants to open for this work. Absent once it was sent or declined. */
+  /** What somebody else wants to open for this work. Absent once it was sent, declined or put away. */
   wish?: Wish,
+  /** Absent once the owner sent something themselves, or let their right count here again. */
+  saidNo?: SaidNo,
   id: string,
   projectId: string,
   title: string,
@@ -4513,7 +4547,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

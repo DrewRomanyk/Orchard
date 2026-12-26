@@ -114,7 +114,9 @@ pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
 };
-pub use wishes::{CreateRule, Holds, NewWish, Old, ToCreate, WishBy, WishState, WishView, Wished};
+pub use wishes::{
+    CreateRule, NewWish, NoView, Old, Stops, ToCreate, WishBy, WishState, WishView, Wished,
+};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
@@ -189,6 +191,9 @@ const ROOMS: i64 = 34;
 
 /// The version that brought artifacts, in the place of a design that no Host ever used.
 const ARTIFACTS: i64 = 41;
+
+/// The version that brought the right to open something new.
+const CREATING: i64 = 45;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -551,6 +556,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "rule_ended",
             "INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1))",
         ),
+        ("sendings", "wish", "TEXT"),
+        (
+            "sendings",
+            "asked",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1))",
+        ),
+        ("action_rules", "turn", "INTEGER"),
+        ("result_decisions", "turn", "INTEGER"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -568,6 +581,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 .await?;
             }
         }
+    }
+    if version < CREATING {
+        // An action of a kind can have the name of the right to open something.
+        tx.execute("DROP INDEX IF EXISTS one_action_rule").await?;
     }
     if version < REVIEWS {
         // Since then the start of the work can move, and a review starts at its own commit.

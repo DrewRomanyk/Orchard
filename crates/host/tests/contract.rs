@@ -686,6 +686,7 @@ const PARTS: &[&str] = &[
     "WaitLine",
     "WarnedTask",
     "Wish",
+    "SaidNo",
     "WishToSend",
     "WithThread",
 ];
@@ -841,6 +842,8 @@ fn the_host_reads_what_the_client_sends() {
             "SetRule" => reads::<SetRule>(name, &body, required),
             "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
             "DeclineWish" => reads::<DeclineWish>(name, &body, required),
+            "PutWishAway" => reads::<PutWishAway>(name, &body, required),
+            "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),
             "EndRules" => reads::<EndRules>(name, &body, required),
             other => panic!("{other} is not read"),
         }

@@ -905,6 +905,14 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("POST /api/tasks/:id/wish/decline", "Drew decline_wish x 1"),
     (
+        "POST /api/tasks/:id/wish/put-away",
+        "Drew put_wish_away x 1",
+    ),
+    (
+        "POST /api/tasks/:id/wish/let-rule-count",
+        "Drew let_rule_count x 1",
+    ),
+    (
         "POST /api/tasks/:id/start-by-itself",
         "Drew start_by_itself x 1",
     ),

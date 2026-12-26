@@ -610,7 +610,8 @@ WHERE r.replaced = 0 AND (r.state = 'no_answer'
 -- `lead_account` is that of the Lead who may, so the right ends with that Lead, as in `who_accepts`. A
 -- rule never changes and its number is never used again. All times are Unix milliseconds.
 -- `binds` is only there for one that opens something new: the place, its readers, the author and
--- everything else that the sentence named.
+-- everything else that the sentence named. `turn` is when it was given on the one `clock`, because two
+-- times can be the same.
 CREATE TABLE IF NOT EXISTS action_rules (
     space TEXT NOT NULL,
     project TEXT NOT NULL,
@@ -629,6 +630,7 @@ CREATE TABLE IF NOT EXISTS action_rules (
     ended_by TEXT,
     ended_at INTEGER,
     binds TEXT CHECK (json_valid(binds)),
+    turn INTEGER,
     PRIMARY KEY (space, project, number),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
@@ -639,7 +641,11 @@ CREATE TABLE IF NOT EXISTS action_rules (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_action_rule ON action_rules
-    (space, project, kind, action, coalesce(task, ''), coalesce(artifact, '')) WHERE ended_at IS NULL;
+    (space, project, kind, action, coalesce(task, ''), coalesce(artifact, ''))
+    WHERE ended_at IS NULL AND binds IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_create_rule ON action_rules (space, project)
+    WHERE ended_at IS NULL AND binds IS NOT NULL;
 
 -- What the last action rested on that happened by itself, or that the owner did where a rule could do
 -- it by itself, so that another version alone never repeats it. `last` is that action. It is `settled`
@@ -910,7 +916,7 @@ WHERE w.ended_at IS NULL;
 -- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own
 -- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
 -- result and word, for each review of the same commit and approval. `checks` as a
--- role is for a later step of decision 012.
+-- role is for a later step of decision 012. `turn` is when it was, on the one `clock`.
 CREATE TABLE IF NOT EXISTS result_decisions (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -921,6 +927,7 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     reason TEXT NOT NULL DEFAULT '',
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
+    turn INTEGER,
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
@@ -1919,6 +1926,8 @@ CREATE TABLE IF NOT EXISTS sendings (
     request_title TEXT,
     allowed_by INTEGER,
     rule_ended INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1)),
+    wish TEXT,
+    asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
@@ -1937,6 +1946,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task)
 -- why one that a rule covers waits for the owner. `input` is what the agent proposed, and `how` stands
 -- for the place and for how it was opened there then. Everything else about how it stands follows from
 -- the work, so it is not written down. A task has only one open.
+--
+-- A no holds for the whole task: no rule opens anything for it until `back`, when the owner let the
+-- rule count there again. They put away one that nobody can send any more, and that is no no. `turn` and
+-- `back` are of the one `clock`.
 CREATE TABLE IF NOT EXISTS create_wishes (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1948,14 +1961,20 @@ CREATE TABLE IF NOT EXISTS create_wishes (
     why TEXT NOT NULL,
     how TEXT NOT NULL,
     problem TEXT NOT NULL DEFAULT '',
-    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'sent', 'declined', 'replaced')),
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'sent', 'declined', 'replaced',
+        'put_away')),
+    turn INTEGER NOT NULL,
     at INTEGER NOT NULL,
     ended_by TEXT,
     ended_at INTEGER,
+    back INTEGER,
+    back_by TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
-    CHECK ((state = 'open') = (ended_at IS NULL))
+    CHECK ((state = 'open') = (ended_at IS NULL)),
+    CHECK ((back IS NULL) = (back_by IS NULL)),
+    CHECK (back IS NULL OR state = 'declined')
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_wish ON create_wishes (space, task) WHERE state = 'open';

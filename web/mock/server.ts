@@ -992,7 +992,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "wish" ? this.#decline(task, body) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body)
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "requests") {
@@ -1129,9 +1129,41 @@ export class Mock {
     this.changed([task.id], [task.projectId]);
   }
 
+  /** What the owner said no to, for each task. */
+  #noes = new Map<string, Pick<T.SaidNo, "id" | "by" | "at">>();
+
   #decline(task: T.Task, { wish }: T.DeclineWish): void {
-    if (task.wish?.id !== wish) throw outdated("This was replaced by another one.");
+    const sent = task.pullRequest;
+    if (task.wish?.id !== wish && sent?.wish !== wish) throw outdated("This was replaced by another one.");
+    if (sent?.wish === wish) {
+      delete sent.wish;
+      Object.assign(sent, { state: "half", problem: `You said no to it, so Orchard did not open it. The branch was sent to ${sent.repository}, and no pull request for ${sent.base} has this commit.` });
+    }
     delete task.wish;
+    this.#noes.set(task.id, { id: wish, by: "Drew", at: iso() });
+    this.#saysNo(task);
+  }
+
+  #putAway(task: T.Task, { wish }: T.PutWishAway): void {
+    if (task.wish?.id !== wish || task.wish.state !== "old") throw outdated("It is not out of date any more.");
+    delete task.wish;
+  }
+
+  #letRuleCount(task: T.Task, { no, rule }: T.LetRuleCount): void {
+    if (task.saidNo?.id !== no || task.saidNo.rule !== rule) throw outdated("What this allows has changed since.");
+    this.#noes.delete(task.id);
+    delete task.saidNo;
+  }
+
+  #saysNo(task: T.Task): void {
+    const [no, right] = [this.#noes.get(task.id), this.#rights.get(task.projectId)];
+    if (no) task.saidNo = { ...no, ...(right && { rule: right.number, says: right.says }) };
+  }
+
+  #setRight(id: string, right: T.MayCreateNow | undefined): void {
+    if (right) this.#rights.set(id, right);
+    else this.#rights.delete(id);
+    for (const task of this.world.tasks) if (task.projectId === id) this.#saysNo(task);
   }
 
   #rights = new Map<string, T.MayCreateNow>();
@@ -1146,7 +1178,7 @@ export class Mock {
     if (!by?.opens) return { ...have, choices: [], why: "No kind of artifact opens pull requests here. Only one that you agreed to can do it without your tap." };
     const who = { lead: "If the Lead asks for it, Orchard opens a pull request", worker: "If the worker of a task asks for it, Orchard opens its pull request", by_itself: "Orchard opens a pull request by itself" };
     const says = (one: keyof typeof who, draft: boolean, words: boolean) =>
-      `${who[one]} without asking you, once you accepted every result of the task yourself and all checks passed. It goes to ${upstream.host}/${upstream.repository} for ${upstream.branch}. It is private. The author is Drew <drew@example.com>. ${draft ? "It is a draft" : words ? "It is no draft, unless the agent wants one" : "It is no draft"}. ${words ? "Its title and text can be words of the agent that you did not read" : "Its title and text are Orchard’s own: the task, its phases and the checks"}.${by.byItself.length ? ` Once it is open, “${by.byItself[0]}” can happen by itself, as you chose it.` : ""} Everything else waits for you.`;
+      `${who[one]} without asking you, once you accepted the work of the task yourself and all checks passed. A phase that you left out does not stop it. It goes to ${upstream.host}/${upstream.repository} for ${upstream.branch}. It is private. The author is Drew <drew@example.com>, and the account drew at ${upstream.host} opens it. ${draft ? "It is a draft" : words ? "It is no draft, unless the agent wants one" : "It is no draft"}. ${words ? "Its title and text can be words of the agent that you did not read" : "Its title and text are Orchard’s own: the task, its phases and the checks"}.${by.byItself.length ? ` Once it is open, “${by.byItself[0]}” can happen by itself, as you chose it.` : ""} Everything else waits for you.`;
     const all = (["lead", "worker", "by_itself"] as const).filter((one) => one !== "lead" || lead !== undefined);
     const choices = all.flatMap((one) => [true, false].flatMap((draft) => [false, true].map((words) => ({ who: one, draft, words, says: says(one, draft, words) }))));
     if (now && !choices.some((one) => one.says === now.says)) have.now = { ...now, rests: "It is different there since you allowed this." };
@@ -1156,10 +1188,10 @@ export class Mock {
   #setMayCreate(id: string, { number, who, draft, words, says }: T.SetMayCreate): void {
     const now = this.#mayCreate(id);
     if (now.number !== number) throw outdated("What this allows has changed since.");
-    if (who === undefined || who === "owner") return void this.#rights.delete(id);
+    if (who === undefined || who === "owner") return this.#setRight(id, undefined);
     const one = now.choices.find((one) => one.who === who && one.draft === draft && one.words === words && one.says === says);
     if (!one) throw outdated("What this allows has changed since.");
-    this.#rights.set(id, { ...one, number: ++this.#rightNumber, by: "Drew", at: iso() });
+    this.#setRight(id, { ...one, number: ++this.#rightNumber, by: "Drew", at: iso() });
   }
 
   #proposed(task: T.Task): T.PullRequest {
@@ -1231,6 +1263,8 @@ export class Mock {
     task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false, draft, notLinked: false };
     if (sends.onto) Object.assign(task.pullRequest, { onto: true, ...(artifactId !== undefined && { artifactId }), number: sends.onto, address: `https://${host}/${repository}/pull/${sends.onto}` });
     delete task.wish;
+    this.#noes.delete(task.id);
+    delete task.saidNo;
     this.#texts.set(task.id, { title, text, parent: sends.parent });
     if (!sends.onto) this.words.set(task.id, { title, text });
     if (task.leftOut) task.leftOut.sent = true;

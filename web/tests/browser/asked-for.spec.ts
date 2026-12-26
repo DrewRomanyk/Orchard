@@ -90,12 +90,64 @@ test("the owner says no, and reads why one waits or is out of date", async ({ pa
   await expect(card(page)).not.toContainText("An agent wrote this");
   await card(page).getByRole("button", { name: "Not now" }).click();
 
+  // That decides nothing, so nothing stands there of a no.
+  await expect(asked(page).getByRole("button", { name: "No, do not open it" })).toHaveCount(0);
+  await expect(asked(page)).toContainText("That only takes it off this page.");
+  await asked(page).getByRole("button", { name: "Put it away" }).click();
+  await expect(asked(page)).toHaveCount(0);
+  await expect(card(page).getByRole("group", { name: "Your no" })).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/put-away", body: { wish: "wish-t-index" } });
+
   mock.asks(task, WORDS);
+  await expect(asked(page)).toContainText("A no holds for this task: no rule of yours opens a pull request for it, whatever comes later, until you send one yourself or let the rule count here again.");
   await asked(page).getByRole("button", { name: "No, do not open it" }).click();
   await expect(asked(page)).toHaveCount(0);
   await expect(card(page).getByRole("heading", { name: "Pull request" })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/decline", body: { wish: "wish-t-index" } });
   await expect(card(page).getByRole("button", { name: "Open a pull request…" })).toBeVisible();
+});
+
+test("a no holds for the task until the owner lets their rule count there again", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  const no = card(page).getByRole("group", { name: "Your no" });
+  mock.asks(task, WORDS);
+  await orchard.open("tasks/t-index");
+  await asked(page).getByRole("button", { name: "No, do not open it" }).click();
+  await expect(no).toContainText("You said no to a pull request for this task.");
+  await expect(no.getByRole("button")).toHaveCount(0);
+  await audit(page);
+
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
+  const part = page.getByRole("region", { name: "On GitHub" }).getByRole("group", { name: "Who may open one without your tap" }).first();
+  await part.getByRole("radio", { name: "The worker of a task, if it asks for one" }).check();
+  await part.getByRole("button", { name: "Allow this" }).click();
+  await expect(part).toContainText("You said so");
+  await page.goto(`${orchard.url}#/tasks/t-index`);
+  await expect(no).toContainText("The rule of the project: If the worker of a task asks for it, Orchard opens its pull request without asking you");
+  await expect(no).toContainText("What is accepted already still waits for your tap.");
+  await audit(page);
+  await no.getByRole("button", { name: "Let the rule count here again" }).click();
+  await expect(no).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/let-rule-count", body: { no: "wish-t-index", rule: 1 } });
+});
+
+test("the owner stops one that a rule is just sending", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  await orchard.open("tasks/t-index");
+  await card(page).getByRole("button", { name: "Open a pull request…" }).click();
+  await card(page).getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(card(page)).toContainText("Orchard is sending it to tide/timer.");
+  await expect(card(page).getByRole("button", { name: "No, do not open it" })).toHaveCount(0);
+  Object.assign(task.pullRequest!, { allowedBy: "Orchard opens a pull request by itself.", wish: "wish-9" });
+  mock.changed([task.id], [task.projectId]);
+  await expect(card(page)).toContainText("You can still stop it before it is open. Its branch can be at GitHub already, and stays there.");
+  await audit(page);
+  await card(page).getByRole("button", { name: "No, do not open it" }).click();
+  await expect(card(page)).toContainText("You said no to it, so Orchard did not open it. The branch was sent to tide/timer, and no pull request for next has this commit.");
+  await expect(card(page).getByRole("group", { name: "Your no" })).toBeVisible();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/decline", body: { wish: "wish-9" } });
 });
 
 test("the owner allows it in a sentence that says all of it, and takes it back", async ({ page, orchard }) => {
@@ -108,7 +160,7 @@ test("the owner allows it in a sentence that says all of it, and takes it back",
   await expect(allow).toHaveCount(0);
   await part.getByRole("radio", { name: "The worker of a task, if it asks for one" }).check();
   const says = part.getByLabel("What you allow");
-  await expect(says).toContainText("once you accepted every result of the task yourself and all checks passed. It goes to github.com/tide/timer for next.");
+  await expect(says).toContainText("once you accepted the work of the task yourself and all checks passed. A phase that you left out does not stop it. It goes to github.com/tide/timer for next. It is private. The author is Drew <drew@example.com>, and the account drew at github.com opens it.");
   await expect(says).toContainText("It is a draft. Its title and text are Orchard’s own");
   await part.getByRole("checkbox", { name: "With the title and text that the agent wrote" }).check();
   await expect(says).toContainText("words of the agent that you did not read");

@@ -22,9 +22,9 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
-    Ending, Holds, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved,
-    NewSending, NewWish, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced,
-    Report, Rest, Saving, Shown, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
+    Ending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved, NewSending,
+    NewWish, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
     UpstreamView, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
@@ -956,6 +956,9 @@ const STILL: &[(&str, &str)] = &[
     ("wait_for_owner", "refused, see the next test"),
     ("rule_ended", "only takes a right away"),
     ("decline_wish", "only says no"),
+    ("put_wish_away", "only takes one off the page"),
+    ("let_rule_count", "about a right, which opens nothing here"),
+    ("may_ask", "refused, see the next test"),
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
@@ -1536,22 +1539,23 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
         due.retain(|one| one.task == task);
         Ok(due.remove(0))
     };
-    let held = Holds {
-        rule: 1,
-        digest: "digest",
-        wish: None,
-    };
+    let with = (None, "gh");
     let of = ready("Opened").await?;
     let new = NewSending {
         files: "base".into(),
         ..sending(&of.result)
     };
     desk.drop(&of.task).await?;
-    let said = store.send_by_rule("home", &of.task, &new, held).await?;
+    let said = store.send_by_rule("home", &of, &new, with, 4).await?;
     assert_eq!(said, None);
     desk.take_up(&of.task).await?;
-    let sent = store.send_by_rule("home", &of.task, &new, held).await?;
+    let sent = store.send_by_rule("home", &of, &new, with, 4).await?;
     let sent = sent.expect("taken up, it goes");
+    let this = (&*sent.id, sent.tries);
+    desk.drop(&of.task).await?;
+    assert_eq!(store.may_ask("home", this).await?, Err(Stops::Changed));
+    desk.take_up(&of.task).await?;
+    assert_eq!(store.may_ask("home", this).await?, Ok(()));
     store.stopped_sending().await?;
     let shown = (&*sent.id, sent.tries);
     desk.drop(&of.task).await?;

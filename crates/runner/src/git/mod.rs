@@ -30,7 +30,7 @@ pub use owner::{Chosen, Repository};
 pub use publish::{
     Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Said, Stood, Words,
 };
-pub use sending::{Place, Programs, author};
+pub use sending::{Account, Place, Programs, author};
 pub use taken::{Sent, TakenBack};
 pub use upstream::{Newer, SignIn, Upstream};
 

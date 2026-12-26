@@ -479,6 +479,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             }),
         // Only who knows the kinds can tell whether it is out of date.
         wish: None,
+        said_no: None,
         pull_request: view
             .sending
             .as_ref()
@@ -651,6 +652,7 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         commit: what.commit.clone(),
         title: super::sending::titled(what).clone(),
         allowed_by: one.allowed.as_ref().map(|by| by.says.clone()),
+        wish: one.allowed.as_ref().and_then(|by| by.wish.clone()),
         sent_at: moment(what.at * 1000),
         let_be: one.let_be,
         left: left(&one.left),

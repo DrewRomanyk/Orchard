@@ -218,6 +218,12 @@ pub(crate) fn name(who: Who) -> &'static str {
         .map_or("owner", |(_, name)| name)
 }
 
+pub(crate) fn who_of(name: &str) -> Result<Who> {
+    let known = WHO.into_iter().find(|(_, its)| *its == name);
+    let (who, _) = known.ok_or_else(|| Error::Decode(format!("nobody acts as {name}").into()))?;
+    Ok(who)
+}
+
 pub(crate) fn tests(conditions: &[Condition]) -> Vec<(String, StoredTest)> {
     let all = conditions.iter().map(|one| {
         let test = match &one.test {
@@ -276,8 +282,7 @@ pub(crate) fn stored(choice: &Choice) -> String {
 
 /// A word that this Orchard does not know is an error, and never the owner's yes to something.
 pub(crate) fn choice(who: &str, text: &str) -> Result<Choice> {
-    let known = WHO.into_iter().find(|(_, name)| *name == who);
-    let (who, _) = known.ok_or_else(|| Error::Decode(format!("nobody acts as {who}").into()))?;
+    let who = who_of(who)?;
     let Stored {
         conditions: tests,
         input,
@@ -403,7 +408,7 @@ impl Store {
         }
         let number: Option<i64> = sqlx::query_scalar(
             "SELECT number FROM action_rules WHERE space=? AND project=? AND kind=? AND action=?
-            AND task IS ? AND artifact IS ? AND ended_at IS NULL",
+            AND task IS ? AND artifact IS ? AND ended_at IS NULL AND binds IS NULL",
         )
         .bind(tap.space)
         .bind(project)
@@ -953,7 +958,7 @@ async fn counts(
     };
     let row = sqlx::query(
         "SELECT * FROM action_rules WHERE space=?1 AND project=?2 AND kind=?3 AND action=?4
-        AND ended_at IS NULL AND (task IS NULL OR task=?5) AND (artifact IS NULL OR artifact=?6)
+        AND ended_at IS NULL AND binds IS NULL AND (task IS NULL OR task=?5) AND (artifact IS NULL OR artifact=?6)
         ORDER BY artifact IS NULL, task IS NULL LIMIT 1",
     )
     .bind(place.space)
@@ -1054,6 +1059,7 @@ pub(crate) async fn rest_on(
             JOIN tasks t ON t.space=l.space AND t.id=l.task
             JOIN action_rules r ON r.space=l.space AND r.project=t.project AND r.kind=a.kind
                 AND r.action=x.action AND r.who='by_itself' AND r.ended_at IS NULL
+                AND r.binds IS NULL
             WHERE l.space=x.space AND l.artifact=x.artifact AND l.ended IS NULL)
         FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
         WHERE x.space=? AND x.id=?",

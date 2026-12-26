@@ -3,7 +3,7 @@
 //! so nobody has to remember to end it. See decision 014.
 
 use orchard_core::{
-    Pace, RunFor,
+    RunFor,
     artifact::{Choice, Limit, Value, Values, Who},
     may_create::{Bound, Right},
 };
@@ -12,11 +12,11 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
-    action_rules::{choice, name, stored},
+    action_rules::{choice, name, stored, who_of},
     artifacts::{values, values_json},
+    board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
-    pauses::{For, pace},
     values::{PhaseFacts, from_json, json, new_id},
 };
 
@@ -65,6 +65,8 @@ pub enum Old {
     OtherRun,
     /// What was accepted in the end has another commit.
     OtherCommit,
+    /// Another one took its place.
+    Replaced,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +79,8 @@ pub enum WishState {
     /// Something was sent for this work, with it or without.
     Sent,
     Declined,
+    /// It was out of date, and the owner took it off the page.
+    PutAway,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +95,17 @@ pub struct WishView {
     /// Why it waits for the owner although a rule of theirs covers it, or empty.
     pub problem: String,
     pub state: WishState,
+    pub at: i64,
+    /// When it came, on the one clock.
+    turn: i64,
+}
+
+/// The owner said no to one of a task, so no right opens anything for it any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoView {
+    /// The wish that they said it to.
+    pub id: String,
+    pub by: String,
     pub at: i64,
 }
 
@@ -130,20 +145,31 @@ pub struct CreateRule {
     pub at: i64,
 }
 
-/// One that a right can cover now.
+/// One that a right covers now. Whoever acts by it gives it back as it is, and the store looks whether
+/// it is still the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToCreate {
     pub project: String,
     pub task: String,
     pub result: String,
+    /// The number of the right. One that takes its place has another one, also with the same words.
+    pub rule: i64,
+    /// What somebody asked for, if it is about the work of now.
+    pub wish: Option<String>,
+    /// The owner accepted the result after they gave the right. If not, only the wish is newer, and
+    /// nothing goes without that.
+    pub is_new: bool,
 }
 
-/// What has to be so in the step that writes down what a rule sends.
-#[derive(Clone, Copy, Debug)]
-pub struct Holds<'a> {
-    pub rule: i64,
-    pub digest: &'a str,
-    pub wish: Option<&'a str>,
+/// Why a right does not go on with what it began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stops {
+    Declined,
+    /// The owner took it back, or gave another one.
+    RuleEnded,
+    Paused,
+    /// The work is not the same any more, or somebody else is at it.
+    Changed,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -154,6 +180,8 @@ struct StoredBound {
     public: bool,
     internal: bool,
     author: String,
+    account: String,
+    signed_in: String,
     by_itself: Vec<String>,
 }
 
@@ -168,7 +196,8 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
     let state = match row.try_get("state")? {
         "sent" => WishState::Sent,
         "declined" => WishState::Declined,
-        "replaced" => WishState::Old(Old::OtherRun),
+        "replaced" => WishState::Old(Old::Replaced),
+        "put_away" => WishState::PutAway,
         _ => {
             let (phase, generation) = (row.try_get("phase")?, row.try_get("generation")?);
             stands(tx, space, &task, (phase, generation)).await?
@@ -184,6 +213,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         how: row.try_get("how")?,
         problem: row.try_get("problem")?,
         at: row.try_get("at")?,
+        turn: row.try_get("turn")?,
         task,
         state,
     })
@@ -203,7 +233,7 @@ async fn stands(
             EXISTS (SELECT 1 FROM results WHERE space=?1 AND phase=?3 AND generation=?4
                 AND (superseded=1 OR decision='sent_back')),
             EXISTS (SELECT 1 FROM results r JOIN create_wishes n ON n.space=r.space
-                AND n.task=?2 AND n.state='declined'
+                AND n.task=?2 AND n.state='declined' AND n.back IS NULL
                 JOIN results o ON o.space=n.space AND o.phase=n.phase AND o.generation=n.generation
                 WHERE r.space=?1 AND r.phase=?3 AND r.generation=?4
                 AND o.superseded=0 AND o.files=r.files),
@@ -257,14 +287,48 @@ pub(crate) async fn asks(
     Ok(there.is_some_and(|one| one.id == id && one.state == WishState::Asks))
 }
 
-/// Something of this task is sent, so nobody has to ask for it any more.
+/// Something of this task is sent, so nobody has to ask for it any more, and a no is over.
 pub(crate) async fn is_sent(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
     by: &str,
 ) -> Result<()> {
-    end(tx, space, task, "sent", by).await
+    end(tx, space, task, "sent", by).await?;
+    take_back(tx, space, task, by).await
+}
+
+/// The no of the owner that holds for the task. The newest one, if there are more.
+async fn no(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<NoView>> {
+    let there: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT id, ended_by, ended_at FROM create_wishes
+        WHERE space=? AND task=? AND state='declined' AND back IS NULL ORDER BY turn DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(tx)
+    .await?;
+    Ok(there.map(|(id, by, at)| NoView { id, by, at }))
+}
+
+pub(crate) async fn take_back(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    by: &str,
+) -> Result<()> {
+    let now = tick(tx).await?;
+    sqlx::query(
+        "UPDATE create_wishes SET back=?, back_by=? WHERE space=? AND task=? AND state='declined'
+        AND back IS NULL",
+    )
+    .bind(now)
+    .bind(by)
+    .bind(space)
+    .bind(task)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 async fn end(
@@ -290,12 +354,10 @@ async fn end(
 
 async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<Option<CreateRule>> {
     let row = sqlx::query(
-        "SELECT * FROM action_rules WHERE space=? AND project=? AND action=? AND binds IS NOT NULL
-        AND ended_at IS NULL",
+        "SELECT * FROM action_rules WHERE space=? AND project=? AND binds IS NOT NULL AND ended_at IS NULL",
     )
     .bind(space)
     .bind(project)
-    .bind(CREATE)
     .fetch_optional(tx)
     .await?;
     let Some(row) = row else { return Ok(None) };
@@ -315,6 +377,8 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
                 public: bound.public,
                 internal: bound.internal,
                 author: bound.author,
+                account: bound.account,
+                signed_in: bound.signed_in,
                 by_itself: bound.by_itself,
             },
         },
@@ -325,37 +389,178 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
     }))
 }
 
-/// Whether the owner's right still counts for the accepted result of this task, whatever the Host saw a
-/// moment ago. What the Host alone can know, it compares itself.
-pub(crate) async fn holds(
+/// Each task whose accepted result a right can cover, whatever became of it so far: the right counts, the
+/// owner said no to nothing of the task, and nothing of it rests. `since` is when the right was given, or
+/// later when the owner let it count again after a no. `accepted` is when they accepted that result. Both
+/// are of the one clock. Every step that a right takes asks this, and nothing else.
+const RIGHTS: &str = "SELECT * FROM (
+    SELECT t.space, t.project, t.task, t.result, t.turn, a.number, a.who,
+        max(coalesce(a.turn,0), coalesce((SELECT max(n.back) FROM create_wishes n
+            WHERE n.space=t.space AND n.task=t.task),0)) AS since,
+        coalesce(d.turn,0) AS accepted
+    FROM task_results t
+    JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
+        AND a.ended_at IS NULL
+    LEFT JOIN result_decisions d ON d.space=t.space AND d.result=t.result
+    WHERE NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=t.space AND n.task=t.task
+        AND n.state='declined' AND n.back IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
+        AND p.ended_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.task
+        AND d.taken_up IS NULL)) t";
+
+fn may(row: &SqliteRow, wish: Option<&WishView>) -> Result<Option<ToCreate>> {
+    let (since, accepted): (i64, i64) = (row.try_get("since")?, row.try_get("accepted")?);
+    let who = who_of(row.try_get("who")?)?;
+    let is_new = accepted > since;
+    let may = who == Who::ByItself || wish.is_some_and(|one| one.by.may(who));
+    if !may || !is_new && wish.is_none_or(|one| one.turn <= since) {
+        return Ok(None);
+    }
+    Ok(Some(ToCreate {
+        project: row.try_get("project")?,
+        task: row.try_get("task")?,
+        result: row.try_get("result")?,
+        rule: row.try_get("number")?,
+        wish: wish.map(|one| one.id.clone()),
+        is_new,
+    }))
+}
+
+/// Those for which a right can open something now, or the one of this task. What waits for the owner
+/// already stays so.
+async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Result<Vec<ToCreate>> {
+    let rows = sqlx::query(&format!(
+        "{RIGHTS} WHERE t.space=?1 AND (?2 IS NULL OR t.task=?2)
+        AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=t.space AND s.task=t.task)
+        ORDER BY t.turn"
+    ))
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = Vec::new();
+    for row in &rows {
+        let there = wish(tx, space, row.try_get("task")?).await?;
+        let there = there.filter(|one| one.state == WishState::Asks);
+        if there.as_ref().is_none_or(|one| one.problem.is_empty()) {
+            all.extend(may(row, there.as_ref())?);
+        }
+    }
+    Ok(all)
+}
+
+/// Asked in the step that writes down what a right does, so nothing that happened since it was selected
+/// is missed.
+pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate) -> Result<bool> {
+    Ok(due(tx, space, Some(&of.task)).await?.contains(of))
+}
+
+/// Why the right `rule` does not go on with what it began for this result and this wish, or `None` if it
+/// does.
+pub(crate) async fn stops(
     tx: &mut SqliteConnection,
     space: &str,
-    (project, task): (&str, &str),
-    held: Holds<'_>,
+    (task, result): (&str, &str),
+    (number, wish): (i64, &str),
+) -> Result<Option<Stops>> {
+    let row = sqlx::query(&format!(
+        "{RIGHTS} WHERE t.space=? AND t.task=? AND t.result=? AND t.number=?"
+    ))
+    .bind(space)
+    .bind(task)
+    .bind(result)
+    .bind(number)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(row) = row {
+        let with =
+            sqlx::query("SELECT * FROM create_wishes WHERE space=? AND id=? AND state='sent'")
+                .bind(space)
+                .bind(wish)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(with) = with
+            && may(&row, Some(&view(tx, space, &with).await?))?.is_some()
+        {
+            return Ok(None);
+        }
+        return Ok(Some(Stops::Changed));
+    }
+    if no(tx, space, task).await?.is_some() {
+        return Ok(Some(Stops::Declined));
+    }
+    let (counts, paused): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM action_rules a WHERE a.space=t.space AND a.project=t.project
+                AND a.number=?3 AND a.ended_at IS NULL),
+            EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
+                AND p.ended_at IS NULL)
+        FROM tasks t WHERE t.space=?1 AND t.id=?2",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(number)
+    .fetch_one(tx)
+    .await?;
+    Ok(Some(match (counts, paused) {
+        (false, _) => Stops::RuleEnded,
+        (_, true) => Stops::Paused,
+        _ => Stops::Changed,
+    }))
+}
+
+/// The right with this number, if the owner accepted every result of the task themselves.
+pub(crate) async fn right_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    of: &ToCreate,
 ) -> Result<Option<CreateRule>> {
-    let Some(rule) = rule(tx, space, project).await? else {
-        return Ok(None);
-    };
-    let same = (rule.number, &*rule.digest) == (held.rule, held.digest);
-    let paused = pace(tx, space, For::Lead(project)).await? == Pace::Paused;
     let by_owner: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             JOIN result_decisions d ON d.space=r.space AND d.result=r.id AND d.role='lead'
             WHERE r.space=? AND p.task=? AND r.superseded=0 AND r.decision='accepted')",
     )
     .bind(space)
-    .bind(task)
+    .bind(&of.task)
     .fetch_one(&mut *tx)
     .await?;
-    let there = wish(tx, space, task).await?;
-    let there = there.filter(|one| one.state == WishState::Asks);
-    let asked = match held.wish {
-        Some(id) => there.is_some_and(|one| {
-            one.id == id && one.problem.is_empty() && one.by.may(rule.right.who)
-        }),
-        None => rule.right.who == Who::ByItself,
-    };
-    Ok((same && !paused && by_owner && asked).then_some(rule))
+    let rule = rule(tx, space, &of.project).await?;
+    Ok(rule.filter(|rule| by_owner && rule.number == of.rule))
+}
+
+/// The wish that a right acts on. If nobody asked, it gets one of its own, so that the owner can say no
+/// to it as to every other one.
+pub(crate) async fn wish_of_rule(
+    tx: &mut SqliteConnection,
+    space: &str,
+    of: &ToCreate,
+    (wish, how): (Option<&str>, &str),
+    now: i64,
+) -> Result<String> {
+    match wish {
+        Some(id) => Ok(id.to_owned()),
+        None => by_rule(tx, space, of, (how, ""), now).await,
+    }
+}
+
+async fn by_rule(
+    tx: &mut SqliteConnection,
+    space: &str,
+    of: &ToCreate,
+    (how, problem): (&str, &str),
+    now: i64,
+) -> Result<String> {
+    let (phase, generation): (String, i64) =
+        sqlx::query_as("SELECT phase, generation FROM results WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&of.result)
+            .fetch_one(&mut *tx)
+            .await?;
+    end(tx, space, &of.task, "replaced", WishBy::Rule.name()).await?;
+    let about = (&*of.task, &*phase, generation);
+    let words = ("{}", "", how, problem);
+    let row = insert(tx, space, about, WishBy::Rule, words, now).await?;
+    row.try_get("id")
 }
 
 impl Store {
@@ -412,16 +617,17 @@ impl Store {
             return Ok(Wished::Refused(why));
         }
         let input = values_json(new.input);
-        // The owner's no is about the work, whoever asks for it again.
+        // A no is about the work here, whoever asks for it again. An answer can have got lost, so the
+        // same question can come again after another one took its place.
         let earlier = sqlx::query(
             "SELECT w.* FROM create_wishes w LEFT JOIN results o
                 ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
             LEFT JOIN results r ON r.space=?1 AND r.phase=?2 AND r.generation=?3
-            WHERE w.space=?1 AND w.task=?8 AND (w.state='declined'
+            WHERE w.space=?1 AND w.task=?8 AND w.back IS NULL AND (w.state='declined'
                 AND ((w.phase,w.generation)=(?2,?3) OR o.superseded=0 AND o.files=r.files)
-                OR (w.phase,w.generation)=(?2,?3) AND w.state<>'replaced'
+                OR (w.phase,w.generation)=(?2,?3)
                     AND w.by=?4 AND w.input=?5 AND w.why=?6 AND w.how=?7)
-            ORDER BY w.state='declined' DESC, w.rowid DESC LIMIT 1",
+            ORDER BY w.state='declined' DESC, w.state='open' DESC, w.rowid DESC LIMIT 1",
         )
         .bind(space)
         .bind(&phase)
@@ -434,8 +640,15 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(row) = earlier {
-            let there = view(&mut tx, space, &row).await?;
-            return Ok(Wished::There(Box::new(there)));
+            let mut there = view(&mut tx, space, &row).await?;
+            if there.state == WishState::PutAway {
+                there.state = stands(&mut tx, space, new.task, (&phase, generation)).await?;
+            }
+            // One that was put away can be about work that is there again.
+            let is_over = matches!(there.state, WishState::Old(_));
+            if is_over || row.try_get::<&str, _>("state")? != "put_away" {
+                return Ok(Wished::There(Box::new(there)));
+            }
         }
         let sent: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space
@@ -450,17 +663,25 @@ impl Store {
         if sent {
             return Ok(Wished::IsSent);
         }
+        // What waits for the owner still does, whatever else is said about the same work.
+        let problem: Option<String> = sqlx::query_scalar(
+            "SELECT w.problem FROM create_wishes w LEFT JOIN results o
+                ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
+            LEFT JOIN results r ON r.space=?1 AND r.phase=?2 AND r.generation=?3
+            WHERE w.space=?1 AND w.task=?4 AND w.state='open'
+            AND ((w.phase,w.generation)=(?2,?3) OR o.superseded=0 AND o.files=r.files)",
+        )
+        .bind(space)
+        .bind(&phase)
+        .bind(generation)
+        .bind(new.task)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let problem = problem.unwrap_or_default();
         end(&mut tx, space, new.task, "replaced", by.name()).await?;
         let about = (new.task, &*phase, generation);
-        let row = insert(
-            &mut tx,
-            space,
-            about,
-            by,
-            (&input, new.why, new.how, ""),
-            now,
-        )
-        .await?;
+        let words = (&*input, new.why, new.how, &*problem);
+        let row = insert(&mut tx, space, about, by, words, now).await?;
         let there = view(&mut tx, space, &row).await?;
         tx.commit().await?;
         Ok(Wished::There(Box::new(there)))
@@ -490,7 +711,9 @@ impl Store {
         Ok(all)
     }
 
-    /// The owner says no. The same work is not asked for again.
+    /// The owner says no. The same work is not asked for again, and no right opens anything for the task
+    /// until they let it. That also stops one that a right is just sending, before Orchard asks for the
+    /// pull request.
     pub async fn decline_wish(&self, tap: Tap<'_>, task: &str, id: &str) -> Result<Tapped<()>> {
         let what = json(&("decline wish", task, id));
         let mut tx = self.write().await?;
@@ -501,9 +724,12 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         let done = sqlx::query(
-            "UPDATE create_wishes SET state='declined', ended_by=?,
+            "UPDATE create_wishes SET state='declined', ended_by=?1,
                 ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
-            WHERE space=? AND task=? AND id=? AND state='open'",
+            WHERE space=?2 AND task=?3 AND id=?4 AND (state='open' OR state='sent' AND EXISTS (
+                SELECT 1 FROM sendings s WHERE s.space=?2 AND s.task=?3 AND s.wish=?4
+                AND s.allowed_by IS NOT NULL AND s.rule_ended=0 AND s.tries=1 AND s.let_be=0
+                AND s.later IS NULL AND (s.state='half' OR s.state='sending' AND s.asked=0)))",
         )
         .bind(tap.owner)
         .bind(tap.space)
@@ -514,6 +740,71 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(Refusal::Outdated.into());
         }
+        tap.record(&mut tx, &what, id, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner takes one off the page that nobody can send any more. It decides nothing. `how` is how
+    /// something is opened there now, or `None` if nobody can say it.
+    pub async fn put_wish_away(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        id: &str,
+        how: Option<&str>,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("put wish away", task, id));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let there = wish(&mut tx, tap.space, task).await?;
+        let is_old = |one: &WishView| match one.state {
+            WishState::Old(_) => true,
+            WishState::Asks | WishState::Waits => how != Some(&*one.how),
+            _ => false,
+        };
+        if !there.is_some_and(|one| one.id == id && is_old(&one)) {
+            return Ok(Refusal::Outdated.into());
+        }
+        end(&mut tx, tap.space, task, "put_away", tap.owner).await?;
+        tap.record(&mut tx, &what, id, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The no of the owner that holds for this task.
+    pub async fn no_to_wish(&self, space: &str, task: &str) -> Result<Option<NoView>> {
+        no(&mut *self.0.begin().await?, space, task).await
+    }
+
+    /// The owner lets their right count for this task again, after a no. `id` is that no, and `rule` the
+    /// number of the right on screen. As with a new one, it is for what comes from now on.
+    pub async fn let_rule_count(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        (id, number): (&str, i64),
+    ) -> Result<Tapped<()>> {
+        let what = json(&("let rule count", task, id, number));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let there = no(&mut tx, tap.space, task).await?;
+        let right = rule(&mut tx, tap.space, &project).await?;
+        if !there.is_some_and(|one| one.id == id) || !right.is_some_and(|one| one.number == number)
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        take_back(&mut tx, tap.space, task, tap.owner).await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -562,13 +853,12 @@ impl Store {
         }
         sqlx::query(
             "UPDATE action_rules SET ended_by=?, ended_at=? WHERE space=? AND project=?
-            AND action=? AND ended_at IS NULL",
+            AND binds IS NOT NULL AND ended_at IS NULL",
         )
         .bind(tap.owner)
         .bind(now)
         .bind(tap.space)
         .bind(project)
-        .bind(CREATE)
         .execute(&mut *tx)
         .await?;
         if let Some((right, says, kind, digest)) = new.filter(|new| new.0.who != Who::Owner) {
@@ -593,12 +883,15 @@ impl Store {
                 public: bound.public,
                 internal: bound.internal,
                 author: bound.author.clone(),
+                account: bound.account.clone(),
+                signed_in: bound.signed_in.clone(),
                 by_itself: bound.by_itself.clone(),
             };
+            let turn = tick(&mut tx).await?;
             sqlx::query(
                 "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,
-                    lead_account,set_by,set_at,binds)
-                SELECT ?1,?2,coalesce(max(number),0)+1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12
+                    lead_account,set_by,set_at,binds,turn)
+                SELECT ?1,?2,coalesce(max(number),0)+1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13
                 FROM action_rules WHERE space=?1 AND project=?2",
             )
             .bind(tap.space)
@@ -613,6 +906,7 @@ impl Store {
             .bind(tap.owner)
             .bind(now)
             .bind(json(&binds))
+            .bind(turn)
             .execute(&mut *tx)
             .await?;
         }
@@ -625,42 +919,12 @@ impl Store {
     /// result was accepted after the owner gave the right, or somebody asked for it since. So a new right
     /// opens nothing for old work. What the owner declined, or what waits for them already, stays so.
     pub async fn to_create(&self, space: &str) -> Result<Vec<ToCreate>> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT t.project, t.task, t.result FROM task_results t
-            JOIN results r ON r.space=t.space AND r.id=t.result
-            JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.action=?2
-                AND a.binds IS NOT NULL AND a.ended_at IS NULL
-            LEFT JOIN create_wishes w ON w.space=t.space AND w.task=t.task AND w.state='open'
-            WHERE t.space=?1
-            AND (a.who='by_itself' OR a.who='lead' AND w.by='lead' OR a.who='worker' AND w.by='agent')
-            AND coalesce(w.problem,'')=''
-            AND (CAST(round(unixepoch(r.decided_at,'subsec')*1000) AS INTEGER)>=a.set_at
-                OR w.at>=a.set_at)
-            AND NOT EXISTS (SELECT 1 FROM create_wishes n JOIN results o ON o.space=n.space
-                AND o.phase=n.phase AND o.generation=n.generation
-                WHERE n.space=t.space AND n.task=t.task AND n.state='declined'
-                AND o.files=t.files AND o.superseded=0)
-            AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=t.space AND s.task=t.task)
-            AND NOT EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
-                AND p.ended_at IS NULL)
-            AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.task
-                AND d.taken_up IS NULL)
-            ORDER BY t.turn",
-        )
-        .bind(space)
-        .bind(CREATE)
-        .fetch_all(&self.0)
-        .await?;
-        let all = rows.into_iter().map(|(project, task, result)| ToCreate {
-            project,
-            task,
-            result,
-        });
-        Ok(all.collect())
+        due(&mut *self.0.begin().await?, space, None).await
     }
 
     /// Something speaks against what a rule would open, so it waits for the owner from now on, with the
-    /// reason. `wish` is the one that asked for it, if one did. `false` if things have changed since.
+    /// reason. `wish` is the one that asked for it, if one did. `false` if anything is different since
+    /// `of` was selected, such as a newer wish, a no or another right.
     pub async fn wait_for_owner(
         &self,
         space: &str,
@@ -670,44 +934,21 @@ impl Store {
         now: i64,
     ) -> Result<bool> {
         let mut tx = self.write().await?;
-        if Touches::Accepted(&of.result)
-            .refused(&mut tx, space)
-            .await?
-            .is_some()
-        {
+        let touches = Touches::Accepted(&of.result);
+        if touches.refused(&mut tx, space).await?.is_some() || !is_due(&mut tx, space, of).await? {
             return Ok(false);
         }
-        let about: Option<(String, i64)> = sqlx::query_as(
-            "SELECT r.phase, r.generation FROM results r
-            JOIN task_results t ON t.space=r.space AND t.result=r.id
-            WHERE r.space=? AND t.task=? AND r.id=?
-            AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=t.space AND s.task=t.task)",
-        )
-        .bind(space)
-        .bind(&of.task)
-        .bind(&of.result)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((phase, generation)) = about else {
-            return Ok(false);
-        };
-        if let Some(id) = wish {
-            let done = sqlx::query(
-                "UPDATE create_wishes SET problem=? WHERE space=? AND id=? AND state='open'
-                AND problem=''",
-            )
-            .bind(problem)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            return Ok(done.rows_affected() == 1);
+        match wish {
+            Some(id) => {
+                sqlx::query("UPDATE create_wishes SET problem=? WHERE space=? AND id=?")
+                    .bind(problem)
+                    .bind(space)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            None => drop(by_rule(&mut tx, space, of, (how, problem), now).await?),
         }
-        end(&mut tx, space, &of.task, "replaced", WishBy::Rule.name()).await?;
-        let about = (&*of.task, &*phase, generation);
-        let words = ("{}", "", how, problem);
-        insert(&mut tx, space, about, WishBy::Rule, words, now).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -721,10 +962,10 @@ async fn insert(
     (input, why, how, problem): (&str, &str, &str, &str),
     now: i64,
 ) -> Result<SqliteRow> {
-    let id = new_id(tx, "c").await?;
+    let (id, turn) = (new_id(tx, "c").await?, tick(tx).await?);
     sqlx::query(
-        "INSERT INTO create_wishes(space,id,task,phase,generation,by,input,why,how,problem,at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *",
+        "INSERT INTO create_wishes(space,id,task,phase,generation,by,input,why,how,problem,at,turn)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *",
     )
     .bind(space)
     .bind(id)
@@ -737,6 +978,7 @@ async fn insert(
     .bind(how)
     .bind(problem)
     .bind(now)
+    .bind(turn)
     .fetch_one(tx)
     .await
 }

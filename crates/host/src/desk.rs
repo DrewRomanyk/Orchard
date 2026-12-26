@@ -257,6 +257,8 @@ desk! {
         finish_pull_request(owner: &str, task: &str, finish: FinishPullRequest) -> Task;
         leave_pull_request(owner: &str, task: &str, leave: LeavePullRequest) -> Task;
         decline_wish(owner: &str, task: &str, no: DeclineWish) -> Task;
+        put_wish_away(owner: &str, task: &str, away: PutWishAway) -> Task;
+        let_rule_count(owner: &str, task: &str, again: LetRuleCount) -> Task;
     }
 }
 

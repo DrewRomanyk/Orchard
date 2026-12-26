@@ -8,12 +8,13 @@ use orchard_core::{
     artifact::{Value, Values, Who, shown as in_words},
     effective::Effective,
     loose_words::{apart, seen},
-    may_create::{Bound, Right, Work},
+    may_create::{Begins, Bound, Right, Whose, Work},
     point::Stage,
 };
+use orchard_runner::Account;
 use orchard_store::{
-    self as store, CreateRule, GH, Holds, NewWish, Old, ProjectView, SendingState, TaskView,
-    ToCreate, WishState, WishView, Wished,
+    self as store, CreateRule, GH, NewWish, Old, ProjectView, SendingState, SendingView, Stops,
+    TaskView, ToCreate, WishState, WishView, Wished,
 };
 
 use super::{
@@ -66,6 +67,21 @@ fn because(old: Old) -> &'static str {
         Old::NotAccepted => "The result that it was for was sent back or taken back.",
         Old::OtherRun => "Somebody worked on it since.",
         Old::OtherCommit => "What was accepted in the end has another commit.",
+        Old::Replaced => "Another request for this task took its place.",
+    }
+}
+
+/// For a page that also says what is at GitHub already.
+fn stopped(why: Stops) -> &'static str {
+    match why {
+        Stops::Declined => "You said no to it, so Orchard did not open it.",
+        Stops::RuleEnded => {
+            "You took back the right that sent it, or gave another one. So Orchard did not open it."
+        }
+        Stops::Paused => "This project is paused, so Orchard did not open it.",
+        Stops::Changed => {
+            "Something about this task changed on the way, so Orchard did not open it."
+        }
     }
 }
 
@@ -118,8 +134,9 @@ fn text<'a>(input: &'a Values, name: &str) -> Option<&'a String> {
     }
 }
 
-fn bound_of(sends: &Sends) -> Bound {
+fn bound_of(sends: &Sends, account: Option<Account>) -> Bound {
     let becomes = sends.becomes.as_ref();
+    let (account, signed_in) = account.map_or_else(Default::default, |one| (one.id, one.name));
     Bound {
         host: sends.host.clone(),
         repository: sends.repository.clone(),
@@ -127,20 +144,39 @@ fn bound_of(sends: &Sends) -> Bound {
         public: sends.public,
         internal: sends.internal,
         author: sends.author.clone(),
+        account,
+        signed_in,
         by_itself: becomes.map_or_else(Vec::new, |one| one.by_itself.clone()),
     }
 }
 
-/// Each right that fits this place. What the owner fixed at the kind is no choice here.
+/// What the owner chose for it, which the sentence has to say.
+fn begins_there(creates: &Effective) -> Begins {
+    let whose = |name| match begins(Some(creates), name) {
+        None => Whose::Orchard,
+        Some((_, false)) => Whose::Owner,
+        Some((_, true)) => Whose::OnlyOwner,
+    };
+    Begins {
+        title: whose("title"),
+        text: whose("text"),
+        draft_is_fixed: begins(Some(creates), "draft").is_some_and(|(_, fixed)| fixed),
+    }
+}
+
+/// Each right that fits this place. What the owner fixed at the kind is no choice here, and one that
+/// begins as a draft there is one.
 fn choices(bound: &Bound, creates: &Effective) -> Vec<Right> {
     let fixed = |name| begins(Some(creates), name).filter(|(_, fixed)| *fixed);
-    let draft = fixed("draft").map(|(value, _)| *value == Value::YesNo(true));
+    let draft = begins(Some(creates), "draft");
+    let draft = draft.map(|(value, fixed)| (*value == Value::YesNo(true), fixed));
+    let may_be = |is: bool| draft.is_none_or(|(starts, fixed)| starts == is || is && !fixed);
     let no_words = fixed("title").is_some() && fixed("text").is_some();
     let mut all = Vec::new();
     for who in [Who::Lead, Who::Worker, Who::ByItself] {
         for draft_is in [true, false] {
             for words in [false, true] {
-                if draft.is_none_or(|fixed| fixed == draft_is) && !(words && no_words) {
+                if may_be(draft_is) && !(words && no_words) {
                     all.push(Right {
                         who,
                         draft: draft_is,
@@ -228,6 +264,7 @@ impl Orchard {
             WishState::Sent => return self.how_it_went(task).await,
             WishState::Declined => ("declined", Some("The owner does not want it.")),
             WishState::Old(old) => ("old", Some(because(old))),
+            WishState::PutAway => ("old", Some("The owner put it away.")),
             WishState::Waits => ("waits", None),
             WishState::Asks => ("asks", None),
         };
@@ -297,7 +334,7 @@ impl Orchard {
         let Some(wish) = self.store.wish(SPACE, &view.summary.id).await? else {
             return Ok(None);
         };
-        if let WishState::Sent | WishState::Declined = wish.state {
+        if let WishState::Sent | WishState::Declined | WishState::PutAway = wish.state {
             return Ok(None);
         }
         let old = self.is_old(&wish, project).await?;
@@ -311,7 +348,10 @@ impl Orchard {
             WishIs::Asks => self.is_covered(&view.summary.id).await?,
             WishIs::Waits => {
                 let rule = self.store.create_rule(SPACE, &project.id).await?;
-                wish.problem.is_empty() && rule.is_some_and(|rule| wish.by.may(rule.right.who))
+                let no = self.store.no_to_wish(SPACE, &view.summary.id).await?;
+                wish.problem.is_empty()
+                    && no.is_none()
+                    && rule.is_some_and(|rule| wish.by.may(rule.right.who))
             }
         };
         Ok(Some(Wish {
@@ -367,7 +407,63 @@ impl Orchard {
         Ok(())
     }
 
-    /// How one is opened in this project now. It asks GitHub who can read it there.
+    /// It decides nothing, so only one that nobody can send any more can go this way.
+    pub(super) async fn put_a_wish_away(
+        &self,
+        owner: &str,
+        task: &str,
+        away: PutWishAway,
+    ) -> Reply<()> {
+        let tap = tap(owner, &away.request_id);
+        let project = self.task_view(task).await?.summary.project;
+        let now = self.how_now(&self.project_view(&project).await?).await;
+        let how = now.ok().map(|(how, _)| how);
+        let put = self
+            .store
+            .put_wish_away(tap, task, &away.wish, how.as_deref());
+        did(put.await?)?;
+        self.changed();
+        Ok(())
+    }
+
+    pub(super) async fn let_the_rule_count(
+        &self,
+        owner: &str,
+        task: &str,
+        again: LetRuleCount,
+    ) -> Reply<()> {
+        let tap = tap(owner, &again.request_id);
+        let what = (&*again.no, again.rule);
+        did(self.store.let_rule_count(tap, task, what).await?)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// The no of the owner that holds for the task, with the right that it holds against.
+    pub(super) async fn no_on_page(&self, task: &str, project: &str) -> Reply<Option<SaidNo>> {
+        let Some(no) = self.store.no_to_wish(SPACE, task).await? else {
+            return Ok(None);
+        };
+        let rule = self.store.create_rule(SPACE, project).await?;
+        Ok(Some(SaidNo {
+            id: no.id,
+            by: no.by,
+            at: show::moment(no.at),
+            rule: rule.as_ref().map(|rule| rule.number),
+            says: rule.map(|rule| rule.says),
+        }))
+    }
+
+    /// Whose account opens one there. `None` if the place does not say it.
+    async fn account_at(&self, to: &store::UpstreamView) -> Reply<Option<Account>> {
+        let place = self.place_of(to)?;
+        let Some(sign_in) = self.sign_in_for(&to.host) else {
+            return Err(blocked("GitHub's program gh is not installed."));
+        };
+        runner(move || sign_in.account(&place)).await
+    }
+
+    /// How one is opened in this project now. It asks GitHub who can read it there, and who is signed in.
     async fn opens_now(&self, project: &ProjectView) -> Reply<Opens> {
         let to = named(project)?;
         let of_kind = |new: New| new.creates.map(|creates| (new.known, creates));
@@ -389,6 +485,13 @@ impl Orchard {
             return Err(blocked("GitHub's program gh is not installed."));
         };
         let said = runner(move || sign_in.look_at(&place)).await?;
+        let Some(account) = self.account_at(to).await? else {
+            return Err(blocked(format!(
+                "{} does not say which account your sign-in in gh is, so nobody but you can open one \
+                 with it.",
+                to.host
+            )));
+        };
         let there = place_of_kinds(&to.host, &to.repository);
         let known: &Known = &known;
         let by_itself = self.new_without_a_tap(known, &there, (&project.id, None));
@@ -402,6 +505,8 @@ impl Orchard {
                 public: said.public,
                 internal: said.internal,
                 author: author_of(project).await?,
+                account: account.id,
+                signed_in: account.name,
                 by_itself: by_itself.await?,
             },
             creates,
@@ -430,9 +535,12 @@ impl Orchard {
                 rests: rests.or_else(|| paused.then(|| "This project is paused.".into())),
             }
         });
-        let (choices, why) = match opens {
-            Ok(opens) => (choices(&opens.bound, &opens.creates), None),
-            Err(refusal) => (vec![], Some(refusal.message)),
+        let (choices, begins, why) = match opens {
+            Ok(opens) => {
+                let begins = begins_there(&opens.creates);
+                (choices(&opens.bound, &opens.creates), begins, None)
+            }
+            Err(refusal) => (vec![], Begins::default(), Some(refusal.message)),
         };
         let has_lead = view.lead.is_some();
         let choices = choices
@@ -442,7 +550,7 @@ impl Orchard {
             number: rule.map_or(0, |rule| rule.number),
             choices: choices
                 .map(|one| CreateChoice {
-                    says: one.says(),
+                    says: one.says(&begins),
                     who: who(one.who),
                     draft: one.draft,
                     words: one.words,
@@ -486,8 +594,10 @@ impl Orchard {
         if !self.store.was_made(tap).await? {
             let view = self.project_view(project).await?;
             let opens = self.opens_now(&view).await?;
+            let begins = begins_there(&opens.creates);
             let same = |one: &Right| {
-                (one.who, one.draft, one.words) == (right.who, draft, words) && one.says() == says
+                (one.who, one.draft, one.words) == (right.who, draft, words)
+                    && one.says(&begins) == says
             };
             let all = choices(&opens.bound, &opens.creates);
             right = (all.into_iter().find(same))
@@ -524,6 +634,7 @@ impl Orchard {
             if self.is_closing() {
                 return;
             }
+            fault::point("create chosen");
             let Err(refusal) = self.create_one(&one).await else {
                 tries.remove(&one.result);
                 continue;
@@ -561,7 +672,9 @@ impl Orchard {
 
     /// Everything that the owner's own form compares, compared by the right that they gave.
     async fn create_one(&self, one: &ToCreate) -> Reply<()> {
-        let Some(rule) = self.store.create_rule(SPACE, &one.project).await? else {
+        let rule = self.store.create_rule(SPACE, &one.project).await?;
+        // Another one is for what comes after it, so it covers this only if it is selected again.
+        let Some(rule) = rule.filter(|rule| rule.number == one.rule) else {
             return Ok(());
         };
         let view = self.task_view(&one.task).await?;
@@ -575,7 +688,7 @@ impl Orchard {
         };
         let wish = self.store.wish(SPACE, &one.task).await?;
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
-        if wish.is_none() && rule.right.who != Who::ByItself {
+        if wish.is_none() && (rule.right.who != Who::ByItself || !one.is_new) {
             return Ok(());
         }
         let ready = self.ready_to_send(&one.task).await?;
@@ -588,7 +701,9 @@ impl Orchard {
         let what = to_send(&rule.right, wish.as_ref(), &ready);
         let problem = title_problem(&what.title);
         let problem = problem.or_else(|| title_problem(what.request_title.as_ref()?));
-        if let Some(why) = speaks_against(&rule.right, &view, &ready, problem.as_deref()) {
+        let bound = bound_of(&ready.shown.sends, self.account_at(named(&project)?).await?);
+        let against = speaks_against(&rule.right, (&view, &ready), problem.as_deref(), &bound);
+        if let Some(why) = against {
             return self.ask_owner(one, &why).await;
         }
         let mut new = what;
@@ -596,12 +711,8 @@ impl Orchard {
         new.chose = ready.chose;
         new.commit = self.commit_of(&one.project, &new).await?.as_str().into();
         fault::point("create ready");
-        let held = Holds {
-            rule: rule.number,
-            digest: &rule.digest,
-            wish: wish.as_ref().map(|wish| &*wish.id),
-        };
-        let sent = self.store.send_by_rule(SPACE, &one.task, &new, held);
+        let with = (wish.as_ref().map(|wish| &*wish.id), &*how);
+        let sent = self.store.send_by_rule(SPACE, one, &new, with, now());
         // Without one, something is different since. The next look sees it.
         if let Some(sent) = sent.await? {
             fault::point("create recorded");
@@ -620,7 +731,7 @@ impl Orchard {
             }
             let view = self.task_view(&task).await?;
             let shown = (&*one.id, one.tries);
-            let may = match self.still_allowed(&view).await {
+            let may = match self.still_allowed(&view.summary.project, &task).await {
                 Ok(()) => self.may_finish(&view, &one.id).await,
                 no => no,
             };
@@ -635,9 +746,23 @@ impl Orchard {
         Ok(())
     }
 
-    /// The right is still about the same place, readers, author and what then happens by itself.
-    async fn still_allowed(&self, view: &TaskView) -> Reply<()> {
-        let project = self.project_view(&view.summary.project).await?;
+    /// Right before Orchard asks for the pull request. The push before this can have taken minutes, and
+    /// what the owner decided in that time counts. Their own tap goes on.
+    pub(super) async fn may_ask_for(&self, project: &str, one: &SendingView) -> Reply<()> {
+        fault::point("create opens");
+        if one.allowed.is_some() {
+            self.still_allowed(project, &one.task).await?;
+        }
+        // This comes last, because from here on it is too late for a no.
+        let may = self.store.may_ask(SPACE, (&one.id, one.tries)).await?;
+        may.map_err(|why| blocked(stopped(why)))?;
+        fault::point("create may open");
+        Ok(())
+    }
+
+    /// The right is still about the same place, readers, author, account and what then happens by itself.
+    async fn still_allowed(&self, project: &str, task: &str) -> Reply<()> {
+        let project = self.project_view(project).await?;
         let Some(rule) = self.store.create_rule(SPACE, &project.id).await? else {
             return Err(blocked("You took back the right that sent it."));
         };
@@ -646,7 +771,7 @@ impl Orchard {
         let opens = self.opens_now(&project).await?;
         let mut now = opens.bound.clone();
         let all = self.all_kinds().await?;
-        let of = (&*project.id, Some(&*view.summary.id));
+        let of = (&*project.id, Some(task));
         now.by_itself = (self.new_without_a_tap(all.usable(&opens.kind)?, &place, of)).await?;
         let against = opens
             .differs_from(&rule)
@@ -704,9 +829,9 @@ fn to_send(right: &Right, wish: Option<&WishView>, ready: &Ready) -> store::NewS
 
 fn speaks_against(
     right: &Right,
-    view: &TaskView,
-    ready: &Ready,
+    (view, ready): (&TaskView, &Ready),
     title_problem: Option<&str>,
+    now: &Bound,
 ) -> Option<String> {
     let phases = view.summary.phases.iter().zip(&view.phases);
     let results: Vec<_> = phases
@@ -715,7 +840,6 @@ fn speaks_against(
     // The last one is about the files that would be sent.
     let checks = results.last().map_or(&[][..], |(_, full)| &full.checks);
     let shown = &ready.shown;
-    let now = bound_of(&shown.sends);
     right.speaks_against(Work {
         lead_accepted: results.iter().any(|(said, _)| said.lead_said.is_some()),
         any_check: !checks.is_empty(),
@@ -725,7 +849,7 @@ fn speaks_against(
         programs_unsure: shown.programs_unsure == Some(true),
         other_branch: shown.sends.branch != show::task_branch(&view.summary),
         title_problem,
-        now: &now,
+        now,
     })
 }
 

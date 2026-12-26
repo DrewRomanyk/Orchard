@@ -590,8 +590,24 @@ sent! {
         came_from: CameFrom,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
-        /// What somebody else wants to open for this work. Absent once it was sent or declined.
+        /// What somebody else wants to open for this work. Absent once it was sent, declined or put away.
         wish: Wish,
+        /// Absent once the owner sent something themselves, or let their right count here again.
+        said_no: SaidNo,
+    }
+
+    /// The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
+    /// ask again once something new was accepted, and that waits for the owner's tap.
+    struct SaidNo {
+        /// Send it back to let the right count here again.
+        id: Id,
+        by: String,
+        at: String,
+        ;
+        /// The number of the right that the project has now. Send it back too.
+        rule: i64,
+        /// Its words.
+        says: String,
     }
 
     /// Nothing of it happens before the owner sends it, or a right of theirs covers it.
@@ -671,6 +687,8 @@ sent! {
         ;
         /// The right of the owner that sent it without a tap, in the words that they said yes to.
         allowed_by: String,
+        /// Only while a no still stops it. `DeclineWish` takes it.
+        wish: Id,
         /// What it became, also if the owner took that off the task since.
         artifact_id: Id,
         /// Whose choices of the owner count once it got to the end. Only present if it did not yet.
@@ -2384,8 +2402,20 @@ received! {
         wish: Option<Id>,
     }
 
-    /// Nobody asks again for the same work.
+    /// Nobody asks again for the same work, and no right opens anything for the task any more.
     struct DeclineWish { request_id: RequestId, wish: Id, }
+
+    /// Takes one off the page that is out of date. It decides nothing.
+    struct PutWishAway { request_id: RequestId, wish: Id, }
+
+    /// The owner's right counts for this task again, for what they accept or somebody asks for from now on.
+    struct LetRuleCount {
+        request_id: RequestId,
+        /// `SaidNo.id`
+        no: Id,
+        /// `SaidNo.rule`
+        rule: i64,
+    }
 
     /// `who`, `draft`, `words` and `says` are one of `MayCreate.choices`. Without them only the owner
     /// opens one again.

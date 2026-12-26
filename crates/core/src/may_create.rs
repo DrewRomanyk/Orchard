@@ -13,6 +13,11 @@ pub struct Bound {
     /// Everybody in the company that owns the repository can read it, and nobody else.
     pub internal: bool,
     pub author: String,
+    /// The account that opens it, as `github.com/583231`. A name can go to somebody else, and this cannot.
+    /// Empty if the place does not say it.
+    pub account: String,
+    /// What people call it.
+    pub signed_in: String,
     /// The titles of what then happens by itself, by other choices of the owner.
     pub by_itself: Vec<String>,
 }
@@ -24,6 +29,26 @@ pub struct Right {
     /// Title and text can be those of an agent, which the owner did not read.
     pub words: bool,
     pub bound: Bound,
+}
+
+/// Whose words something begins with that is opened there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    #[default]
+    Orchard,
+    /// The owner chose them at the kind.
+    Owner,
+    /// And nobody can say something else.
+    OnlyOwner,
+}
+
+/// How one begins there. The right does not need to keep it, because it is part of how the kind opens one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Begins {
+    pub title: Whose,
+    pub text: Whose,
+    /// The owner chose whether it is a draft, for everybody.
+    pub draft_is_fixed: bool,
 }
 
 /// How the owner's yes to the result stands, and what would leave.
@@ -78,6 +103,16 @@ impl Right {
                 "Its author would be {}, and you allowed {}.",
                 now.author, said.author
             )
+        } else if now.account.is_empty() {
+            format!(
+                "{} does not say which account would open it, and you allowed {}.",
+                now.host, said.signed_in
+            )
+        } else if said.account != now.account {
+            format!(
+                "The account {} would open it, and you allowed {}.",
+                now.signed_in, said.signed_in
+            )
         } else if !new.is_empty() {
             format!(
                 "Since you allowed this, {} can happen by itself there too.",
@@ -91,7 +126,7 @@ impl Right {
     }
 
     /// For the page, for the record of each one that it opens, and for the owner to say yes to.
-    pub fn says(&self) -> String {
+    pub fn says(&self, begins: &Begins) -> String {
         let one = &self.bound;
         let who = match self.who {
             Who::Owner => return "Each pull request waits for your tap.".into(),
@@ -104,15 +139,14 @@ impl Right {
             1 => "Everybody in the company that owns it can read it",
             _ => "Everybody can read it",
         };
-        let draft = match (self.draft, self.words) {
-            (true, _) => "It is a draft",
-            (false, true) => "It is no draft, unless the agent wants one",
-            (false, false) => "It is no draft",
+        let draft = match self.draft {
+            true => "It is a draft",
+            false if self.words && !begins.draft_is_fixed => {
+                "It is no draft, unless the agent wants one"
+            }
+            false => "It is no draft",
         };
-        let words = match self.words {
-            true => "Its title and text can be words of the agent that you did not read",
-            false => "Its title and text are Orchard’s own: the task, its phases and the checks",
-        };
+        let words = self.whose_words(begins);
         let then = match &*one.by_itself {
             [] => String::new(),
             all => format!(
@@ -129,11 +163,41 @@ impl Right {
             ),
         };
         format!(
-            "{who} without asking you, once you accepted every result of the task yourself and all \
-             checks passed. It goes to {}/{} for {}. {readers}. The author is {}. {draft}. {words}.{then} \
-             Everything else waits for you.",
-            one.host, one.repository, one.base, one.author
+            "{who} without asking you, once you accepted the work of the task yourself and all checks \
+             passed. A phase that you left out does not stop it. It goes to {}/{} for {}. {readers}. The \
+             author is {}, and the account {} at {} opens it. {draft}. {words}.{then} Everything else \
+             waits for you.",
+            one.host, one.repository, one.base, one.author, one.signed_in, one.host
         )
+    }
+
+    fn whose_words(&self, begins: &Begins) -> String {
+        // In the order of who comes first: an agent, the owner, and Orchard.
+        let mut all = [vec![], vec![], vec![]];
+        for (name, whose) in [("title", begins.title), ("text", begins.text)] {
+            let at = match whose {
+                Whose::Owner | Whose::Orchard if self.words => 0,
+                Whose::Owner | Whose::OnlyOwner => 1,
+                Whose::Orchard => 2,
+            };
+            all[at].push(name);
+        }
+        let ends = [
+            "words of the agent that you did not read",
+            "your own words, as you chose them for it",
+            "Orchard’s own: the task, its phases and the checks",
+        ];
+        let said = all.iter().zip(ends).enumerate();
+        let said = said.filter(|(_, (names, _))| !names.is_empty());
+        let said = said.map(|(at, (names, end))| {
+            let is = match (at, names.len()) {
+                (0, _) => "can be",
+                (_, 1) => "is",
+                _ => "are",
+            };
+            format!("Its {} {is} {end}", names.join(" and "))
+        });
+        said.collect::<Vec<_>>().join(". ")
     }
 }
 
@@ -157,6 +221,8 @@ mod tests {
             public: false,
             internal: false,
             author: "Kim <kim@example.com>".into(),
+            account: "github.com/12".into(),
+            signed_in: "kim".into(),
             by_itself: vec!["Merge".into()],
         }
     }
@@ -211,6 +277,14 @@ mod tests {
             (
                 with(|one| one.author = "Lee <lee@example.com>".into()),
                 "author would be lee",
+            ),
+            (
+                with(|one| one.account = "github.com/34".into()),
+                "you allowed kim",
+            ),
+            (
+                with(|one| one.account = String::new()),
+                "does not say which account",
             ),
             (
                 with(|one| one.by_itself.push("Close".into())),
@@ -295,28 +369,98 @@ mod tests {
         assert_eq!(said.speaks_against(work), None);
     }
 
+    /// Whoever gets a new name is the same account.
+    #[test]
+    fn a_new_name_of_the_account_is_no_reason_to_ask() {
+        let mut now = bound();
+        now.signed_in = "kim-at-tide".into();
+        let work = Work {
+            lead_accepted: false,
+            any_check: true,
+            all_passed: true,
+            programs: &[],
+            programs_unsure: false,
+            other_branch: false,
+            title_problem: None,
+            now: &now,
+        };
+        assert_eq!(right(Who::Lead).speaks_against(work), None);
+    }
+
     #[test]
     fn the_sentence_names_everything_that_it_is_bound_to() {
         let mut one = right(Who::Worker);
+        let orchard = Begins::default();
         for part in [
             "If the worker of a task asks",
             "github.com/tide/timer for main",
             "It is private",
             "Kim <kim@example.com>",
+            "the account kim at github.com opens it",
+            "A phase that you left out does not stop it",
             "It is a draft",
             "Orchard’s own",
             "“Merge” can happen by itself",
         ] {
-            assert!(one.says().contains(part), "{part}: {}", one.says());
+            let says = one.says(&orchard);
+            assert!(says.contains(part), "{part}: {says}");
         }
-        one.words = true;
-        assert!(
-            one.says()
-                .contains("words of the agent that you did not read")
-        );
         one.bound.public = true;
-        assert!(one.says().contains("Everybody can read it"));
+        assert!(one.says(&orchard).contains("Everybody can read it"));
         one.who = Who::Owner;
-        assert_eq!(one.says(), "Each pull request waits for your tap.");
+        assert_eq!(one.says(&orchard), "Each pull request waits for your tap.");
+    }
+
+    #[test]
+    fn the_sentence_says_whose_words_they_are() {
+        use Whose::{OnlyOwner, Orchard, Owner};
+        let begins = |title, text| Begins {
+            title,
+            text,
+            draft_is_fixed: false,
+        };
+        let yours = "your own words, as you chose them for it";
+        let ours = "Orchard’s own: the task, its phases and the checks";
+        let agent = "words of the agent that you did not read";
+        let mut one = right(Who::Worker);
+        for (words, begins, says) in [
+            (
+                false,
+                begins(Orchard, Orchard),
+                format!("Its title and text are {ours}."),
+            ),
+            (
+                false,
+                begins(Owner, OnlyOwner),
+                format!("Its title and text are {yours}."),
+            ),
+            (
+                false,
+                begins(Orchard, Owner),
+                format!("Its text is {yours}. Its title is {ours}."),
+            ),
+            (
+                true,
+                begins(Owner, Orchard),
+                format!("Its title and text can be {agent}."),
+            ),
+            (
+                true,
+                begins(OnlyOwner, Owner),
+                format!("Its text can be {agent}. Its title is {yours}."),
+            ),
+        ] {
+            one.words = words;
+            assert!(
+                one.says(&begins).contains(&says),
+                "{says}: {}",
+                one.says(&begins)
+            );
+        }
+        one.draft = false;
+        let mut begins = Begins::default();
+        assert!(one.says(&begins).contains("no draft, unless the agent"));
+        begins.draft_is_fixed = true;
+        assert!(one.says(&begins).contains("It is no draft. "));
     }
 }

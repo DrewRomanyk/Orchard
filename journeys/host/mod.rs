@@ -339,6 +339,8 @@ impl OwnerDesk for Desk {
         tap finish_pull_request(FinishPullRequest) -> Task = samples::full_task();
         tap leave_pull_request(LeavePullRequest) -> Task = samples::full_task();
         tap decline_wish(DeclineWish) -> Task = samples::full_task();
+        tap put_wish_away(PutWishAway) -> Task = samples::full_task();
+        tap let_rule_count(LetRuleCount) -> Task = samples::full_task();
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {

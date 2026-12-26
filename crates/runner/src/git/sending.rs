@@ -14,6 +14,7 @@ use super::{
     command::{Git, output_within, said},
     files::shown,
     newer::{Conflicts, by_git},
+    publish::Who,
     taken::{Names, words},
 };
 use crate::{
@@ -34,6 +35,14 @@ pub struct Place {
     /// Whether it takes changed workflow files from this sign-in. `None` if it does not say, as for
     /// some kinds of sign-in.
     pub takes_workflows: Option<bool>,
+}
+
+/// Who is signed in at a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    /// As `github.com/583231`. It stays if somebody takes another name, and nobody else ever gets it.
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +101,29 @@ impl SignIn {
             internal: said.private && said.visibility.as_deref() == Some("internal"),
             takes_workflows: scopes(head).map(|all| all.contains(&"workflow".into())),
         })
+    }
+
+    /// `None` if the place tells this sign-in nothing about itself, such as that of an app.
+    pub fn account(&self, place: &Upstream) -> Result<Option<Account>> {
+        let who = self.signed_in_as(place)?;
+        Ok(who.and_then(|who| {
+            Some(Account {
+                id: format!("{}/{}", place.host, who.id?),
+                name: plain(who.login.as_bytes(), 100),
+            })
+        }))
+    }
+
+    pub(super) fn signed_in_as(&self, place: &Upstream) -> Result<Option<Who>> {
+        let answer = self.ask(place, &["--method", "GET", "user"], b"")?;
+        if answer.status.success() {
+            return Ok(serde_json::from_slice(&answer.stdout).ok());
+        }
+        let said = String::from_utf8_lossy(&answer.stderr);
+        match said.contains("(HTTP 403") || said.contains("(HTTP 404") {
+            true => Ok(None),
+            false => refused(no_answer(place, &answer)),
+        }
     }
 
     /// Once, with the owner's sign-in. `input` is for what is too long or too private for a list of

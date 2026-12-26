@@ -121,6 +121,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
 | `POST /api/tasks/:id/pull-request` | `sends` `instead` `wish` | `title` `text` `draft` |
 | `POST /api/tasks/:id/wish/decline` | `wish` | |
+| `POST /api/tasks/:id/wish/put-away` | `wish` | |
+| `POST /api/tasks/:id/wish/let-rule-count` | `no` `rule` | |
 | `POST /api/tasks/:id/pull-request/finish` | `shown` | |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 

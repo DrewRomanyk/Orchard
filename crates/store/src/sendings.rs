@@ -12,7 +12,7 @@ use crate::{
     requests_outside::holds,
     tasks::project_of,
     values::{json, new_id},
-    wishes::{self, Holds},
+    wishes::{self, Stops, ToCreate},
 };
 
 /// Everything that is sent, as the owner saw it.
@@ -155,6 +155,7 @@ impl There {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SendingView {
     pub id: String,
+    pub task: String,
     pub what: NewSending,
     /// The kind that the owner's yes names, as long as the pull request is what they agreed to.
     pub named: Option<String>,
@@ -181,6 +182,8 @@ pub struct AllowedBy {
     pub says: String,
     /// The right still counts, and Orchard did not try again yet. So it goes on once by itself.
     pub goes_on: bool,
+    /// What the owner can still say no to, until Orchard asks for the pull request.
+    pub wish: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,11 +345,8 @@ pub(crate) async fn sending(
     });
     let state: String = row.try_get("state")?;
     let number: Option<i64> = row.try_get("number")?;
-    let allowed: Option<(String, bool)> = sqlx::query_as(
-        "SELECT a.says, a.ended_at IS NULL AND s.rule_ended=0 AND s.tries=1 AND s.let_be=0
-            AND NOT EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
-                AND p.ended_at IS NULL)
-        FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+    let allowed: Option<(String, i64, Option<String>, bool)> = sqlx::query_as(
+        "SELECT a.says, a.number, s.wish, s.rule_ended=0 AND s.tries=1 AND s.let_be=0 FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
         JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.number=s.allowed_by
         WHERE s.space=? AND s.id=?",
     )
@@ -354,9 +354,24 @@ pub(crate) async fn sending(
     .bind(row.try_get::<String, _>("id")?)
     .fetch_optional(&mut *tx)
     .await?;
+    let allowed = match allowed {
+        None => None,
+        Some((says, rule, wish, first)) => {
+            let of = (task, row.try_get("result")?);
+            let by = (rule, &*wish.unwrap_or_default());
+            let goes_on = first && wishes::stops(tx, space, of, by).await?.is_none();
+            let wish = goes_on && !row.try_get::<bool, _>("asked")?;
+            Some(AllowedBy {
+                says,
+                goes_on,
+                wish: wish.then(|| by.1.to_owned()),
+            })
+        }
+    };
     Ok(Some(SendingView {
-        allowed: allowed.map(|(says, goes_on)| AllowedBy { says, goes_on }),
+        allowed,
         id: row.try_get("id")?,
+        task: task.into(),
         named: named(&row)?,
         what: what(&row)?,
         state: match (number, &*state) {
@@ -445,20 +460,20 @@ fn may_follow(old: &SendingView, new: &NewSending) -> bool {
     }
 }
 
-/// `by` is the owner, or whose right counted, with its number.
+/// `by` is the owner, or whose right counted, with its number and the wish that it acts on.
 async fn insert(
     tx: &mut SqliteConnection,
     space: &str,
     id: &str,
     (task, artifact): (&str, Option<&str>),
     new: &NewSending,
-    (by, allowed_by): (&str, Option<i64>),
+    (by, allowed): (&str, Option<(i64, &str)>),
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
             files,author,title,request_title,text,credit,at,sent_by,commit_id,onto,joined,draft,opens,
-            confirms,operation,artifact,chose,shown,allowed_by,state)
-        VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+            confirms,operation,artifact,chose,shown,allowed_by,wish,state)
+        VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
     )
     .bind(space)
     .bind(id)
@@ -489,16 +504,18 @@ async fn insert(
     .bind(artifact)
     .bind(&new.chose)
     .bind(&new.shown)
-    .bind(allowed_by)
+    .bind(allowed.map(|(rule, _)| rule))
+    .bind(allowed.map(|(_, wish)| wish))
     .execute(tx)
     .await?;
     Ok(())
 }
 
 /// One that is written down, and nothing of it has left.
-fn begun(id: &str, what: NewSending, named: Option<String>) -> SendingView {
+fn begun((id, task): (&str, &str), what: NewSending, named: Option<String>) -> SendingView {
     SendingView {
         id: id.into(),
+        task: task.into(),
         what,
         named,
         state: SendingState::Sending,
@@ -518,7 +535,7 @@ fn begun(id: &str, what: NewSending, named: Option<String>) -> SendingView {
 
 async fn try_again(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE sendings SET state='sending', tries=tries+1, problem='', seen='', let_be=0
+        "UPDATE sendings SET state='sending', tries=tries+1, problem='', seen='', let_be=0, asked=0
         WHERE space=? AND id=?",
     )
     .bind(space)
@@ -665,20 +682,23 @@ impl Store {
             left: left.unwrap_or_default(),
             before,
             artifact,
-            ..begun(id, new, confirms)
+            ..begun((id, task), new, confirms)
         }))
     }
 
     /// The same without a tap, by a right that the owner gave. Only for a task of which nothing was sent
-    /// before. Everything that decides it is read in this step, so a crash cannot make it act twice, and
-    /// a right that ended a moment ago sends nothing. Gives nothing then.
+    /// before. `of` is what was selected, `wish` whose words `new` has, and `how` as in
+    /// [`crate::NewWish`]. All of that is compared in this step, so a crash cannot make it act twice, and
+    /// whatever changed a moment ago sends nothing. Gives nothing then.
     pub async fn send_by_rule(
         &self,
         space: &str,
-        task: &str,
+        of: &ToCreate,
         new: &NewSending,
-        held: Holds<'_>,
+        (wish, how): (Option<&str>, &str),
+        now: i64,
     ) -> Result<Option<SendingView>> {
+        let task = &*of.task;
         let mut tx = self.write().await?;
         let touches = Touches::Accepted(&new.result);
         if touches.refused(&mut tx, space).await?.is_some() {
@@ -687,30 +707,35 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(None);
         };
-        let any: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sendings WHERE space=? AND task=?)")
-                .bind(space)
-                .bind(task)
-                .fetch_one(&mut *tx)
-                .await?;
-        if any || new.onto.is_some() || !still_so(&mut tx, space, (&project, task), new).await? {
+        let same = new.onto.is_none()
+            && of.result == new.result
+            && if wish.is_some() {
+                of.wish.as_deref() == wish
+            } else {
+                of.is_new
+            }
+            && wishes::is_due(&mut tx, space, of).await?
+            && still_so(&mut tx, space, (&project, task), new).await?;
+        if !same {
             return Ok(None);
         }
-        let Some(rule) = wishes::holds(&mut tx, space, (&project, task), held).await? else {
+        let Some(rule) = wishes::right_for(&mut tx, space, of).await? else {
             return Ok(None);
         };
+        let wish = wishes::wish_of_rule(&mut tx, space, of, (wish, how), now).await?;
         let id = new_id(&mut tx, "w").await?;
-        let by = (&*rule.by, Some(rule.number));
+        let by = (&*rule.by, Some((rule.number, &*wish)));
         insert(&mut tx, space, &id, (task, None), new, by).await?;
         wishes::is_sent(&mut tx, space, task, &rule.by).await?;
         tx.commit().await?;
         let allowed = Some(AllowedBy {
             says: rule.says,
             goes_on: true,
+            wish: Some(wish),
         });
         Ok(Some(SendingView {
             allowed,
-            ..begun(&id, new.clone(), new.confirms.clone())
+            ..begun((&id, task), new.clone(), new.confirms.clone())
         }))
     }
 
@@ -743,6 +768,43 @@ impl Store {
         try_again(&mut tx, space, &old.id).await?;
         tx.commit().await?;
         Ok(Some(tried_again(old)))
+    }
+
+    /// The last question before Orchard asks for the pull request, after a push that can have taken
+    /// minutes. Of one that a right sends it says why that goes no further, and from here on a no of the
+    /// owner comes too late. Their own tap is never asked again.
+    pub async fn may_ask(
+        &self,
+        space: &str,
+        (id, tries): (&str, i64),
+    ) -> Result<std::result::Result<(), Stops>> {
+        let mut tx = self.write().await?;
+        type By = (String, String, Option<i64>, Option<String>, bool);
+        let by: Option<By> = sqlx::query_as(
+            "SELECT task, result, iif(rule_ended, NULL, allowed_by), wish, let_be FROM sendings
+            WHERE space=? AND id=? AND tries=? AND state='sending'",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(tries)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((task, result, rule, wish, false)) = by else {
+            return Ok(Err(Stops::Changed));
+        };
+        if let Some(rule) = rule {
+            let by = (rule, &*wish.unwrap_or_default());
+            if let Some(why) = wishes::stops(&mut tx, space, (&task, &result), by).await? {
+                return Ok(Err(why));
+            }
+        }
+        sqlx::query("UPDATE sendings SET asked=1 WHERE space=? AND id=?")
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(Ok(()))
     }
 
     /// Something speaks against going on with this one by the rule that sent it, so the owner decides.
@@ -799,9 +861,19 @@ impl Store {
             return Ok(Refusal::AskedFor.into());
         }
         try_again(&mut tx, space, &old.id).await?;
+        // From now on it is the owner's own, and what they said no to before counts no more.
+        wishes::take_back(&mut tx, space, task, tap.owner).await?;
+        sqlx::query("UPDATE sendings SET rule_ended=1 WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&old.id)
+            .execute(&mut *tx)
+            .await?;
         tap.record(&mut tx, &what, &old.id, Some(&project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(tried_again(old)))
+        Ok(Tapped::Done(SendingView {
+            allowed: None,
+            ..tried_again(old)
+        }))
     }
 
     /// The owner leaves one as it is that did not get to the end. `was` is what is known of it, and
@@ -1243,6 +1315,7 @@ mod tests {
         };
         for (request, may) in [(Some(false), true), (None, false), (Some(true), false)] {
             let old = SendingView {
+                task: String::new(),
                 id: "sending".into(),
                 what: new.clone(),
                 named: None,

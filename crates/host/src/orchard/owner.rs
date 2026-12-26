@@ -446,6 +446,7 @@ impl Orchard {
             });
         }
         shown.wish = self.wish_on_page(&view, &project).await?;
+        shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
         self.with_artifacts(shown).await
     }
 
@@ -2385,6 +2386,16 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn put_wish_away(&self, owner: &str, task: &str, away: PutWishAway) -> Reply<Task> {
+        self.put_a_wish_away(owner, task, away).await?;
+        self.full_task(task).await
+    }
+
+    async fn let_rule_count(&self, owner: &str, task: &str, again: LetRuleCount) -> Reply<Task> {
+        self.let_the_rule_count(owner, task, again).await?;
+        self.full_task(task).await
+    }
+
     async fn leave_out(&self, owner: &str, task: &str, leave: LeaveOut) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let shown = store::Rest {
@@ -2396,6 +2407,8 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &leave.request_id);
         did(self.store.leave_out(tap, task, &shown).await?)?;
         self.changed();
+        // With that all of the task can be accepted.
+        self.create_soon();
         self.full_task(task).await
     }
 

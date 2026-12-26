@@ -69,7 +69,14 @@ impl Orchard {
             (None, Some(artifact)) => RulePlace::Artifact(artifact),
             _ => return refuse("An exception is for a task or for an artifact.".into()),
         };
-        if new.action == CREATE {
+        let all = self.all_kinds().await?;
+        // To keep or take back a right always works, also if the kind is broken or gone.
+        let loosens = new.who.is_some_and(|who| who != WhoMay::Owner);
+        let creates = all
+            .named(&new.kind_id)
+            .is_some_and(|known| known.kind.creates.is_some());
+        // Another kind can have an action of its own with this name.
+        if loosens && creates && new.action == CREATE {
             return refuse(
                 "Who may open something new has its own setting, because that names the place and the \
                  author."
@@ -81,9 +88,6 @@ impl Orchard {
             RulePlace::Task(_) => Reach::Task,
             RulePlace::Artifact(_) => Reach::Artifact,
         };
-        let all = self.all_kinds().await?;
-        // To keep or take back a right always works, also if the kind is broken or gone.
-        let loosens = new.who.is_some_and(|who| who != WhoMay::Owner);
         let known = match loosens && !self.store.was_made(tap).await? {
             true => Some(all.usable(&new.kind_id)?),
             false => all.named(&new.kind_id),
