@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
+import { read } from "./api/paths.ts";
 import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
 import { useWalk } from "./frame/lines.ts";
@@ -14,7 +15,7 @@ import { Place } from "./ui/parts.tsx";
 import { go, href, usePlace } from "./ui/route.ts";
 import { choose, useClock, useSettings } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { focusOn, HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { focusOn, HostContext, VoiceContext, useDemo, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
 import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
@@ -53,7 +54,8 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
-  const steps = whereIs(path, work);
+  const kinds = useRead(path[0] === "kinds" && path[1] !== undefined ? read.kinds : undefined).value;
+  const steps = whereIs(path, work, kinds?.attached);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);

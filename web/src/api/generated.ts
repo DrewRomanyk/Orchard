@@ -369,6 +369,8 @@ export type ArchivedProject = {
   openTasks: number,
   /** All of its tasks. Deleting the project takes them along. */
   tasks: number,
+  /** Its tasks with work that is in no branch of the owner's repository. Deleting loses that. */
+  onlyHere: number,
   /** The pause that began with it. It goes on when the project is back. */
   pause: number,
   at: string,
@@ -1093,6 +1095,8 @@ export type DeleteProject = {
   pause: number,
   /** The name of the project, as the owner typed it. */
   name: string,
+  /** `ArchivedProject.onlyHere` on screen. */
+  onlyHere: number,
 };
 
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */

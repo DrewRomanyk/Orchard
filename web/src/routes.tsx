@@ -9,7 +9,7 @@ import { NewTaskPage } from "./screens/Ask.tsx";
 import { HandOverPage } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
-import { KindsPage } from "./screens/Kinds.tsx";
+import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, LeadTalkPage } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
 import { WriteTaskPage } from "./screens/NewTask.tsx";
@@ -65,17 +65,20 @@ const ROUTES = [
   route("accounts", () => <AccountsPage />),
   route("connected-tools", () => <SettingsPage section="connected-tools" />),
   route("packs", (_, query) => <PacksPage params={query} />),
-  route("kinds", () => <KindsPage />),
+  route("kinds", () => <SettingsPage section="kinds" />),
+  route("kinds/:kind", ({ kind }) => <KindPage key={kind} id={kind} />),
   route("settings", () => <SettingsPage />),
   route("settings/appearance", () => <SettingsPage section="appearance" />),
   route("settings/notifications", () => <SettingsPage section="notifications" />),
   route("settings/connected-tools", () => <SettingsPage section="connected-tools" />),
+  route("settings/kinds", () => <SettingsPage section="kinds" />),
   route("settings/projects", () => <SettingsPage section="projects" />),
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
 const PANELS: Record<string, { name: string; draw: (of: string) => ReactNode }> = {
   lead: { name: "The Lead", draw: (project) => <LeadPanel key={project} id={project} /> },
+  action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
 };
 

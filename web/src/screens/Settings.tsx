@@ -16,8 +16,9 @@ import { useHost, useRead, useStatus } from "../ui/use.ts";
 import { clock, stateWord, usualHours } from "../ui/words.ts";
 import { ArchivedProjects } from "./Archived.tsx";
 import { ConnectedToolsSection } from "./ConnectedTools.tsx";
+import { KindsSection } from "./Kinds.tsx";
 
-export type Section = "appearance" | "notifications" | "connected-tools" | "projects";
+export type Section = "appearance" | "notifications" | "connected-tools" | "kinds" | "projects";
 
 const SECTIONS: { label: string; to: string; section?: Section }[] = [
   { label: "Appearance", to: href(["settings", "appearance"]), section: "appearance" },
@@ -25,7 +26,7 @@ const SECTIONS: { label: string; to: string; section?: Section }[] = [
   { label: "Agents and plans", to: href(["accounts"]) },
   { label: "Connected tools", to: href(["connected-tools"]), section: "connected-tools" },
   { label: "Workflows", to: href(["packs"]) },
-  { label: "Artifact types", to: href(["kinds"]) },
+  { label: "Artifact types", to: href(["kinds"]), section: "kinds" },
   { label: "Projects", to: href(["settings", "projects"]), section: "projects" },
 ];
 
@@ -195,7 +196,7 @@ function Projects() {
 
 const PAGES: Record<Section, [title: string, page: () => ReactNode]> = {
   appearance: ["Appearance", Appearance], notifications: ["Notifications", Notifications],
-  "connected-tools": ["Connected tools", ConnectedToolsSection], projects: ["Projects", Projects],
+  "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], projects: ["Projects", Projects],
 };
 
 const HEADING = "font-sans text-xl font-bold tracking-tight";
