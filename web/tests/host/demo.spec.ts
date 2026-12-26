@@ -85,7 +85,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await page.getByRole("radio", { name: /^Tide/ }).check();
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
   await tap(page, "Hand it over and start the Lead");
-  await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
+  await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 
 /** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. */
