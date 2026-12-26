@@ -112,7 +112,7 @@ test("phases that start by themselves say what they start without, and whether t
   await orchard.open("tasks/t-logs");
   await page.getByText("Let phases start by themselves").click();
   const form = page.getByRole("main").locator("details").filter({ hasText: "Let phases start by themselves" });
-  await form.getByRole("group", { name: "With which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
+  await form.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
   const button = page.getByRole("button", { name: /^Let (it|them) start by/ });
   await expect(button).toHaveAttribute("aria-disabled", "false");
   build!.startsWithout = { says: UNSEEN, asksFirst: true };

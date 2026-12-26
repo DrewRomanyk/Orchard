@@ -190,7 +190,7 @@ test("the button says who starts, with room for the way, on a small phone with l
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await start.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(start).toContainText("An agent starts as soon as you tap.");
+  await expect(start).toContainText("Claude Code, through T3 Code, on your Claude plan.");
   const go = start.getByRole("button", { name: "Start with Claude Code, through T3 Code" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await start.boundingBox())!];

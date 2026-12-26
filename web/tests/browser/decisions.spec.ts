@@ -459,9 +459,9 @@ test("the owner brings in exactly what they read about", async ({ page, orchard 
   const { panel, bring, go } = await besideContinue(page, orchard, { commits: 1, conflicts: [], takenBack: ["scripts/drafts.py"] });
   await expect(panel).toContainText("No file conflicts. That does not prove that both work together");
   await expect(panel).toContainText("Somebody took work of this task out of the base branch again, in this file. If you bring them in, it is gone here too.");
-  await expect(panel).toContainText("The next one starts from save 2, ");
+  await expect(panel).toContainText("The next one starts from save 2.");
   await bring.check();
-  await expect(panel).toContainText("The next one starts from save 2 together with what others merged since, ");
+  await expect(panel).toContainText("The next one starts from save 2 together with what others merged since.");
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.newerBase = "bbbbbbb12345";
   orchard.mock.changed();
@@ -514,7 +514,7 @@ test("a change that was undone again still has to be read", async ({ page, orcha
   for (const pays of ["Your own card.", before]) {
     account.pays = pays;
     orchard.mock.changed();
-    await expect(page.getByText(`Who pays: ${pays}`)).toBeVisible();
+    await expect(page.getByRole("group", { name: "Which agent?" })).toContainText(pays);
   }
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("Codex");
   await page.getByRole("button", { name: "Start with Codex" }).click({ force: true });
@@ -1440,16 +1440,17 @@ test("one tap approves a design and lets its phases start, with the agent that s
   const tap = approve.getByRole("button", { name: "Approve and start" });
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
   await expect(approve.getByRole("button", { name: "Start later" })).toHaveAttribute("aria-disabled", "false");
-  await approve.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(approve).toContainText("start, one after the other, with Claude Code");
-  await expect(approve).toContainText("Your Claude plan. Each run uses its limits.");
+  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ }).check();
+  await expect(approve).toContainText("Claude Code, on your Claude plan.");
   // Nothing is spent before the owner decided that, and the approval waits for it.
   await expect(approve).toContainText("Nothing starts before you decide what Claude Code may spend.");
   await expect(tap).toHaveAttribute("aria-disabled", "false");
   await audit(page);
-  await approve.getByRole("radio", { name: /Codex/ }).check();
+  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
+  // That nobody can tell who is signed in to it stands with the account. It changes nothing about who pays.
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
-  await expect(approve).toContainText(whoever);
+  await expect(approve).toContainText("Codex, on your ChatGPT plan.");
+  await expect(approve).not.toContainText(whoever);
 
   // Another window took something back meanwhile.
   task.startsBefore = { number: 4, holds: false };
@@ -1462,14 +1463,13 @@ test("one tap approves a design and lets its phases start, with the agent that s
   Object.assign(claude!, { budget: "no_limit" });
   mock.nobodyNamed = true;
   mock.changed([], []);
-  await approve.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(approve).not.toContainText("Orchard cannot tell who is signed in");
+  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ }).check();
   await tap.click();
   await expect(approve).toContainText("The design is not approved yet. Choose another agent, or approve it and start later.");
   await expect(page.getByText("This tool does not say who is signed in at the moment.")).toBeVisible();
   expect(task.design.publication).toBeUndefined();
 
-  await approve.getByRole("radio", { name: /Codex/ }).check();
+  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
   await tap.click();
   await expect(page.getByText(`${first!.name} starts by itself with Codex.`).first()).toBeAttached();
   await expect(page.getByRole("main")).toContainText(whoever);
@@ -1485,7 +1485,8 @@ test("a project's agent stands beside the next approval, and the design can stil
   mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("tasks/t-guide?show=design");
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve).toContainText("with Codex, as soon as they can.");
+  await expect(approve).toContainText("Codex, low effort, on your ChatGPT plan. Change");
+  await expect(approve.getByText("low effort")).toHaveCount(1);
   await expect(approve.getByRole("radio")).toHaveCount(0);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(approve.getByRole("button", { name: "Approve and start" })).toHaveAttribute("aria-disabled", "false");

@@ -291,8 +291,9 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   await expect(start.getByText("Choose an agent first.")).toBeVisible();
   await expect(start.getByRole("radio", { name: /Antigravity/ })).toBeDisabled();
   await start.getByRole("radio", { name: /Codex/ }).check();
+  await expect(start).toContainText("Codex, on your ChatGPT plan.");
+  await start.getByText("Details", { exact: true }).click();
   await expect(start).toContainText("Design r1, approved");
-  await expect(start.getByRole("definition").filter({ hasText: "Your ChatGPT plan." })).toBeVisible();
   await expect(start).toContainText("No network, and none of your other tools.");
   orchard.mock.slow = 300;
   await start.getByRole("button", { name: "Start with Codex" }).dblclick();
@@ -311,8 +312,8 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next).toContainText("The last worker failed at");
-  await expect(next).toContainText("The next one starts from save 2, c90d224");
-  await expect(next.getByRole("radio", { name: /Codex/ })).toBeChecked();
+  await expect(next).toContainText("The next one starts from save 2.");
+  await expect(next).toContainText("Codex, on your ChatGPT plan. Change");
   const go = next.getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
 
