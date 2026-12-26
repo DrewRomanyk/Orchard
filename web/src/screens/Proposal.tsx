@@ -143,7 +143,7 @@ function InShort({ list: { tasks }, accounts, begins }: { list: Proposal; accoun
   return (
     <p>
       {on.length === 0 ? "Nothing starts by itself." : <>{on.length} of {tasks.length} {on.length === 1 ? "starts by itself" : "start by themselves"}, on <Inert text={both([...new Set(on)].map((id) => accountName(accounts, id)))} />.</>}
-      {" "}You decide <button type="button" className="link" onClick={() => focusOn("decide")}>at the end</button>.
+      {" "}You decide <button type="button" className="link touch:min-h-touch" onClick={() => focusOn("decide")}>at the end</button>.
     </p>
   );
 }

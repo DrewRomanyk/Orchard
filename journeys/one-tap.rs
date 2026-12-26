@@ -278,7 +278,7 @@ fn a_list_starts_what_its_tap_approved_or_waits_until_it_is_ready() {
     let more = accept_and_start(&orchard, &list, &["draft"], &agent);
     let (status, said) = orchard.refused(&accept, &more);
     let why = "“draft” cannot start by itself";
-    assert!(status == 409 && said.contains(why), "{status}: {said}");
+    assert!(status == 422 && said.contains(why), "{status}: {said}");
     let lists = orchard.get(&at("proposals"));
     assert_eq!(lists[0]["state"], "open", "nothing was created");
 

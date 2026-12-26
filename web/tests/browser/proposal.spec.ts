@@ -311,6 +311,7 @@ test("another usual agent is read first, and the Host refuses a tap that did not
   await orchard.open(AT);
   await expect(decide(page)).toContainText("2 of 3 start by themselves with Codex, gpt-small, on your ChatGPT plan.");
   // The page has not heard of it yet.
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
   usual(orchard, "acc-claude");
   await accept(page).click();
   await expect(decide(page).getByRole("alert")).toContainText("This has changed since the page showed it.");
