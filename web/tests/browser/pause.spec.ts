@@ -240,6 +240,35 @@ test("a start in a paused project lets that task go on, until the owner holds it
   await expect(amber).toHaveText(/^Keep long logs readable.*Build: ready to start/);
 });
 
+test("the tap that lets a task go on names every agent that then goes on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  approved(orchard, "t-logs");
+  mock.pause("prj-orchard");
+  await orchard.open("tasks/t-logs");
+  await expect(card(page)).toContainText("What you approved to start by itself then starts with Codex once it is ready.");
+  await expect(card(page)).not.toContainText("starts nothing");
+
+  await page.goto(`${orchard.url}#/tasks/t-aside`);
+  const go = card(page).getByRole("button", { name: "Let this task go on" });
+  await expect(card(page)).toContainText("That tap starts nothing.");
+  // Answered on another device while this page is open, so the tap means something else now.
+  const [phase] = mock.phase("t-aside-build");
+  Object.assign(phase, { status: "continue", goesOn: { number: 1001, accountId: "acc-claude", holds: true, says: "It goes on once the project does." } });
+  mock.changed(["t-aside"]);
+  await expect(card(page)).toContainText("Build then goes on with Claude Code.");
+  await expect(card(page)).not.toContainText("starts nothing");
+  await expect(changed(card(page))).toContainText("what goes on after your answer");
+  await expect(go).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  phase.goesOn!.stuck = "Claude Code has reached its limit for now.";
+  mock.changed(["t-aside"]);
+  await expect(card(page)).toContainText("Build then goes on with Claude Code, once it can.");
+  await card(page).getByRole("button", { name: "I read what changed" }).click();
+  await go.click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-aside/go-on", body: { pause: 1 } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("goes");
+});
+
 test("a page from before a pause starts nothing until its owner read about the pause", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs");

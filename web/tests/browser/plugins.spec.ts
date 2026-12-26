@@ -77,7 +77,19 @@ test("what an agent without a sandbox can reach stands before each start, also w
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start.getByRole("button", { name: "Change" })).toHaveAttribute("aria-expanded", "false");
-  await expect(start).toContainText(FULL);
+  for (const words of [FULL, NOT_YET]) await expect(start).toContainText(words);
+
+  await page.goto(`${orchard.url}#/tasks/t-guide?show=design`);
+  const approve = page.getByRole("region", { name: /^Approve r/ });
+  await expect(approve.getByRole("button", { name: "Change" })).toHaveAttribute("aria-expanded", "false");
+  for (const words of [FULL, NOT_YET]) await expect(approve).toContainText(words);
+
+  const list = mock.proposes();
+  for (const { starts } of list.tasks) if (starts) starts.accountId = account.id;
+  await page.goto(`${orchard.url}#/projects/prj-orchard/proposal`);
+  const starts = page.getByRole("group", { name: `Starts with ${account.name}` });
+  for (const words of [FULL, NOT_YET]) await expect(starts).toContainText(words);
+  await audit(page);
 
   const [asks, about] = [mock.request("req-keep")[0], mock.phase("t-aside-build")[0]];
   const [result] = mock.phase("t-late-build");

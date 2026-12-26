@@ -30,6 +30,9 @@ class Refused extends Error {
 /** The Host says this of every account whose agent needs a closed room. */
 const NO_START = "Orchard cannot start an agent in a closed room yet.";
 
+/** `Project.startsFrom`: another one for another base branch or another branch outside. */
+const branches = ({ base, upstream: at }: T.Project): string => JSON.stringify([base, at && [at.host, at.repository, at.branch]]);
+
 /** Like the Host, never more lines than this at once. */
 const LOG_PAGE = 500;
 const TALK = 100;
@@ -171,6 +174,7 @@ export class Mock {
   constructor(options: { live?: boolean; world?: World } = {}) {
     this.#live = options.live ?? false;
     this.world = options.world ?? story();
+    for (const project of this.world.projects) project.startsFrom = branches(project);
     this.home = new Home(this.world);
     this.threads = new Threads(this.world.threads, this.world.owner);
     this.artifacts = new Artifacts((error, message) => new Refused(error, message), ({ tasks, projects, artifacts }) => this.changed(tasks, projects, [], artifacts), (task) => this.world.tasks.find((one) => one.id === task)?.projectId ?? "");
@@ -1694,6 +1698,7 @@ export class Mock {
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
     const id = `prj-${randomUUID()}`;
     const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
+    project.startsFrom = branches(project);
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;
@@ -1987,14 +1992,15 @@ export class Mock {
   }
 
   /** What was on screen beside a yes that lets something start later. */
-  #asSeen(task: T.Task, phases: T.SeenWorker[], { pause, pace }: { pause?: number; pace?: number }): void {
-    const { paused } = this.project(task.projectId);
+  #asSeen(task: T.Task, phases: T.SeenWorker[], { pause, pace, startsFrom }: { pause?: number; pace?: number; startsFrom?: string }): void {
+    const { paused, startsFrom: from } = this.project(task.projectId);
+    if (startsFrom !== undefined && startsFrom !== from) throw outdated("The branches that this project's work starts from changed after this was shown.");
     const ran = (id: string) => task.phaseDetails.find((p) => p.id === id)?.run?.generation ?? 0;
     if (paused?.number !== pause || (paused && task.pace !== pace) || phases.some(({ phaseId, generation }) => ran(phaseId) !== generation)) throw outdated("This has changed since the page showed it. Look at it again.");
   }
 
-  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace }: T.ByItself): void {
-    this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }) });
+  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom }: T.ByItself): void {
+    this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), ...(startsFrom !== undefined && { startsFrom }) });
     const phaseIds = phases.map(({ phaseId }) => phaseId);
     const known = task.startsBefore ?? { number: 0, holds: false };
     if (known.number !== before.number || known.holds !== before.holds) throw outdated("What starts by itself was changed after this was shown.");
@@ -2229,7 +2235,25 @@ export class Mock {
       if (all.length) project.olderChecks = all;
     }
     Object.assign(project, { name, base, checks });
+    this.#startsElsewhere(project);
     this.changed([], [project.id]);
+  }
+
+  /** Whatever the owner let start later was for the branches that they read about. */
+  #startsElsewhere(project: T.Project): void {
+    const now = branches(project);
+    if (project.startsFrom === now) return;
+    project.startsFrom = now;
+    const why = "you changed where its project's work starts";
+    for (const task of this.world.tasks.filter((one) => one.projectId === project.id)) {
+      this.#endStarts(task, why);
+      for (const { goesOn } of task.phaseDetails) {
+        if (!goesOn?.holds) continue;
+        Object.assign(goesOn, { holds: false, says: `It does not go on by itself any more, because ${why}.` });
+        delete goesOn.stuck;
+      }
+      this.changed([task.id]);
+    }
   }
 
   /** `check_how_to_try` of the Host, with its words. */
@@ -2258,6 +2282,7 @@ export class Mock {
     if (upstream?.branch === "nowhere") throw new Refused("invalid", `The branch nowhere at ${upstream.host}/${upstream.repository} could not be read: couldn't find remote ref refs/heads/nowhere`);
     if (upstream) project.upstream = { ...upstream, readAt: iso() };
     else delete project.upstream;
+    this.#startsElsewhere(project);
     this.changed([], [project.id]);
   }
 

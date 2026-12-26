@@ -153,7 +153,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details+details]:-mt-4">
               <Place id="task" />
               {dropped && <Dropped task={task} />}
-              <PausedTask task={task} project={project} />
+              <PausedTask task={task} project={project} accounts={view.accounts} />
               {above && task.design.edit && !dropped && (
                 <p className="note">r{task.design.latest.number} of the design waits for you. The work goes on with r{task.design.publication?.revision} until then. <a href={place("design")}>Read it</a></p>
               )}
