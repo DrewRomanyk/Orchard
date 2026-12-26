@@ -544,7 +544,11 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
         store::SendingState::Opened {
-            number, as_sent, ..
+            number,
+            as_sent,
+            draft,
+            by_us,
+            ..
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
@@ -553,9 +557,22 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
                     what.branch
                 )
             });
+            let other = (what.onto.is_none() && *draft != what.draft).then(|| {
+                let (was, sent) = match draft {
+                    true => ("a draft", "you did not send it as one"),
+                    false => ("no draft", "you sent it as one"),
+                };
+                format!("It was {was} when Orchard first saw it, and {sent}.")
+            });
             let unasked =
                 unasked.map(|why| format!("Orchard cannot ask how it stands now. {}", ended(why)));
-            let says: Vec<_> = changed.into_iter().chain(unasked).collect();
+            let theirs = (!by_us).then(|| {
+                "Somebody else may have opened it, so look at it first. What you allowed counts for \
+                 it only once you say that it belongs here."
+                    .to_owned()
+            });
+            let says = changed.into_iter().chain(other).chain(theirs);
+            let says: Vec<_> = says.chain(unasked).collect();
             let says = (!says.is_empty()).then(|| says.join(" "));
             (SendingState::Opened, Some(*number), says)
         }
@@ -616,12 +633,15 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
             }),
             _ => None,
         },
-        // Put together here, so that no answer from outside leads the owner anywhere else.
-        address: number
-            .or(what.onto)
-            .map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
+        address: (number.or(what.onto))
+            .map(|number| super::sending::address(&what.host, &what.repository, number)),
         number: number.or(what.onto),
         onto: what.onto.is_some(),
+        draft: what.draft,
+        // Only who knows the kinds can tell.
+        not_linked: false,
+        artifact_id: one.artifact.clone(),
+        becomes: None,
         host: what.host.clone(),
         repository: what.repository.clone(),
         base: what.base.clone(),
@@ -1207,6 +1227,7 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
         host: of.host.clone(),
         repository: of.repository.clone(),
         branch: of.branch.clone(),
+        opens: of.opens.clone(),
         read_at: asked.read_at.map(moment),
         problem: (asked.problem.as_ref())
             .map(|(_, why)| why.clone())

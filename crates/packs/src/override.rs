@@ -140,7 +140,7 @@ struct LimitFile {
 
 /// A text of the owner for this kind, if nothing in it is wrong now.
 pub fn read_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
-    let over = parse_override(kind, text)?;
+    let over = parse_override(&kind.name, text)?;
     let all = rests(kind, &over);
     match all.is_empty() {
         true => Ok(over),
@@ -166,7 +166,7 @@ pub fn rests(kind: &Kind, over: &Override) -> Vec<Misfit> {
 
 /// The same without a look at whether it fits. It was read before, and its kind can have changed. So
 /// nothing here may depend on what is in the kind, or an update could make all of it unreadable.
-pub fn parse_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
+pub fn parse_override(kind: &str, text: &str) -> Result<Override, Vec<NoFit>> {
     let whole = |why: String| {
         let at = why.rfind(" at line ").map(|at| &why[at + 4..]);
         let line = at.and_then(|at| at.split(' ').nth(1));
@@ -189,8 +189,8 @@ pub fn parse_override(kind: &Kind, text: &str) -> Result<Override, Vec<NoFit>> {
     check(&["format"], check_format(file.format));
     check(
         &["kind"],
-        ensure(file.kind == kind.name, || {
-            format!("It is for another kind than `{}`", kind.name)
+        ensure(file.kind == kind, || {
+            format!("It is for another kind than `{kind}`")
         }),
     );
     check(

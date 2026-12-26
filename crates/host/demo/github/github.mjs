@@ -163,7 +163,18 @@ function merge(pull) {
   return { before, sha };
 }
 
+function begun({ title, body, head, base, draft }) {
+  const all = read();
+  const numbers = all.pulls.filter(({ repository }) => repository === CRUMB).map(({ number }) => number);
+  const pull = { ...opened, pushed: Date.now(), repository: CRUMB, number: Math.max(...numbers) + 1, by: "you", title, body, head, base, isDraft: Boolean(draft) };
+  const shown = forOrchard(pull);
+  all.pulls.push(pull);
+  write(all);
+  return shown;
+}
+
 export async function send(_host, method, path, body) {
+  if (method === "POST" && path === `/repos/${CRUMB}/pulls`) return begun(body);
   const atAcme = bot.send(method, path, body);
   if (atAcme) return atAcme;
   const all = read();
@@ -212,7 +223,7 @@ export async function send(_host, method, path, body) {
 }
 
 const forOrchard = (pull) => ({
-  number: pull.number, state: pull.state === "OPEN" ? "open" : "closed", title: pull.title, body: pull.body, user: { login: pull.by },
+  number: pull.number, node_id: idOf(pull), html_url: link(pull), draft: pull.isDraft, state: pull.state === "OPEN" ? "open" : "closed", title: pull.title, body: pull.body, user: { login: pull.by },
   merged_at: pull.merged?.at ?? null, merge_commit_sha: pull.merged?.sha ?? null,
   head: { sha: newest(pull), ref: pull.head, repo: { full_name: pull.fork ?? pull.repository } },
   base: { ref: pull.base, repo: { full_name: pull.repository } },
@@ -228,14 +239,7 @@ export function rest(method, path, query, body) {
   if (isPlace && !number && method === "GET") {
     return pulls.filter((pull) => `${(pull.fork ?? pull.repository).split("/")[0]}:${pull.head}` === query.head).map(forOrchard);
   }
-  if (isPlace && !number && method === "POST") {
-    const { title, body: text, head, base } = body;
-    const pull = { ...opened, repository: CRUMB, number: Math.max(...pulls.map(({ number }) => number)) + 1, by: "you", title, body: text, head, base };
-    const shown = forOrchard(pull);
-    all.pulls.push(pull);
-    write(all);
-    return shown;
-  }
+  if (isPlace && !number && method === "POST") return begun(body);
   const pull = pulls.find((one) => String(one.number) === number);
   if (!pull) throw new Refused("Not Found (HTTP 404)");
   if (commits) return git("rev-list", "--reverse", `${target(pull)}..${newest(pull)}`).split("\n").map((sha) => ({ sha }));

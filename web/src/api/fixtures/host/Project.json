@@ -93,6 +93,7 @@
     "upstream": {
       "branch": "main",
       "host": "github.com",
+      "opens": "gh",
       "problem": "The branch could not be read.",
       "problemSince": "2026-12-21T22:20:00Z",
       "readAt": "2026-12-21T22:20:00Z",
@@ -193,6 +194,7 @@
     "upstream": {
       "branch": "main",
       "host": "github.com",
+      "opens": "gh",
       "problem": "The branch could not be read.",
       "problemSince": "2026-12-21T22:20:00Z",
       "readAt": "2026-12-21T22:20:00Z",
@@ -276,6 +278,7 @@
     "upstream": {
       "branch": "main",
       "host": "github.com",
+      "opens": "gh",
       "problem": "The branch could not be read.",
       "problemSince": "2026-12-21T22:20:00Z",
       "readAt": "2026-12-21T22:20:00Z",

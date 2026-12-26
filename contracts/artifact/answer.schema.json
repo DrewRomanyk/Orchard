@@ -318,7 +318,7 @@
               "maxLength": 200
             },
             "made": {
-              "description": "Another artifact of this kind that came of it.",
+              "description": "Another artifact of this kind that came of it. Required after `create`.",
               "type": "object",
               "additionalProperties": false,
               "required": [
@@ -339,7 +339,7 @@
                   "$ref": "#/$defs/link"
                 },
                 "place": {
-                  "description": "Where it is, with its server. Only for a kind that has `place`.",
+                  "description": "Where it is, with its server. Only for a kind that has `place`, or after `create`. There it is required: the place that the question named.",
                   "$ref": "#/$defs/text",
                   "maxLength": 300
                 }

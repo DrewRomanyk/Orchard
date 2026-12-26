@@ -148,11 +148,13 @@ fn look_at_all(
     (each, last.filter(|_| all_failed))
 }
 
-/// What a kind's program finds in its environment, and nothing else.
+/// What a kind's program finds in its environment, and nothing else. With the two folders its `gh` has
+/// the same sign-in as the one that Orchard pushes with.
 fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
     let own = |name: &str| env::var(name).ok().map(|value| (name.to_owned(), value));
     let mut all = vec![("PATH".to_owned(), path.to_owned())];
-    all.extend(["HOME", "TMPDIR", "LANG"].into_iter().filter_map(own));
+    let names = ["HOME", "TMPDIR", "LANG", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"];
+    all.extend(names.into_iter().filter_map(own));
     all.extend(token.map(|token| ("ORCHARD_TOKEN".into(), token.into())));
     all
 }
@@ -634,6 +636,13 @@ impl Orchard {
 
     /// What is linked to a task, and what its phases wait for.
     pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+        if let Some(sent) = &mut task.pull_request
+            && sent.stands == Some(Stands::Open)
+            && sent.artifact_id.is_none()
+            && let Some(address) = &sent.address
+        {
+            sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
+        }
         let id = &task.summary.id;
         let linked = self.store.news_of_task(SPACE, id).await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
@@ -976,7 +985,8 @@ mod tests {
             let all = environment("/bin", token).into_iter();
             all.map(|(name, _)| name).collect()
         };
-        let allowed = ["PATH", "HOME", "TMPDIR", "LANG", "ORCHARD_TOKEN"];
+        let own = ["PATH", "HOME", "TMPDIR", "LANG", "ORCHARD_TOKEN"];
+        let allowed = [&own[..], &["XDG_CONFIG_HOME", "GH_CONFIG_DIR"]].concat();
         for (token, has) in [(None, false), (Some("made-up"), true)] {
             let names = names(token);
             assert!(names.iter().all(|name| allowed.contains(&&**name)));

@@ -118,7 +118,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 | `POST /api/tasks/:id/leave-out` | `rest` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
-| `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` |
+| `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` `draft` |
 | `POST /api/tasks/:id/pull-request/finish` | `shown` | |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 

@@ -39,8 +39,7 @@ macro_rules! kind {
 
 const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
-const PULL_REQUEST: &[(&str, &str)] =
-    kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "panel.html");
+const PULL_REQUEST: &[(&str, &str)] = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
 /// The one of a task in Tide.
 const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
 const GITHUB: &[(&str, &str)] = files!("github": "github.mjs" "bot.mjs");

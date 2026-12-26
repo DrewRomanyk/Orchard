@@ -124,7 +124,7 @@ for (const decision of ["accept", "send back"]) {
     // The phase was sent to GitHub once and reopened since.
     task.pullRequest = {
       shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "closed", resultId: "res-older", host: "github.com", repository: "tide/timer",
-      base: "next", branch: "orchard/t-late", commit: "8fb29250", title: "Late saves", sentAt: "2026-12-20T10:00:00Z", left: [], changed: false, onto: false, number: 7,
+      base: "next", branch: "orchard/t-late", commit: "8fb29250", title: "Late saves", sentAt: "2026-12-20T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, number: 7,
     };
     // Without a phase in the address the page goes to the next one by itself, so the card of the result is gone.
     await orchard.open("tasks/t-late");

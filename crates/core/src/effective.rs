@@ -134,6 +134,13 @@ impl Override {
             .map(|(_, overlay)| overlay)
     }
 
+    /// Whether the owner hid an action of this name there, also if its kind has none any more.
+    pub fn hides(&self, name: &str, place: &str) -> bool {
+        let layers = self.layers(Place::At(place)).into_iter().rev();
+        let mut said = layers.filter_map(|(_, overlay)| overlay.actions.get(name)?.hide);
+        said.next().unwrap_or(false)
+    }
+
     /// The widest one first.
     fn layers(&self, place: Place<'_>) -> Vec<(Layer, &Overlay)> {
         let of_place = match place {
@@ -372,6 +379,8 @@ impl PartState {
 #[derive(Clone, Copy, Debug)]
 pub struct OfKind<'a> {
     pub actions: &'a [Action],
+    /// How it opens a new one. It is not among the actions, because those are for what is there.
+    pub creates: Option<&'a Action>,
     pub fields: &'a [Titled],
     /// Each with the value that counts if the owner says none.
     pub settings: &'a [(Input, Value)],
@@ -381,6 +390,8 @@ pub struct OfKind<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resolved {
     pub actions: Vec<Effective>,
+    /// How the kind opens a new one here, if it can and the owner did not hide it.
+    pub creates: Option<Effective>,
     /// What they would be, but nobody can reach them there.
     pub hidden: Vec<Effective>,
     /// With the owner's words for them.
@@ -390,8 +401,13 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// With the one that opens something new.
+    pub fn all(&self) -> impl Iterator<Item = &Effective> {
+        self.actions.iter().chain(&self.creates)
+    }
+
     pub fn action(&self, name: &str) -> Option<&Effective> {
-        self.actions.iter().find(|one| one.name == name)
+        self.all().find(|one| one.name == name)
     }
 }
 
@@ -406,7 +422,8 @@ pub fn resolve(kind: OfKind<'_>, over: Option<&Override>, place: Place<'_>) -> R
     let differ: Values = differ
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
-    let of_kind: Vec<_> = kind.actions.iter().map(|one| &*one.name).collect();
+    let own_ones: Vec<_> = kind.actions.iter().chain(kind.creates).collect();
+    let of_kind: Vec<_> = own_ones.iter().map(|one| &*one.name).collect();
     let own: BTreeSet<_> = (layers.iter())
         .flat_map(|(_, overlay)| overlay.actions.keys().map(String::as_str))
         .filter(|name| !of_kind.contains(name))
@@ -422,6 +439,9 @@ pub fn resolve(kind: OfKind<'_>, over: Option<&Override>, place: Place<'_>) -> R
         .collect();
     let all = said.iter().map(|one| {
         let mut action = one.resulting(kind, &said);
+        if let Some(why) = kind.creates.and_then(|creates| one.no_create(creates)) {
+            action.rests = Some(why);
+        }
         action.changed |= !differ.is_empty();
         action.settings.clone_from(&differ);
         if action.rests.is_none()
@@ -441,8 +461,12 @@ pub fn resolve(kind: OfKind<'_>, over: Option<&Override>, place: Place<'_>) -> R
     });
     let (hidden, actions): (Vec<_>, Vec<_>) = all.partition(|(hide, _)| *hide);
     let actions_of = |all: Vec<(bool, Effective)>| all.into_iter().map(|(_, one)| one).collect();
+    let mut actions: Vec<Effective> = actions_of(actions);
+    let is_new = |one: &mut Effective| kind.creates.is_some_and(|new| new.name == one.name);
+    let creates = actions.extract_if(.., is_new).next();
     Resolved {
-        actions: actions_of(actions),
+        actions,
+        creates,
         hidden: actions_of(hidden),
         fields: fields(kind.fields, &layers),
         settings,
@@ -548,7 +572,8 @@ impl<'a> Said<'a> {
 
     /// `all` is what is said about every action here.
     fn resulting(&self, kind: OfKind<'_>, all: &[Self]) -> Effective {
-        let named = |name: &str| kind.actions.iter().find(|one| one.name == name);
+        let own_ones = kind.actions.iter().chain(kind.creates);
+        let named = |name: &str| own_ones.clone().find(|one| one.name == name);
         let replaced = named(self.name).filter(|_| self.does != self.name);
         let runs = named(self.does);
         let mut one = of_kind(&runs.or(replaced).cloned().unwrap_or_default());
@@ -591,6 +616,31 @@ impl<'a> Said<'a> {
             one.meets(replaced);
         }
         one
+    }
+
+    /// Why this cannot be, because `creates` opens what is not there yet.
+    fn no_create(&self, creates: &Action) -> Option<String> {
+        let name = &*creates.name;
+        if self.name != name {
+            let why = || format!("`{name}` opens something new, so no other action can run it.");
+            return (self.does == name).then(why);
+        }
+        let version = |value: &&Value| matches!(value, Value::Text(text) if text.contains(VERSION));
+        if self.does != name {
+            Some(format!(
+                "`{name}` opens something new, so nothing else can stand in for it."
+            ))
+        } else if self.who.is_some_and(|choice| choice.who != Who::Owner) {
+            Some(format!(
+                "Only your own tap can open something new, so `who` of `{name}` can only be the owner."
+            ))
+        } else if self.with.values().chain(self.starts.values()).any(version) {
+            Some(format!(
+                "Nothing is there before `{name}`, so {VERSION} stands for nothing."
+            ))
+        } else {
+            None
+        }
     }
 
     /// Makes a request of it, if the owner said how to tell what became of it.
@@ -1078,7 +1128,8 @@ pub fn misfits(kind: OfKind<'_>, over: &Override) -> Vec<Misfit> {
                 let said = of.actions.get(name);
                 said.is_some_and(|said| said.does.is_some())
             };
-            let is_there = kind.actions.iter().any(|one| one.name == *name)
+            let mut own_ones = kind.actions.iter().chain(kind.creates);
+            let is_there = own_ones.any(|one| one.name == *name)
                 || runs_something(overlay)
                 || runs_something(&over.defaults);
             let why = no_such_action(name);
@@ -1087,7 +1138,8 @@ pub fn misfits(kind: OfKind<'_>, over: &Override) -> Vec<Misfit> {
             }
         }
         let here = resolve(kind, Some(over), place);
-        for one in here.actions.into_iter().chain(here.hidden) {
+        let all = here.actions.into_iter().chain(here.creates);
+        for one in all.chain(here.hidden) {
             if let Some(why) = one.rests
                 && told.insert((one.name.clone(), why.clone()))
             {
@@ -1227,6 +1279,7 @@ mod tests {
     fn there(actions: &[Action], over: Option<&Override>, place: Place<'_>) -> Vec<Effective> {
         let kind = OfKind {
             actions,
+            creates: None,
             fields: &fields(),
             settings: &[],
         };
@@ -1241,6 +1294,7 @@ mod tests {
     fn why(over: &Override) -> Vec<(String, String)> {
         let kind = OfKind {
             actions: &kind(),
+            creates: None,
             fields: &fields(),
             settings: &[],
         };
@@ -1806,6 +1860,7 @@ mod tests {
         let at = |over: Option<&Override>, place| {
             let kind = OfKind {
                 actions: &kind(),
+                creates: None,
                 fields: &fields(),
                 settings: &column,
             };
@@ -1827,5 +1882,86 @@ mod tests {
         let over = Some(&over);
         assert_eq!(at(over, Place::Unknown), is("Code Review", "Code Review"));
         assert_eq!(at(over, Place::At("tickets/shop")), is("QA", "QA"));
+    }
+
+    /// It opens something new, so the only place is the one where it will be.
+    #[test]
+    fn a_new_one_is_opened_as_the_owner_wants_it_there_and_only_by_their_tap() {
+        let create = Action {
+            name: "create".into(),
+            title: "Open it".into(),
+            inputs: vec![input("text", Type::LongText), input("draft", Type::YesNo)],
+            ..Action::default()
+        };
+        let (actions, fields) = (kind(), fields());
+        let kind = OfKind {
+            actions: &actions,
+            creates: Some(&create),
+            fields: &fields,
+            settings: &[],
+        };
+        let says = |name: &str, one: OfAction| Override {
+            places: [("acme/site".into(), overlay(&[(name, one)]))].into(),
+            ..Override::default()
+        };
+        let draft = [("draft".to_owned(), Value::YesNo(true))];
+        let drafts = OfAction {
+            with: draft.into(),
+            who: Some(may(Who::Owner)),
+            ..OfAction::default()
+        };
+        let over = says("create", drafts.clone());
+        assert_eq!(misfits(kind, &over), []);
+        let at = |over: &Override, place| resolve(kind, Some(over), place);
+        for (place, fixed, changed, may_differ) in [
+            (Place::At("Acme/Site"), 1, true, false),
+            (Place::At("acme/shop"), 0, false, false),
+            (Place::Everywhere, 0, false, false),
+            (Place::Unknown, 0, false, true),
+        ] {
+            let all = at(&over, place);
+            assert!(all.actions.iter().all(|one| one.name != "create"));
+            let new = all.creates.expect("it can open one");
+            let is = (new.fixed.len(), new.changed, new.may_differ);
+            assert_eq!(is, (fixed, changed, may_differ), "{place:?}");
+        }
+        let hidden = OfAction {
+            hide: Some(true),
+            ..OfAction::default()
+        };
+        let hidden = says("create", hidden);
+        assert_eq!(at(&hidden, Place::At("acme/site")).creates, None);
+        assert_eq!(at(&hidden, Place::At("acme/site")).hidden.len(), 1);
+        assert!(at(&hidden, Place::At("acme/shop")).creates.is_some());
+        assert!((at(&hidden, Place::Unknown).creates).is_some_and(|one| one.may_differ));
+
+        let lets = |who| OfAction {
+            who: Some(may(who)),
+            ..drafts.clone()
+        };
+        let mut asks = drafts.clone();
+        asks.later.happened = Some(yes("open"));
+        for (name, one, why) in [
+            ("create", runs("comment", &[]), "stand in for it"),
+            ("open", runs("create", &[]), "no other action"),
+            ("comment", runs("create", &[]), "no other action"),
+            ("create", lets(Who::Worker), "Only your own tap"),
+            ("create", lets(Who::ByItself), "Only your own tap"),
+            (
+                "create",
+                runs("create", &[("text", "At {version}")]),
+                "stands for nothing",
+            ),
+            ("create", asks, "no `later`"),
+        ] {
+            let over = says(name, one);
+            let all = misfits(kind, &over);
+            assert!(all.len() == 1 && all[0].why.contains(why), "{all:?}");
+            let here = at(&over, Place::At("acme/site"));
+            assert_eq!(
+                here.action(name).and_then(|one| one.rests.as_ref()),
+                Some(&all[0].why)
+            );
+        }
     }
 }

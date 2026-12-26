@@ -31,7 +31,7 @@ pub(super) struct Different {
 
 impl Different {
     pub fn of(kind: &packs::Kind, view: OverrideView) -> Self {
-        let says = parse_override(kind, &view.text).map_err(|why| {
+        let says = parse_override(&kind.name, &view.text).map_err(|why| {
             let why = said(why).into_iter().map(|one| one.why);
             format!(
                 "What is different for you cannot be read any more: {}. Change it in Settings.",
@@ -142,14 +142,14 @@ fn differences(known: &Known, was: &Resolved, now: &Resolved, place: Place<'_>) 
             continue;
         }
         let title = was.action(&one.name).map(|one| &one.title);
-        let title = title.or(kind.action(&one.name).map(|own| &own.title));
+        let title = title.or(kind.described(&one.name).map(|own| &own.title));
         let title = title.unwrap_or(&one.title);
         say(format!(
             "Nobody can see or trigger “{title}”, not even you."
         ));
     }
     // One that rests does nothing, and stands under the reasons for that.
-    for action in now.actions.iter().filter(|one| one.rests.is_none()) {
+    for action in now.all().filter(|one| one.rests.is_none()) {
         let before = was.action(&action.name);
         if before.is_some_and(|before| before.is_like(action)) {
             continue;
@@ -179,7 +179,7 @@ fn itself(
     say: &mut dyn FnMut(String),
 ) {
     let title = &action.title;
-    let own = kind.action(&action.name);
+    let own = kind.described(&action.name);
     let runs = kind.action(&action.runs);
     let runs = runs.map_or(&action.runs, |runs| &runs.title);
     let fixed = action.fixed.iter().map(|(input, value)| {
@@ -233,7 +233,7 @@ fn itself(
         _ => {}
     }
     let was = same.map(|same| &same.says);
-    let of_kind = kind.action(&action.runs).map(|runs| &runs.says);
+    let of_kind = kind.described(&action.runs).map(|runs| &runs.says);
     if was.or(of_kind) != Some(&action.says) {
         say(format!("“{title}” says: {}", action.says));
     }

@@ -212,10 +212,25 @@
       ]
     }
   ],
+  "creates": {
+    "from": "commit",
+    "title": "Open a pull request",
+    "says": "Opens it from the accepted commit, which Orchard has pushed.",
+    "input": [
+      { "name": "title", "title": "Title", "type": "text" },
+      { "name": "text", "title": "Text", "type": "long_text" },
+      { "name": "draft", "title": "As a draft", "type": "yes_no" }
+    ],
+    "changes": "A pull request with the title {title} is open.",
+    "risk": "Mails about it cannot be taken back.",
+    "seenByOthers": true,
+    "canBeUndone": false
+  },
   "moments": ["result_accepted"],
   "reaches": [
     "Reads pull requests on github.com, and on each other GitHub that you link one from.",
     "Changes a pull request there only for an action that was allowed.",
+    "Opens a pull request in the repository of your project only when you tap that in Orchard.",
     "Asks gh for the sign-in of another GitHub than github.com, and sends each sign-in only to its own GitHub.",
     "If gh keeps that sign-in in the keyring of the computer, the program may not reach it. Then sign in with: gh auth login --hostname <its name> --insecure-storage",
     "Writes no file."

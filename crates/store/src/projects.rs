@@ -302,8 +302,12 @@ impl Store {
         new: Option<&UpstreamView>,
         was: Option<&UpstreamView>,
     ) -> Result<Tapped<()>> {
-        let words =
-            |one: Option<&UpstreamView>| one.map(|u| json(&(&u.host, &u.repository, &u.branch)));
+        let words = |one: Option<&UpstreamView>| {
+            one.map(|u| match &u.opens {
+                None => json(&(&u.host, &u.repository, &u.branch)),
+                Some(opens) => json(&(&u.host, &u.repository, &u.branch, opens)),
+            })
+        };
         let what = json(&("upstream", project, words(new), words(was)));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -328,14 +332,15 @@ impl Store {
             .await?;
         if let Some(new) = new {
             sqlx::query(
-                "INSERT INTO upstreams(space,project,kind,host,repository,branch)
-                VALUES (?,?,'github',?,?,?)",
+                "INSERT INTO upstreams(space,project,kind,host,repository,branch,opens)
+                VALUES (?,?,'github',?,?,?,?)",
             )
             .bind(tap.space)
             .bind(project)
             .bind(&new.host)
             .bind(&new.repository)
             .bind(&new.branch)
+            .bind(&new.opens)
             .execute(&mut *tx)
             .await?;
         }

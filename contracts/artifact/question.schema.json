@@ -236,6 +236,50 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["format", "question", "place", "commit", "input", "operation"],
+      "properties": {
+        "format": { "const": 1 },
+        "question": { "const": "create" },
+        "place": {
+          "description": "The host and the repository, such as `github.com/acme/site`.",
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        },
+        "commit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "branch", "base"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})(?![\\s\\S])" },
+            "branch": { "description": "Orchard has pushed the commit to it already.", "$ref": "#/$defs/text", "maxLength": 300 },
+            "base": { "description": "The branch that it is to be merged into.", "$ref": "#/$defs/text", "maxLength": 300 }
+          }
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title", "text", "draft"],
+          "properties": {
+            "title": { "$ref": "#/$defs/text", "maxLength": 256 },
+            "text": { "type": "string", "maxLength": 65536 },
+            "draft": { "type": "boolean" }
+          }
+        },
+        "operation": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count at the place.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/value" }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": [
         "format",
         "question",

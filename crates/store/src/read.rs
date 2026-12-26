@@ -116,6 +116,9 @@ pub struct HowToTry {
     pub note: String,
 }
 
+/// GitHub's own program. No kind has this name, because each has a slash in it.
+pub const GH: &str = "gh";
+
 /// A branch on GitHub, or on a GitHub of a company.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpstreamView {
@@ -123,6 +126,8 @@ pub struct UpstreamView {
     /// The owner and the name, such as `tide/timer`.
     pub repository: String,
     pub branch: String,
+    /// Who opens its pull requests, if the owner chose that: the name of a kind, or [`GH`].
+    pub opens: Option<String>,
 }
 
 /// The checks that count for a task while the project has others.
@@ -625,16 +630,18 @@ pub(crate) async fn upstream(
     space: &str,
     project: &str,
 ) -> Result<Option<UpstreamView>> {
-    let row: Option<(String, String, String)> =
-        sqlx::query_as("SELECT host,repository,branch FROM upstreams WHERE space=? AND project=?")
-            .bind(space)
-            .bind(project)
-            .fetch_optional(tx)
-            .await?;
-    Ok(row.map(|(host, repository, branch)| UpstreamView {
+    let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT host,repository,branch,opens FROM upstreams WHERE space=? AND project=?",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_optional(tx)
+    .await?;
+    Ok(row.map(|(host, repository, branch, opens)| UpstreamView {
         host,
         repository,
         branch,
+        opens,
     }))
 }
 

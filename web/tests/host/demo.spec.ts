@@ -111,10 +111,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await tap(page, "Open a pull request…");
   await tap(page, "Send it to tide/crumb");
   await expect(main.getByText("#8 at tide/crumb")).toBeVisible();
-  await main.getByText("Add an artifact").click();
-  await page.getByLabel("Paste a link or a path").fill("https://github.com/tide/crumb/pull/8");
-  await tap(page, "Look what it is");
-  await tap(page, "Add it to this task");
+  await main.getByRole("link", { name: "Bake more than one loaf" }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.

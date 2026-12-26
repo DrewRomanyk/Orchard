@@ -15,7 +15,7 @@ use orchard_core::{
     },
     effective::{Effective, Layer, Override, Place, Resolved, resolve, same_as},
 };
-use orchard_packs::{self as packs, Invalid, json_of};
+use orchard_packs::{self as packs, CREATE, Invalid, json_of, parse_override};
 use orchard_store::{
     ArtifactView, CanAct, ChosenOver, ComesLater, KindYes, OfEvent, OfKind, OverrideView,
 };
@@ -131,9 +131,8 @@ impl Known {
         let mut all = resolve(self.kind.says(), self.over(), place);
         // Orchard never goes back to what the owner may have forbidden.
         if let Some(Err(why)) = self.different.as_ref().map(|one| &one.says) {
-            all.actions
-                .iter_mut()
-                .for_each(|one| one.rests = Some(why.clone()));
+            let all = all.actions.iter_mut().chain(&mut all.creates);
+            all.for_each(|one| one.rests = Some(why.clone()));
         }
         all
     }
@@ -144,6 +143,31 @@ impl Known {
 
     pub fn action_everywhere(&self, name: &str) -> Option<Effective> {
         self.action_in(Place::Everywhere, name)
+    }
+
+    /// How it opens a new one at this place. This is no action, because those are for what is there.
+    pub fn creates_in(&self, place: &str) -> Option<Effective> {
+        self.at(Place::At(place)).creates
+    }
+
+    /// The same, or why it opens none there.
+    pub fn opens_at(&self, place: &str) -> Result<Effective, String> {
+        let kind = &self.kind.title;
+        let hidden = (self.over()).is_some_and(|over| over.hides(CREATE, place));
+        match (&self.kind.creates, self.creates_in(place)) {
+            (_, Some(one)) => match &one.rests {
+                None => Ok(one),
+                Some(why) => Err(format!(
+                    "What is different for you at the kind {kind} does not fit, so it opens nothing \
+                     at {place}. {why}"
+                )),
+            },
+            (own, None) if hidden => {
+                let title = own.as_ref().map_or("Open a new one", |own| &own.title);
+                Err(hid(title, kind, place))
+            }
+            (_, None) => Err(format!("The kind {kind} opens nothing any more.")),
+        }
     }
 
     /// The one that looked exactly like this, everywhere or at a place that the owner named.
@@ -289,6 +313,10 @@ impl Known {
     }
 }
 
+fn hid(title: &str, kind: &str, place: &str) -> String {
+    format!("You hid “{title}” of the kind {kind} for {place}, so nobody can use it there.")
+}
+
 fn named(all: Vec<Effective>, name: &str) -> Option<Effective> {
     all.into_iter().find(|one| one.name == name)
 }
@@ -298,6 +326,9 @@ pub(super) struct AllKinds {
     pub refused: Vec<Invalid>,
     /// The kinds whose yes the owner did not take back, also if their folder is not there.
     holding: BTreeSet<String>,
+    /// What is different for the owner at kinds that are not in `known`, such as one whose folder somebody
+    /// edits right now.
+    lost: Vec<(String, Override)>,
 }
 
 impl AllKinds {
@@ -312,6 +343,29 @@ impl AllKinds {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(known),
         }
+    }
+
+    /// Why nobody opens anything new at this place by themselves: the owner hid that at a kind for it,
+    /// or nobody can read any more whether they did. That counts also while the kind may not run.
+    pub fn hides_create(&self, place: &str, address: &str) -> Option<String> {
+        let mut known = self.known.iter().filter(|one| one.kind.may_know(address));
+        let known = known.find(|one| match one.different.as_ref().map(|one| &one.says) {
+            None => false,
+            Some(Ok(over)) => over.hides(CREATE, place),
+            Some(Err(_)) => one.kind.creates.is_some(),
+        });
+        if let Some(known) = known {
+            return known.opens_at(place).err();
+        }
+        let (kind, _) = (self.lost.iter()).find(|(_, over)| over.hides(CREATE, place))?;
+        Some(hid("Open a new one", kind, place))
+    }
+
+    /// Those that may run and may know this address.
+    pub fn that_know(&self, address: &str) -> Vec<&Arc<Known>> {
+        let mut all: Vec<_> = self.known.iter().collect();
+        all.retain(|one| one.may_run() && one.kind.may_know(address));
+        all
     }
 
     /// The kinds for which it is worth waiting. One whose files changed only stands still, and a
@@ -384,10 +438,16 @@ fn read(
             .next();
         Arc::new(known.with(its))
     });
+    let known = known.collect();
+    let lost = different.into_iter().filter_map(|over| {
+        let says = parse_override(&over.kind, &over.text).ok()?;
+        Some((over.kind, says))
+    });
     AllKinds {
-        known: known.collect(),
+        known,
         refused,
         holding,
+        lost: lost.collect(),
     }
 }
 
@@ -595,6 +655,7 @@ fn show(
         events: known.events(),
         actions: actions(known, known.actions_in(Place::Everywhere)),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
+        creates: kind.creates.is_some(),
         has_panel: known.panel.is_some(),
         changed: known.changed(),
         people: mine()
