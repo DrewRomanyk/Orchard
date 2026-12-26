@@ -14,7 +14,7 @@ import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
@@ -32,8 +32,13 @@ import { checksChanged, onlyPassed } from "./Result.tsx";
 
 export function HomePage() {
   const work = useWork();
-  const lines = useLines(work);
   const inbox = work.inbox;
+  // The row of a list grows with what the list says. So the table waits for the lists it begins with, and for none that comes later.
+  const [whole, setWhole] = useState(false);
+  const read = useAnswered(inbox?.proposals.map(({ projectId }) => paths.read.proposals(projectId)) ?? []);
+  if (!whole && inbox && read) setWhole(true);
+  const all = useLines(work);
+  const lines = whole ? all : undefined;
   const answered = inbox?.items.filter((item) => item.kind === "lead_answered").length ?? 0;
   return (
     <div className="min-h-dvh bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
@@ -110,7 +115,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
   const { inbox, projects } = work;
   const above = (inbox?.plugins ?? 0) + (inbox?.kinds.length ?? 0);
   // The Host's inbox is enough to name all of it.
-  const here: Loaded<unknown> = lines ? { value: lines } : work.all;
+  const here: Loaded<unknown> = lines ? { value: lines } : inbox ? {} : work.all;
   const none = lines !== undefined && order.length + above === 0;
   const set = (key: string, change: (was: Taken | undefined) => Taken | undefined) => take((all) => {
     const next = new Map(all);
