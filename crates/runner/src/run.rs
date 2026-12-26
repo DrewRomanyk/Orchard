@@ -614,23 +614,18 @@ impl Log {
 
     /// A long text goes on in the next line. That of a step is cut, because the step has all of it.
     fn put(&mut self, mut line: LogLine) {
+        // The blanks at its end are of no use to a reader. Those between two parts of a text begin the second one.
+        line.text.truncate(line.text.trim_end().len());
         if let Some(step) = &mut line.step {
             step.tidy(|path| short(path, &self.folder));
             let size = step.size();
             if !self.room.takes_step(size) {
                 step.emptied();
             }
-            line.text = plain(line.text.trim_end().as_bytes(), LONGEST_TEXT);
+            line.text = plain(line.text.as_bytes(), LONGEST_TEXT);
             return self.fit(line);
         }
-        // Where words go on, a line break at the end of a piece belongs to them.
-        let text = match line.kind {
-            LineKind::Said => plain(line.text.as_bytes(), usize::MAX - 1),
-            _ => plain(line.text.trim_end().as_bytes(), usize::MAX - 1),
-        };
-        if text.trim().is_empty() && !line.goes_on {
-            return;
-        }
+        let text = plain(line.text.as_bytes(), usize::MAX - 1);
         let mut rest = &*text;
         while !rest.is_empty() {
             let (piece, more) = piece(rest);
@@ -699,6 +694,27 @@ mod tests {
         let (first, rest) = piece(&endless);
         assert!(first.chars().count() == LONGEST_WORD + 1 && first.ends_with('…'));
         assert_eq!(rest, "It failed.");
+    }
+
+    #[test]
+    fn a_line_keeps_the_blanks_at_its_beginning_and_loses_those_at_its_end() {
+        let (send, events) = std::sync::mpsc::channel();
+        let mut log = Log::new(Box::new(Mute), send, PathBuf::new());
+        let mut told = |text: &str, goes_on| {
+            log.put(LogLine {
+                goes_on,
+                ..LogLine::new(LineKind::Said, text)
+            });
+            let of = |event| match event {
+                Event::Line(line) => Some(line.text),
+                _ => None,
+            };
+            events.try_iter().filter_map(of).collect::<Vec<_>>()
+        };
+        assert_eq!(told("  gateway 403 \n", false), ["  gateway 403"]);
+        assert_eq!(told("\n\nand more ", true), ["\n\nand more"]);
+        assert_eq!(told(" \n", false), [""; 0]);
+        assert_eq!(told(" \n", true), [""; 0]);
     }
 
     #[test]
