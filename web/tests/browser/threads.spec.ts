@@ -532,12 +532,19 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   Object.assign(lead, { status: "stopped", isEnding: true, run });
   mock.changed([], ["prj-pack"]);
   await orchard.open("projects/prj-pack/lead");
-  await page.getByLabel("Give the Lead work, or ask it something").fill("Is the review skill too long?");
+  const words = page.getByLabel("Give the Lead work, or ask it something");
   const send = page.getByRole("button", { name: "Send and start the Lead" });
+  await words.fill("Is the review skill too long?");
+  await expect(late).toBeVisible();
+  await expect(send).toBeDisabled();
+  // Then it has one, and something of it is left.
+  Object.assign(run, { ending: "stopped", endedAt: new Date().toISOString(), closing: true });
+  await page.reload();
+  await words.fill("Is the review skill too long?");
   await expect(late).toBeVisible();
   await expect(send).toBeDisabled();
   lead.isEnding = false;
-  Object.assign(run, { ending: "stopped", endedAt: new Date().toISOString() });
+  Object.assign(run, { closing: undefined });
   mock.changed([], ["prj-pack"]);
   await expect(late).toHaveCount(0);
   await send.click();

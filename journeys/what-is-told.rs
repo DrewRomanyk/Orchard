@@ -3222,8 +3222,8 @@ fn a_stopped_lead_is_shown_as_ending_until_its_edits_are_kept() {
     assert_eq!(lead()["isEnding"], false);
 
     hold.on();
+    let stop = format!("/api/projects/{project}/lead/stop");
     std::thread::scope(|scope| {
-        let stop = format!("/api/projects/{project}/lead/stop");
         let stops = scope.spawn(|| orchard.tap(&stop, &json!({ "generation": 1 })));
         // It is cut off, and nobody told its agent yet.
         hold.until_there();
@@ -3251,7 +3251,7 @@ fn a_stopped_lead_is_shown_as_ending_until_its_edits_are_kept() {
     assert_eq!(now["run"]["ending"], "stopped");
     let (status, said) = orchard.refused(&path, &write("Go on.", 1, 1));
     assert!(
-        status == 409 && said.contains("the end of its log says"),
+        status == 422 && said.contains("the end of its log says"),
         "{said}"
     );
     hold.on();

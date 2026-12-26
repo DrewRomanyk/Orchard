@@ -2,6 +2,7 @@
   {
     "accountId": "codex",
     "had": 9,
+    "isEnding": false,
     "needsReview": false,
     "startsItself": true,
     "status": "idle",
@@ -22,6 +23,7 @@
     },
     "detail": "It is busy.",
     "had": 9,
+    "isEnding": false,
     "needsReview": false,
     "run": {
       "accountId": "codex",
@@ -49,6 +51,7 @@
   {
     "accountId": "codex",
     "had": 9,
+    "isEnding": false,
     "needsReview": true,
     "startsItself": true,
     "status": "stopped",
