@@ -63,8 +63,8 @@ function Levels({ of, id, priority: { level, from }, above, change }: Of & { cha
 
 /**
  * "…" beside the name of a project or an initiative, which P opens too. Only here, and in the menu of a task, stands
- * where a priority comes from. `above` is what it takes one from, unless it has its own. The priorities are one step
- * further: `children` come before them and `last` after them.
+ * where a priority comes from. `above` is what it takes one from, unless it has its own. With other things to do in it,
+ * the priorities are one step further: `children` come before them and `last` after them.
  */
 export function PriorityMenu({ children, last, ...of }: Of & { children: ReactNode; last?: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -77,10 +77,12 @@ export function PriorityMenu({ children, last, ...of }: Of & { children: ReactNo
         <DropdownMenuTrigger id="more" render={<Button variant="ghost" size="icon" aria-label="More" title="More (P sets the priority)" aria-keyshortcuts="P" />}><Dots /></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {children}
-          <DropdownMenuSub open={further} onOpenChange={go}>
-            <DropdownMenuSubTrigger><Bars level={of.priority.level} />Priority</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent><Levels {...of} change={change} /></DropdownMenuSubContent>
-          </DropdownMenuSub>
+          {children ? (
+            <DropdownMenuSub open={further} onOpenChange={go}>
+              <DropdownMenuSubTrigger><Bars level={of.priority.level} />Priority</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent><Levels {...of} change={change} /></DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : <PriorityChoices {...of} change={change} />}
           {last && <><DropdownMenuSeparator />{last}</>}
         </DropdownMenuContent>
       </DropdownMenu>

@@ -15,10 +15,10 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Archiving, Ending, Finished, Given, KindProposes, Left,
-    MadeArtifact, NewDraft, NewSending, PauseShown, Progress, Receiver, Refusal, Running, Saving,
-    SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
-    UpstreamView, Worker,
+    ActionEnd, ActionState, ActionWords, Agent, Archiving, Asks, Ending, Finished, Given,
+    KindProposes, Left, MadeArtifact, NewDraft, NewSending, PauseShown, Process, Progress,
+    Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store,
+    TakingUp, Tap, Tapped, There, UpstreamView, Worker,
 };
 use sqlx::Result;
 
@@ -296,6 +296,12 @@ async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
     assert_eq!(go_on.await?, no);
     let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
     assert_eq!(lead.await?.err(), ARCHIVED);
+    let agent = Agent {
+        account: "codex".into(),
+        asks: Asks::default(),
+    };
+    let agent = store.choose_agent(tap(), &desk.project, Some(&agent), None);
+    assert_eq!(agent.await?.err(), ARCHIVED);
     let start = (store)
         .start(tap(), &phase, "base", &[], &[], order())
         .await?;
@@ -308,6 +314,17 @@ async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
     assert_eq!(found.phases[0].status, Status::Result);
     done(desk.decide(store, tap(), &result).await?);
     Ok(())
+}
+
+fn opened() -> SendingState {
+    SendingState::Opened {
+        number: 7,
+        as_sent: true,
+        stood: Stood::Open,
+        merged_as: None,
+        draft: false,
+        by_us: true,
+    }
 }
 
 trait Why {
@@ -394,14 +411,7 @@ async fn a_card_that_is_out_of_date_archives_nothing() -> Result<()> {
     let mut desk = Desk::open().await?;
     let sent = desk.ready("Sent").await?;
     let on = desk.sends(&sent).await?;
-    let opened = SendingState::Opened {
-        number: 7,
-        as_sent: true,
-        stood: Stood::Open,
-        merged_as: None,
-        draft: false,
-        by_us: true,
-    };
+    let opened = opened();
     let there = There {
         branch: Some(true),
         request: Some(true),
@@ -735,6 +745,63 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     };
     let note = desk.store.note(tap(), &phase, "Secret words", 1, receiver);
     done(note.await?);
+    // These taps know only the ID of what they were about, or the number of a list.
+    let sends = desk.ready("Secret sending").await?;
+    let (sending, tries) = desk.sends(&sends).await?;
+    let opened = opened();
+    let there_now = There {
+        branch: Some(true),
+        request: Some(true),
+    };
+    (desk.store)
+        .sent("home", (&sending, tries), &opened, there_now)
+        .await?;
+    let run = desk.phases(&works).await?[0].0.clone();
+    let lists: Vec<i64> = sqlx::query_scalar(
+        r#"INSERT INTO proposals(space,project,phase,generation,call,account,list,workflows,checks)
+        SELECT 'home',?,phase,generation,n.value,account,
+            '{"why":"","tasks":[]}','{}','[]'
+        FROM runs, json_each('[1,2,3]') n WHERE phase=? RETURNING number"#,
+    )
+    .bind(&desk.project)
+    .bind(&run)
+    .fetch_all(&desk.raw)
+    .await?;
+    for (list, what) in [
+        (lists[0], r#"["accept list",1,{"Secret line":"codex"}]"#),
+        (
+            lists[1],
+            r#"["[\"accept list\",2,{\"Secret line\":1}]",{}]"#,
+        ),
+        (lists[2], r#"["decline list","Secret line"]"#),
+        // The same number is somebody else's ID.
+        (lists[0], r#"["sort","Another list"]"#),
+    ] {
+        sqlx::query(
+            "INSERT INTO commands(space,request,owner,what,about)
+            VALUES ('home',lower(hex(randomblob(16))),'drew',?,?)",
+        )
+        .bind(what)
+        .bind(list.to_string())
+        .execute(&desk.raw)
+        .await?;
+    }
+    let acts = outside::letter("secret", &works);
+    let acts = outside::link(&desk.store, "home", acts).await?;
+    sqlx::query(
+        "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,
+            task,why,at)
+        VALUES ('home','act',?,'send','{}','1','d','{}','declined','owner',NULL,NULL,1)",
+    )
+    .bind(&acts.artifact)
+    .execute(&desk.raw)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO commands(space,request,owner,what,about)
+        VALUES ('home','of-act','drew','["do","Secret mail"]','act')"#,
+    )
+    .execute(&desk.raw)
+    .await?;
     let own = desk.project.clone();
     let delete = async |store: &Store, pause: i64, name: &str| {
         let delete = store.delete_project(tap(), &own, pause, name, 0, &[]);
@@ -747,7 +814,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     assert_eq!(delete(&desk.store, 1, &name).await?, no);
     desk.archive().await?;
     let shown = desk.store.archived_projects("home").await?.remove(0);
-    assert_eq!((shown.tasks, &*shown.name), (3, &*name));
+    assert_eq!((shown.tasks, &*shown.name), (4, &*name));
     assert_eq!(delete(&desk.store, shown.pause + 1, &name).await?, no);
     assert_eq!(delete(&desk.store, shown.pause, "Another").await?, no);
 
@@ -781,7 +848,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     );
     assert_eq!(desk.lists().await?, (1, 0));
     let left = desk.store.deletions("home").await?;
-    assert_eq!((&*left[0].0, left[0].1.len()), (&*own, 3));
+    assert_eq!((&*left[0].0, left[0].1.len()), (&*own, 3 + PHASES.len()));
     desk.store.deleted("home", &own).await?;
     let after = rows(&desk).await?;
     for word in ["Secret", &format!("'{own}'"), &format!("'{task}'")] {
@@ -791,7 +858,10 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     let taps: Vec<String> = sqlx::query_scalar("SELECT what FROM commands")
         .fetch_all(&desk.raw)
         .await?;
-    assert!(!taps.iter().any(|what| what.contains("Secret")));
+    for word in ["Secret", "Kim <kim@example.com>"] {
+        assert!(!taps.iter().any(|what| what.contains(word)), "{word}");
+    }
+    assert!(taps.iter().any(|what| what.contains("Another list")));
     // The other one has everything that it had, apart from what goes up with each change.
     let moves = [
         "ids",
@@ -969,14 +1039,14 @@ async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<
         reference: "refs/aside".into(),
         files: 2,
     };
-    // What a worker left before a result that arrived is over.
+    // Its worker went on after the result that arrived, and nobody else has that.
     assert!(store.set_aside(given, Some(&edits)).await?);
-    counts(0).await?;
-    assert!(store.set_aside(aside, Some(&edits)).await?);
     counts(1).await?;
+    assert!(store.set_aside(aside, Some(&edits)).await?);
+    counts(2).await?;
     let on_screen = shown().await?;
     assert!(store.record_kept(kept).await?);
-    counts(2).await?;
+    counts(3).await?;
     let delete = async |lost: i64| {
         let (project, pause, name) = (&on_screen.id, on_screen.pause, &on_screen.name);
         let delete = store.delete_project(tap(), project, pause, name, lost, &[]);
@@ -984,7 +1054,46 @@ async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<
     };
     let no = Tapped::Refused(Refusal::Outdated);
     assert_eq!(delete(on_screen.only_here).await?, no);
-    done(delete(2).await?);
+    done(delete(3).await?);
+    Ok(())
+}
+
+/// The Host keeps what a worker left once that stopped. Until it did, such as on a full disk, nobody can
+/// tell the owner what they lose.
+#[tokio::test]
+async fn nothing_is_deleted_before_the_edits_of_a_stopped_worker_are_kept() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    let process = Process {
+        group: 7,
+        started: "23:01".into(),
+    };
+    assert!(store.record_process(&worker, &process).await?);
+    desk.archive().await?;
+    let shown = store.archived_projects("home").await?.remove(0);
+    let delete = async || {
+        let delete = store.delete_project(
+            tap(),
+            &shown.id,
+            shown.pause,
+            &shown.name,
+            shown.only_here,
+            &[],
+        );
+        delete.await
+    };
+    let no = Tapped::Refused(Refusal::StillRuns);
+    assert_eq!(delete().await?, no);
+    assert_eq!(store.not_kept("home", &shown.id).await?, []);
+    desk.all_stopped().await?;
+    assert_eq!(delete().await?, Tapped::Refused(Refusal::EditsNotKept));
+    let left = store.not_kept("home", &shown.id).await?;
+    assert_eq!(left, std::slice::from_ref(&worker));
+    assert!(store.set_aside(&worker, None).await?);
+    assert_eq!(store.not_kept("home", &shown.id).await?, []);
+    done(delete().await?);
     Ok(())
 }
 
@@ -1038,6 +1147,29 @@ async fn nobody_looks_outside_for_an_archived_project() -> Result<()> {
     let names: Vec<_> = names.iter().map(|one| &*one.name).collect();
     assert!(names.contains(&"linked"), "it is told now: {names:?}");
     assert_eq!(counts(&desk).await?.0, 1);
+    Ok(())
+}
+
+/// Orchard looks for each pull request that it opened, to link it to its task.
+#[tokio::test]
+async fn nobody_looks_for_a_pull_request_of_an_archived_project() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    let on = desk.sends(&task).await?;
+    let opened = opened();
+    let there = There {
+        branch: Some(true),
+        request: Some(true),
+    };
+    (desk.store)
+        .sent("home", (&on.0, on.1), &opened, there)
+        .await?;
+    let looks = async || Ok::<_, sqlx::Error>(desk.store.unlinked_sendings("home").await?.len());
+    assert_eq!(looks().await?, 1);
+    desk.archive().await?;
+    assert_eq!(looks().await?, 0);
+    desk.bring_back().await?;
+    assert_eq!(looks().await?, 1);
     Ok(())
 }
 

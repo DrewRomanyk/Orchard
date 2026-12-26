@@ -80,6 +80,8 @@ pub enum Refusal {
     ProjectArchived,
     /// A worker of the project may still be running, so nothing of it is deleted.
     StillRuns,
+    /// What a worker of the project left unsaved is not kept yet, so a deletion would lose it.
+    EditsNotKept,
     /// A task of another project waits for one in this one. This is its title.
     WaitedFor(String),
     /// Half of a pull request is outside already. This is the title of its task.

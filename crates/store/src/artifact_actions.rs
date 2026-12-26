@@ -3,7 +3,7 @@
 
 use orchard_core::{RunFor, artifact::Values};
 use serde::{Deserialize, Serialize};
-use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
@@ -274,6 +274,23 @@ impl ActionView {
     }
 }
 
+async fn only_archived(
+    db: impl Executor<'_, Database = Sqlite>,
+    space: &str,
+    artifact: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT count(*)>0 AND count(*)=count(j.project) FROM artifact_links l
+        JOIN tasks t ON t.space=l.space AND t.id=l.task
+        LEFT JOIN archived_projects j ON j.space=t.space AND j.project=t.project
+        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(db)
+    .await
+}
+
 impl Store {
     /// What this tap did before, if it did. That stays true whatever the action is called now, and also
     /// if there is none any more.
@@ -286,6 +303,12 @@ impl Store {
         let what = sent.what();
         let earlier = tap.earlier(&mut tx, &what, Touches::NoWork).await?;
         Ok(earlier.map(Into::into))
+    }
+
+    /// Whether every task that this artifact is linked to is in an archived project, so that nothing is
+    /// done there.
+    pub async fn only_archived(&self, space: &str, artifact: &str) -> Result<bool> {
+        only_archived(&self.0, space, artifact).await
     }
 
     /// The owner's yes. It is saved as running, and only then its program may start. There is no
@@ -314,17 +337,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         // A page from before the archive still shows the button.
-        let archived: bool = sqlx::query_scalar(
-            "SELECT count(*)>0 AND count(*)=count(j.project) FROM artifact_links l
-            JOIN tasks t ON t.space=l.space AND t.id=l.task
-            LEFT JOIN archived_projects j ON j.space=t.space AND j.project=t.project
-            WHERE l.space=? AND l.artifact=? AND l.ended IS NULL",
-        )
-        .bind(tap.space)
-        .bind(new.artifact)
-        .fetch_one(&mut *tx)
-        .await?;
-        if archived {
+        if only_archived(&mut *tx, tap.space, new.artifact).await? {
             return Ok(Refusal::ProjectArchived.into());
         }
         let over = counts(&mut tx, tap.space, &kind).await?.unwrap_or(0);

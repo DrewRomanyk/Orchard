@@ -1176,6 +1176,8 @@ impl Store {
                 AND s.later IS NULL AND (s.confirms IS NOT NULL OR s.stood='open')
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=s.space AND d.task=s.task
                     AND d.taken_up IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM tasks t JOIN archived_projects j ON j.space=t.space
+                    AND j.project=t.project WHERE t.space=s.space AND t.id=s.task)
             ORDER BY s.rowid",
         )
         .bind(space)

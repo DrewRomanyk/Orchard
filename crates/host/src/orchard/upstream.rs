@@ -12,7 +12,7 @@ use orchard_runner::{Commit, Newer, SignIn, Upstream};
 use orchard_store::{ProjectView, UpstreamView};
 use tokio::time::timeout;
 
-use super::{Orchard, Reply, lock, runner, runs::now};
+use super::{Orchard, Reply, fault, lock, runner, runs::now};
 use crate::types::Refusal;
 
 /// How long a start waits for it. It is asked on, and what was read last counts until then.
@@ -122,6 +122,10 @@ impl Orchard {
         if meanwhile || !asked.is_due(wants) {
             return;
         }
+        let Some(_held) = self.may_look(&project.id).await else {
+            return;
+        };
+        fault::point("upstream asked");
         asked.began = Some(Instant::now());
         lock(&self.upstreams).insert(project.id.clone(), asked.clone());
         let before = self.known_upstream(project, upstream).await.ok().flatten();
