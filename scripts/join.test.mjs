@@ -322,7 +322,9 @@ test("merge needs a passed result of both computers", () => {
   refuses(/Linux did not pass/, "merge", "9");
   assert(!isMerged());
   passedOn("Linux", sha);
-  assert.match(works("merge", "9"), /#9 is merged.*\ntidy --all/);
+  const merged = works("merge", "9");
+  assert.match(merged, /#9 is merged/);
+  assert.doesNotMatch(merged, /tidy/);
   assert(isMerged());
 });
 
