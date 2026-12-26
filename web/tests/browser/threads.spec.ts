@@ -191,7 +191,7 @@ test("an agent that ends while the owner only watches leaves nothing to confirm"
   Object.assign(one.run, { ending: "finished" });
   one.status = "idle";
   orchard.mock.changed([], [], ["h3"]);
-  await expect(send(page)).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Send it now" })).toBeEnabled();
   orchard.mock.threads.reads(one);
   orchard.mock.threads.replies(one, "First.");
   orchard.mock.changed([], [], ["h3"]);
