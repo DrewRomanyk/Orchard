@@ -26,6 +26,7 @@ use crate::{Tool, desk::*, types::*};
 /// An answer has to fit into one part, see `contracts/worker-tools`.
 const MOST_WORDS: usize = 12_000;
 const LONGEST_WORDS: usize = 3_000;
+pub(super) const NOT_YOURS: &str = "You cannot do this for that task.";
 const DAYS: i64 = 7;
 const MOST_EARLIER: usize = 10;
 
@@ -65,6 +66,23 @@ impl Orchard {
         let own = project_of(&standing)?;
         let there = self.store.task_lines(SPACE, Some(own)).await?;
         Ok(there.iter().any(|one| one.id == task))
+    }
+
+    /// The task that a run means: a worker its own one, a Lead one of its project that it names.
+    pub(super) async fn task_for(
+        &self,
+        worker: &store::Worker,
+        named: Option<Id>,
+    ) -> Reply<String> {
+        let refuse = |why: &str| Err(Refusal::new(Problem::Invalid, why));
+        let standing = self.standing(worker).await?;
+        match (standing.is_for.task(), named) {
+            (Some(own), None) => Ok(own.to_owned()),
+            (Some(own), Some(task)) if own == task => Ok(task),
+            (None, Some(task)) if self.knows_task(worker, &task).await? => Ok(task),
+            (None, None) => refuse("Name the `task` that it is for."),
+            _ => refuse(NOT_YOURS),
+        }
     }
 
     async fn outside_for(
@@ -200,14 +218,7 @@ impl Orchard {
         let worker = holder(worker);
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
-        let standing = self.standing(&worker).await?;
-        let task = match (standing.is_for.task(), new.task) {
-            (Some(own), None) => own.to_owned(),
-            (Some(own), Some(task)) if own == task => task,
-            (None, Some(task)) if self.knows_task(&worker, &task).await? => task,
-            (None, None) => return refuse("Name the `task` that it is for.".into()),
-            _ => return refuse("You cannot link anything to this task.".into()),
-        };
+        let task = self.task_for(&worker, new.task).await?;
         let mut all = self.all_kinds().await?;
         if let Some(kind) = &new.kind {
             all.known.retain(|known| known.kind.name == *kind);
@@ -253,7 +264,7 @@ impl Orchard {
         let ids = match self.store.link_for_agent(&worker, link, now()).await? {
             Linked::New(ids) | Linked::Already(ids) => ids,
             Linked::Fenced => return Err(over()),
-            Linked::Missing => return refuse("You cannot link anything to this task.".into()),
+            Linked::Missing => return refuse(NOT_YOURS.into()),
             Linked::Refused(_) => {
                 let why = "This task takes nothing any more, so nothing was linked.";
                 return Err(Refusal::new(Problem::Blocked, why));

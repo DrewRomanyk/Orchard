@@ -180,12 +180,13 @@ words! {
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+    /// `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
     /// `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
     /// it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
     /// it.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Unseen, Action, News,
+        Done, Branch, PullRequest, Unseen, Action, News, Wish,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -197,6 +198,13 @@ words! {
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
     enum Stands { Open, Closed, Merged, }
+    /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
+    /// happen by itself, and something spoke against it.
+    enum WishBy { Agent, Lead, Rule, }
+    /// - `waits`: not all of the task is accepted yet.
+    /// - `asks`: the owner can send it now, or decline it.
+    /// - `old`: the work or the way it is opened is another one since. Nobody can send it.
+    enum WishState { Waits, Asks, Old, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
     /// Whose repository the branch of a pull request is in. In the project's `place` only people
@@ -209,6 +217,17 @@ words! {
     /// `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
     /// helps to find a fault, so it is no problem by itself.
     enum LogKind { Said, Ran, Edited, Orchard, Room, Problem, }
+    enum Priority { Low, Normal, High, Urgent, }
+    /// Who says what a priority is. `nobody` means that it is the normal one.
+    enum PriorityFrom { Own, Initiative, Project, Nobody, }
+    /// What the owner sees first.
+    ///
+    /// - `blocking`: what holds up more tasks, then the priority, then the oldest.
+    /// - `priority`: the priority, then what holds up more tasks, then the oldest.
+    enum Sorted { Blocking, Priority, Oldest, }
+    /// What a line of the inbox is about, and whose ID it has. `list` and `lead` have the project's,
+    /// and `draft` the number of the draft.
+    enum LineOf { Item, Initiative, List, Lead, Thread, Draft, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
     enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
@@ -227,9 +246,13 @@ sent! {
         demo: bool,
     }
 
+    /// A task has its initiative's, and that has its project's, unless it says its own.
+    struct Ranked { level: Priority, from: PriorityFrom, }
+
     struct Project {
         id: Id,
         name: String,
+        priority: Ranked,
         /// Absolute path of a local git repository.
         repo: String,
         /// The repository that folder belonged to when the owner connected it. Orchard uses no
@@ -549,6 +572,7 @@ sent! {
         waited_for_by: Vec<Id>,
         /// It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end.
         only_reads: bool,
+        priority: Ranked,
         ;
         initiative_id: Id,
     }
@@ -585,6 +609,41 @@ sent! {
         came_from: CameFrom,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
+        /// What somebody else wants to open for this work. Absent once it was sent, declined or put away.
+        wish: Wish,
+        /// Absent once the owner sent something themselves, or let their right count here again.
+        said_no: SaidNo,
+    }
+
+    /// The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
+    /// ask again once something new was accepted, and that waits for the owner's tap.
+    struct SaidNo {
+        /// Send it back to let the right count here again.
+        id: Id,
+        by: String,
+        at: String,
+        ;
+        /// The number of the right that the project has now. Send it back too.
+        rule: i64,
+        /// Its words.
+        says: String,
+    }
+
+    /// Nothing of it happens before the owner sends it, or a right of theirs covers it.
+    struct Wish {
+        /// Send it back to decline it.
+        id: Id,
+        by: WishBy,
+        state: WishState,
+        at: String,
+        ;
+        /// The words of the agent.
+        why: String,
+        /// Why nobody can send it any more, or why it waits for the owner although they gave a right
+        /// for it.
+        problem: String,
+        /// It happens without a tap as soon as everything is accepted, unless something speaks against it.
+        allowed: bool,
     }
 
     /// The last phases of a task, if each of them only reads and nobody works on one or waits for an
@@ -645,6 +704,10 @@ sent! {
         /// It is open, and a kind that the owner allowed did not find it yet. Orchard tries again.
         not_linked: bool,
         ;
+        /// The right of the owner that sent it without a tap, in the words that they said yes to.
+        allowed_by: String,
+        /// Only while a no still stops it. `DeclineWish` takes it.
+        wish: Id,
         /// What it became, also if the owner took that off the task since.
         artifact_id: Id,
         /// Whose choices of the owner count once it got to the end. Only present if it did not yet.
@@ -762,6 +825,7 @@ sent! {
     struct InitiativeSummary {
         id: Id,
         project_id: Id,
+        priority: Ranked,
         name: String,
         goal: String,
         /// How anybody can see that the goal is reached.
@@ -1231,10 +1295,34 @@ sent! {
         ; phase_id: Id, request_id: Id, artifact_id: Id, action_id: Id,
         /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
         why: String,
+        /// What the worker said or did last, while it is at work.
+        step: LatestStep,
+    }
+
+    /// The first line of it, cut if it is long. `kind` is `said`, `ran` or `edited`.
+    struct LatestStep { kind: LogKind, text: String, at: String, }
+
+    /// One line of what needs the owner.
+    struct InboxLine {
+        of: LineOf,
+        id: Id,
+        priority: Priority,
+        /// How many tasks stand still behind it, also those that wait for one of these.
+        holds_up: i64,
+        ;
+        /// Of a `list`, see `ListWaits`.
+        message: i64,
+        /// Since when it waits, if anybody knows.
+        since: String,
     }
 
     struct Inbox {
+        /// In the order that the owner chose. An answer of the Lead is among them until they looked at it.
         items: Vec<InboxItem>,
+        sorted: Sorted,
+        /// The items under `needs_you`, and `asks`, `leads`, `proposals`, `threads` and `drafts`, all in one
+        /// order. Every view keeps it.
+        lines: Vec<InboxLine>,
         /// The initiatives that ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. One in a paused project is not among them.
         asks: Vec<Id>,
@@ -1461,6 +1549,8 @@ sent! {
         ;
         initiative_id: Id,
         flag: String,
+        /// Absent if it takes that of its initiative or project.
+        priority: Priority,
         /// While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
         /// and absent for a line that asks them first.
         starts: ProposalStarts,
@@ -1984,6 +2074,9 @@ sent! {
         title_problem: String,
         /// What words in this text would do on GitHub, such as call somebody.
         text_does: String,
+        /// What somebody else wants to open for this work. `title`, `text` and `draft` are theirs then, as
+        /// far as they said something, and no word of them does anything on GitHub.
+        wish: WishToSend,
         /// The one that was sent before: one that did not get to the end and that this one would
         /// replace, or one that was opened and that this one comes after. Send it back too.
         instead: SendingShown,
@@ -1997,6 +2090,59 @@ sent! {
         /// decide what becomes of them before a merge. It refuses nothing. Absent if git could not
         /// tell, or not in time: then nobody knows.
         conflicts: Vec<String>,
+    }
+
+    struct WishToSend {
+        /// Send it back.
+        id: Id,
+        by: WishBy,
+        /// Which of `title`, `text` and `draft` are theirs. The owner sees them marked as such.
+        gave: Vec<String>,
+        /// What Orchard proposes without it.
+        own_title: String,
+        own_text: String,
+        own_draft: bool,
+        ;
+        why: String,
+        /// Why it waits for the owner although they gave a right for it.
+        problem: String,
+    }
+
+    /// Who may open a pull request of a project. The start is only the owner.
+    struct MayCreate {
+        /// `MayCreateNow.number`, and 0 if it is only the owner. Send it back.
+        number: i64,
+        /// Each choice of `who`, `draft` and `words` with the whole sentence for it. Empty if nobody else
+        /// can have the right, and `why` says why.
+        choices: Vec<CreateChoice>,
+        ;
+        now: MayCreateNow,
+        why: String,
+    }
+
+    struct CreateChoice {
+        /// The account, the kind and exactly what the actions in the sentence do.
+        shown: String,
+        who: WhoMay,
+        draft: bool,
+        /// Title and text can be words of an agent that the owner did not read.
+        words: bool,
+        says: String,
+    }
+
+    struct MayCreateNow {
+        /// The mark kept with this right, for comparison with CreateChoice.shown.
+        shown: String,
+        number: i64,
+        who: WhoMay,
+        draft: bool,
+        words: bool,
+        says: String,
+        by: String,
+        at: String,
+        ;
+        /// Why it does nothing now.
+        rests: String,
     }
 
     /// What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
@@ -2315,6 +2461,35 @@ received! {
         text: String,
         /// Only for one that this opens. Say it as it was on screen, also if it was fixed.
         draft: Option<bool>,
+        /// `PullRequest.wish.id`, if there was one on screen.
+        wish: Option<Id>,
+    }
+
+    /// Nobody asks again for the same work, and no right opens anything for the task any more.
+    struct DeclineWish { request_id: RequestId, wish: Id, }
+
+    /// Takes one off the page that is out of date. It decides nothing.
+    struct PutWishAway { request_id: RequestId, wish: Id, }
+
+    /// The owner's right counts for this task again, for what they accept or somebody asks for from now on.
+    struct LetRuleCount {
+        request_id: RequestId,
+        /// `SaidNo.id`
+        no: Id,
+        /// `SaidNo.rule`
+        rule: i64,
+    }
+
+    /// `who`, `draft`, `words` and `says` are one of `MayCreate.choices`. Without them only the owner
+    /// opens one again.
+    struct SetMayCreate {
+        shown: Option<String>,
+        request_id: RequestId,
+        number: i64,
+        who: Option<WhoMay>,
+        draft: Option<bool>,
+        words: Option<bool>,
+        says: Option<String>,
     }
 
     struct FinishPullRequest {
@@ -2676,6 +2851,20 @@ received! {
     struct SeenTask { task_id: Id, state: String, }
 
     struct OpenInitiative { request_id: RequestId, version: i64, }
+
+    /// Of a project, an initiative or a task. It starts nothing.
+    struct SetPriority {
+        request_id: RequestId,
+        /// What it said itself on screen. Absent if that came from above.
+        was: Option<Priority>,
+        /// Absent to take what stands above it.
+        priority: Option<Priority>,
+    }
+
+    struct SortInbox { request_id: RequestId, sorted: Sorted, }
+
+    /// The owner looked at what the Lead answered to these questions. It decides nothing.
+    struct LookedAt { request_id: RequestId, questions: Vec<Id>, }
 
     /// Tasks go only into an open initiative, and only out of an open one.
     struct MoveTask {

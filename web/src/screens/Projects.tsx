@@ -2,7 +2,8 @@ import { type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { NewProject, Project, Repository, TaskSummary } from "../api/types.ts";
-import { Glyph } from "../frame/Glyph.tsx";
+import { Sign } from "../frame/Glyph.tsx";
+import { needing } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -10,11 +11,11 @@ import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useSettled, useUnsure } from "../ui/use.ts";
 import { count, initiativeWord, list, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
-import { isHeld } from "./facts.ts";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
 import { PhaseUnseen } from "./OutOfSight.tsx";
 import { PauseArea } from "./Pause.tsx";
+import { PriorityMenu } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
 export function ProjectsPage() {
@@ -47,6 +48,7 @@ export function ProjectPage({ id }: { id: string }) {
   const projects = useRead(paths.read.projects);
   const tasks = useRead(paths.read.tasks(id));
   const initiatives = useRead(paths.read.initiatives);
+  const inbox = useRead(paths.read.inbox).value;
   const none = initiatives.value !== undefined && !initiatives.value.some((one) => one.projectId === id);
   // Initiatives stand above the tasks, and below them if there are none yet. So neither is drawn before that is known, or the page would jump.
   const placed = initiatives.value !== undefined || initiatives.refusal !== undefined;
@@ -57,13 +59,13 @@ export function ProjectPage({ id }: { id: string }) {
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className="page">
-            <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
             <div className="top">
               <Title name={project.name}><Inert text={project.name} /></Title>
               <div className="btns">
                 {/* Only at its place on GitHub can somebody have opened one. */}
                 {project.upstream && <a className="btn plain" href={href(["projects", id, "review"])}>Review a pull request</a>}
                 <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
+                <PriorityMenu of="project" id={id} priority={project.priority} />
               </div>
             </div>
             <PauseArea key={id} project={project} tasks={tasks.value} />
@@ -73,7 +75,7 @@ export function ProjectPage({ id }: { id: string }) {
               <h2 id="tasks">Tasks</h2>
               <Wait of={placed ? tasks : {}} what="tasks">
                 {(list) => list.length
-                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} held={isHeld(t, project)} />)}</ul>
+                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} needs={needing(inbox?.items.filter((item) => item.taskId === t.id) ?? [])} />)}</ul>
                   : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
               </Wait>
             </section>
@@ -134,7 +136,7 @@ function Initiatives({ project }: { project: string }) {
           {mine.map((one) => (
             <li key={one.id} className="item">
               <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
-              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign(one.state, asks.includes(one.id))} />{initiativeWord(one)}</p>
+              <p><Sign state={initiativeSign(one.state, asks.includes(one.id))}>{initiativeWord(one)}</Sign></p>
               <p className="quiet">{count(one.tasks.length, "task")}</p>
             </li>
           ))}
@@ -145,15 +147,15 @@ function Initiatives({ project }: { project: string }) {
   );
 }
 
-/** While a pause holds the task back, none of its phases asks the owner, so none is amber. */
-function TaskRow({ task, held }: { task: TaskSummary; held: boolean }) {
+function TaskRow({ task, needs }: { task: TaskSummary; needs: Set<string | undefined> }) {
   return (
     <li className="item">
       <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
       <ol className="trail">
-        {task.phases.map((p) => (
-          <li key={p.id} className={`is-${held && phaseTone[p.status] === "act" ? "wait" : phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}<PhaseUnseen phase={p} /></span></li>
-        ))}
+        {task.phases.map((p) => {
+          const words = <><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}<PhaseUnseen phase={p} /></>;
+          return needs.has(p.id) ? <li key={p.id} className="is-act"><Sign state="action">{words}</Sign></li> : <li key={p.id} className={`is-${phaseTone[p.status].replace("act", "wait")}`}><span>{words}</span></li>;
+        })}
       </ol>
       <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>
     </li>
@@ -174,7 +176,6 @@ interface ProjectDraft {
 export function NewProjectPage({ thread }: { thread?: string | undefined }) {
   return useDemo() ? (
     <div className="page">
-      <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
       <Title name="New project">Add a project</Title>
       <p>
         This is a demo, and it works only in its own projects. To add a repository of yours, stop it and start Orchard

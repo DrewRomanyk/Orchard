@@ -1,15 +1,19 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { Ended, Notices } from "./frame/Notices.tsx";
-import { Search, useSearchKey } from "./frame/Search.tsx";
-import { newTaskIn, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
-import { TopBar } from "./frame/TopBar.tsx";
+import { Search, useCommandKey } from "./frame/Search.tsx";
+import { useWalk } from "./frame/lines.ts";
+import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
+import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
+import { TopBar, Where } from "./frame/TopBar.tsx";
+import { Walk } from "./frame/Walk.tsx";
+import { whereIs } from "./frame/where.ts";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
 import { go, href, usePlace } from "./ui/route.ts";
-import { useClock } from "./ui/settings.ts";
+import { choose, useClock, useSettings } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { focusOn, HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
 import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
@@ -37,8 +41,8 @@ function Gate({ pages }: { pages: ReactNode }) {
   return <Fragment key={phase.session}>{pages}</Fragment>;
 }
 
-/** What stands around every page. */
-export function Shell({ children }: { children: ReactNode }) {
+/** What stands around every page. `panel` is open at its right, or in its place where there is no room. */
+export function Shell({ panel, children }: { panel: Panel | undefined; children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
   const { hash, path } = usePlace();
@@ -48,13 +52,25 @@ export function Shell({ children }: { children: ReactNode }) {
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
+  const steps = whereIs(path, work);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
   useEffect(() => setSearching(false), [hash]);
-  useSearchKey(search);
+  useCommandKey("k", search);
   useNewTaskKey(target);
-  const sidebar = <Sidebar work={work} here={here} folds={folds} onSearch={search} />;
+  const folded = useSettings().sidebar === "folded";
+  const fold = useCallback(() => {
+    // What had the focus in there goes with it.
+    const inside = document.activeElement?.closest("[data-frame]");
+    choose({ sidebar: folded ? undefined : "folded" });
+    if (inside) focusOn("fold");
+  }, [folded]);
+  useCommandKey("b", fold, wide);
+  const room = useRoomForPanel();
+  usePanelFocus(panel?.at, place, room);
+  const frame = { work, here, onSearch: search };
+  const walk = useWalk() && <Walk />;
 
   return (
     <VoiceContext value={voice}>
@@ -62,16 +78,20 @@ export function Shell({ children }: { children: ReactNode }) {
         event.preventDefault();
         document.getElementById("main")?.focus();
       }}>Skip to the page</a>
-      <div className="grid min-h-dvh grid-cols-[var(--side)_minmax(0,1fr)] content-start sm:content-stretch">
+      <div className={`grid min-h-dvh content-start sm:content-stretch ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
         {wide
-          ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{sidebar}</div>
-          : <TopBar place={place} searching={searching} needs={work.needs} target={target} onSearch={search}>{sidebar}</TopBar>}
+          // Not sticky: the browser would scroll the page for what has the focus in there.
+          ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
+          : <TopBar place={place} here={steps.at(-1)} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
+          {(wide || !panel) && <Where steps={steps} up={!wide} />}
           <Offline />
           <Old />
           <Demo />
+          {!panel && walk && <div className="sticky top-(--bar) z-2 flex justify-end border-b border-border bg-background px-4 py-1.5 font-sans">{walk}</div>}
           <main id="main" tabIndex={-1}>{children}</main>
         </div>
+        {panel && room && <SidePanel panel={panel} walk={walk} />}
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <div className="warning"><Place id={FRAME} /></div>
@@ -85,13 +105,13 @@ export function Shell({ children }: { children: ReactNode }) {
 
 /** Which row of the sidebar an address belongs to. */
 function placeOf([first = "", id, more]: string[]): Here {
-  if (["", "inbox", "needs-you"].includes(first)) return { page: "needs-you" };
+  if (["", "home", "inbox", "needs-you", "answers"].includes(first)) return { page: "home" };
   if (first === "tasks") return { page: "tasks", task: id };
   if (first === "initiatives") return { page: "initiatives", initiative: id };
   if (first === "threads") return id === undefined ? { page: "threads" } : id === "new" ? { page: "new-thread" } : { page: "thread", thread: id };
   if (first !== "projects") return { page: ["accounts", "packs", "kinds", "connected-tools"].includes(first) ? "settings" : first };
   if (id === undefined) return { page: "settings" };
-  return id === "new" ? { page: "new-project" } : { page: more === "new" ? "new-task" : "projects", project: id };
+  return id === "new" ? { page: "new-project" } : { page: more === "new" || more === "write" ? "new-task" : "projects", project: id };
 }
 
 /** Option and N, or Alt and N, wherever the owner is not typing. On a Mac the letter that arrives is another one. */

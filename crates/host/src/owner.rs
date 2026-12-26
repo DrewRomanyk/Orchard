@@ -112,6 +112,18 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         read("/api/events", events),
         Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
         show!("/api/inbox", inbox),
+        change(
+            "/api/inbox/sorted",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(sort)| {
+                app.desk.sort_inbox(&by.owner, sort).await.map(Json)
+            },
+        ),
+        change(
+            "/api/inbox/looked-at",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(looked)| {
+                app.desk.look_at_answers(&by.owner, looked).await.map(Json)
+            },
+        ),
         show!("/api/kinds", kinds),
         change(
             "/api/kinds",
@@ -164,6 +176,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/downloads", downloads, id),
         show!("/api/projects/{id}/accepts", who_accepts, id),
         show!("/api/projects/{id}/rules", rules, id),
+        show!("/api/projects/{id}/may-create", may_create, id),
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
@@ -298,6 +311,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/accepts/take-back", take_back_accepts),
         tap!("/api/projects/{id}/rules", set_rule),
         tap!("/api/projects/{id}/rules/end", end_rules),
+        tap!("/api/projects/{id}/may-create", set_may_create),
         tap!("/api/projects/{id}/pause", pause),
         tap!("/api/projects/{id}/go-on", go_on),
         tap!("/api/tasks/{id}/go-on", choose_task),
@@ -343,6 +357,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/initiatives/{id}/complete", complete),
         tap!("/api/initiatives/{id}/reopen", open_initiative),
         tap!("/api/tasks/{id}/initiative", move_task),
+        tap!("/api/projects/{id}/priority", set_project_priority),
+        tap!("/api/initiatives/{id}/priority", set_initiative_priority),
+        tap!("/api/tasks/{id}/priority", set_task_priority),
         tap!("/api/tasks/{id}/waits", set_plan),
         tap!("/api/tasks/{id}/points", say_point),
         tap!("/api/tasks/{id}/drop", drop_task),
@@ -352,6 +369,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/pull-request", send_pull_request),
         tap!("/api/tasks/{id}/pull-request/finish", finish_pull_request),
         tap!("/api/tasks/{id}/pull-request/leave", leave_pull_request),
+        tap!("/api/tasks/{id}/wish/decline", decline_wish),
+        tap!("/api/tasks/{id}/wish/put-away", put_wish_away),
+        tap!("/api/tasks/{id}/wish/let-rule-count", let_rule_count),
     ]
 }
 

@@ -35,6 +35,13 @@ pub enum RulePlace<'a> {
     Artifact(&'a str),
 }
 
+/// Where an action would count, also before a pull request has a task or an artifact.
+#[derive(Clone, Copy, Debug)]
+pub enum RulesFor<'a> {
+    Project(&'a str),
+    Task(&'a str, Option<&'a str>),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct NewRule<'a> {
     pub kind: &'a str,
@@ -212,10 +219,16 @@ const WHO: [(Who, &str); 4] = [
     (Who::ByItself, "by_itself"),
 ];
 
-fn name(who: Who) -> &'static str {
+pub(crate) fn name(who: Who) -> &'static str {
     let mut all = WHO.into_iter();
     all.find(|(one, _)| *one == who)
         .map_or("owner", |(_, name)| name)
+}
+
+pub(crate) fn who_of(name: &str) -> Result<Who> {
+    let known = WHO.into_iter().find(|(_, its)| *its == name);
+    let (who, _) = known.ok_or_else(|| Error::Decode(format!("nobody acts as {name}").into()))?;
+    Ok(who)
 }
 
 pub(crate) fn tests(conditions: &[Condition]) -> Vec<(String, StoredTest)> {
@@ -245,7 +258,7 @@ pub(crate) fn conditions(stored: Vec<(String, StoredTest)>) -> Result<Vec<Condit
     all.collect()
 }
 
-fn stored(choice: &Choice) -> String {
+pub(crate) fn stored(choice: &Choice) -> String {
     let input = choice.input.iter().map(|(name, limit)| {
         let limit = match limit.clone() {
             Limit::Is(value) => StoredLimit::Is(to_json(&value)),
@@ -275,9 +288,8 @@ fn stored(choice: &Choice) -> String {
 }
 
 /// A word that this Orchard does not know is an error, and never the owner's yes to something.
-fn choice(who: &str, text: &str) -> Result<Choice> {
-    let known = WHO.into_iter().find(|(_, name)| *name == who);
-    let (who, _) = known.ok_or_else(|| Error::Decode(format!("nobody acts as {who}").into()))?;
+pub(crate) fn choice(who: &str, text: &str) -> Result<Choice> {
+    let who = who_of(who)?;
     let Stored {
         conditions: tests,
         input,
@@ -403,7 +415,7 @@ impl Store {
         }
         let number: Option<i64> = sqlx::query_scalar(
             "SELECT number FROM action_rules WHERE space=? AND project=? AND kind=? AND action=?
-            AND task IS ? AND artifact IS ? AND ended_at IS NULL",
+            AND task IS ? AND artifact IS ? AND ended_at IS NULL AND binds IS NULL",
         )
         .bind(tap.space)
         .bind(project)
@@ -529,11 +541,12 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// Those that count now, the newest one first.
+    /// Those that count now for what is there already, the newest one first. The right to open something
+    /// new is [`Store::create_rule`].
     pub async fn rules(&self, space: &str, project: &str) -> Result<Vec<RuleView>> {
         let rows = sqlx::query(
             "SELECT * FROM action_rules WHERE space=? AND project=? AND ended_at IS NULL
-            ORDER BY number DESC",
+            AND binds IS NULL ORDER BY number DESC",
         )
         .bind(space)
         .bind(project)
@@ -546,7 +559,8 @@ impl Store {
     pub async fn acts_by_itself(&self, space: &str) -> Result<bool> {
         sqlx::query_scalar(&format!(
             "SELECT EXISTS (SELECT 1 FROM action_rules
-                WHERE space=?1 AND who='by_itself' AND ended_at IS NULL) OR EXISTS ({BY_ITSELF})"
+                WHERE space=?1 AND who='by_itself' AND binds IS NULL
+                AND ended_at IS NULL) OR EXISTS ({BY_ITSELF})"
         ))
         .bind(space)
         .fetch_one(&self.0)
@@ -610,18 +624,24 @@ impl Store {
         Ok(all)
     }
 
-    /// The rules that let something happen by itself for a task, at an artifact or where none is yet.
+    /// The rules that let something happen by itself for a project or task, at an artifact or where none is yet.
     /// `kind` is as it is at that place. Whether anything holds them back now is another question.
     pub async fn by_itself_at(
         &self,
         space: &str,
-        (task, artifact): (&str, Option<&str>),
+        at: RulesFor<'_>,
         kind: (&str, &OfKind),
     ) -> Result<Vec<RuleView>> {
         let (name, of_kind) = kind;
         let mut tx = self.0.begin().await?;
-        let Some(project) = project_of(&mut tx, space, task).await? else {
-            return Ok(vec![]);
+        let (project, task, artifact) = match at {
+            RulesFor::Project(project) => (project.to_owned(), "", None),
+            RulesFor::Task(task, artifact) => {
+                let Some(project) = project_of(&mut tx, space, task).await? else {
+                    return Ok(vec![]);
+                };
+                (project, task, artifact)
+            }
         };
         let mut all = Vec::new();
         for (action, act) in of_kind.acts.iter().filter(|(_, act)| !act.may_differ) {
@@ -981,7 +1001,7 @@ async fn counts(
     };
     let row = sqlx::query(
         "SELECT * FROM action_rules WHERE space=?1 AND project=?2 AND kind=?3 AND action=?4
-        AND ended_at IS NULL AND (task IS NULL OR task=?5) AND (artifact IS NULL OR artifact=?6)
+        AND ended_at IS NULL AND binds IS NULL AND (task IS NULL OR task=?5) AND (artifact IS NULL OR artifact=?6)
         ORDER BY artifact IS NULL, task IS NULL LIMIT 1",
     )
     .bind(place.space)
@@ -1082,6 +1102,7 @@ pub(crate) async fn rest_on(
             JOIN tasks t ON t.space=l.space AND t.id=l.task
             JOIN action_rules r ON r.space=l.space AND r.project=t.project AND r.kind=a.kind
                 AND r.action=x.action AND r.who='by_itself' AND r.ended_at IS NULL
+                AND r.binds IS NULL
             WHERE l.space=x.space AND l.artifact=x.artifact AND l.ended IS NULL)
         FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
         WHERE x.space=? AND x.id=?",

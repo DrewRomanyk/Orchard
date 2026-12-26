@@ -38,7 +38,7 @@ test("the owner asks something without any project, reads the answer and asks on
   await expect(row).toBeVisible();
   await expect(page.getByText(/^Put away/)).toHaveCount(0);
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toHaveText(/Nothing needs you/);
+  await expect(page.locator("#needs")).toHaveText("Nothing needs you");
 });
 
 test("a thread reads the last commit of a folder, and each answer says which one", async ({ page, orchard }) => {
@@ -74,7 +74,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   const thread = page.url().split("/").at(-1)!;
 
   await page.getByRole("link", { name: "Turn into a task" }).click();
-  await page.getByRole("link", { name: "Add a project" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");

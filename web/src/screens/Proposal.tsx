@@ -1,11 +1,11 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, Account, DeclineProposal, Id, InitiativeSummary, Project, Proposal, ListWaits as Waits, ProposalLine } from "../api/types.ts";
+import type { AcceptProposal, Account, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
-import { Glyph } from "../frame/Glyph.tsx";
+import { Sign } from "../frame/Glyph.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -18,44 +18,52 @@ import { whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
-import { Line } from "./Needs.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
-const pageOf = ({ projectId, message }: Waits) => href(["projects", projectId, "proposal"], { message });
-/** Of the lists for one message of the owner, or of those for none. The newest stands first. */
-const forThat = (lists: Proposal[] | undefined, message: number | undefined) => lists?.find((one) => one.message?.n === message);
+/** Where one of the Lead's lists stands. Each message of the owner has its own. */
+export const listAt = ({ projectId, message }: ListWaits) => href(["projects", projectId, "proposal"], { message });
 
-/** The Lead's list, as a row under "Needs you". The Host's inbox says which ones wait. */
-export function ListWaits({ of, project }: { of: Waits; project: Project | undefined }) {
-  const newest = forThat(useRead(paths.read.proposals(of.projectId)).value, of.message);
-  const list = newest?.state === "open" ? newest : undefined;
-  return (
-    <Line id={`p-${of.projectId}-${of.message ?? ""}`} to={pageOf(of)} where={project?.name} name="New tasks" state="approve_design" {...(list && { at: list.at })}
-      title={list ? `Accept the Lead’s list of ${count(list.tasks.length, "new task")}?` : "Accept the Lead’s list of new tasks?"}>
-      {list && <p className="line-clamp-3 text-sm text-muted-foreground"><Titles of={list.tasks} /></p>}
-    </Line>
-  );
+/** The way to each of a Lead's lists that wait, from where one reads what the Lead writes. */
+export function ListsWait({ project }: { project: Id }) {
+  const waits = useRead(paths.read.inbox).value?.proposals.filter((one) => one.projectId === project) ?? [];
+  const lists = useRead(waits.length ? paths.read.proposals(project) : undefined).value;
+  return waits.map((one) => {
+    const words = lists?.find(({ message }) => message !== undefined && message.n === one.message)?.message?.text;
+    return <p key={one.message ?? 0} className="line-clamp-2"><a className="text-primary" href={listAt(one)}>Read its list of new tasks and decide</a>{words !== undefined && <>. For <Quote text={words} /></>}</p>;
+  });
 }
 
 const Titles = ({ of }: { of: ProposalLine[] }) => <Inert text={both(of.map(({ title }) => `“${title}”`))} />;
 
-/** A list of tasks that a project's Lead proposes: the newest for that message of the owner, or without one the newest of all. Until the owner accepts all of it, none of them exists. */
-export function ProposalPage({ id, message }: { id: Id; message?: number | undefined }) {
+/**
+ * A list of tasks that a project's Lead proposes. Until the owner accepts all of it, none of them exists. Without a `message` it
+ * is the one that waits the longest. The page stays with it once it is decided, and does not go on to the next one by itself.
+ */
+export function ProposalPage({ id, message }: { id: Id; message: number | undefined }) {
+  const [first, hold] = useState<{ message: number | undefined }>();
   const [projects, lists, initiatives] = [useRead(paths.read.projects), useRead(paths.read.proposals(id)), useRead(paths.read.initiatives).value];
   return (
     <WaitPage of={together({ projects, lists })} name="project">
       {({ projects, lists }) => {
-        const list = message === undefined ? lists[0] : forThat(lists, message);
+        const at = message === undefined ? first : { message };
+        const list = at ? lists.find((one) => one.message?.n === at.message) : lists[0];
+        if (!at && list) hold({ message: list.message?.n });
+        const others = lists.filter((one) => one !== list && one.state === "open");
         const project = projects.find((one) => one.id === id);
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
             {list ? <List list={list} project={project} initiatives={initiatives} /> : (
               <div className="grid gap-1">
-                <Above project={project} />
                 <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">No new tasks from the Lead</Title>
-                <p>The Lead of this project has not proposed any so far.</p>
+                <p>{message === undefined ? "The Lead of this project has not proposed any so far." : "The list for this message is not here any more."}</p>
               </div>
+            )}
+            {others.length > 0 && (
+              <section aria-labelledby="others" className="grid justify-items-start gap-1 border-t border-border pt-4">
+                <h2 id="others" className="font-semibold">Other lists that wait</h2>
+                {others.map((one) => <a key={one.number} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch" href={listAt({ projectId: id, ...(one.message && { message: one.message.n }) })}>{count(one.tasks.length, "new task")}{one.message && <>, for <Quote text={one.message.text} /></>}</a>)}
+              </section>
             )}
           </div>
         );
@@ -64,7 +72,6 @@ export function ProposalPage({ id, message }: { id: Id; message?: number | undef
   );
 }
 
-const Above = ({ project }: { project: Project }) => <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>;
 
 const STATE = { open: "Needs your decision", accepted: "Accepted", declined: "Declined" };
 
@@ -85,11 +92,9 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   return (
     <>
       <div className="grid gap-1">
-        <Above project={project} />
-        <p className={`flex gap-1.5 leading-5 font-semibold ${open ? "text-needs" : ""}`}>
-          <span className="flex h-5 items-center"><Glyph state={open ? "approve_design" : list.state === "accepted" ? "done" : "dropped"} /></span>{STATE[list.state]}
-        </p>
+        <p><Sign state={open ? "approve_design" : list.state === "accepted" ? "done" : "dropped"}>{STATE[list.state]}</Sign></p>
         <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">{count(n, "new task")} from the Lead</Title>
+        {list.message && <p className="line-clamp-3 text-muted-foreground">For your message <Quote text={list.message.text} /></p>}
         {list.decision && <p className="text-muted-foreground">Decided by <Inert text={list.decision.by} />, <When at={list.decision.at} /></p>}
       </div>
       {open && <InShort list={list} accounts={accounts} starter={starter} />}

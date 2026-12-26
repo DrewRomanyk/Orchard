@@ -7,6 +7,7 @@ apply door-code
 run node --test
 call save_progress {"note": "Each pass has a code, and the door can tell a wrong one.", "handled": "$ids"}
 call attach_evidence {"claim": "One wrong sign is noticed", "method": "node --test", "observed": "Changing any of the six signs makes the code invalid"}
+call create_artifact {"input": [{"name": "title", "value": "Show the day pass as a code for the door"}, {"name": "text", "value": "Whoever buys a day pass sees six signs, such as K7P-4MX. The door can tell a wrong one."}], "why": "The desk at Mill Road wants to see it before the readers are ordered."}
 call finish_phase {"summary": "Whoever buys a day pass sees a code of six signs for the door, such as K7P-4MX.", "gaps": ["No real door was tried. The readers get their own change in ridgeline/doors."]}
 finish
 

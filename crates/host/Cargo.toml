@@ -47,6 +47,10 @@ name = "connected-tool"
 path = "../../journeys/connected-tool.rs"
 
 [[test]]
+name = "first-things-first"
+path = "../../journeys/first-things-first.rs"
+
+[[test]]
 name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
 
@@ -137,6 +141,10 @@ path = "../../journeys/build-on-others.rs"
 [[test]]
 name = "open-as-an-artifact"
 path = "../../journeys/open-as-an-artifact.rs"
+
+[[test]]
+name = "ask-to-open"
+path = "../../journeys/ask-to-open.rs"
 
 [[test]]
 name = "project-settings"

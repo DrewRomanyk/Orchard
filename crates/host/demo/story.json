@@ -159,6 +159,7 @@
             "Nobody is woken up, and whoever booked that evening gets none."
           ],
           "scope": "Which messages go out and what they say. The mail service sends them as today.",
+          "is_small": true,
           "initiative": "Book without calling the desk",
           "links": [
             {

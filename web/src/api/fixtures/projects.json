@@ -43,6 +43,10 @@
         "publication": 1,
         "revision": 2
       }
+    },
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
     }
   },
   {
@@ -71,6 +75,10 @@
       "had": 0,
       "needsReview": false,
       "waiting": []
+    },
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
     }
   }
 ]

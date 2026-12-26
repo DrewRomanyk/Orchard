@@ -396,7 +396,15 @@ pub fn summary() -> TaskSummary {
         }],
         waited_for_by: vec![s("t-3")],
         only_reads: false,
+        priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
+    }
+}
+
+pub fn ranked(from: PriorityFrom) -> Ranked {
+    Ranked {
+        level: Priority::High,
+        from,
     }
 }
 
@@ -506,6 +514,7 @@ pub fn initiative_line(state: InitiativeState) -> InitiativeSummary {
     InitiativeSummary {
         id: s("i-1"),
         project_id: s("pr-1"),
+        priority: ranked(PriorityFrom::Project),
         name: s("Quiet nights"),
         goal: s("Nobody is woken."),
         reached_when: s("A week without an alert at night."),
@@ -586,6 +595,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         starts_itself: None,
         starts_before: None,
         pull_request: None,
+        wish: None,
+        said_no: None,
         left_out: None,
         rest: None,
         drafted_by: None,
@@ -598,6 +609,7 @@ pub fn project(lead: Option<Lead>) -> Project {
     Project {
         id: s("pr-1"),
         name: s("Orchard"),
+        priority: ranked(PriorityFrom::Own),
         repo: s("/code/orchard"),
         git: s("/code/orchard/.git"),
         base: s("main"),
@@ -939,6 +951,42 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         why: full.then(|| s("The test passed.")),
+        step: full.then(|| latest_step(LogKind::Ran)),
+    }
+}
+
+pub fn empty_inbox() -> Inbox {
+    Inbox {
+        items: vec![],
+        sorted: Sorted::Blocking,
+        lines: vec![],
+        asks: vec![],
+        plugins: 0,
+        kinds: vec![],
+        leads: vec![],
+        proposals: vec![],
+        threads: vec![],
+        drafts: vec![],
+        paused: vec![],
+    }
+}
+
+pub fn latest_step(kind: LogKind) -> LatestStep {
+    LatestStep {
+        kind,
+        text: s("cargo test alarm"),
+        at: s(AT),
+    }
+}
+
+pub fn inbox_line(of: LineOf, full: bool) -> InboxLine {
+    InboxLine {
+        of,
+        id: s("i-1"),
+        priority: Priority::Normal,
+        holds_up: 2,
+        message: full.then_some(7),
+        since: full.then(|| s(AT)),
     }
 }
 
@@ -1348,6 +1396,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "when": "when_tested", "again": {"tries": 3, "minutes": 5}, "shown": "f1", "number": 0}),
         ),
         ("EndRules", json!({"requestId": "1"})),
+        (
+            "SetMayCreate",
+            json!({"requestId": "1", "number": 0, "who": "worker", "draft": true, "words": false, "says": "s", "shown": "mark"}),
+        ),
+        ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
+        ("PutWishAway", json!({"requestId": "1", "wish": "w"})),
+        (
+            "LetRuleCount",
+            json!({"requestId": "1", "no": "w", "rule": 1}),
+        ),
         ("DeclineAction", json!({"requestId": "1"})),
         ("SettleAction", json!({"requestId": "1", "happened": true})),
         ("Unlink", json!({"requestId": "1", "number": 1})),
@@ -1499,6 +1557,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "unchecked": [{"taskId": "t2", "state": "7"}], "waitedForBy": ["t3"]}),
         ),
         ("OpenInitiative", json!({"requestId": "1", "version": 2})),
+        ("SortInbox", json!({"requestId": "1", "sorted": "oldest"})),
+        (
+            "LookedAt",
+            json!({"requestId": "1", "questions": ["r1", "r2"]}),
+        ),
+        (
+            "SetPriority",
+            json!({"requestId": "1", "was": "low", "priority": "urgent"}),
+        ),
         (
             "MoveTask",
             json!({"requestId": "1", "was": "i1", "initiativeId": "i2"}),
@@ -1521,7 +1588,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SendPullRequest",
             json!({"requestId": "1", "sends": pull_request().sends, "instead": {"id": "s", "tries": 1},
-            "title": "t", "text": "x", "draft": true}),
+            "title": "t", "text": "x", "draft": true, "wish": "w"}),
         ),
         (
             "FinishPullRequest",
@@ -1676,6 +1743,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         waits: vec![proposal_wait(None, Some(s("format")))],
         initiative_id: full.then(|| s("i-1")),
         flag: full.then(|| s("new-export")),
+        priority: full.then_some(Priority::Urgent),
         starts: full.then(|| ProposalStarts {
             account_id: s("claude"),
             phases: vec![s("Implement")],
@@ -1843,6 +1911,16 @@ pub fn pull_request() -> PullRequest {
         text_does: Some(s("On GitHub, “@kim” would call them.")),
         programs_unsure: Some(true),
         merged_unsure: Some(true),
+        wish: Some(WishToSend {
+            id: s("w1"),
+            by: WishBy::Agent,
+            gave: vec![s("title")],
+            own_title: s("Alarms"),
+            own_text: s("Alarms ring."),
+            own_draft: false,
+            why: Some(s("The team reads it there.")),
+            problem: Some(s("No check ran on it.")),
+        }),
         instead: Some(sending_shown()),
         leaves: vec![left_branch()],
         create: Some(kind_action()),
@@ -1885,6 +1963,8 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         onto: false,
         draft: open,
         not_linked: false,
+        allowed_by: open.then(|| s("Orchard opens a pull request by itself.")),
+        wish: open.then(|| s("w1")),
         artifact_id: open.then(|| s("a1")),
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
@@ -1923,6 +2003,22 @@ pub fn full_task() -> Task {
             holds: true,
         }),
         pull_request: Some(sent(SendingState::Half)),
+        wish: Some(Wish {
+            id: s("w1"),
+            by: WishBy::Lead,
+            state: WishState::Asks,
+            at: s(AT),
+            why: Some(s("The team reads it there.")),
+            problem: Some(s("No check ran on it.")),
+            allowed: Some(true),
+        }),
+        said_no: Some(SaidNo {
+            id: s("w0"),
+            by: s("Drew"),
+            at: s(AT),
+            rule: Some(1),
+            says: Some(s("Orchard opens a pull request by itself.")),
+        }),
         left_out: Some(LeftOut {
             id: s("l-1"),
             phase_ids: vec![s("p-2")],
@@ -2212,6 +2308,15 @@ pub fn artifact_link() -> ArtifactLink {
         number: 1,
         phase_id: Some(s("p-1")),
         by_itself: Some(vec![acts_then()]),
+        made_by: Some(made_by()),
+    }
+}
+
+pub fn made_by() -> MadeBy {
+    MadeBy {
+        artifact_id: s("artifact-2"),
+        artifact: s("Old menu"),
+        action: s("Try it again"),
     }
 }
 
@@ -2412,6 +2517,31 @@ pub fn action_rule() -> ActionRule {
             minutes: 5,
         }),
         rests: Some(s("The files of its kind have changed.")),
+    }
+}
+
+pub fn may_create() -> MayCreate {
+    MayCreate {
+        number: 2,
+        choices: vec![CreateChoice {
+            shown: s("mark"),
+            who: WhoMay::Worker,
+            draft: true,
+            words: false,
+            says: s("If the worker of a task asks for it, Orchard opens its pull request."),
+        }],
+        now: Some(MayCreateNow {
+            shown: s("mark"),
+            number: 2,
+            who: WhoMay::Worker,
+            draft: true,
+            words: false,
+            says: s("If the worker of a task asks for it, Orchard opens its pull request."),
+            by: s("Kim"),
+            at: s(AT),
+            rests: Some(s("This project is paused.")),
+        }),
+        why: Some(s("Nobody opens anything there.")),
     }
 }
 

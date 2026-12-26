@@ -443,10 +443,7 @@ export type ArtifactLink = {
   role: string,
   wants: Array<Wanted>,
   by: ActionBy,
-  /**
-   * The owner linked it or confirmed it, or it came of an action in this task. Rules count only
-   * then. `ChangeLink` confirms it.
-   */
+  /** The owner linked it or confirmed it. Rules count only then. `ChangeLink` confirms it. */
   confirmed: boolean,
   /** Goes up with each change. `ChangeLink` and `Unlink` send it back. */
   number: number,
@@ -457,6 +454,8 @@ export type ArtifactLink = {
    * is any. `ChangeLink` sends it back.
    */
   byItself?: Array<ActsThen>,
+  /** An action through Orchard made the artifact, and so it was linked. */
+  madeBy?: MadeBy,
 };
 
 export type ArtifactNews = {
@@ -941,6 +940,16 @@ export type Corrected = {
   note?: string,
 };
 
+export type CreateChoice = {
+  /** The account, the kind and exactly what the actions in the sentence do. */
+  shown: string,
+  who: WhoMay,
+  draft: boolean,
+  /** Title and text can be words of an agent that the owner did not read. */
+  words: boolean,
+  says: string,
+};
+
 export type Decided = {
   kind: ResultVerdict,
   /** The account of the Lead if there is `leadSaid`. */
@@ -967,6 +976,12 @@ export type DeclineAction = {
 export type DeclineProposal = {
   requestId: string,
   proposal: number,
+};
+
+/** Nobody asks again for the same work, and no right opens anything for the task any more. */
+export type DeclineWish = {
+  requestId: string,
+  wish: string,
 };
 
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
@@ -1318,7 +1333,14 @@ export type InPause = {
 };
 
 export type Inbox = {
+  /** In the order that the owner chose. An answer of the Lead is among them until they looked at it. */
   items: Array<InboxItem>,
+  sorted: Sorted,
+  /**
+   * The items under `needs_you`, and `asks`, `leads`, `proposals`, `threads` and `drafts`, all in one
+   * order. Every view keeps it.
+   */
+  lines: Array<InboxLine>,
   /**
    * The initiatives that ask whether they are complete. They need the owner like the items
    * under `needs_you`, but belong to no task. One in a paused project is not among them.
@@ -1370,16 +1392,32 @@ export type InboxItem = {
   actionId?: string,
   /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
   why?: string,
+  /** What the worker said or did last, while it is at work. */
+  step?: LatestStep,
 };
 
 /**
  * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
  * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+ * `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
  * `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish";
+
+/** One line of what needs the owner. */
+export type InboxLine = {
+  of: LineOf,
+  id: string,
+  priority: Priority,
+  /** How many tasks stand still behind it, also those that wait for one of these. */
+  holdsUp: number,
+  /** Of a `list`, see `ListWaits`. */
+  message?: number,
+  /** Since when it waits, if anybody knows. */
+  since?: string,
+};
 
 /**
  * An open pull request at the project's place. All texts and names in it are
@@ -1429,6 +1467,7 @@ export type Initiative = {
   warning: CompletionWarning,
   id: string,
   projectId: string,
+  priority: Ranked,
   name: string,
   goal: string,
   /** How anybody can see that the goal is reached. */
@@ -1458,6 +1497,7 @@ export type InitiativeState = "empty" | "under_way" | "asks" | "open_again" | "c
 export type InitiativeSummary = {
   id: string,
   projectId: string,
+  priority: Ranked,
   name: string,
   goal: string,
   /** How anybody can see that the goal is reached. */
@@ -1746,6 +1786,13 @@ export type Kinds = {
   folder: string,
 };
 
+/** The first line of it, cut if it is long. `kind` is `said`, `ran` or `edited`. */
+export type LatestStep = {
+  kind: LogKind,
+  text: string,
+  at: string,
+};
+
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */
 export type Lead = {
   accountId: string,
@@ -1865,6 +1912,21 @@ export type LetDraft = {
   choice: number,
 };
 
+/** The owner's right counts for this task again, for what they accept or somebody asks for from now on. */
+export type LetRuleCount = {
+  requestId: string,
+  /** `SaidNo.id` */
+  no: string,
+  /** `SaidNo.rule` */
+  rule: number,
+};
+
+/**
+ * What a line of the inbox is about, and whose ID it has. `list` and `lead` have the project's,
+ * and `draft` the number of the draft.
+ */
+export type LineOf = "item" | "initiative" | "list" | "lead" | "thread" | "draft";
+
 export type LineStart = {
   key: string,
   accountId: string,
@@ -1925,6 +1987,47 @@ export type LookAgain = {
 export type LookAtOverride = {
   requestId: string,
   text?: string,
+};
+
+/** The owner looked at what the Lead answered to these questions. It decides nothing. */
+export type LookedAt = {
+  requestId: string,
+  questions: Array<string>,
+};
+
+export type MadeBy = {
+  artifactId: string,
+  /** How that artifact is called now. */
+  artifact: string,
+  /** How the action was called then. */
+  action: string,
+};
+
+/** Who may open a pull request of a project. The start is only the owner. */
+export type MayCreate = {
+  /** `MayCreateNow.number`, and 0 if it is only the owner. Send it back. */
+  number: number,
+  /**
+   * Each choice of `who`, `draft` and `words` with the whole sentence for it. Empty if nobody else
+   * can have the right, and `why` says why.
+   */
+  choices: Array<CreateChoice>,
+  now?: MayCreateNow,
+  why?: string,
+};
+
+export type MayCreateNow = {
+  /** The mark kept with this right, for comparison with CreateChoice.shown. */
+  shown: string,
+  number: number,
+  who: WhoMay,
+  draft: boolean,
+  words: boolean,
+  says: string,
+  by: string,
+  at: string,
+  /** Why it does nothing now. */
+  rests?: string,
 };
 
 /**
@@ -2510,6 +2613,11 @@ export type Preview = {
  */
 export type PreviewState = "starting" | "open" | "stopping" | "ended";
 
+export type Priority = "low" | "normal" | "high" | "urgent";
+
+/** Who says what a priority is. `nobody` means that it is the normal one. */
+export type PriorityFrom = "own" | "initiative" | "project" | "nobody";
+
 /**
  * `outdated` means that what was on screen is no longer current.
  * `busy` means that the same can work in a moment.
@@ -2519,6 +2627,7 @@ export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "ou
 export type Project = {
   id: string,
   name: string,
+  priority: Ranked,
   /** Absolute path of a local git repository. */
   repo: string,
   /**
@@ -2601,6 +2710,8 @@ export type ProposalLine = {
   waits: Array<ProposalWait>,
   initiativeId?: string,
   flag?: string,
+  /** Absent if it takes that of its initiative or project. */
+  priority?: Priority,
   /**
    * While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
    * and absent for a line that asks them first.
@@ -2701,6 +2812,11 @@ export type PullRequest = {
   /** What words in this text would do on GitHub, such as call somebody. */
   textDoes?: string,
   /**
+   * What somebody else wants to open for this work. `title`, `text` and `draft` are theirs then, as
+   * far as they said something, and no word of them does anything on GitHub.
+   */
+  wish?: WishToSend,
+  /**
    * The one that was sent before: one that did not get to the end and that this one would
    * replace, or one that was opened and that this one comes after. Send it back too.
    */
@@ -2729,6 +2845,18 @@ export type PutAway = {
   away: boolean,
   /** `Thread.newest` on screen. A later message brings a thread back by itself. */
   newest: number,
+};
+
+/** Takes one off the page that is out of date. It decides nothing. */
+export type PutWishAway = {
+  requestId: string,
+  wish: string,
+};
+
+/** A task has its initiative's, and that has its project's, unless it says its own. */
+export type Ranked = {
+  level: Priority,
+  from: PriorityFrom,
 };
 
 export type ReadAt = {
@@ -3065,6 +3193,21 @@ export type RunsNow = {
 
 export type SaidBy = "repository" | "connector" | "owner";
 
+/**
+ * The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
+ * ask again once something new was accepted, and that waits for the owner's tap.
+ */
+export type SaidNo = {
+  /** Send it back to let the right count here again. */
+  id: string,
+  by: string,
+  at: string,
+  /** The number of the right that the project has now. Send it back too. */
+  rule?: number,
+  /** Its words. */
+  says?: string,
+};
+
 export type Save = {
   number: number,
   commit: string,
@@ -3159,6 +3302,8 @@ export type SendPullRequest = {
   text: string,
   /** Only for one that this opens. Say it as it was on screen, also if it was fixed. */
   draft?: boolean,
+  /** `PullRequest.wish.id`, if there was one on screen. */
+  wish?: string,
 };
 
 /** One that was sent, as it was on screen. */
@@ -3256,6 +3401,10 @@ export type SentPullRequest = {
   draft: boolean,
   /** It is open, and a kind that the owner allowed did not find it yet. Orchard tries again. */
   notLinked: boolean,
+  /** The right of the owner that sent it without a tap, in the words that they said yes to. */
+  allowedBy?: string,
+  /** Only while a no still stops it. `DeclineWish` takes it. */
+  wish?: string,
   /** What it became, also if the owner took that off the task since. */
   artifactId?: string,
   /** Whose choices of the owner count once it got to the end. Only present if it did not yet. */
@@ -3339,6 +3488,20 @@ export type SetLead = {
   asks?: Asks,
 };
 
+/**
+ * `who`, `draft`, `words` and `says` are one of `MayCreate.choices`. Without them only the owner
+ * opens one again.
+ */
+export type SetMayCreate = {
+  shown?: string,
+  requestId: string,
+  number: number,
+  who?: WhoMay,
+  draft?: boolean,
+  words?: boolean,
+  says?: string,
+};
+
 /** The owner's yes to exactly this text. */
 export type SetOverride = {
   requestId: string,
@@ -3357,6 +3520,15 @@ export type SetPlan = {
   /** Absent if the change ships behind no flag. */
   flag?: string,
   waits: Array<NewWait>,
+};
+
+/** Of a project, an initiative or a task. It starts nothing. */
+export type SetPriority = {
+  requestId: string,
+  /** What it said itself on screen. Absent if that came from above. */
+  was?: Priority,
+  /** Absent to take what stands above it. */
+  priority?: Priority,
 };
 
 export type SetRule = {
@@ -3438,6 +3610,18 @@ export type SkillText = {
   /** The whole `SKILL.md`, as an agent gets it. */
   text: string,
 };
+
+export type SortInbox = {
+  requestId: string,
+  sorted: Sorted,
+};
+
+/**
+ * What the owner sees first.
+ * - `blocking`: what holds up more tasks, then the priority, then the oldest.
+ * - `priority`: the priority, then what holds up more tasks, then the oldest.
+ */
+export type Sorted = "blocking" | "priority" | "oldest";
 
 /** Who wrote in a thread. */
 export type Speaker = "owner" | "agent";
@@ -3741,6 +3925,10 @@ export type Task = {
   cameFrom?: CameFrom,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
+  /** What somebody else wants to open for this work. Absent once it was sent, declined or put away. */
+  wish?: Wish,
+  /** Absent once the owner sent something themselves, or let their right count here again. */
+  saidNo?: SaidNo,
   id: string,
   projectId: string,
   title: string,
@@ -3754,6 +3942,7 @@ export type Task = {
   waitedForBy: Array<string>,
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
+  priority: Ranked,
   initiativeId?: string,
 };
 
@@ -3819,6 +4008,7 @@ export type TaskSummary = {
   waitedForBy: Array<string>,
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
+  priority: Ranked,
   initiativeId?: string,
 };
 
@@ -4130,6 +4320,52 @@ export type WhoMay = "owner" | "lead" | "worker" | "by_itself";
  */
 export type Whose = "place" | "own_copy" | "others_copy";
 
+/** Nothing of it happens before the owner sends it, or a right of theirs covers it. */
+export type Wish = {
+  /** Send it back to decline it. */
+  id: string,
+  by: WishBy,
+  state: WishState,
+  at: string,
+  /** The words of the agent. */
+  why?: string,
+  /**
+   * Why nobody can send it any more, or why it waits for the owner although they gave a right
+   * for it.
+   */
+  problem?: string,
+  /** It happens without a tap as soon as everything is accepted, unless something speaks against it. */
+  allowed?: boolean,
+};
+
+/**
+ * Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
+ * happen by itself, and something spoke against it.
+ */
+export type WishBy = "agent" | "lead" | "rule";
+
+/**
+ * - `waits`: not all of the task is accepted yet.
+ * - `asks`: the owner can send it now, or decline it.
+ * - `old`: the work or the way it is opened is another one since. Nobody can send it.
+ */
+export type WishState = "waits" | "asks" | "old";
+
+export type WishToSend = {
+  /** Send it back. */
+  id: string,
+  by: WishBy,
+  /** Which of `title`, `text` and `draft` are theirs. The owner sees them marked as such. */
+  gave: Array<string>,
+  /** What Orchard proposes without it. */
+  ownTitle: string,
+  ownText: string,
+  ownDraft: boolean,
+  why?: string,
+  /** Why it waits for the owner although they gave a right for it. */
+  problem?: string,
+};
+
 export type With = "lead" | "owner";
 
 /**
@@ -4295,7 +4531,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
-  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
   ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
@@ -4325,6 +4561,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
   ConfirmPlace: { byItself: "ActsThen" },
   Continue: { asks: "Asks" },
+  CreateChoice: { who: "WhoMay" },
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
@@ -4349,13 +4586,14 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
-  Inbox: { items: "InboxItem", proposals: "ListWaits", paused: "WaitsThere" },
-  InboxItem: { section: "Section", kind: "InboxKind" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news"],
+  Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
+  InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish"],
+  InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
-  Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
+  Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
-  InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
+  InitiativeSummary: { priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
   KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition", choices: "KindChoice", fixed: "FixedInput", starts: "InputValue", later: "KindLater" },
   KindChoice: { conditions: "Condition" },
@@ -4365,6 +4603,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   KindOverride: { rests: "OverrideProblem" },
   KindSetting: { from: "FromYou" },
   Kinds: { refused: "Refused", attached: "Kind" },
+  LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
   LeadOffer: { with: "With" },
@@ -4372,10 +4611,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeadStatus: ["idle", "working", "stopped"],
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
+  LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineStart: { kind: "AccountKind", asks: "Asks" },
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind" },
+  MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
+  MayCreateNow: { who: "WhoMay" },
   Message: { kind: "MessageKind" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
@@ -4404,13 +4646,16 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PointRead: ["reached", "not_yet", "unknown", "dropped", "no_flag"],
   Preview: { howToTry: "HowToTry", state: "PreviewState" },
   PreviewState: ["starting", "open", "stopping", "ended"],
+  Priority: ["low", "normal", "high", "urgent"],
+  PriorityFrom: ["own", "initiative", "project", "nobody"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
-  Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
-  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
-  PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", instead: "SendingShown" },
+  PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
+  Ranked: { level: "Priority", from: "PriorityFrom" },
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
@@ -4439,12 +4684,16 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetBudget: { budget: "BudgetChoice", was: "Budget" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetLead: { was: "LeadShown", asks: "Asks" },
+  SetMayCreate: { who: "WhoMay" },
   SetPlan: { waits: "NewWait" },
+  SetPriority: { was: "Priority", priority: "Priority" },
   SetRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   SetStarts: { starts: "Starts", byUse: "PaidByUse" },
   SetUpstream: { upstream: "UpstreamAt", was: "UpstreamAt" },
   SettingsShown: { checks: "CheckCommand" },
   SinceSet: ["same", "changed", "gone"],
+  SortInbox: { sorted: "Sorted" },
+  Sorted: ["blocking", "priority", "oldest"],
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
@@ -4462,11 +4711,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
-  TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
   Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
   ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
@@ -4483,6 +4732,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WhoAccepts: { settings: "AcceptSetting", onlyByTap: "OnlyByTap" },
   WhoMay: ["owner", "lead", "worker", "by_itself"],
   Whose: ["place", "own_copy", "others_copy"],
+  Wish: { by: "WishBy", state: "WishState" },
+  WishBy: ["agent", "lead", "rule"],
+  WishState: ["waits", "asks", "old"],
+  WishToSend: { by: "WishBy" },
   With: ["lead", "owner"],
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase" },

@@ -360,7 +360,10 @@ fn a_connected_tool_reads_and_changes_nothing() {
         "{approve}"
     );
     assert!(text(&approve["page"]).ends_with("show=design"), "{approve}");
-    assert_eq!(needs["needsYou"][2], approve, "what holds up work is first");
+    // Nothing holds up another task and all are as important, so the oldest is first.
+    let since = |one: &Value| text(&one["since"]).to_owned();
+    let all = needs["needsYou"].as_array().unwrap();
+    assert!(all.is_sorted_by_key(since), "{needs:#}");
     let bells = &needs["projects"][0];
     assert_eq!(
         (&bells["needsYou"], &bells["openTasks"]),

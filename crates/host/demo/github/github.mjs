@@ -259,6 +259,7 @@ const forOrchard = (pull) => ({
 
 /** What `gh api` answers to Orchard itself. */
 export function rest(method, path, query, body) {
+  if (path === "user") return { login: "you", id: people.you };
   const [, repository, place] = path.match(/^repos\/([^/]+\/[^/]+)(?:\/(.+))?$/) ?? [];
   if (!repository || !isHere(repository)) throw new Refused("Not Found (HTTP 404)");
   if (!place) return { full_name: repository, private: true, visibility: "private", archived: false, permissions: { push: true } };

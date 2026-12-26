@@ -122,7 +122,7 @@ function Reading({ asked, byLead, open }: { asked: Asked; byLead: boolean; open:
 }
 
 /** What was answered, with what the chosen option said would follow. `none` says that none of the options was it. */
-export function Chosen({ answer: a, none = false }: { answer: NonNullable<HelpRequest["answer"]>; none?: boolean }) {
+function Chosen({ answer: a, none = false }: { answer: NonNullable<HelpRequest["answer"]>; none?: boolean }) {
   return (
     <>
       <p>{none && a.responseId === undefined && <><b>None of the options.</b> </>}<Quote text={a.label} /></p>
@@ -180,12 +180,12 @@ function WithLead({ request: r }: { request: HelpRequest }) {
   );
 }
 
-export function TakeOver({ request: r, focus, to }: { request: HelpRequest; focus?: string; to?: string }) {
+function TakeOver({ request: r, focus }: { request: HelpRequest; focus: string }) {
   const change = useChange(`question ${r.id}`);
   const shown = useShown({ question: wording(r) }, { question: questionChanged });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Task, { requestId: string; version: number }>(paths.request(r.id) + "/take", { version: was.question.version }, {
-      say: "The question is yours now", shows: paths.read.task(r.taskId), ...(focus ? { focus } : {}), ...(to ? { next: () => go(to) } : {}),
+      say: "The question is yours now", shows: paths.read.task(r.taskId), focus,
     })}>Answer it myself</Act>
   );
 }
@@ -257,7 +257,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
             ...receiver, ...(outdates ? { outdates: outdates.id } : {}),
           }, {
             say: "Answer recorded. Nothing has started.", shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
-            next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }),
+            ...(!view.beside && { next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }) }),
           });
         }}>{replaces ? `Record my answer for r${r.revision}` : `Record for r${r.revision}`}</Act>
         {replaces

@@ -84,6 +84,10 @@
       "waits": [],
       "words": []
     },
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "requests": [],
     "stage": "open",
@@ -134,6 +138,11 @@
               ],
               "confirmed": false,
               "id": "link-1",
+              "madeBy": {
+                "action": "Try it again",
+                "artifact": "Old menu",
+                "artifactId": "artifact-2"
+              },
               "number": 1,
               "phaseId": "p-1",
               "role": "The switch of the new menu",
@@ -802,6 +811,10 @@
         }
       ]
     },
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "pullRequest": {
       "base": "next",
@@ -901,6 +914,13 @@
       "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "whose": "others_copy"
     },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
     "stage": "open",
     "startsBefore": {
       "holds": true,
@@ -934,6 +954,15 @@
         "until": "merged"
       }
     ],
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    },
     "workflow": "Build a change"
   }
 ]

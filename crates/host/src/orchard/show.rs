@@ -14,6 +14,7 @@ use orchard_core::{
     initiative::Standing,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
+    priority::{self, Turn, held_up},
     question::{Kind, State},
     review::Word as Says,
     wait::{Step, accepted},
@@ -134,6 +135,52 @@ fn holder(task: &store::TaskSummary, position: usize, around: &Around) -> String
     chosen.unwrap_or_else(|| usual(task, position, around))
 }
 
+pub fn by_priority(priority: Priority) -> priority::Priority {
+    match priority {
+        Priority::Low => priority::Priority::Low,
+        Priority::Normal => priority::Priority::Normal,
+        Priority::High => priority::Priority::High,
+        Priority::Urgent => priority::Priority::Urgent,
+    }
+}
+
+pub fn priority(priority: priority::Priority) -> Priority {
+    match priority {
+        priority::Priority::Low => Priority::Low,
+        priority::Priority::Normal => Priority::Normal,
+        priority::Priority::High => Priority::High,
+        priority::Priority::Urgent => Priority::Urgent,
+    }
+}
+
+fn ranked(ranked: priority::Ranked) -> Ranked {
+    Ranked {
+        level: priority(ranked.priority),
+        from: match ranked.by {
+            priority::SaidBy::Own => PriorityFrom::Own,
+            priority::SaidBy::Initiative => PriorityFrom::Initiative,
+            priority::SaidBy::Project => PriorityFrom::Project,
+            priority::SaidBy::Nobody => PriorityFrom::Nobody,
+        },
+    }
+}
+
+pub fn by_sorted(sorted: Sorted) -> priority::Sorted {
+    match sorted {
+        Sorted::Blocking => priority::Sorted::Blocking,
+        Sorted::Priority => priority::Sorted::Priority,
+        Sorted::Oldest => priority::Sorted::Oldest,
+    }
+}
+
+fn sorted(sorted: priority::Sorted) -> Sorted {
+    match sorted {
+        priority::Sorted::Blocking => Sorted::Blocking,
+        priority::Sorted::Priority => Sorted::Priority,
+        priority::Sorted::Oldest => Sorted::Oldest,
+    }
+}
+
 fn some(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.into())
 }
@@ -182,6 +229,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
             .collect(),
         waited_for_by: task.waited_for_by.clone(),
         only_reads: task.only_reads,
+        priority: ranked(task.ranked),
         initiative_id: task.initiative.clone(),
     }
 }
@@ -313,6 +361,7 @@ pub fn initiative_line(view: &store::InitiativeView) -> InitiativeSummary {
     });
     InitiativeSummary {
         id: view.id.clone(),
+        priority: ranked(view.ranked),
         project_id: view.project.clone(),
         name: view.name.clone(),
         goal: view.goal.clone(),
@@ -477,6 +526,9 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
+        // Only who knows the kinds can tell whether it is out of date.
+        wish: None,
+        said_no: None,
         pull_request: view
             .sending
             .as_ref()
@@ -647,7 +699,9 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         base: what.base.clone(),
         branch: what.branch.clone(),
         commit: what.commit.clone(),
-        title: what.title.clone(),
+        title: super::sending::titled(what).clone(),
+        allowed_by: one.allowed.as_ref().map(|by| by.says.clone()),
+        wish: one.allowed.as_ref().and_then(|by| by.wish.clone()),
         sent_at: moment(what.at * 1000),
         let_be: one.let_be,
         left: left(&one.left),
@@ -1173,15 +1227,36 @@ pub fn log_line(line: store::LogLine) -> LogLine {
     LogLine {
         n: line.n,
         at: line.at,
-        kind: match line.kind {
-            store::LogKind::Said => LogKind::Said,
-            store::LogKind::Ran => LogKind::Ran,
-            store::LogKind::Edited => LogKind::Edited,
-            store::LogKind::Orchard => LogKind::Orchard,
-            store::LogKind::Room => LogKind::Room,
-            store::LogKind::Problem => LogKind::Problem,
-        },
+        kind: log_kind(line.kind),
         text: line.text,
+    }
+}
+
+fn log_kind(kind: store::LogKind) -> LogKind {
+    match kind {
+        store::LogKind::Said => LogKind::Said,
+        store::LogKind::Ran => LogKind::Ran,
+        store::LogKind::Edited => LogKind::Edited,
+        store::LogKind::Orchard => LogKind::Orchard,
+        store::LogKind::Room => LogKind::Room,
+        store::LogKind::Problem => LogKind::Problem,
+    }
+}
+
+/// How much of a step the inbox has. The log has all of it.
+const STEP: usize = 200;
+
+fn step(step: &store::Step) -> LatestStep {
+    let mut lines = step.text.lines().map(str::trim);
+    let line = lines.find(|line| !line.is_empty()).unwrap_or_default();
+    let mut text: String = line.chars().take(STEP).collect();
+    if text.len() < line.len() {
+        text.push('…');
+    }
+    LatestStep {
+        kind: log_kind(step.kind),
+        text,
+        at: step.at.clone(),
     }
 }
 
@@ -1254,6 +1329,7 @@ pub fn project(
     Project {
         id: project.id.clone(),
         name: project.name.clone(),
+        priority: ranked(project.ranked),
         repo: project.repo.clone(),
         git: project.git.clone(),
         base: project.base.clone(),
@@ -1543,17 +1619,31 @@ pub fn other_name(branch: &str, result: &str) -> String {
     format!("{}-{result}", branch.replace('/', "-"))
 }
 
-/// Everything that waits for the owner or goes on without them, newest first. Nothing about a
+/// Everything that waits for the owner or goes on without them, in no order yet. Nothing about a
 /// task that was dropped.
 pub fn inbox(
-    all: &[store::TaskSummary],
+    known: &store::InboxView,
     around: &Around,
     half_sent: &[(String, store::SendingView)],
+    wishes: &[store::WishView],
 ) -> Vec<InboxItem> {
-    let tasks = all.iter().filter(|task| task.plan.dropped.is_none());
+    let tasks = (known.tasks.iter()).filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = (tasks.clone())
-        .flat_map(|task| about(task, all, around))
+        .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    // What they looked at stands with its task.
+    items.retain(|item| {
+        let request = item.request_id.as_ref();
+        item.kind != InboxKind::LeadAnswered
+            || request.is_none_or(|request| !known.looked_at.contains(request))
+    });
+    for item in items
+        .iter_mut()
+        .filter(|item| item.kind == InboxKind::Working)
+    {
+        let phase = item.phase_id.as_ref();
+        item.step = phase.and_then(|phase| known.steps.get(phase)).map(step);
+    }
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
         let Some(task) = tasks.clone().find(|task| task.id == given.task) else {
             continue;
@@ -1587,7 +1677,21 @@ pub fn inbox(
             ..item(task)
         });
     }
-    items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+    for wish in wishes {
+        let task = tasks.clone().find(|task| task.id == wish.task);
+        let Some(task) = task.filter(|task| may_go_on(task)) else {
+            continue;
+        };
+        items.push(InboxItem {
+            id: wish.id.clone(),
+            section: Section::NeedsYou,
+            kind: InboxKind::Wish,
+            detail: wish.problem.clone(),
+            why: some(&wish.why),
+            at: moment(wish.at),
+            ..item(task)
+        });
+    }
     items
 }
 
@@ -1611,11 +1715,12 @@ fn may_ask(what: Asks, paused: &[String]) -> bool {
 
 /// What waits for the owner beside the tasks and initiatives.
 pub struct More {
-    pub leads: Vec<Id>,
-    pub proposals: Vec<ListWaits>,
+    /// Each project, and since when its message waits.
+    pub leads: Vec<(Id, String)>,
+    pub proposals: Vec<store::OpenList>,
     pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
-    pub threads: Vec<Id>,
+    pub threads: Vec<store::ThreadView>,
     /// The kinds of artifacts that stand still until the owner agreed again.
     pub kinds: Vec<Id>,
 }
@@ -1642,10 +1747,11 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         }
         may
     };
-    let asking = known.asking.iter().filter(|(_, project)| may(project));
-    let asks: Vec<_> = asking.map(|(id, _)| id.clone()).collect();
-    more.leads.retain(|project| may(project));
-    more.proposals.retain(|one| may(&one.project_id));
+    let asking: Vec<_> = (known.asking.iter())
+        .filter(|one| may(&one.project))
+        .collect();
+    more.leads.retain(|(project, _)| may(project));
+    more.proposals.retain(|one| may(&one.project));
     more.drafts.retain(|draft| may(&draft.project));
     for item in &mut items {
         let task = known.tasks.iter().find(|task| task.id == item.task_id);
@@ -1657,18 +1763,153 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
             waits_in(&task.project, item.kind == InboxKind::Question);
         }
     }
-    let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+    let weights = Turns::of(known);
+    // Two of the same weight keep an order that is the same at each look.
+    items.sort_by(|a, b| {
+        let [one, other] = [a, b].map(|item| weights.of_item(item));
+        (known.sorted.compare(one, other)).then_with(|| a.id.cmp(&b.id))
+    });
     Inbox {
+        lines: lines(known, &weights, &items, &asking, &more),
+        sorted: sorted(known.sorted),
         items,
-        asks,
+        asks: asking.iter().map(|one| one.id.clone()).collect(),
         plugins: count(more.plugins),
         kinds: more.kinds,
-        leads: more.leads,
-        proposals: more.proposals,
-        threads: more.threads,
+        leads: more.leads.into_iter().map(|(project, _)| project).collect(),
+        proposals: (more.proposals.into_iter())
+            .map(|one| ListWaits {
+                project_id: one.project,
+                message: one.message,
+            })
+            .collect(),
+        threads: more.threads.into_iter().map(|one| one.id).collect(),
         drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
     }
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// What the place of each item in the list rests on.
+struct Turns<'a> {
+    held_up: BTreeMap<&'a str, usize>,
+    tasks: BTreeMap<&'a str, priority::Priority>,
+}
+
+impl<'a> Turns<'a> {
+    /// A task that is done or dropped holds up nothing, and neither does a point that is reached.
+    fn of(known: &'a store::InboxView) -> Self {
+        let open = known.tasks.iter();
+        let open = open.filter(|task| matches!(task.plan.stage, Stage::Open | Stage::OnItsWay));
+        let waits = open.flat_map(|task| {
+            let waits = task.plan.waits.iter();
+            waits
+                .filter(|one| one.reads != Reading::Reached)
+                .map(|one| (&*task.id, &*one.wait.on))
+        });
+        let tasks = known.tasks.iter();
+        Self {
+            held_up: held_up(waits),
+            tasks: tasks
+                .map(|task| (&*task.id, task.ranked.priority))
+                .collect(),
+        }
+    }
+
+    fn of_item<'b>(&self, item: &'b InboxItem) -> Turn<'b> {
+        let task = &*item.task_id;
+        Turn {
+            holds_up: self.held_up.get(task).copied().unwrap_or(0),
+            priority: self.tasks.get(task).copied().unwrap_or_default(),
+            since: Some(&item.at),
+        }
+    }
+}
+
+/// Everything that needs the owner and is not held by a pause, in the order that they chose.
+fn lines(
+    known: &store::InboxView,
+    weights: &Turns<'_>,
+    items: &[InboxItem],
+    asking: &[&store::AskingInitiative],
+    more: &More,
+) -> Vec<InboxLine> {
+    let line = |of, id: &str, weight: Turn<'_>| InboxLine {
+        of,
+        id: id.into(),
+        priority: priority(weight.priority),
+        holds_up: count(weight.holds_up),
+        message: None,
+        since: weight.since.map(Into::into),
+    };
+    let in_project = |project: &str| Turn {
+        priority: known
+            .projects
+            .get(project)
+            .copied()
+            .unwrap_or_default()
+            .priority,
+        ..Turn::default()
+    };
+    let mut lines = Vec::new();
+    for item in items
+        .iter()
+        .filter(|item| item.section == Section::NeedsYou)
+    {
+        lines.push(line(LineOf::Item, &item.id, weights.of_item(item)));
+    }
+    for one in asking {
+        let since = one.since.map(moment);
+        let weight = Turn {
+            priority: one.ranked.priority,
+            since: since.as_deref(),
+            ..Turn::default()
+        };
+        lines.push(line(LineOf::Initiative, &one.id, weight));
+    }
+    for one in &more.proposals {
+        let weight = Turn {
+            since: Some(&one.at),
+            ..in_project(&one.project)
+        };
+        lines.push(InboxLine {
+            message: one.message,
+            ..line(LineOf::List, &one.project, weight)
+        });
+    }
+    for (project, since) in &more.leads {
+        let weight = Turn {
+            since: Some(since),
+            ..in_project(project)
+        };
+        lines.push(line(LineOf::Lead, project, weight));
+    }
+    for draft in &more.drafts {
+        let weight = Turn {
+            since: Some(&draft.at),
+            ..in_project(&draft.project)
+        };
+        lines.push(line(LineOf::Draft, &draft.number.to_string(), weight));
+    }
+    for one in &more.threads {
+        let weight = Turn {
+            since: one.waits.as_deref(),
+            ..Turn::default()
+        };
+        lines.push(line(LineOf::Thread, &one.id, weight));
+    }
+    lines.sort_by(|a, b| {
+        let [one, other] = [a, b].map(|line| Turn {
+            holds_up: usize::try_from(line.holds_up).unwrap_or(0),
+            priority: by_priority(line.priority),
+            since: line.since.as_deref(),
+        });
+        known.sorted.compare(one, other)
+    });
+    lines
 }
 
 /// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
@@ -1695,6 +1936,7 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         artifact_id: None,
         action_id: None,
         why: None,
+        step: None,
     }
 }
 
@@ -1983,6 +2225,22 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_is_the_first_line_of_what_was_said() {
+        let of = |text: &str| {
+            step(&store::Step {
+                kind: store::LogKind::Said,
+                text: text.into(),
+                at: String::new(),
+            })
+            .text
+        };
+        assert_eq!(of("\n  I look.\nThen I write."), "I look.");
+        assert_eq!(of(" \n"), "");
+        assert_eq!(of(&"ä".repeat(STEP)), "ä".repeat(STEP));
+        assert_eq!(of(&"ä".repeat(STEP + 1)), "ä".repeat(STEP) + "…");
+    }
 
     #[test]
     fn a_workflow_says_whom_it_suggests_only_if_that_is_not_the_owner() {

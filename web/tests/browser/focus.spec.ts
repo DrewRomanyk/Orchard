@@ -36,7 +36,7 @@ async function refuses(page: Page, message: string): Promise<() => void> {
 async function onItsWay(page: Page, orchard: Orchard): Promise<() => void> {
   const arrives = await hold(page, "**/api/tasks/t-late");
   await orchard.open("tasks/t-late");
-  await expect(page.getByRole("link", { name: "New task" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
   await expect(page.getByText("Loading the task…")).toBeVisible();
   return arrives;
 }
@@ -132,19 +132,16 @@ test("the browser's Back closes a tab behind the open sidebar, which keeps its f
 });
 
 test("an answer leaves an open menu its focus", async ({ page, orchard }) => {
-  orchard.mock.leftForLead("prj-pack", "Is the review skill still too long?");
   await orchard.open("needs-you");
-  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  await expect(row).toBeVisible();
-  const answers = await hold(page, "**/lead/messages");
-  await row.getByRole("button", { name: "Start the Lead" }).click();
-  const button = page.getByRole("button", { name: /^Kind:/ });
+  const answers = await hold(page, "**/answer");
+  await page.getByRole("button", { name: /, suggested$/ }).first().click();
+  const button = page.getByRole("button", { name: /^Order:/ });
   await button.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   answers();
-  await expect(row).toHaveCount(0);
+  await expect(page.getByText("Decided", { exact: true })).toBeAttached();
   await page.waitForTimeout(150);
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");

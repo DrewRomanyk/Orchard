@@ -10,7 +10,7 @@ const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem =>
 });
 const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf({ items: [inInbox(requestId, more)], leads: [], proposals: [], drafts: [], asks: [], threads: [], kinds: [] }, [], [])[0]!;
 const initiative = (state: InitiativeSummary["state"], id = "i-1"): InitiativeSummary =>
-  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [] });
+  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [], priority: { level: "normal", from: "nobody" } });
 const result = (at: string) => item("", { kind: "result", title: "Build: Ring at night", detail: "Done", requestId: undefined as never, at });
 
 /** Shows notifications as a browser does: a second one with the same tag takes the place of the first. */
@@ -37,12 +37,12 @@ test("a notification says the project, the task and the question, and whose word
 });
 
 test("only what is the owner's to decide needs them, and an initiative that asks, and a Lead and a thread that only they start, do", () => {
-  const needs = needsOf({ items: [inInbox("lead", { section: "waiting" }), inInbox("q")], leads: ["pr-1"], proposals: [{ projectId: "pr-1" }], drafts: [3], asks: ["i-1"], threads: ["h-1"], kinds: [] }, [initiative("asks", "i-0"), initiative("asks")], [{ id: "pr-1", name: "Bells" }] as never);
+  const needs = needsOf({ items: [inInbox("lead", { section: "waiting" }), inInbox("q")], leads: ["pr-1"], proposals: [{ projectId: "pr-1", message: 3 }], drafts: [3], asks: ["i-1"], threads: ["h-1"], kinds: [] }, [initiative("asks", "i-0"), initiative("asks")], [{ id: "pr-1", name: "Bells" }] as never);
   assert.deepEqual(needs.map(({ title, body, to }) => [title, body, to]), [
     ["Question · Bells", "Ring at night\nAsked: “Which q?”", "#/tasks/t-1?phase=p-1&question=q"],
-    ["New tasks · Bells", "The Lead proposes a list of new tasks", "#/projects/pr-1/proposal"],
-    ["Draft of a task", "A connected tool wrote down a new task for you", "#/needs-you?kind=draft"],
-    ["Lead · Bells", "Your message waits until you start the Lead", "#/needs-you"],
+    ["New tasks · Bells", "The Lead proposes a list of new tasks", "#/projects/pr-1/proposal?message=3"],
+    ["Draft of a task", "A connected tool wrote down a new task for you", "#/home"],
+    ["Lead · Bells", "Your message waits until you start the Lead", "#/home"],
     ["Thread", "Your message waits until you start an agent", "#/threads/h-1"],
     ["Initiative · Bells", "Is it complete? Quiet nights", "#/initiatives/i-1"],
   ]);

@@ -3,13 +3,7 @@ call get_brief {}
 call take_messages {}
 run cat src/refunds.js
 say A number that people read over the phone has to be short, and it has to mean one refund for ever.
-call request_help {"kind": "clarification", "goal": "Choose what a refund number looks like", "situation": "The desk finds refunds by the last four digits of the card today. Those could be a part of the number.", "ask": "May the number contain digits of the card?", "blocking": true, "safeDefault": "Refunds have no number, as today. The phase waits."}
-finish
-
-== run 2
-say No digits of the card, then. The year and a count are enough.
-call get_brief {}
-call take_messages {}
+say No digits of the card, because receipts lie around on kitchen tables. The year and a count are enough.
 apply refund-number
 run node --test
 call save_progress {"note": "Refunds count up in each year.", "handled": "$ids"}

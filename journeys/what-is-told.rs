@@ -2,7 +2,11 @@
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 
 mod github;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod opening;
 mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod sending;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 mod taps;
@@ -1602,6 +1606,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
+        "wish" | "no" => json!("c99"),
         "phaseIds" => json!("p99"),
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
@@ -1628,6 +1633,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         Value::Bool(yes) => vec![json!(!yes)],
         // Leaving it out says that the page showed none.
         Value::String(text) if text == "not_set" => vec![json!("left")],
+        Value::String(text) if text == "high" => vec![json!("low"), Value::Null],
         // Without the draft the owner does it on their own, and the draft goes on waiting. Without the
         // unsure one they do not try it again, and are told that nobody knows.
         Value::String(text) if ["proposal", "againOf"].contains(&field) => {
@@ -1725,8 +1731,11 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     place.program_in_scripts("gh", gh);
     place.git(&["config", "user.name", "Kim"]);
     place.git(&["config", "user.email", "kim@example.com"]);
-    let edits = QUICK.replace("call finish_phase", "write sent.txt x\ncall finish_phase");
+    let asks = json!({ "why": "The team reads it there.", "input": [] });
+    let asks = format!("write sent.txt x\ncall create_artifact {asks}\ncall finish_phase");
+    let edits = QUICK.replace("call finish_phase", &asks);
     place.script("send-it.implement", &edits);
+    place.script("say-no.implement", &edits);
     let orchard = taps.orchard;
     orchard.tap(
         &format!("{project}/upstream"),
@@ -1748,7 +1757,8 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     orchard.tap(&format!("{path}/leave-out"), &leave);
     let path = format!("/api/tasks/{task}/pull-request");
     let shown = orchard.get(&path);
-    let send = json!({ "sends": shown["sends"], "title": "Send it", "text": "" });
+    let wish = orchard.task(&task)["wish"]["id"].clone();
+    let send = json!({ "sends": shown["sends"], "title": "Send it", "text": "", "wish": wish });
     taps.tap("POST /api/tasks/:id/pull-request", &path, &send);
     let ended = || {
         let task = orchard.until(&task, "Implement", |_| true);
@@ -1771,6 +1781,14 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
         &format!("{path}/finish"),
         &json!({ "shown": half["shown"] }),
     );
+
+    let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Say no");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let no = json!({ "wish": orchard.task(&task)["wish"]["id"] });
+    let path = format!("/api/tasks/{task}/wish/decline");
+    let said = taps.tap("POST /api/tasks/:id/wish/decline", &path, &no);
+    assert_eq!(said["wish"], Value::Null);
 }
 
 /// Somebody else opened a pull request at the project's place.
@@ -1829,6 +1847,69 @@ fn paid_by_use(orchard: &Orchard) -> Value {
     let known = orchard.get("/api/accounts");
     let mut known = known.as_array().unwrap().iter();
     known.find(|one| one["name"] == "Work").unwrap().clone()
+}
+
+/// Only a kind can open something without a tap, so this has a project whose kind does that.
+fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
+    let desk = opening::Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+    };
+    opening::agree(&orchard);
+    let project = format!("/api/projects/{}", orchard.add_project(&desk.place));
+    let there = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    orchard.tap(
+        &format!("{project}/upstream"),
+        &json!({ "upstream": there }),
+    );
+    let path = format!("{project}/may-create");
+    let now = orchard.get(&path);
+    let mut allow = now["choices"][0].clone();
+    allow["number"] = now["number"].clone();
+    let allowed = taps.tap("POST /api/projects/:id/may-create", &path, &allow);
+    assert_eq!(allowed["now"]["says"], allow["says"]);
+
+    // What was asked for is out of date once it is opened another way, and goes off the page.
+    let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Alarms");
+    let asks = "call take_messages {}\ncall create_artifact {\"input\": [], \"why\": \"It is done.\"}\n\
+                call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+    desk.place.script("implement", asks);
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let wish = || orchard.task(&task)["wish"].clone();
+    let other = json!({ "create": { "title": "Open it" } });
+    opening::differs(&orchard, other, json!({}));
+    let old = wish();
+    assert_eq!(old["state"], "old", "{old}");
+    let path = format!("/api/tasks/{task}/wish");
+    let said = taps.tap(
+        "POST /api/tasks/:id/wish/put-away",
+        &format!("{path}/put-away"),
+        &json!({ "wish": old["id"] }),
+    );
+    assert_eq!(
+        (&said["wish"], &said["saidNo"]),
+        (&Value::Null, &Value::Null)
+    );
+
+    // After a no the right counts for the task only once the owner lets it.
+    let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Bells");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let path = format!("/api/tasks/{task}/wish");
+    let no = json!({ "wish": orchard.task(&task)["wish"]["id"] });
+    let said = orchard.tap(&format!("{path}/decline"), &no);
+    let no = &said["saidNo"];
+    let said = taps.tap(
+        "POST /api/tasks/:id/wish/let-rule-count",
+        &format!("{path}/let-rule-count"),
+        &json!({ "no": no["id"], "rule": no["rule"] }),
+    );
+    assert_eq!(said["saidNo"], Value::Null);
+    *left = taps.left;
+    orchard.stop();
 }
 
 /// Kinds, artifacts and rules, with a program that sometimes does not know what it did.
@@ -2275,6 +2356,26 @@ fn end_work(taps: &mut Taps, project: &str, task: &str) {
     let back = taps.tap("POST /api/tasks/:id/take-up", &path, &up);
     assert_eq!(back["stage"], "open");
     assert_eq!(orchard.get(&it)["state"], "under_way");
+
+    for (route, path) in [
+        ("POST /api/projects/:id/priority", project.to_owned()),
+        ("POST /api/initiatives/:id/priority", it),
+        ("POST /api/tasks/:id/priority", format!("/api/tasks/{task}")),
+    ] {
+        let path = format!("{path}/priority");
+        orchard.tap(&path, &json!({ "priority": "high" }));
+        let said = taps.tap(
+            route,
+            &path,
+            &json!({ "was": "high", "priority": "urgent" }),
+        );
+        assert_eq!(said["priority"]["level"], "urgent", "{said:#}");
+    }
+    let sorted = json!({ "sorted": "oldest" });
+    let inbox = taps.tap("POST /api/inbox/sorted", "/api/inbox/sorted", &sorted);
+    assert_eq!(inbox["sorted"], "oldest");
+    let none = json!({ "questions": [] });
+    taps.tap("POST /api/inbox/looked-at", "/api/inbox/looked-at", &none);
 }
 
 /// The table in `docs/decisions/005-join.md` says what each tap is compared with. Here each of
@@ -2553,6 +2654,7 @@ finish
     tap_a_pull_request(&mut taps, &place, &project, &upstream);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
+    tap_who_may_open(&mut taps.left);
     tap_things_outside(&mut taps.left);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();

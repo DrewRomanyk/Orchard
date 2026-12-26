@@ -14,9 +14,9 @@ use orchard_core::{
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,
-    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running,
-    Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView,
-    Undoes, Word,
+    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver, Refusal as No,
+    Running, Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped,
+    TaskView, Undoes, Word,
 };
 
 use super::{
@@ -447,6 +447,8 @@ impl Orchard {
                 ..becomes
             });
         }
+        shown.wish = self.wish_on_page(&view, &project).await?;
+        shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
         self.with_artifacts(shown).await
     }
 
@@ -455,6 +457,15 @@ impl Orchard {
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
         show::project(view, needs_review, &asked, &prepared, unseen, running)
+    }
+
+    async fn rank(&self, owner: &str, of: Ranks<'_>, set: SetPriority) -> Reply<()> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        let [new, was] = [set.priority, set.was].map(|one| one.map(show::by_priority));
+        did(self.store.set_priority(tap, of, new, was).await?)?;
+        self.changed();
+        Ok(())
     }
 
     async fn full_project(&self, project: &str) -> Reply<Project> {
@@ -758,6 +769,19 @@ impl OwnerDesk for Orchard {
         self.stop_rules(owner, project, end).await
     }
 
+    async fn may_create(&self, project: &str) -> Reply<MayCreate> {
+        self.show_may_create(project).await
+    }
+
+    async fn set_may_create(
+        &self,
+        owner: &str,
+        project: &str,
+        set: SetMayCreate,
+    ) -> Reply<MayCreate> {
+        self.keep_may_create(owner, project, set).await
+    }
+
     async fn panel(&self, address: &str) -> Reply<String> {
         let gone = || Refusal::new(Problem::NotFound, "This panel is not there any more.");
         let kind = self.panels.kind_at(address).ok_or_else(gone)?;
@@ -767,6 +791,25 @@ impl OwnerDesk for Orchard {
 
     async fn inbox(&self) -> Reply<Inbox> {
         Ok(self.needs().await?.1)
+    }
+
+    async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &sort.request_id);
+        did(self
+            .store
+            .sort_home(tap, show::by_sorted(sort.sorted))
+            .await?)?;
+        self.changed();
+        self.inbox().await
+    }
+
+    async fn look_at_answers(&self, owner: &str, looked: LookedAt) -> Reply<Inbox> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &looked.request_id);
+        did(self.store.look_at_answers(tap, &looked.questions).await?)?;
+        self.changed();
+        self.inbox().await
     }
 
     async fn projects(&self) -> Reply<Vec<Project>> {
@@ -1233,6 +1276,7 @@ impl OwnerDesk for Orchard {
         };
         // This also wakes what starts by itself.
         self.changed();
+        self.create_soon();
         self.full_project(project).await
     }
 
@@ -1846,6 +1890,7 @@ impl OwnerDesk for Orchard {
             fault::point("accept recorded");
             // Before anyone hears of it, because the page then says that the branch is there.
             self.give_result(&decision.result_id).await;
+            self.create_soon();
         }
         self.changed();
         self.full_task(&view.summary.id).await
@@ -2284,6 +2329,31 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn set_project_priority(
+        &self,
+        owner: &str,
+        project: &str,
+        set: SetPriority,
+    ) -> Reply<Project> {
+        self.rank(owner, Ranks::Project(project), set).await?;
+        self.full_project(project).await
+    }
+
+    async fn set_initiative_priority(
+        &self,
+        owner: &str,
+        initiative: &str,
+        set: SetPriority,
+    ) -> Reply<Initiative> {
+        self.rank(owner, Ranks::Initiative(initiative), set).await?;
+        self.initiative(initiative).await
+    }
+
+    async fn set_task_priority(&self, owner: &str, task: &str, set: SetPriority) -> Reply<Task> {
+        self.rank(owner, Ranks::Task(task), set).await?;
+        self.full_task(task).await
+    }
+
     async fn set_plan(&self, owner: &str, task: &str, set: SetPlan) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tasks = self.store.task_lines(SPACE, None).await?;
@@ -2368,6 +2438,21 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn decline_wish(&self, owner: &str, task: &str, no: DeclineWish) -> Reply<Task> {
+        self.decline_a_wish(owner, task, no).await?;
+        self.full_task(task).await
+    }
+
+    async fn put_wish_away(&self, owner: &str, task: &str, away: PutWishAway) -> Reply<Task> {
+        self.put_a_wish_away(owner, task, away).await?;
+        self.full_task(task).await
+    }
+
+    async fn let_rule_count(&self, owner: &str, task: &str, again: LetRuleCount) -> Reply<Task> {
+        self.let_the_rule_count(owner, task, again).await?;
+        self.full_task(task).await
+    }
+
     async fn leave_out(&self, owner: &str, task: &str, leave: LeaveOut) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let shown = store::Rest {
@@ -2379,6 +2464,8 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &leave.request_id);
         did(self.store.leave_out(tap, task, &shown).await?)?;
         self.changed();
+        // With that all of the task can be accepted.
+        self.create_soon();
         self.full_task(task).await
     }
 

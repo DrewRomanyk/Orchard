@@ -29,7 +29,7 @@ A verifier works on a pull request. Freeze it after it read a batch of news but 
 
 | Proposed operation | Meaning |
 |---|---|
-| [link_artifact, wait_for, propose_action](../contracts/worker-tools/README.md#things-outside) | Link something outside to a task, end the run until news of it comes, and leave an action there for the owner. Built with [decision 018](decisions/018-artifacts.md). |
+| [link_artifact, wait_for, propose_action, create_artifact](../contracts/worker-tools/README.md#things-outside) | Link something outside to a task, end the run until news of it comes, leave an action there for the owner, and ask them for a pull request with the work. Built with [decision 018](decisions/018-artifacts.md). |
 | attach_evidence | Bind a claim, case, revision, build, environment, observed outcome and artifact to the current attempt. |
 | [request_help](../contracts/request-help/README.md) | Explain an unresolved need. The Host routes it based on the caller and authority required. A request never grants approval. |
 | [submit_feedback](../contracts/submit-feedback/README.md) | Report a concrete improvement opportunity for later triage without blocking this phase. |

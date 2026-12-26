@@ -8,8 +8,6 @@ among questions address call answer_question {"requestId": "$id", "version": 1, 
 call take_messages {}
 among questions borrow call answer_question {"requestId": "$id", "version": 1, "note": "Yes. The design wants that nobody buys a harness that they could have borrowed, so the page has to say it. Keep it to one line on a phone.", "basis": "Approved design, Outcome: nobody buys what they could have borrowed."}
 call take_messages {}
-among questions digits call answer_question {"requestId": "$id", "version": 1, "note": "No. A receipt lies around on kitchen tables, and the design says that the number says nothing about the member. Take the year and a count.", "basis": "Approved design, Acceptance: the number says nothing about the member."}
-call take_messages {}
 if clarification call answer_question {"requestId": "$id", "version": 1, "note": "Take the simplest way that meets every acceptance case, and write down what you chose. If that changes what a member pays or sees, ask again as a decision.", "basis": "Approved design."}
 call take_messages {}
 if decision call pass_up {"requestId": "$id", "version": 1, "note": "This changes what a member pays, so it is yours. I would do as the worker recommends."}

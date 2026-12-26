@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, test, type Orchard } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
@@ -13,7 +13,7 @@ const died = (orchard: Orchard, id: string) => {
 
 test("the owner begins a thread, sees who pays, and reads the answer", async ({ page, orchard }) => {
   await orchard.open();
-  await (await sidebar(page)).getByRole("link", { name: "New thread" }).click();
+  await (await newThings(page)).getByRole("menuitem", { name: "Thread" }).click();
   await expect(page.locator("h1")).toHaveText("New thread");
   const send = page.getByRole("button", { name: "Send and start" });
   await expect(send).toHaveAttribute("aria-disabled", "true");
@@ -37,7 +37,7 @@ test("an answer is bold until a page showed it, on every device", async ({ page,
   await expect((await row(page, "h2")).getByText("Why do people")).toHaveCSS("font-weight", "700");
   await expect(await row(page, "h1")).toHaveAccessibleName("Should a finished task still show its log?");
   // It is an answer and no question, so nothing needs the owner.
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   await (await row(page, "h2")).click();
   await expect.poll(() => sentTo(orchard, "/h2/seen").map(({ newest }) => newest)).toEqual([4]);
   await expect(await row(page, "h2")).toHaveAccessibleName("Why do people leave the first run?");
@@ -99,11 +99,11 @@ test("a message to an agent at work starts nothing, and one that it left starts 
 
   died(orchard, "h1");
   await expect(page.getByText("2 of your messages above have no answer yet.")).toBeVisible();
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you9");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
   await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits$/);
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
-  await page.getByRole("main").getByRole("link", { name: "Should a finished task still show its log?" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Thread: Should a finished task still show its log?" }).click();
   // Nobody saw how it ended, so its log comes first.
   const start = page.getByRole("button", { name: "Start an agent" });
   await expect(start).toHaveAttribute("aria-disabled", "true");
@@ -115,7 +115,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   const [, , last] = sentTo(orchard, "/h1/messages");
   expect(last).toEqual(expect.objectContaining({ generation: 2, reviewed: true }));
   expect(last).not.toHaveProperty("text");
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
 });
 
 test("another account answers from here on, and only the one that was on screen", async ({ page, orchard }) => {
@@ -314,8 +314,6 @@ test("the first thread has no account before it, so the owner chooses one", asyn
   orchard.mock.world.threads.length = 0;
   await orchard.open("threads");
   await expect(page.getByText("None yet.")).toBeVisible();
-  await expect((await sidebar(page)).getByRole("link", { name: "All threads" })).toHaveCount(0);
-  await closeDrawer(page);
   await page.getByRole("main").getByRole("link", { name: "New thread" }).click();
   await page.getByLabel("What do you want to think over?").fill("One");
   await expect(page.getByText("Choose an account first.")).toBeVisible();

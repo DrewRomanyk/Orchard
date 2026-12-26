@@ -32,12 +32,14 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 |---|---|---|
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
+| `POST /api/projects/:id/priority` | `was` | `priority` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
 | `POST /api/projects/:id/accepts/take-back` | `numbers` | |
 | `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `when` `again` `input` `everyHours` |
 | `POST /api/projects/:id/rules/end` | | |
+| `POST /api/projects/:id/may-create` | `number` `says` `shown` | `who` `draft` `words` |
 | `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |
@@ -106,19 +108,26 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/readers/:id/drafts` | `choice` | `allow` |
 | `POST /api/drafts/:id/opened` | | |
 | `POST /api/drafts/:id/throw-away` | | |
+| `POST /api/inbox/sorted` | | `sorted` |
+| `POST /api/inbox/looked-at` | | `questions`, and the Lead has to have answered each of them |
 | `POST /api/accounts/:id/ask` | | |
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |
+| `POST /api/initiatives/:id/priority` | `was` | `priority` |
 | `POST /api/tasks/:id/initiative` | `was` | `initiativeId` |
+| `POST /api/tasks/:id/priority` | `was` | `priority` |
 | `POST /api/tasks/:id/waits` | `version` | `flag` `waits` |
 | `POST /api/tasks/:id/points` | `resultId` `flag` `newest` | `point` `reached` `note` |
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 | `POST /api/tasks/:id/leave-out` | `rest` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
-| `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` `draft` |
+| `POST /api/tasks/:id/pull-request` | `sends` `instead` `wish` | `title` `text` `draft` |
+| `POST /api/tasks/:id/wish/decline` | `wish` | |
+| `POST /api/tasks/:id/wish/put-away` | `wish` | |
+| `POST /api/tasks/:id/wish/let-rule-count` | `no` `rule` | |
 | `POST /api/tasks/:id/pull-request/finish` | `shown` | `byItself`, which is compared only if rules of a kind count for it once it is there |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { cn } from "cn";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { Account, LeadMessage, LogLine, Paused, Run, ThreadMessage, WriteInThread, WriteToLead } from "../api/types.ts";
@@ -45,10 +46,10 @@ const They = ({ is }: Partner) => `The ${is}`;
 export function End({ ready }: { ready: boolean }) {
   const end = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { end.current!.scrollIntoView({ block: "end" }); }, [ready]);
-  return <div ref={end} className="scroll-mb-16" />;
+  return <div ref={end} />;
 }
 
-/** The messages stand on a page of their own, or in a column beside a form that scrolls by itself. */
+/** The messages stand on a page of their own, or in a column beside it that scrolls by itself. */
 function whatScrolls(row: Element): Element | Window {
   for (let one = row.parentElement; one && one !== document.body; one = one.parentElement) {
     if (one.scrollHeight > one.clientHeight && /auto|scroll/.test(getComputedStyle(one).overflowY)) return one;
@@ -168,6 +169,17 @@ export function useWritten(key: string) {
   return { key, text, set, told, tell };
 }
 
+/** What the owner wants of the Lead of whichever project they pick. `open` is the tap that nobody knows the end of, and to which project it went. */
+export function useWish(key: string) {
+  const [text = "", set] = useDraft<string>(key);
+  const [open, keep] = useDraft<{ project: string; told: Told }>(`${key} sent`);
+  const to = (project: string) => {
+    const told = open?.project === project ? open.told : undefined;
+    return { key, text: told?.text ?? text, set, told, tell: (told: Told | undefined) => keep(told && { project, told }) };
+  };
+  return { text, set, open, to };
+}
+
 /** What the owner wrote, and the key of its draft. */
 export interface Written {
   text: string;
@@ -180,10 +192,11 @@ export interface Written {
 /** A thread that goes along with a message to the Lead, as far as the page shows it. `says` is the ID of what tells the owner so. */
 export interface HandedOver { id: string; newest: number; says: string }
 
-/** The field for the owner's words. `apart` means that the page only links to what was written before. What stands in `children` says what becomes of them. `done` puts away what else belonged to a message that arrived. */
-export function Write({ to, talk, apart, written, change, id, label, done, children }: {
-  to: Partner; talk: Line[]; apart?: string; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; done?: (() => void) | undefined; children: ReactNode;
+/** The field for the owner's words. `apart` means that the page only links to what was written before. What stands in `children` says what becomes of them. What stands `beside` its name makes it a page of its own. `done` puts away what else belonged to a message that arrived. A `box` holds all of it in one frame and calls itself by its placeholder. */
+export function Write({ to, talk, apart, written, change, id, label, look, beside, done, children }: {
+  to: Partner; talk: Line[]; apart?: string; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; look?: "page" | "box"; beside?: ReactNode; done?: (() => void) | undefined; children: ReactNode;
 }) {
+  const box = look === "box";
   const { text, set, told, tell } = written;
   const { troubles } = useContext(VoiceContext);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -202,12 +215,13 @@ export function Write({ to, talk, apart, written, change, id, label, done, child
   }, [talk]);
   const waits = to.atWork ? 0 : waiting(talk).length;
   return (
-    <section aria-label={`Write to the ${to.is}`} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-t border-border pt-4">
-      <label htmlFor={id} className="font-semibold">{label}</label>
-      <Textarea ref={field} id={id} rows={3} className="scroll-mb-32" disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
+    <section aria-label={`Write to the ${to.is}`} className={cn("grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2", !beside && "border-t border-border pt-4", box && "gap-1 rounded-lg border border-input bg-popover px-2 pb-2 focus-within:border-primary has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-primary")}>
+      {box ? <label htmlFor={id} className="sr-only">{label}</label> : beside ? <div className="flex w-full flex-wrap items-center justify-between gap-2"><label htmlFor={id} className="font-semibold">{label}</label>{beside}</div> : <label htmlFor={id} className="font-semibold">{label}</label>}
+      <Textarea ref={field} id={id} rows={box ? 1 : 3} {...(box && { placeholder: label })} className={cn("scroll-mb-32", box ? "min-h-11 resize-none border-0 bg-transparent px-2 pt-3 pb-1 text-lg outline-none" : beside && "min-h-28")} disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
       {told !== undefined && !change.busy && <p>It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}
-      {waits > 0 && !told && apart && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className="text-primary" href={href(["projects", apart, "lead"])}>its page</a>.</p>}
+      {waits > 0 && !told && apart && (!box || text) && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className="text-primary" href={href(["projects", apart, "lead"])}>its page</a>.</p>}
       {waits > 0 && !told && !apart && <p>{waits === 1 ? "Your message above has" : `${waits} of your messages above have`} no answer yet. {to.is === "Lead" ? "The Lead gets" : "An agent gets"} {waits === 1 ? "it" : "them"} as soon as you start {to.is === "Lead" ? "it" : "one"}, also without more words.</p>}
+      {box && beside}
       {children}
     </section>
   );
@@ -269,10 +283,11 @@ export const CLEANS_UP = "Orchard still cleans up after the last run. That takes
 /**
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without a text it only starts one,
  * for the messages that have no answer. What stands in `children` says who pays, and is only there if something starts.
- * `reads` is the ID of what says which files go out with it, if the agent gets any. `next` is where the owner goes afterwards.
+ * `calm` closes who pays and the like under "Details". In front stays what costs money for each use, what the owner has to read
+ * before a start, and what is in the way. `reads` is the ID of what says which files go out with it, if the agent gets any. `next` is where the owner goes afterwards.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, off: not, reads, thread, done, next, children }: {
-  to: Partner; talk: Line[]; payer: Payer; paused?: Paused | undefined; written?: Written; focus: string; change: Change; off?: string | undefined; reads?: string | undefined; thread?: HandedOver; done?: () => void; next?: () => void; children: ReactNode;
+export function Send({ to, talk, payer, paused, written, focus, change, off: not, reads, thread, calm = false, done, next, children }: {
+  to: Partner; talk: Line[]; payer: Payer; calm?: boolean; paused?: Paused | undefined; written?: Written; focus: string; change: Change; off?: string | undefined; reads?: string | undefined; thread?: HandedOver; done?: () => void; next?: () => void; children: ReactNode;
 }) {
   const { account } = payer;
   const { run, needsReview, atWork } = to;
@@ -305,23 +320,25 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
     talk: named((was, now) => (now.some(({ n, from }) => (from !== "owner" || !written) && n > (was.at(-1)?.n ?? 0)) ? `what you and the ${to.is} wrote` : undefined)),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
-  const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? "Write your message first."
+  const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? calm ? "Write what you want first." : "Write your message first."
     : !starts ? undefined
     : account && notReady(account) ? notReady(account)
     : payer.off ? payer.off
     : not ? not
     : needsReview && !reviewed ? lookFirst(to)
     : undefined);
+  const lastRun = !atWork && (lead || run?.ending !== "finished") && <LastRun to={to} />;
   return (
     <>
-      {starts ? children
-        : <p className="text-muted-foreground">{They(to)} is at work and reads this before it ends. Nothing else starts.</p>}
+      {starts ? !calm && children
+        : <p className="text-muted-foreground">{They(to)} is at work and reads this before it ends.{!calm && " Nothing else starts."}</p>}
       {starts && paused && <p className="text-muted-foreground">The project is paused. Only the Lead starts with this tap.</p>}
       {starts && account && <RunsAs account={account} />}
-      {starts && (needsReview ? <LookedAt to={to} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !atWork && (lead || run?.ending !== "finished") && <LastRun to={to} />)}
+      {calm && starts && account?.byUse && <p>Each use costs money. <Inert text={account.pays} /></p>}
+      {starts && (needsReview ? <LookedAt to={to} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !calm && lastRun)}
       {starts && account && <Through account={account} who={to.is === "Lead" ? "Lead" : "thread"} />}
       {starts && account && <Limit account={account} />}
-      {starts && account && <Kept account={account} />}
+      {starts && account && !calm && <Kept account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && { ...COPYING, about: reads })} {...(thread && { about: thread.says })} onAct={(was) => {
         const by = payer.of(was.payer);
@@ -336,11 +353,12 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
           say: starts ? `${They(to)} has started and gets your message` : `Sent. ${They(to)} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && written && { sent: written.key }),
         });
       }}>
-        {!starts ? thread ? "Hand it over" : "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></>
+        {calm && !account?.limit ? "Send" : !starts ? thread ? "Hand it over" : "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></>
           : thread ? "Hand it over and start the Lead"
           : lead ? text ? "Send and start the Lead" : "Start the Lead"
           : text || idle ? "Send and start" : "Start an agent"}
       </Act>
+      {calm && starts && account && <More title="Details">{() => <>{children}{!needsReview && lastRun}<Kept account={account} /></>}</More>}
     </>
   );
 }
