@@ -65,7 +65,7 @@ export function Trouble({ of: { state, why, whySince, readAt } }: { of: Artifact
 export function ArtifactPage({ taskId, id }: { taskId: string; id: string }) {
   const task = useRead(paths.read.task(taskId));
   return (
-    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 font-sans text-base sm:px-7">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <p><a href={href(["tasks", taskId])} className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground touch:min-h-touch"><ArrowLeft className="size-4" />{task.value ? <Inert text={task.value.title} /> : "Back to the task"}</a></p>
       <WaitPage of={task} name="task">{(now) => <ArtifactView id={id} task={now} page />}</WaitPage>
     </div>
@@ -194,8 +194,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           <span className="flex shrink-0 items-center gap-1">
             {artifact.link && (
               page
-                ? <Button variant="ghost" size="sm" aria-label="Open it outside" onClick={() => open(artifact.link)}><span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside /></Button>
-                : <Button variant="ghost" size="icon" aria-label="Open it outside" title="Open it outside" onClick={() => open(artifact.link)}><Outside /></Button>
+                ? <Button variant="ghost" size="sm" aria-label="Open outside" onClick={() => open(artifact.link)}><span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside /></Button>
+                : <Button variant="ghost" size="icon" aria-label="Open outside" title="Open outside" onClick={() => open(artifact.link)}><Outside /></Button>
             )}
             <Button variant="ghost" size="icon" aria-label="Look again" disabled={look.busy || kind?.agreedAt === undefined} focusableWhenDisabled onClick={lookAgain}><Again className={look.busy ? "animate-spin motion-reduce:animate-none" : ""} /></Button>
             <DropdownMenu>
@@ -308,7 +308,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         )}
         {can.length > 0 && (
           <div className="py-1.5">
-            <More title={<>All actions & permissions <span className="font-normal text-muted-foreground">({can.length})</span></>}>
+            <More title={<>All actions and permissions <span className="font-normal text-muted-foreground">({can.length})</span></>}>
               {() => (
                 <>
                   {listed.length > 0 ? doing(listed) : <p className="text-sm text-muted-foreground">Nothing available right now.</p>}
@@ -473,7 +473,7 @@ function OpenLink({ url, close }: { url: string | undefined; close: () => void }
           <DialogDescription render={<p />}>It opens in a new tab.</DialogDescription>
         </DialogHeader>
         <p className="rounded-md bg-muted px-3 py-2.5 font-mono text-sm wrap-anywhere"><Inert text={url ?? ""} /></p>
-        {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter className="justify-start"><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open it</a></DialogFooter>}
+        {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open</a></DialogFooter>}
       </DialogContent>
     </Dialog>
   );
@@ -531,7 +531,7 @@ export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, 
         <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{place && <code className="wrap-anywhere"><Inert text={place} /></code>}{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
       </p>
       <p className="whitespace-pre-wrap wrap-anywhere"><Inert text={text} /></p>
-      {link && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(link)}>Open it there<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
+      {link && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(link)}>Open outside<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
     </div>
   );
 }
@@ -661,9 +661,9 @@ function Held({ at: { linkId, held, asksAgain }, artifact, task, primary = true 
         <p className="text-sm text-muted-foreground">{over ? "Every phase is finished, so this comes to you." : asksAgain ? "Ten times in a row this went on by itself, so Orchard asks you again." : "Somebody else wrote it. An agent reads it as information, and only if you send it."}</p>
       </div>
       <ul className="grid list-none gap-3">{held.map((one) => <li key={one.id}>{one.entry ? <Entry entry={one.entry} /> : <p><Inert text={one.says} /></p>}</li>)}</ul>
-      <div className="flex flex-wrap items-start gap-2.5">
+      <div className="flex flex-wrap items-start justify-end gap-2">
+        <Act change={change} shown={shown} look={over && primary ? "go" : "plain"} onAct={handle(false)}>Dismiss</Act>
         {!over && <Act change={change} shown={shown} look={primary ? "go" : "plain"} onAct={handle(true)}>Send it to the agent</Act>}
-        <Act change={change} shown={shown} look={over && primary ? "go" : "plain"} onAct={handle(false)}>{over ? "I read it" : "Nobody needs it"}</Act>
       </div>
       {!over && people.length > 0 && <More title="Send it without asking next time">{() => people.map(([id, name]) => <Trust key={id} kindId={artifact.kindId} person={id} name={name} />)}</More>}
     </section>

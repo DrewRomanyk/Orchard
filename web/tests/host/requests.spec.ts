@@ -79,7 +79,7 @@ test("a reviewer who only commented is waited for by name, until they approve", 
   await main.getByText("Conversations and files", { exact: true }).click();
   const jo = page.frameLocator("iframe[data-shown]").getByRole("listitem").filter({ hasText: "jo" });
   await expect(jo).toContainText("commented. Was asked and did not approve what it is now");
-  await main.getByText(/^All actions & permissions/).click();
+  await main.getByText(/^All actions and permissions/).click();
   await expect(main.getByText(/“Asked for a review and did not approve what it is now” is at most 0 \(now: 1\)/)).toBeVisible();
   await expect(main.getByText(/Can it be merged” is “yes”/).first()).toBeVisible();
   await main.getByRole("button", { name: "Look again" }).click();

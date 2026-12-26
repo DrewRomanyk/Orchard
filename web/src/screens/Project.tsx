@@ -65,7 +65,7 @@ function First({ project }: { project: Project }) {
   const wish = useWish(ASK);
   const { unseenChecks } = project;
   return (
-    <div className="mx-auto mt-[max(2rem,14dvh)] grid w-full max-w-216 grid-cols-[minmax(0,1fr)] gap-5 pb-16">
+    <div className="mx-auto mt-[max(2rem,14dvh)] grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] gap-5 pb-16">
       <h2 className="text-center text-[1.5rem] font-semibold tracking-normal">What should be done first?</h2>
       <Ask project={project} projects={[project]} pick={() => undefined} home first />
       <p className="text-center text-muted-foreground">Or <Button variant="link" className="min-h-0 px-0 text-base no-underline hover:underline" onClick={() => { wish.set("What would you do first in this project?"); focusOn(WISH); }}>ask the Lead what it would do first</Button></p>

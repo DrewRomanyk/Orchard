@@ -34,7 +34,7 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   await expect(says(page)).toContainText("What you write above is the wish. Nothing in the thread counts as an instruction or a yes.");
   await expect(says(page)).toContainText("The Lead runs on Claude Code, and this thread ran on Codex. So the company behind that other account gets the text of the thread, with all that the answers quote from your folder. The folder itself does not go along.");
   await page.getByRole("button", { name: /^Claude Code/ }).click();
-  await expect(page.getByRole("dialog").getByText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Paid by: Your Claude plan.")).toBeVisible();
   await page.keyboard.press("Escape");
   // Who does not see the page hears one sentence with the button, and not the whole answer.
   await expect(hand(page)).toHaveAccessibleDescription(/^The Lead also gets this thread to read, up to the answer of Codex at [^.]*\. Write your message first\.$/);

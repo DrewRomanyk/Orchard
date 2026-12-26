@@ -1,10 +1,10 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Folder, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
-import { OneLine } from "../text/Text.tsx";
+import { Inert, OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
@@ -133,7 +133,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
   const open = here.task === undefined ? undefined : states?.get(here.task);
   const box = useRef<HTMLDivElement>(null);
   const home = here.task === undefined ? undefined : homes?.get(here.task);
-  const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? foldOf(home, open) : undefined;
+  const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? home : undefined;
   // What has no row of its own any more is marked at its project.
   const over = initiatives.find((one) => one.id === here.initiative && (one.confirmedAt !== undefined || folded.includes(one.projectId)))?.projectId
     ?? (homes && (home === undefined || work.tasks?.some((task) => task.id === here.task && folded.includes(task.projectId))) ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
@@ -175,8 +175,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
       const place = homes?.get(task);
       const state = states?.get(task);
       if (place !== undefined && state !== undefined && isQuiet(state)) {
-        const key = foldOf(place, state);
-        const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === key);
+        const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === place);
         if (button) return button;
       }
       const current = work.tasks?.find((one) => one.id === task);
@@ -225,7 +224,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
                   <ProjectRow project={one} needs={needsIn(one.id)} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
                   {states && homes && !folded.includes(one.id) && (
                     <div className="ml-4 border-l border-border pl-1">
-                      <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
+                      <Tasks of={one.id} name={one.name} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
                       <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />
                     </div>
                   )}
@@ -282,7 +281,7 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
               {work.inbox?.asks.includes(id) ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
                 : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
             </a>
-            <Tasks of={id} tasks={tasks} states={states} here={here.task} folds={folds} />
+            <Tasks of={id} name={name} tasks={tasks} states={states} here={here.task} folds={folds} />
           </li>
         );
       })}
@@ -309,17 +308,15 @@ function ProjectRow({ project, needs, near, current }: { project: Project; needs
   );
 }
 
-const foldOf = (group: string, state: State) => `${group} ${state}`;
-
-/** The tasks of one group. Those that need the owner are always listed. Each quiet state has its own fold. */
-function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
+/** The tasks of one group. Those that need the owner are always listed. The rest unfold from one "N more" row, with counts by state in its tooltip and what is at work in sight. A single one stands there itself, in the place that this row would take. */
+function Tasks({ of, name, tasks, states, here, folds: [open, setOpen] }: {
   of: string;
+  name: string;
   tasks: TaskSummary[];
   states: Map<string, State>;
   here: string | undefined;
   folds: Folds;
 }) {
-  const id = useId();
   const line = (task: TaskSummary) => {
     const state = states.get(task.id)!;
     return (
@@ -331,29 +328,25 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
       </li>
     );
   };
-  const quiet = QUIET.map((state) => ({ state, key: foldOf(of, state), list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
-  const needs = tasks.filter((task) => !isQuiet(states.get(task.id)!));
+  const quiet = QUIET.map((state) => ({ state, list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
+  const all = quiet.flatMap(({ list }) => list);
+  const rest = all.length > 1 ? all : [];
+  const listed = [...tasks.filter((task) => !isQuiet(states.get(task.id)!)), ...(all.length === 1 ? all : [])];
+  const working = rest.filter((task) => states.get(task.id) === "working").length;
+  const expanded = open.has(of);
+  const breakdown = quiet.map(({ state, list }) => `${list.length} ${stateWord[state].toLowerCase()}`).join(", ");
   return (
     <>
-      {needs.length > 0 && <ul className="list-none">{needs.map(line)}</ul>}
-      {quiet.length > 0 && (
-        <div className="flex flex-wrap gap-0.75 pt-0.5 pb-1 pl-0.5">
-          {quiet.map(({ state, key, list }) => (
-            <button key={key} type="button" data-fold={key} aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
-              aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
-              onClick={() => setOpen(key, !open.has(key))}
-              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-touch touch:min-w-touch touch:justify-center">
-              <Glyph state={state} />{list.length}
-            </button>
-          ))}
-        </div>
+      {listed.length > 0 && <ul className="list-none">{listed.map(line)}</ul>}
+      {rest.length > 0 && expanded && <ul aria-label="More tasks" className="list-none">{rest.map(line)}</ul>}
+      {rest.length > 0 && (
+        <button type="button" data-fold={of} aria-expanded={expanded} title={breakdown}
+          aria-current={!expanded && rest.some((task) => task.id === here) ? "true" : undefined}
+          onClick={() => setOpen(of, !expanded)}
+          className={cn(ROW, "cursor-pointer pl-8 text-xs text-muted-foreground")}>
+          <span>{expanded ? "Show fewer" : `${rest.length} more${working ? ` · ${working} working` : ""}`}<span className="sr-only"> of <Inert text={name} /></span></span>
+        </button>
       )}
-      {quiet.filter(({ key }) => open.has(key)).map(({ state, key, list }) => (
-        <div key={key}>
-          <p className="pt-1 pl-2 text-xs text-muted-foreground" id={id + state}>{stateWord[state]}</p>
-          <ul aria-labelledby={id + state} className="list-none">{list.map(line)}</ul>
-        </div>
-      ))}
     </>
   );
 }
