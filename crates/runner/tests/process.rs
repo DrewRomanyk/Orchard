@@ -461,7 +461,8 @@ fn a_command_in_a_group_of_its_own_is_found_too() {
     let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     until(&events, "started");
-    assert!(alive(&nap(7303)));
+    // The shell goes on once it has a second process, which becomes the command only after that.
+    wait_for("the command", || alive(&nap(7303)));
     assert!(run.stop(SECOND).confirmed);
     assert!(!alive(&nap(7303)));
 }

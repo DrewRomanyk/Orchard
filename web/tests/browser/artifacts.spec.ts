@@ -343,6 +343,39 @@ test("the page stays where the owner answered, and the question that follows is 
   expect(await top()).toBe(there);
 });
 
+test("a draft that goes only after its question closed leaves the focus to the artifact", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  // Else the page says a second later that the news was seen, and that answer has the artifact too.
+  Object.assign(mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
+  await orchard.open(PULL);
+  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
+  const asks = draft.getByRole("button", { name: "Change or send…" });
+  const opener = await asks.elementHandle();
+  await asks.click();
+  // The page hears late that the draft is sent.
+  let hears = () => {};
+  const late = new Promise<void>((done) => (hears = done));
+  const { handle } = mock;
+  mock.handle = async (req, res) => {
+    if (req.method === "GET" && req.url === "/api/artifacts/art-pull") await late;
+    return handle.call(mock, req, res);
+  };
+  // What the page does at once after a question closed, Safari does so late that the draft can be gone.
+  await opener!.evaluate((button) => {
+    const { setTimeout } = window;
+    window.setTimeout = ((run: () => void, ms?: number) => {
+      const wait = () => void (button.isConnected ? setTimeout(wait, 5) : run());
+      return ms === undefined ? setTimeout(wait) : setTimeout(run, ms);
+    }) as typeof setTimeout;
+  });
+  await question(page).getByRole("button", { name: "Answer a comment on a line" }).click();
+  await expect(question(page)).toHaveCount(0);
+  await expect(asks).toBeFocused();
+  hears();
+  await expect(draft).toBeHidden();
+  await expect(page.locator("#artifact")).toBeFocused();
+});
+
 /** The line at the edge of the page that leads to what is out of sight. */
 const edge = (page: Page) => page.getByRole("status").filter({ has: page.getByRole("button", { name: /^Show (the question|what happened)$/ }) });
 
