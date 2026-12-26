@@ -751,7 +751,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
 }
 
-/** The Lead's list of new tasks. One line starts by itself, one belongs to an initiative and one waits for another line and for a task. */
+/** The Lead's list of new tasks. It suggests an agent for one line, one belongs to an initiative, and one is a draft that waits for another line and for a task. */
 export function newTasks(project: Project, pack: Pack): Proposal {
   const flow = pack.workflows[0]!;
   const workflow = { id: flow.id, name: flow.name, pack: pack.name, packFrom: pack.from, phases: flow.phases };

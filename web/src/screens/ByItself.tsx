@@ -43,13 +43,16 @@ export function usualAgent(task: Task, project: Project | undefined, phase?: Pha
  * whether another one is the only one. It stays what it was at first, because tasks change all the time while others work,
  * and what stands beside a tap must not. `sure` says that nothing more has to load for that.
  */
-export function useUsual({ task, project, projectUnread, accounts }: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts">, whyNot: (account: Account) => ReactNode, phase?: Phase): { usual: Agent | undefined; sure: boolean } {
-  const own = usualAgent(task, project, phase);
+export const useUsual = ({ task, ...view }: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts">, whyNot: (account: Account) => ReactNode, phase?: Phase) =>
+  useUsualIn(task.projectId, { ...view, own: usualAgent(task, view.project, phase) }, whyNot);
+
+/** The same for work that is no task yet. `own` is the agent that it or its project has. */
+export function useUsualIn(projectId: Id, { own, project, projectUnread, accounts }: Pick<TaskView, "project" | "projectUnread" | "accounts"> & { own: Agent | undefined }, whyNot: (account: Account) => ReactNode): { usual: Agent | undefined; sure: boolean } {
   const tasks = useRead(own ? undefined : paths.read.allTasks);
   const [first, setFirst] = useState<{ accountId: Id | undefined }>();
   if (!own && !first && accounts && (project || projectUnread) && (tasks.value || tasks.refusal)) {
     const can = accounts.filter((a) => whyNot(a) === undefined);
-    const last = tasks.value?.filter((one) => one.projectId === task.projectId && accounts.some((a) => a.id === one.agent && (can.includes(a) || a.asking)))
+    const last = tasks.value?.filter((one) => one.projectId === projectId && accounts.some((a) => a.id === one.agent && (can.includes(a) || a.asking)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.agent;
     setFirst({ accountId: last ?? (can.length === 1 && !accounts.some(({ asking }) => asking) ? can[0]!.id : undefined) });
   }

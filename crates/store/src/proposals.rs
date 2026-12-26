@@ -22,7 +22,7 @@ use crate::{
     initiatives::Found,
     leads::may_act,
     pauses::PauseShown,
-    projects::{kind_name, kind_named, starts_from},
+    projects::{Agent, agent_of, kind_name, kind_named, starts_from},
     tasks::{NewPhase, NewTask, insert, publish},
     threads::{became, begins, was_given},
     values::{from_json, json, point_name, point_named, step_name, step_named},
@@ -169,7 +169,7 @@ pub enum Unfit {
     /// Its design cannot be approved with the list, because designing still waits for this task.
     DesignWaits(On),
     Wait(orchard_core::wait::Refused<On>),
-    /// Its design is a draft, or the list says nothing about starting it.
+    /// The tap does not approve its design, or the list names no phase for its start.
     CannotStart,
     /// The account that the owner chose does not allow it now.
     Start(Refusal),
@@ -219,6 +219,9 @@ pub struct Accept<'a> {
     pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
     pub flags: &'a BTreeMap<String, Option<String>>,
+    /// The project's agent on screen, if the page let a line start with the usual one. Inside it is
+    /// `None` if the project had none.
+    pub usual: Option<Option<&'a Agent>>,
 }
 
 /// An account on which lines start by themselves.
@@ -283,6 +286,25 @@ pub struct Decision {
     pub starts: BTreeMap<String, String>,
     /// The task that each line became.
     pub tasks: BTreeMap<String, String>,
+}
+
+impl ProposalView {
+    /// The phases that start by themselves if the owner lets this line start: those that the Lead
+    /// named, or else all of them, as when the owner approves the design on the task's page. `None` if
+    /// accepting the list does not approve its design. Approving that stays a tap of its own.
+    pub fn may_start(&self, line: &Line) -> Option<Vec<String>> {
+        if !line.accept {
+            return None;
+        }
+        Some(match &line.starts {
+            Some(named) => named.phases.clone(),
+            None => {
+                let workflow = self.workflows.get(&line.workflow)?;
+                let phases = workflow.phases.iter();
+                phases.map(|phase| phase.name.clone()).collect()
+            }
+        })
+    }
 }
 
 impl Store {
@@ -396,11 +418,17 @@ impl Store {
             base,
             starts_from: from,
             flags,
+            usual,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
         let what = json(&(what, asks, from));
+        // Without one a tap is stored as it always was, so that it can come again after an update.
+        let what = match usual {
+            Some(agent) => json(&(what, agent)),
+            None => what,
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
@@ -412,6 +440,11 @@ impl Store {
         let from_now = starts_from(&mut tx, space, &shown.project).await?;
         if (&*shown.base, from_now.as_deref(), &shown.flags) != (base, Some(from), flags)
             || !are_as_shown(&mut tx, space, accounts).await?
+        {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        if let Some(usual) = usual
+            && agent_of(&mut tx, space, &shown.project).await?.as_ref() != usual
         {
             return Ok(Ok(Refusal::Outdated.into()));
         }
@@ -437,9 +470,9 @@ impl Store {
         if let Err(why) = fits(&mut tx, &shown.run, &shown.project, list, &shown.workflows).await? {
             return Ok(Err(NotAccepted::Misfit(why)));
         }
-        let can_start =
-            |key: &str| (list.tasks.iter()).any(|line| line.key == key && line.starts.is_some());
-        if let Some(key) = starts.keys().find(|key| !can_start(key)) {
+        let may_start = |line: &Line| Some((line.key.clone(), shown.may_start(line)?));
+        let may_start: BTreeMap<_, _> = list.tasks.iter().filter_map(may_start).collect();
+        if let Some(key) = starts.keys().find(|key| !may_start.contains_key(**key)) {
             return misfit(key, Unfit::CannotStart);
         }
 
@@ -475,7 +508,8 @@ impl Store {
             .bind(line.accept.then_some(1))
             .execute(&mut *tx)
             .await?;
-            let (Some(account), Some(what)) = (starts.get(&*line.key), &line.starts) else {
+            let (Some(account), Some(what)) = (starts.get(&*line.key), may_start.get(&line.key))
+            else {
                 continue;
             };
             let Some(on) = accounts.get(account) else {
@@ -483,7 +517,7 @@ impl Store {
             };
             let names = shown.workflows[&line.workflow].phases.iter();
             let of = names.zip(&phases[&line.key]);
-            let of = of.filter(|(phase, _)| what.phases.contains(&phase.name));
+            let of = of.filter(|(phase, _)| what.contains(&phase.name));
             let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
                 account,

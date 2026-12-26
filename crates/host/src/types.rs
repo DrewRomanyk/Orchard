@@ -1660,8 +1660,9 @@ sent! {
         flag: String,
         /// Absent if it takes that of its initiative or project.
         priority: Priority,
-        /// While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
-        /// and absent for a line that asks them first.
+        /// While the list is open, what the tap can let start, and absent if it does not approve the
+        /// design. Once the list is accepted, what the owner let start, and absent for a line that asks
+        /// them first.
         starts: ProposalStarts,
         /// The task that it became.
         task_id: Id,
@@ -1698,8 +1699,16 @@ sent! {
         pack_from: PackFrom,
     }
 
-    /// Phases by name. The owner chooses the account, or that the line asks them first.
-    struct ProposalStarts { account_id: Id, phases: Vec<String>, }
+    /// The owner chooses the account, or that the line asks them first.
+    struct ProposalStarts {
+        /// By name: those that the Lead named, or else all of them. The Host decides that, and a tap says
+        /// nothing about it.
+        phases: Vec<String>,
+        ;
+        /// The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
+        /// project. Once the list is accepted, the one that the owner took.
+        account_id: Id,
+    }
 
     struct Account {
         id: Id,
@@ -3292,8 +3301,17 @@ received! {
         flags: Vec<AwaitedFlag>,
         /// `Project.startsFrom` on screen.
         starts_from: String,
-        /// Each line that starts by itself. The others ask the owner first.
+        /// Each line that starts by itself as soon as nothing is in its way. The others ask the owner
+        /// first.
         starts: Vec<LineStart>,
+        /// Present if one of them starts with the usual agent of the project, which neither the Lead
+        /// nor the owner named. If the project has another one now, the tap is outdated.
+        usual: Option<UsualAgent>,
+    }
+
+    struct UsualAgent {
+        /// `Project.agent` on screen.
+        agent: Option<Agent>,
     }
 
     struct LineStart {

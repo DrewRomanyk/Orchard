@@ -1,10 +1,11 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, Account, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
+import type { AcceptProposal, Account, Agent, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice } from "../components/choice.tsx";
+import { Ways } from "../frame/Bar.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
@@ -13,9 +14,9 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, list as both, stillTemplate } from "../ui/words.ts";
 import { Agents, AgentWords, BeforeStart, Changeable } from "./AgentLine.tsx";
-import { notNamed, PickAsks, sentAsks, useAsks } from "./Asks.tsx";
-import { whyNotItself } from "./ByItself.tsx";
-import { accountsChanged, BRANCHES_CHANGED, chosenAccount, terms } from "./facts.ts";
+import { type Choosing, notNamed, PickAsks, sentAsks, useAsks } from "./Asks.tsx";
+import { useUsualIn, whyNotItself } from "./ByItself.tsx";
+import { accountsChanged, agentChanged, BRANCHES_CHANGED, chosenAccount, pauseChanged, pauseFor, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Level } from "./Priority.tsx";
@@ -77,8 +78,12 @@ export function ProposalPage({ id, message }: { id: Id; message: number | undefi
 
 const STATE = { open: "Needs your decision", accepted: "Accepted", declined: "Declined" };
 
-/** Who starts a line: an account, or nobody (`null`), so that it asks the owner first. */
-type Starter = Id | null;
+/** Who starts a line: an account, or nobody (`null`), so that it asks the owner first. Without either no agent is known for it. */
+type Starter = Id | null | undefined;
+
+/** A line that the owner does not want to be asked about, and why nothing of it can start by itself now. */
+interface Wanted { line: ProposalLine; accountId: Id | undefined; phases: string[]; why: string | undefined; usual: boolean }
+type Begins = Wanted & { accountId: Id };
 
 function List({ list, project, initiatives }: { list: Proposal; project: Project; initiatives: InitiativeSummary[] | undefined }) {
   const accounts = useAccounts().value;
@@ -87,7 +92,20 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const at = (key: string) => `${list.number} ${key}`;
   const [chosen, setChosen] = useState<Record<string, Starter>>({});
   const [full, setFull] = useState<Record<string, boolean>>({});
-  const starter = (line: ProposalLine): Starter => (line.starts ? chosen[at(line.key)] ?? (Object.hasOwn(chosen, at(line.key)) ? null : line.starts.accountId) : null);
+  const [late, setLate] = useState<number>();
+  const later = late === list.number;
+  const { usual, sure } = useUsualIn(project.id, { own: project.agent, project, projectUnread: false, accounts }, whyNotItself);
+  // What the owner chose, or else the Lead's suggestion, or else the same agent as on a task's page.
+  const starter = (line: ProposalLine): Starter => (!line.starts ? null : Object.hasOwn(chosen, at(line.key)) ? chosen[at(line.key)] : line.starts.accountId ?? usual?.accountId);
+  const wants = list.tasks.flatMap((line): Wanted[] => {
+    const accountId = starter(line);
+    if (!open || !line.starts || accountId === null) return [];
+    const account = accounts?.find((a) => a.id === accountId);
+    const why = !accounts ? undefined : accountId === undefined ? "Choose an agent first." : account ? whyNotItself(account) : "Its account is not here any more.";
+    return [{ line, accountId, phases: line.starts.phases, why, usual: !Object.hasOwn(chosen, at(line.key)) && line.starts.accountId === undefined }];
+  });
+  const known = accounts !== undefined && (sure || later || !wants.some((one) => one.usual));
+  const begins = later ? [] : wants.filter((one): one is Begins => one.accountId !== undefined && one.why === undefined);
   const cut = (line: ProposalLine) => line.approves && !full[at(line.key)] && line.design.split("\n").length > MOST;
   const n = list.tasks.length;
   const change = useChange();
@@ -99,7 +117,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
         {list.message && <p className="line-clamp-3 text-muted-foreground">For your message <Quote text={list.message.text} /></p>}
         {list.decision && <p className="text-muted-foreground">Decided by you, <When at={list.decision.at} /></p>}
       </div>
-      {open && <InShort list={list} accounts={accounts} starter={starter} />}
+      {open && known && <InShort list={list} accounts={accounts} begins={begins} />}
       {!open && <Decided list={list} />}
       <Said lead={open ? "asks" : "says"} by={`The Lead, with ${accountName(accounts, list.accountId)}`}>
         <p><Inert text={list.why} /></p>
@@ -109,19 +127,19 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
         {list.tasks.map((line) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)}>
             <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
-            {list.state === "accepted" && line.starts && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
-            {open && <Starting line={line} group={at(line.key)} accounts={accounts} starter={starter(line)} disabled={change.busy} choose={(next) => setChosen({ ...chosen, [at(line.key)]: next })} />}
+            {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
+            {open && <Starting line={line} group={at(line.key)} accounts={accounts} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setChosen({ ...chosen, [at(line.key)]: next })} />}
           </Task>
         ))}
       </ol>
-      {open && <Decide list={list} project={project} accounts={accounts} starter={starter} unread={list.tasks.find(cut)} change={change} />}
+      {open && <Decide list={list} project={project} accounts={accounts} usual={usual} known={known} wants={wants} begins={begins} later={later} setLater={(yes) => setLate(yes ? list.number : undefined)} unread={list.tasks.find(cut)} change={change} />}
     </>
   );
 }
 
 /** What the decision comes to, for whoever has not read all of it yet. It stands far below on a phone. */
-function InShort({ list: { tasks }, accounts, starter }: { list: Proposal; accounts: Account[] | undefined; starter: (line: ProposalLine) => Starter }) {
-  const on = tasks.flatMap((line) => starter(line) ?? []);
+function InShort({ list: { tasks }, accounts, begins }: { list: Proposal; accounts: Account[] | undefined; begins: Begins[] }) {
+  const on = begins.map(({ accountId }) => accountId);
   return (
     <p>
       {on.length === 0 ? "Nothing starts by itself." : <>{on.length} of {tasks.length} {on.length === 1 ? "starts by itself" : "start by themselves"}, on <Inert text={both([...new Set(on)].map((id) => accountName(accounts, id)))} />.</>}
@@ -204,24 +222,25 @@ function Design({ line: { design, approves, untouched }, cut, open, showAll }: {
 }
 
 /** What starts by itself in one task, and the same line about who does it as at any start. The phases change only with a new list. */
-function Starting({ line, group, accounts, starter, disabled, choose }: {
-  line: ProposalLine; group: string; accounts: Account[] | undefined; starter: Starter; disabled: boolean; choose: (next: Starter) => void;
+function Starting({ line, group, accounts, starter, sure, later, why, disabled, choose }: {
+  line: ProposalLine; group: string; accounts: Account[] | undefined; starter: Starter; sure: boolean; later: boolean; why: string | undefined; disabled: boolean; choose: (next: Id | null) => void;
 }) {
-  const { approves, starts } = line;
+  const { starts } = line;
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   useHandsOver(box, "title");
   const account = accounts?.find((a) => a.id === starter);
-  if (!starts) return <p>{approves ? "It asks you before each start." : "Nothing of it starts before you approve its design."}</p>;
+  if (!starts) return <p>Nothing of it starts before you approve its design.</p>;
+  if (later) return <p className="text-muted-foreground">It asks you before each start.</p>;
   return (
     <div ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
+      {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : starter === undefined && !sure ? <p className="text-muted-foreground">The agent has not loaded.</p> : (
         <Changeable changes={`the agent of “${line.title}”`} open={open} setOpen={setOpen} choices={() => (
-          <Agents group={`starter ${group}`} accounts={accounts} chosen={starter ?? undefined} whyNot={whyNotItself} pick={choose} disabled={disabled} mark={{ id: starts.accountId, says: "The Lead suggests this" }}>
+          <Agents group={`starter ${group}`} accounts={accounts} chosen={starter ?? undefined} whyNot={whyNotItself} pick={choose} disabled={disabled} {...(starts.accountId !== undefined && { mark: { id: starts.accountId, says: "The Lead suggests this" } })}>
             <Choice group={`starter ${group}`} checked={starter === null} disabled={disabled} onChoose={() => choose(null)} title="Ask me first">You start each phase with a tap.</Choice>
           </Agents>
         )}>
-          {starter === null ? "It asks you before each start" : <><Inert text={both(starts.phases)} /> {starts.phases.length === 1 ? "starts by itself" : "start by themselves"} with {account ? <AgentWords account={account} /> : "an account that is not here any more"}</>}
+          {starter === null ? "It asks you before each start" : why !== undefined ? <>{account && <><Inert text={account.name} />: </>}<Inert text={why} /> Nothing of it starts</> : <><Inert text={both(starts.phases)} /> {starts.phases.length === 1 ? "starts by itself" : "start by themselves"} with {account && <AgentWords account={account} />}</>}
         </Changeable>
       )}
     </div>
@@ -254,35 +273,68 @@ function WhenItStarts({ line: { title, waits, workflow }, phases, account }: { l
   );
 }
 
+const WAYS = { now: "Accept and start when ready", later: "Accept, start later" };
+
+/** What the button starts, with whom, and who pays. */
+function Outcome({ many, used, accounts, choosing }: { many: number; used: [Id, Begins[]][]; accounts: Account[] | undefined; choosing: Choosing }) {
+  const n = used.reduce((sum, [, mine]) => sum + mine.length, 0);
+  if (n === 0) return "Nothing starts. Each task asks you first.";
+  return (
+    <>
+      {many === 1 ? "It starts" : `${n} of ${many} ${n === 1 ? "starts" : "start"}`} by {n === 1 ? "itself" : "themselves"}{used.length > 1 && ":"}
+      {used.map(([id, mine], i) => {
+        const account = accounts?.find((a) => a.id === id);
+        return <span key={id}>{i > 0 && ";"}{used.length > 1 && ` ${mine.length}`} with {account && <AgentWords account={account} asks={choosing.of(id).asks} />}</span>;
+      })}.
+    </>
+  );
+}
+
 /** Everything that one tap does, in one place, and the tap. */
-function Decide({ list, project, accounts, starter, unread, change }: {
-  list: Proposal; project: Project; accounts: Account[] | undefined; starter: (line: ProposalLine) => Starter; unread: ProposalLine | undefined; change: ReturnType<typeof useChange>;
+function Decide({ list, project, accounts, usual, known, wants, begins, later, setLater, unread, change }: {
+  list: Proposal; project: Project; accounts: Account[] | undefined; usual: Agent | undefined; known: boolean; wants: Wanted[]; begins: Begins[]; later: boolean; setLater: (yes: boolean) => void; unread: ProposalLine | undefined; change: ReturnType<typeof useChange>;
 }) {
   const { number, tasks, checks, base, flags } = list;
   const box = useRef<HTMLElement>(null);
   useHandsOver(box, "title");
   const declining = useChange();
-  const choosing = useAsks(`list ${number}`);
+  const choosing = useAsks(`list ${number}`, (id) => (id === usual?.accountId ? usual.asks : undefined));
   const [changing, setChanging] = useState<Id>();
-  const lines = tasks.flatMap((line) => {
-    const accountId = starter(line);
-    return line.starts && accountId !== null ? [{ line, accountId, phases: line.starts.phases }] : [];
-  });
-  const used = [...Map.groupBy(lines, ({ accountId }) => accountId)];
-  const shown = useShown(accounts && { list: { number, tasks, checks }, from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })) }, {
+  const used = [...Map.groupBy(begins, ({ accountId }) => accountId)];
+  // Also one that cannot start anything now, because it can by the time of the tap.
+  const watched = later ? [] : [...new Set(wants.flatMap(({ accountId }) => accountId ?? []))];
+  const shown = useShown(known && accounts ? {
+    list: { number, tasks, checks }, from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })),
+    usual, agent: project.agent, pause: pauseFor(project),
+  } : undefined, {
     // In the same list a title or a point that it waits for can change, or where the pack of a workflow comes from.
     list: (was, now) => (was.number === now.number ? "something about a task of this list" : "the list, because the Lead sent a new one"),
     from: (was, now) => (was.base === now.base ? BRANCHES_CHANGED : `the base branch of the project, from ${was.base} to ${now.base}`),
     flags: "the flag of a task that this list waits for",
-    accounts: (was, now) => both(used.flatMap(([id]) => accountsChanged(was, now, id) ?? [])) || undefined,
+    accounts: (was, now) => both(watched.flatMap((id) => accountsChanged(was, now, id) ?? [])) || undefined,
+    usual: (was, now) => (later ? undefined : wants.some((one) => one.usual) ? agentChanged({ picked: false, accountId: undefined })(was, now)
+      : watched.map((accountId) => agentChanged({ picked: true, accountId })(was, now)).find(Boolean)),
+    // Only the Host compares it. Where it changes who starts, `usual` says so.
+    agent: () => undefined,
+    pause: (was, now) => (used.length ? pauseChanged(was, now) : undefined),
   });
   const [approved, drafts] = [tasks.filter((line) => line.approves), tasks.filter((line) => !line.approves)];
-  const stuck = accounts && lines.flatMap(({ line, accountId }) => {
-    const account = accounts.find((a) => a.id === accountId);
-    const why = account ? whyNotItself(account) ?? notNamed(choosing.of(accountId)) : "Its account is not here any more.";
-    return why === undefined ? [] : [`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`];
+  // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
+  const stuck = later || !accounts ? undefined : wants.flatMap(({ line, accountId, why }) => {
+    const held = why === undefined ? notNamed(choosing.of(accountId)) : !begins.length || accounts.some((a) => a.id === accountId && a.asking) ? why : undefined;
+    return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
-  const all = tasks.length === 1 ? "Accept" : `Accept all ${tasks.length}`;
+  const accept = (
+    <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
+      void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
+        proposal: was.list.number, ...was.from, flags: was.flags,
+        starts: begins.flatMap(({ line, accountId }) => {
+          const on = was.accounts.find((a) => a.id === accountId);
+          return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
+        }),
+        ...(begins.some((one) => one.usual) && { usual: was.agent ? { agent: was.agent } : {} }),
+      }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : tasks.length === 1 ? "Accept" : `Accept all ${tasks.length}`}</Act>
+  );
   return (
     <section ref={box} className={cardVariants({ tone: "needs" })} aria-labelledby="decide">
       <h2 id="decide" tabIndex={-1} className="text-lg font-semibold">What happens if you accept</h2>
@@ -316,23 +368,20 @@ function Decide({ list, project, accounts, starter, unread, change }: {
           </div>
         );
       })}
-      {used.length === 0 ? <p>Nothing starts. Each task asks you first.</p>
-        : <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
+      {used.length > 0 && project.paused && <p className="note">Nothing starts before the project goes on.</p>}
+      {used.length > 0 && <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
       {approved.some(({ untouched }) => untouched) && (
         <div id="untouched" className="grid gap-1">
           {approved.map(({ key, title, untouched }) => untouched && <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched)} /></p>)}
         </div>
       )}
       <div className="flex flex-wrap items-start justify-end gap-2">
+        <div className="mr-auto grid grow basis-64 gap-1 self-center">
+          {known && <p><Outcome many={tasks.length} used={used} accounts={accounts} choosing={choosing} /></p>}
+          <p className="text-sm text-muted-foreground">You take all of it or nothing: for changes, <ToTheLead project={list.projectId}>write to the Lead</ToTheLead>.</p>
+        </div>
         <Decline list={list} draft={choosing.draft} change={declining} off={change.busy && "Off while the list is being accepted."} />
-        <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
-          void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
-            proposal: was.list.number, ...was.from, flags: was.flags,
-            starts: lines.flatMap(({ line, accountId }) => {
-              const on = was.accounts.find((a) => a.id === accountId);
-              return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
-            }),
-          }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{all}</Act>
+        {wants.length ? <Ways of={WAYS} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{accept}</Ways> : accept}
       </div>
     </section>
   );
@@ -341,12 +390,9 @@ function Decide({ list, project, accounts, starter, unread, change }: {
 function Decline({ list, draft, change, off }: { list: Proposal; draft: string; change: ReturnType<typeof useChange>; off: string | false }) {
   const shown = useShown({ number: list.number }, { number: "the list, because the Lead sent a new one" });
   return (
-    <>
-      <p className="mr-auto basis-64 grow self-center text-sm text-muted-foreground">You take all of it or nothing: for changes, <ToTheLead project={list.projectId}>write to the Lead</ToTheLead>.</p>
-      <Act change={change} shown={shown} off={off} onAct={(was) =>
-        void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
-          say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
-        })}>Decline the list</Act>
-    </>
+    <Act change={change} shown={shown} off={off} onAct={(was) =>
+      void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
+        say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
+      })}>Decline the list</Act>
   );
 }

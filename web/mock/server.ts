@@ -302,7 +302,8 @@ export class Mock {
   /** The Lead sends a list of new tasks, which takes the place of the one before it for the same message. */
   proposes(more: Partial<T.Proposal> = {}): T.Proposal {
     const list = { ...newTasks(this.project("prj-orchard"), this.world.packs[0]!), ...more };
-    list.tasks = list.tasks.map((line) => ({ ...line, ...untouchedOf(this.#template(({ id }) => id === line.workflow.id), line.design) }));
+    // The Lead can name an agent and phases. Without them all phases can start, and with the design still open none.
+    list.tasks = list.tasks.map(({ starts, ...line }) => ({ ...line, ...(line.approves && { starts: starts ?? { phases: line.workflow.phases.map(({ name }) => name) } }), ...untouchedOf(this.#template(({ id }) => id === line.workflow.id), line.design) }));
     const { proposals } = this.world;
     list.number = Math.max(list.number, ...proposals.map(({ number }) => number + 1));
     proposals.unshift(list);
@@ -1834,7 +1835,7 @@ export class Mock {
   }
 
   /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
-  #fittingList(projectId: string, { proposal, base, startsFrom, flags, starts }: T.AcceptProposal): T.Proposal {
+  #fittingList(projectId: string, { proposal, base, startsFrom, flags, starts, usual }: T.AcceptProposal): T.Proposal {
     const list = this.#openList(projectId, proposal);
     const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
     for (const { key, accountId, signedIn, asks } of starts) {
@@ -1855,7 +1856,8 @@ export class Mock {
       if (this.nobodyNamed && account.kind === "claude") throw cannot("This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
     }
     if (new Set(starts.map(({ key }) => key)).size !== starts.length) throw new Refused("invalid", "A task of the list is named twice.");
-    if (base !== list.base || startsFrom !== this.project(projectId).startsFrom || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
+    if (base !== list.base || startsFrom !== this.project(projectId).startsFrom || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)
+      || (usual && JSON.stringify(usual.agent) !== JSON.stringify(this.project(projectId).agent))) {
       throw outdated("This has changed since the page showed it. Look at it again.");
     }
     const again = "since the Lead made this list. Ask it for a new one.";

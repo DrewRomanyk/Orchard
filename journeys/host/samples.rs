@@ -1813,7 +1813,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
-            "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}]}),
+            "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}}),
+        ),
+        (
+            "UsualAgent",
+            json!({"agent": {"accountId": "a", "asks": asks()}}),
         ),
         (
             "LineStart",
@@ -1857,8 +1862,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         flag: full.then(|| s("new-export")),
         priority: full.then_some(Priority::Urgent),
         starts: full.then(|| ProposalStarts {
-            account_id: s("claude"),
             phases: vec![s("Implement")],
+            account_id: Some(s("claude")),
         }),
         task_id: full.then(|| s("t-1")),
         came_from: full.then(|| CameFrom {

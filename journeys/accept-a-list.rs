@@ -24,9 +24,10 @@ use orchard_core::{
     wait::{Refused, Step},
 };
 use orchard_store::{
-    Accept, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit, NotAccepted, On,
-    OpenList, Order, ProjectView, Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested,
-    TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker, Workflow, WorkflowPhase,
+    Accept, Agent, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit,
+    NotAccepted, On, OpenList, Order, ProjectView, Proposed, Refusal, Saving, Settings, StartsOn,
+    Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker, Workflow,
+    WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -128,6 +129,7 @@ struct Screen {
     base: String,
     from: String,
     flags: BTreeMap<String, Option<String>>,
+    usual: Option<Option<Agent>>,
 }
 
 impl Screen {
@@ -147,6 +149,7 @@ impl Screen {
             base,
             from: its.map_or_else(String::new, ProjectView::starts_from),
             flags,
+            usual: None,
         })
     }
 
@@ -165,6 +168,7 @@ impl Screen {
             base: &self.base,
             starts_from: &self.from,
             flags: &self.flags,
+            usual: self.usual.as_ref().map(Option::as_ref),
         };
         store.accept_proposal(tap, accept, &today()).await
     }
@@ -355,6 +359,138 @@ async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Res
     Ok(())
 }
 
+/// Three tasks, and the Lead says of none that it starts by itself: one that nothing holds, one that
+/// waits for it, and one whose design is a draft.
+fn says_nothing_of_starts() -> List {
+    let accepted = |key, title| Line {
+        accept: true,
+        ..line(key, title)
+    };
+    List {
+        why: "Times can leave Tide as a file.".into(),
+        tasks: vec![
+            accepted("format", "Write a month as CSV"),
+            Line {
+                waits: vec![wait(new("format"), Point::Merged)],
+                ..accepted("button", "Export button")
+            },
+            line("draft", "Export a year"),
+        ],
+    }
+}
+
+/// The owner's tap approves the design, and so it can let the work start too.
+#[tokio::test]
+async fn an_approved_task_starts_when_ready_also_if_the_lead_said_nothing() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    let shown = store.proposal("home", number).await?.unwrap();
+    let may = (shown.list.tasks.iter()).map(|line| shown.may_start(line));
+    let every = Some(PHASES.map(str::to_owned).to_vec());
+    assert_eq!(Vec::from_iter(may), [every.clone(), every, None]);
+
+    // Approving the design stays a right of its own, whatever the tap says.
+    let all = BTreeMap::from([("format", "codex"), ("draft", "codex")]);
+    let refused = desk.accepts_with(tap(), number, &all).await?;
+    assert_eq!(refused, unfit("draft", Unfit::CannotStart));
+    assert_eq!(desk.count().await?, 0);
+
+    let both = BTreeMap::from([("format", "codex"), ("button", "codex")]);
+    let tasks = desk.accepts_with(named("yes"), number, &both).await?;
+    let tasks = done(tasks.unwrap());
+    let [format, button, draft] = ["format", "button", "draft"].map(|key| &tasks[key]);
+    let same = desk.accepts_with(named("yes"), number, &both).await?;
+    assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
+    assert_eq!(desk.count().await?, 3);
+    let approvals = "SELECT count(*) FROM beforehand";
+    let approvals: i64 = sqlx::query_scalar(approvals).fetch_one(&desk.raw).await?;
+    assert_eq!(approvals, 2, "one for each of the two, and none twice");
+
+    // Every phase in its turn, and nothing of the others.
+    for name in PHASES {
+        let ready = store.to_start("home").await?;
+        assert_eq!((ready.len(), &ready[0].task), (1, format));
+        let mut started = desk.start_approved().await?;
+        let (phase, handed) = started.pop().unwrap();
+        assert_eq!((&*phase, started.len()), (name, 0));
+        desk.finish(&handed).await?;
+    }
+    assert!(store.to_start("home").await?.is_empty());
+    desk.merged(format, true).await?;
+    let ready = store.to_start("home").await?;
+    assert_eq!((ready.len(), &ready[0].task), (1, button));
+    assert!(desk.phases(draft).await?.iter().all(|phase| phase.2 == 0));
+    // Its own approval lets nothing start that nobody was asked about.
+    desk.approve(draft).await?;
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    Ok(())
+}
+
+/// "Accept, start later" pauses nothing. Each task is ready as soon as nothing holds it.
+#[tokio::test]
+async fn a_list_that_starts_later_waits_for_a_tap_on_each_task() -> Result<()> {
+    let desk = Desk::open().await?;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    let tasks = desk.accepts_with(tap(), number, &BTreeMap::new()).await?;
+    let tasks = done(tasks.unwrap());
+    let first = async |key: &str| -> Result<Status> { Ok(desk.phases(&tasks[key]).await?[0].1) };
+    assert_eq!(first("format").await?, Status::Ready);
+    assert_eq!(first("button").await?, Status::Blocked(Blocker::OtherTask));
+    assert!(matches!(first("draft").await?, Status::Blocked(_)));
+    desk.approve(&tasks["draft"]).await?;
+    assert_eq!(first("draft").await?, Status::Ready);
+    desk.accept_all(&tasks["format"]).await?;
+    desk.merged(&tasks["format"], true).await?;
+    assert_eq!(first("button").await?, Status::Ready);
+    assert!(desk.store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+/// A line that neither the Lead nor the owner gave an agent takes the project's. If that is another
+/// one by the time of the tap, the page showed something else than what would start.
+#[tokio::test]
+async fn the_usual_agent_is_the_one_on_screen() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    let agent = |model: Option<&str>| Agent {
+        account: "codex".into(),
+        asks: Asks {
+            model: model.map(str::to_owned),
+            effort: None,
+        },
+    };
+    let tapped = async |request, agent: Option<Agent>| {
+        let screen = Screen {
+            usual: Some(agent),
+            ..Screen::of(store, number).await?
+        };
+        screen.accept(store, named(request), number).await
+    };
+    let outdated = Ok(Tapped::Refused(Refusal::Outdated));
+    assert_eq!(tapped("early", Some(agent(None))).await?, outdated);
+    let project = &desk.project;
+    let six = agent(Some("six"));
+    done((store.choose_agent(tap(), project, Some(&six), None)).await?);
+    // It had none on screen, or one that asks for something else.
+    assert_eq!(tapped("none", None).await?, outdated);
+    assert_eq!(tapped("other", Some(agent(None))).await?, outdated);
+    assert_eq!(desk.count().await?, 0);
+
+    done(tapped("yes", Some(six.clone())).await?.unwrap());
+    // The same tap is known again also after the project took another one, and says one thing only.
+    done((store.choose_agent(tap(), project, None, Some(&six))).await?);
+    let same = tapped("yes", Some(six)).await?;
+    assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
+    let conflict = Ok(Tapped::Refused(Refusal::Conflict));
+    assert_eq!(tapped("yes", None).await?, conflict);
+    Ok(())
+}
+
 /// The owner takes another account than the one that the Lead suggested.
 #[tokio::test]
 async fn the_owner_chooses_the_account() -> Result<()> {
@@ -437,6 +573,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
         base: &screen.base,
         starts_from: &screen.from,
         flags: &screen.flags,
+        usual: None,
     };
     for workflows in [later, BTreeMap::new()] {
         let refused = store.accept_proposal(tap(), accept, &workflows);
