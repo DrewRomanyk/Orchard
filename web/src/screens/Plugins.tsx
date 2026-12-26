@@ -169,7 +169,7 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
             ["It says", <Quote text={offered.about} />],
           ]} />
           {offered.notes.length > 0 && <ul className="grid list-disc gap-1 pl-5">{offered.notes.map((note) => <li key={note}><Inert text={note} /></li>)}</ul>}
-          <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes. It rests while Orchard runs without this plugin. You can take it back above, at the account.</p>
+          <p>Only work that you started or approved runs on it. Your yes holds until something named here changes. It rests while Orchard runs without this plugin. You can take it back above, at the account.</p>
           {offered.room !== undefined && <Room room={offered.room} />}
           <FullAccess reach={offered.reach} />
           <Confirm key={confirmedAt} plugin={plugin} offered={offered} />

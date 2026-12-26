@@ -267,14 +267,14 @@ export function story(now = Date.now()): World {
         opens: "/needs#code=orchard-demo", note: "This shows sample data. A change of the Host is not in it.",
       },
       lead: {
-        accountId: "acc-codex", startsItself: true, status: "working", isEnding: false, had: 3, needsReview: false, waiting: [],
+        accountId: "acc-codex", startsItself: true, status: "working", isEnding: false, had: 3, waiting: [],
         run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
       id: "prj-pack", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
-      lead: { accountId: "acc-claude", startsItself: false, status: "idle", isEnding: false, had: 0, needsReview: false, waiting: [] },
+      lead: { accountId: "acc-claude", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] },
     },
   ];
 
@@ -286,7 +286,7 @@ export function story(now = Date.now()): World {
     { n: 1, from: "owner", by: "Drew", at: ago(190), text: "Which task should I look at first?", state: "answered" },
     { n: 2, from: "lead", by: "acc-codex", at: ago(188), text: "The question about kept edits. Two other tasks need its answer.\n\nThe first-run guide can wait until tomorrow." },
   ]]]);
-  const talked = (accountId: string, from: number): Run => ({ generation: 1, accountId, startedAt: ago(from), publication: 0, revision: 0, endedAt: ago(from - 2), ending: "finished" });
+  const talked = (accountId: string, from: number): Run => ({ generation: 1, accountId, startedAt: ago(from), ownLogins: false, publication: 0, revision: 0, endedAt: ago(from - 2), ending: "finished" });
   const read = { branch: "main", commit: "a41f09c2be70a41f09c2be70a41f09c2be70a41f" };
   const threads: KeptThread[] = [
     { id: "h1", status: "idle", seen: 2, run: talked("acc-codex", 3000), reads: { folder: "/Users/drew/orchard", at: read }, talk: [
@@ -303,13 +303,13 @@ export function story(now = Date.now()): World {
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
-    ({ generation, accountId, startedAt: ago(from), publication: 1, revision: 1, ...more });
+    ({ generation, accountId, startedAt: ago(from), ownLogins: false, publication: 1, revision: 1, ...more });
 
   const phase = (taskId: string, name: string, status: PhaseStatus, more: Partial<Phase> = {}): Phase => ({
     id: `${taskId}-${name.toLowerCase()}`, taskId, name, status,
     purpose: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.purpose ?? "",
     proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
-    readOnly: name === "Review", baseMoved: false, needsReview: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
+    readOnly: name === "Review", baseMoved: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
     ...(status === "ready" ? { baseCommit: NEWEST } : {}),
     ...more,
@@ -405,7 +405,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     requests: [keepQuestion],
     phases: [
       phase("t-aside", "Build", "asks", {
-        branch: "orchard/keep-unfinished-edits-build", baseCommit: "08cba06d1f4e", needsReview: true,
+        branch: "orchard/keep-unfinished-edits-build", baseCommit: "08cba06d1f4e",
         run: run(1, "acc-codex", 58, { revision: 2, endedAt: ago(6), ending: "asked" }),
         save: { number: 4, commit: "5be19c07aa31", note: "Edits survive a crash at every step", at: ago(6) },
         checks: [
@@ -436,7 +436,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     revisions: ["# Refuse late saves\n\n## Outcome\n\nA stopped worker cannot change anything.\n\n## Scope\n\n- In: saves, questions and results\n- Out: what the worker does with its own logins\n\n## Acceptance\n\n1. Given a stopped worker, when its save arrives late, then it is refused and nothing changes.\n2. Given a repeated save, when it arrives twice, then the second answers like the first.\n\n## Details\n\nEvery save names the worker and the save it builds on.\n"],
     phases: [
       phase("t-late", "Build", "result", {
-        branch: "orchard/refuse-late-saves-build", baseCommit: "3934f32c11de", baseMoved: true, needsReview: true,
+        branch: "orchard/refuse-late-saves-build", baseCommit: "3934f32c11de", baseMoved: true,
         run: run(2, "acc-codex", 95, { endedAt: ago(14), ending: "finished" }),
         history: [run(1, "acc-codex", 180, { endedAt: ago(121), ending: "lost", detail: "The process ended without a word." })],
         save: { number: 6, commit: "a41f09c2be70", note: "Refuse a save that names an older worker", at: ago(14) },
@@ -488,7 +488,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     revisions: ["# Package skills without drafts\n\n## Outcome\n\nThe package holds only finished skills.\n\n## Scope\n\n- In: the build script and its check\n- Out: publishing the package\n\n## Acceptance\n\n1. Given a skill marked as a draft, when the package is built, then it is left out and named in the output.\n2. Given the same files, when it is built twice, then both files are equal.\n"],
     phases: [
       phase("t-drafts", "Build", "stopped", {
-        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, newerBase: NEWEST, needsReview: true,
+        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, newerBase: NEWEST,
         run: run(1, "acc-codex", 80, {
           endedAt: ago(31), ending: "failed", detail: "Usage limit reached. It resets at 23:40.",
           setAside: { ref: "refs/orchard/aside/t-drafts-build/1", files: 2 },

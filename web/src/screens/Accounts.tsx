@@ -92,8 +92,7 @@ function Row({ account }: { account: Account }) {
       {account.pays !== "" && <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
         ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
-        ["Starts", account.plugin !== undefined ? "Only when you tap, each time. Nothing starts by itself on it."
-          : account.starts === "ask" && account.byUse !== undefined
+        ["Starts", account.starts === "ask" && account.byUse !== undefined
           ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
           : account.starts === "ask"
           ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
@@ -105,10 +104,10 @@ function Row({ account }: { account: Account }) {
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
       <RiskOf account={account} />
       {(account.available || account.limit) && account.kind !== "stand_in" && <ModelsOf account={account} />}
-      {account.pays !== "" && account.budget === "not_set" && account.plugin === undefined && (
+      {account.pays !== "" && account.budget === "not_set" && (
         <>
           <p className="quiet">
-            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work.
+            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account, also not what you approved. Your own taps still work.
           </p>
           <Budget account={account} budget="no_limit">Allow without a limit</Budget>
         </>

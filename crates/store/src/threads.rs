@@ -18,7 +18,7 @@ use crate::{
     read::{LeadStatus, RunView, models, settled},
     talk::{Row as Line, Talk, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, view},
     values::{from_json, json, new_id, one_line},
-    workers::{Handed, Order, Worker, review},
+    workers::{Handed, Order, LOOKED, Worker},
 };
 
 /// How many characters of all threads together a Lead gets at once.

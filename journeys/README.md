@@ -7,6 +7,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | User need | Journey |
 |---|---|
 | Take a task from an idea to a branch in my repository | [`seven-steps`](seven-steps.rs), also the demo, and a Lead that accepts results |
+| Say yes or answer once, and the work goes on without another tap | [`one-tap`](one-tap.rs), with a crash in between, two taps at once, a pause, a spent budget and an old page |
 | Lose nothing when Orchard is killed | [`killed-host`](killed-host.rs), one kill at each point where the database, git and a process can disagree |
 | Hear what really happened | [`what-is-told`](what-is-told.rs), above all when something went wrong |
 | Build on a change once it is merged | [`build-on-others`](build-on-others.rs), with merges, squashes and pull requests that Orchard opened |

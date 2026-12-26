@@ -411,15 +411,19 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     let task = shop.begin();
     let done = shop.host.until_checked(&task, "Implement");
     assert_eq!(phase(&done, "Implement")["status"], "result");
-    // The next phase needs a tap of its own, whatever the account may spend.
-    let ask = json!({
+    // The owner approves that the next phase starts there too, for what they confirmed about it.
+    let mut ask = json!({
         "accountId": shop.account, "phaseIds": [phase(&done, "Verify")["id"]], "publication": 1,
         "newest": 1, "plan": done["plan"]["version"], "before": { "number": 0, "holds": false },
+        "signedIn": "somebody else",
     });
     let path = format!("/api/tasks/{task}/start-by-itself");
-    let (status, why) = shop.host.refused(&path, &ask);
-    assert_eq!(status, 422);
-    assert!(why.contains("each start on it needs your tap"), "{why}");
+    assert_eq!(shop.host.refused(&path, &ask).0, 409);
+    shop.host.choose(&mut ask, &shop.account);
+    shop.host.tap(&path, &ask);
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let account = &shop.account;
+    shop.host.tap(&format!("/api/accounts/{account}/budget"), &budget);
     // Its lines come about once a second, so they can be later than its result.
     shop.until_said(&task, "I am done.");
     let last_line = Instant::now();
@@ -436,6 +440,9 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(log.matches("I am done.").count(), 1, "{log}");
     assert!(!log.contains("may be missing"), "{log}");
     has_no_token(&log);
+    // Nobody tapped again.
+    shop.host.until_status(&task, "Verify", "result");
+    assert_eq!(shop.starts(), 2);
     shop.host.stop();
 }
 
@@ -639,9 +646,7 @@ hang
     shop.host.tap(&path, &back);
     shop.until_clean();
     let view = shop.host.until_status(&task, "Implement", "continue");
-    // That agent had its own logins, so the owner says that they looked at what it did.
-    let (path, mut goes_on) = resume(&view, "Implement");
-    shop.on_it((path, goes_on));
+    shop.on_it(resume(&view, "Implement"));
 
     shop.until_said(&task, "orchard take_messages: ");
     let log = shop.log(&task);
@@ -1896,7 +1901,7 @@ fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
     back["note"] = "Say when.".into();
     let view = shop.host.tap(&path, &back);
     says(&shop, &json!(false));
-    let (path, mut goes_on) = resume(&view, "Implement");
+    let (path, goes_on) = resume(&view, "Implement");
     shop.on_it((path, goes_on));
     let is_second =
         |one: &Value| one["run"]["generation"] == 2 && one["result"]["decision"].is_null();

@@ -20,8 +20,8 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
-    Ending, FoundSending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved,
+    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing,
+    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved,
     NewSending, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
     Rest, Saving, Shown, Store, TakingUp, Tap, Tapped, ToActFor, Told, Undoes, Waiting, WaitsFor,
     Wanted, WantedAction, WarningView, Worker,
@@ -1400,6 +1400,13 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.answer(tap(), choice, none).await?;
     check("answer", said == Tapped::Refused(NO)).await?;
+    let on = GoesOn {
+        account: "codex",
+        asks: &Asks::default(),
+        plan: 0,
+    };
+    let said = store.answer_and_go_on(tap(), choice, none, on).await?;
+    check("answer_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.take(tap(), &question, 1).await?;
     check("take", said == Tapped::Refused(NO)).await?;
     let shown = LeadShown {

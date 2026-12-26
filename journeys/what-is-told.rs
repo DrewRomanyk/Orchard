@@ -1447,7 +1447,7 @@ finish
 "#,
     );
     let task_now = orchard.task(&task);
-    let (path, mut body) = resume(&task_now, BUILD);
+    let (path, body) = resume(&task_now, BUILD);
     orchard.tap(&path, &body);
     orchard.until_status(&task, BUILD, "result");
     orchard.until_checked(&task, BUILD);

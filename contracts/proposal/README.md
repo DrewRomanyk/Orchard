@@ -20,8 +20,7 @@ The Host refuses the whole list, and says which line and why, if
 - it does not say which message it is for, or no Lead of the project has read that one,
 - something it names does not exist, was dropped, or is not open to this project or this run,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
-- `design.accept` is `true` and designing still waits for something that the same tap does not settle,
-- `starts` names an account of a plugin, because [each run there needs its own tap](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand).
+- `design.accept` is `true` and designing still waits for something that the same tap does not settle.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 

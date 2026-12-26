@@ -34,12 +34,12 @@
       "status": "working",
       "isEnding": false,
       "had": 3,
-      "needsReview": false,
       "waiting": [],
       "run": {
         "generation": 4,
         "accountId": "acc-codex",
         "startedAt": "2026-12-21T22:43:00.000Z",
+        "ownLogins": false,
         "publication": 1,
         "revision": 2
       }
@@ -69,7 +69,6 @@
       "status": "idle",
       "isEnding": false,
       "had": 0,
-      "needsReview": false,
       "waiting": []
     }
   }

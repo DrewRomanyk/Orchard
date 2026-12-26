@@ -11,6 +11,7 @@ import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, short } from "../ui/words.ts";
 import { Downloads } from "./Downloads.tsx";
 import { HowToTryPart } from "./HowToTry.tsx";
+import { ProjectAgentPart } from "./ProjectAgent.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
 import { added, agree, alike, broughtTo, commandOf, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
@@ -142,6 +143,7 @@ function Form({ project }: { project: Project }) {
           <Button variant="link" className="justify-self-start px-0" onClick={() => { set(undefined); focusOn("save"); }}>Drop my changes</Button>
         )}
       </section>
+      <ProjectAgentPart project={project} className={PART} />
       <HowToTryPart project={project} className={PART} />
       <UpstreamPart project={project} className={PART} />
     </div>

@@ -9,7 +9,7 @@ use std::{
 };
 
 use orchard_core::{
-    Budget as Spending, RunFor, handoff::Blocked, phase::Blocker, question::Refused,
+    Budget as Spending, RunFor, phase::Blocker, question::Refused,
 };
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
@@ -23,7 +23,7 @@ use super::{
     Orchard, Reply, SPACE,
     accounts::Ask,
     asks::{self, For},
-    beforehand::{may_spend, may_use},
+    beforehand::may_use,
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
     lists, lock,

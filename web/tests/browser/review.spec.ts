@@ -233,7 +233,7 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   task.requests = [{ ...like, id: "q-theirs", phaseId: phase.id, publication: 1, revision: 1, with: "owner" }];
   phase.status = "asks";
   mock.changed([task.id], [task.projectId]);
-  await expect(page.getByRole("button", { name: /^Record for r1/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Answer and continue/ })).toBeVisible();
   await expect(page.getByText("Or ask the project’s Lead")).toHaveCount(0);
 
   task.requests = [];

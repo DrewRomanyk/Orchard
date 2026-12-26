@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, opened, readWorkerLog, test, type Orchard } from "./orchard.ts";
+import { audit, expect, opened, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -37,14 +37,14 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
 
   const account = plugin.getByRole("region", { name: "Codex through t3-code" });
   await expect(account).toContainText(FULL);
-  await expect(account).toContainText("Each run on it needs your own tap.");
+  await expect(account).toContainText("Only work that you started or approved runs on it.");
   await audit(page);
   await account.getByRole("button", { name: "Use Codex through t3-code" }).click();
   await expect(account).toContainText("You confirmed it at");
 
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", level: 2 }) });
   await expect(row).toContainText(FULL);
-  await expect(row).toContainText("Only when you tap, each time.");
+  await expect(row).toContainText("When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it.");
   await expect(row).toContainText("can't prove that every program it started has ended.");
   await row.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
   await expect(row).toContainText("You accepted that at");
@@ -374,12 +374,12 @@ test("a start notices that the owner took a risk back", async ({ page, orchard }
   orchard.mock.changed();
   await expect(card.getByRole("button", { name: "Start with Codex through t3-code" })).toHaveAttribute("aria-disabled", "true");
 
-  // And nothing starts by itself there.
+  // The owner's yes to the design also counts there, for exactly this account.
   const offer = page.locator("details").filter({ hasText: /themselves/ });
   await offer.getByText("Let phases start by themselves").click();
-  const choice = offer.getByRole("radio", { name: /Codex through t3-code/ });
-  await expect(choice).toBeDisabled();
-  await expect(offer).toContainText("Nothing starts by itself on an account of a plugin.");
+  await offer.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await expect(offer).toContainText(FULL);
+  await expect(page.getByRole("button", { name: "Let them start by themselves" })).toHaveAttribute("aria-disabled", "false");
 });
 
 test("a Lead through a plugin says what it can reach, where it is chosen and where it is asked", async ({ page, orchard }) => {
@@ -395,22 +395,6 @@ test("a Lead through a plugin says what it can reach, where it is chosen and whe
   await page.goto(`${orchard.url}#/tasks/t-council`);
   await expect(page.getByRole("button", { name: "Ask the Lead" })).toBeVisible();
   await expect(page.getByRole("main")).toContainText(FULL);
-});
-
-test("the log of a run that is still being closed does not count as read", async ({ page, orchard }) => {
-  const [phase] = orchard.mock.phase("t-drafts-build");
-  Object.assign(phase, { needsReview: true });
-  phase.run!.closing = true;
-  await orchard.open("tasks/t-drafts");
-  await page.getByRole("button", { name: "Open its log" }).click();
-  await page.getByRole("button", { name: "Go to the end" }).click();
-  await expect(page.getByText("It ended, and its last lines can still come.")).toBeInViewport();
-  delete phase.run!.closing;
-  await page.goto(`${orchard.url}#/tasks/t-drafts?show=overview`);
-  orchard.mock.changed(["t-drafts"]);
-  await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeDisabled();
-  await readWorkerLog(page);
-  await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeEnabled();
 });
 
 test("what the program in a closed room printed is folded away, and open at once when the run failed", async ({ page, orchard }) => {
@@ -439,7 +423,7 @@ test("what the program in a closed room printed is folded away, and open at once
 });
 
 // More than the page shows at first, and more than it gets at once.
-for (const many of [300, 1200]) test(`a problem before ${many} lines of the closed room is on screen, and only then the log counts as read`, async ({ page, orchard }) => {
+for (const many of [300, 1200]) test(`a problem before ${many} lines of the closed room is on screen, and the room unfolds`, async ({ page, orchard }) => {
   const { mock } = orchard;
   const [phase] = mock.phase("t-drafts-build");
   const { at } = mock.world.logs.get(phase.id)![0]!;
@@ -447,13 +431,10 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   mock.world.logs.set(phase.id, [{ n: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
-  await expect(looked).toBeDisabled();
   await page.getByRole("button", { name: "Open its log" }).click();
   const log = opened(page);
   await expect(log.getByText("It lost some lines.")).toBeInViewport();
   await expect(log.getByRole("button", { name: /earlier lines?$/ })).toHaveCount(0);
-  await expect(looked).toBeEnabled();
   await log.getByText(`What the program in the closed room printed (${many} lines)`).click();
   await expect(log.getByRole("listitem")).toHaveCount(301);
   if (many > 300) {

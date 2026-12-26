@@ -264,13 +264,6 @@ sent! {
         running_check: RunningCheck,
     }
 
-    struct Agent {
-        account_id: Id,
-        ;
-        /// Absent if the owner chose nothing.
-        asks: Asks,
-    }
-
     /// Only the owner's own taps start anything in a paused project. Everything that would ask them
     /// waits there, see `Inbox.paused`.
     struct Paused {
@@ -2189,6 +2182,16 @@ pub struct Asks {
     /// How hard it thinks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+}
+
+/// An account, and what the owner asks its tool for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Agent {
+    pub account_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Asks>,
 }
 
 /// Which thing at the host, in a part of it.

@@ -4,7 +4,7 @@ What may start an agent. The parts that name a date were accepted by Drew then. 
 
 1. **Receiving is not starting.** What comes in goes to an Inbox as untrusted data. No model runs only to receive or sum it up.
 2. **A plan belongs to one person.** Nobody else can start work on it, and a shared job never runs on it, also not after a click. The Host tells from the authenticated source who triggered something, never from what a page says.
-3. **What comes in, and what follows from it, waits for the owner,** apart from what is accepted below. A tap is for one revision and one recipient and allows nothing after it.
+3. **What comes in, and what follows from it, waits for the owner,** apart from what is accepted below. A tap is for one revision and one recipient, and allows only what stood beside it.
 4. **Everything is checked again for each effect:** identity, terms, rights, budget and revision. What is unknown refuses. Orchard never changes the payer or the provider without a word.
 5. **A repeat gets its receipt.** An outcome that nobody can find out needs a person.
 
@@ -31,7 +31,9 @@ Balanced sends comments only from people the owner chose, nobody at first, and a
 | Usage limit | Wait, or resume at the reset if the owner chose that. Never another account. | The same |
 | Expired sign-in, denied permission, model refusal | Ask. Never retried. | The same |
 | The session cannot be revived | One tap for a new worker | A new worker within the budget |
-| Unknown result, or the worker used its own logins | A person looks first | The same |
+| Unknown result, or nobody can confirm that the run stopped | A person looks first | The same |
+
+**That a worker had its own logins holds nothing back** (the owner, 2026-12-25). Before, they had to read its log to the end first. The page still says it under the details of the run.
 
 A restart of a dead session counts as a new worker, because the first process might still run.
 
@@ -58,17 +60,28 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 ### What the owner approved beforehand
 
-**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95).** The owner can approve that phases of a task start by themselves, such as: “Implement starts by itself with Claude once “Save the plan” is merged.” This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
+**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Approve, start later” starts nothing. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
 - **It holds for** the phases, the account, the model and the effort that it names, once each. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
 - **It ends** if the design, the account, the person or what the task waits for changes, also to something stricter, if the task is dropped, or if the owner takes it back. Whatever runs goes on.
-- **It does not cover** a restart after a failure, a question that was answered, a comment from somebody else, or sorting what comes in.
-- **It starts like a tap on Start,** through [the same checks](../../crates/host/src/orchard/first.rs), with the budget of that moment. If something is in the way, the owner reads why, and Orchard tries again every minute.
+- **It does not cover** a restart after a failure, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
+- **It starts like a tap on Start,** through [the same checks](../../crates/host/src/orchard/first.rs), with the budget of that moment. If something is in the way, such as a pause, a limit or a budget that nobody set, the approval is kept, the owner reads why, and Orchard tries again every minute.
 - **It needs the merge that it waited for** in the commit that it would start from. If that is missing or [nobody can tell](../../contracts/waits/README.md#who-said-that-a-point-is-reached), the owner decides with a tap.
 - **The tool is asked right before the start and once more before the agent.** If it is signed in with a key by now, or gives no answer, nothing starts. If the second answer differs, the approval of this phase is used up although no agent ran. To give it back, Orchard would need a sure sign that nothing of the first worker ever ran.
-- **Not through a plugin.** Each run there needs its own tap.
+- **Also through a plugin,** since 2026-12-25. The rule against it was only caution. The person is the one whom the owner confirmed for that account, and a new confirmation ends the approval. A run that nobody can confirm as stopped still holds back the next one. What no tap asked for, such as a question for the Lead or news, still never starts anything there.
 
 The rule is in [`core`](../../crates/core/src/beforehand.rs).
+
+**Each project has a usual agent,** which is an account, a model and an effort. It is only chosen already where the owner starts something, and permits nothing. The agent that a task or a phase had last wins over it.
+
+### An answer lets its phase go on
+
+**Accepted on 2026-12-25.** “Answer and continue” records the owner's answer and is their right for exactly one more run of that phase, on the same account, model and effort, on every plan and also through a plugin.
+
+- **The answer is kept in any case.** If something is in the way, the page says what, and the phase goes on when that is gone.
+- **It ends** like an approval beforehand, and also when another worker takes the phase or the owner reopens earlier work. It is for the person whom the asking run worked for. Where a tool says who that is and Orchard did not know it then, the owner taps Continue.
+- **It counts as a tap,** so a budget that nobody set does not hold it, and one that is used up does.
+- **An answer of the Lead** starts nothing new. The rules above hold for it.
 
 ### News that an agent waited for
 

@@ -31,7 +31,7 @@ test("an unanswered retry leaves the question and draft alone", async ({ page, o
   orchard.mock.toolsHang = true;
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: question });
-  await card.getByRole("radio", { name: /None of these/ }).check();
+  await card.getByRole("radio", { name: /Something else/ }).check();
   const draft = card.getByRole("textbox", { name: "Your answer in your own words" });
   await draft.fill("Keep this draft");
   orchard.mock.slow = 400;
@@ -43,14 +43,13 @@ test("an unanswered retry leaves the question and draft alone", async ({ page, o
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
 });
 
-test("readiness keeps the receipt and still requires review and a separate Lead request", async ({ page, orchard }) => {
+test("readiness keeps the receipt and still requires a separate Lead request", async ({ page, orchard }) => {
   const lead = pending(orchard);
   const at = "2026-12-21T09:00:00Z";
   Object.assign(lead, {
-    status: "stopped", needsReview: true,
-    run: { generation: 3, accountId: lead.accountId, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
+    status: "stopped",
+    run: { generation: 3, accountId: lead.accountId, ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
   });
-  orchard.mock.world.logs.set("lead prj-pack", [{ n: 1, at, kind: "ran", text: "gh pr list" }]);
   orchard.mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: question });
@@ -59,17 +58,12 @@ test("readiness keeps the receipt and still requires review and a separate Lead 
   await expect(again).toHaveCount(0);
   await expect(card.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeVisible();
   const ask = card.getByRole("button", { name: "Ask the Lead" });
-  await expect(ask).toHaveAttribute("aria-disabled", "true");
-  await card.getByText("The log of its last run").click();
-  await expect(card.getByText("gh pr list")).toBeVisible();
-  await card.getByRole("button", { name: "Go to the end" }).click();
-  await card.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
   await ask.click();
   await expect(card).toContainText("The Lead is looking at it.");
   expect(orchard.sent()[1]).toMatchObject({
     path: "/api/requests/req-cost/ask-lead",
-    body: { accountId: "acc-claude", signedIn: "somebody-1", reviewed: true, generation: 3 },
+    body: { accountId: "acc-claude", signedIn: "somebody-1", generation: 3 },
   });
 });
 

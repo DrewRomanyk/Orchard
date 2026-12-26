@@ -16,7 +16,9 @@ A checkpoint is a place where work waits for a yes or a no. Each has one of thes
 
 **Accepting comes before the review,** because the review looks at the accepted commit. So "the Lead accepts Implement" means "good enough to be reviewed". A task counts as `accepted` for others only when every phase is accepted or left out by the owner.
 
-**A yes starts nothing.** The next phase needs a tap, or a start that was [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand).
+**Accepting a result starts nothing itself.** The next phase needs a tap, or a start that was [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand). Since 2026-12-25 “Approve and start” does that for the whole task.
+
+**A question needs an answer in words.** “Something else” without any is refused, on the page and in the Host. An answer of the owner also [lets the phase go on](003-dispatch.md#an-answer-lets-its-phase-go-on).
 
 ## Going on without a phase
 

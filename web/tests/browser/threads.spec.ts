@@ -104,16 +104,11 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
   await page.getByRole("main").getByRole("link", { name: "Should a finished task still show its log?" }).click();
-  // Nobody saw how it ended, so its log comes first.
   const start = page.getByRole("button", { name: "Start an agent" });
-  await expect(start).toHaveAttribute("aria-disabled", "true");
-  await page.getByText("The log of its last run").click();
-  await page.getByRole("checkbox", { name: "I looked at what the agent did" }).scrollIntoViewIfNeeded();
-  await page.getByRole("checkbox", { name: "I looked at what the agent did" }).check();
   await start.click();
   await expect(page.getByText("At work on Codex.")).toBeVisible();
   const [, , last] = sentTo(orchard, "/h1/messages");
-  expect(last).toEqual(expect.objectContaining({ generation: 2, reviewed: true }));
+  expect(last).toEqual(expect.objectContaining({ generation: 2 }));
   expect(last).not.toHaveProperty("text");
   await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
 });
@@ -134,7 +129,7 @@ test("an answer that comes while the owner writes is named before they send, and
   await field(page).fill("The folder.");
   // Written from another device.
   const { threads } = orchard.mock, one = orchard.mock.thread("h2");
-  threads.write(one, { text: "The wait.", accountId: "acc-claude", generation: 1, working: false, newest: 4, reviewed: false });
+  threads.write(one, { text: "The wait.", accountId: "acc-claude", generation: 1, working: false, newest: 4 });
   orchard.mock.agentReplies("h2", "Then make it shorter.");
   await expect(page.getByRole("log").getByText("Then make it shorter.")).toBeVisible();
   await expect(page.getByText("what you and the agent wrote")).toBeVisible();
@@ -193,7 +188,7 @@ test("the owner stops an agent, and what they wrote waits", async ({ page, orcha
 /** From another device: the owner writes in this thread, which starts an agent on that account. */
 const startsElsewhere = (orchard: Orchard, id: string, accountId: string) => {
   const one = orchard.mock.thread(id);
-  expect(orchard.mock.threads.write(one, { text: "From my phone.", accountId, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n, reviewed: false })).toBeUndefined();
+  expect(orchard.mock.threads.write(one, { text: "From my phone.", accountId, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n })).toBeUndefined();
   orchard.mock.changed([], [], [id]);
 };
 

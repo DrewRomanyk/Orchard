@@ -31,6 +31,7 @@ import { LeftOutPart } from "./LeftOut.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
 import { PullRequestPart, StaysSent } from "./PullRequest.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { OWN_LOGINS } from "./Log.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
 import { TaskSide } from "./TaskSide.tsx";
@@ -290,7 +291,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
           older.map((r) => <Question key={r.id} request={r} phase={phase} view={view} />)
         )}</More>
       )}
-      {(runs.length > 1 || (!isRunning(phase) && runs[0] && modelWord(runs[0]))) && (
+      {(runs.length > 1 || (!isRunning(phase) && runs[0] && (modelWord(runs[0]) || runs[0].ownLogins))) && (
         <More title={count(runs.length, "worker") + " so far"}>{() => (
           <ol className="grid list-none gap-2">
             {runs.map((run) => (
@@ -298,6 +299,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
                 <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
                 {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
                 {run.detail && <> <Inert text={run.detail} /></>}
+                {run.ownLogins && ` ${OWN_LOGINS}`}
               </li>
             ))}
           </ol>

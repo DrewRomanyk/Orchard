@@ -155,8 +155,8 @@ function Begin({ last }: { last: Thread | undefined }) {
   );
 }
 
-export const theAgent = ({ id, status, run, needsReview }: Thread): Partner =>
-  ({ is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run, needsReview });
+export const theAgent = ({ id, status, run }: Thread): Partner =>
+  ({ is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), atWork: status === "working", run });
 
 export function ThreadPage({ id }: { id: string }) {
   const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];

@@ -17,9 +17,10 @@ use orchard_core::{
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Ending, Impossible, LeadSaid, LeadShown, LeadStarted, List, NO_RESET, NewWait, Order, Plan,
-    Planned, Progress, Proposed, Refusal, Report, Rest, Role, Saving, Says, Speaker, StartsShown,
-    Store, Taken, TalkShown, TalkState, Tapped, TaskSummary, WaitView, Word, Worker,
+    Asks, Choice, Ending, GoesOn, GoesOnView, Impossible, LeadSaid, LeadShown, LeadStarted, List,
+    NO_RESET, NewWait, Order, Plan, Planned, Progress, Proposed, Receiver, Refusal, Report, Rest,
+    Role, Saving, Says, Speaker, StartsShown, Store, Taken, TalkShown, TalkState, Tapped,
+    TaskSummary, Undoes, WaitView, Word, Worker,
 };
 use serde_json::Value;
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
@@ -272,6 +273,104 @@ async fn nothing_starts_by_itself_on_an_account_at_its_limit() -> Result<()> {
     let hour = "UPDATE runs SET ended_at='2026-01-01T00:00:00Z'";
     sqlx::query(hour).execute(&desk.raw).await?;
     assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+/// “Answer and continue” is the right to exactly one run, of what was on screen.
+#[tokio::test]
+async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let goes_on = async |task: &str| -> Result<Option<GoesOnView>> {
+        Ok(desk.plan(task).await?.goes_on.pop().map(|(_, one)| one))
+    };
+    let mut tasks = Vec::new();
+    for title in [
+        "Taken back", "Dropped", "Design", "Waits", "Reopened", "Another worker", "Another person",
+        "Stays",
+    ] {
+        let task = desk.ready(title).await?;
+        // Reopening an earlier phase leaves nothing of the later one.
+        let position = usize::from(title == "Reopened");
+        if position == 1 {
+            desk.accept(&task, 0).await?;
+        }
+        let worker = done(desk.start(&task, position).await?).worker;
+        store.runs_for(&worker, "drew").await?;
+        let question = desk.asks(&worker).await?;
+        let version = 1;
+        let choice = Choice {
+            request: &question,
+            version,
+            publication: 1,
+            wording: 1,
+            response: None,
+            note: "There.",
+        };
+        let receiver = Receiver {
+            generation: 1,
+            working: false,
+            outdates: None,
+        };
+        let on = |account, asks, plan| GoesOn { account, asks, plan };
+        let high = Asks { model: None, effort: Some("high".into()) };
+        // Never with anything else than what stood there. Then nothing is recorded either.
+        for wrong in [
+            on("other", &Asks::NOTHING, 0),
+            on("codex", &high, 0),
+            on("codex", &Asks::NOTHING, 7),
+        ] {
+            let late = store.answer_and_go_on(tap(), choice, receiver, wrong).await?;
+            assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{wrong:?}");
+        }
+        let on = on("codex", &Asks::NOTHING, 0);
+        let same = named(title);
+        done(store.answer_and_go_on(same, choice, receiver, on).await?);
+        let again = store.answer_and_go_on(same, choice, receiver, on).await?;
+        assert_eq!(again, Tapped::Repeat(question.clone()));
+        let number = goes_on(&task).await?.unwrap().number;
+        let phase = desk.phases(&task).await?.remove(position).0;
+        tasks.push((task, number, phase));
+    }
+    assert_eq!(store.to_start("home").await?.len(), 8);
+    let [back, dropped, design, waits, reopened, worker, person, stays] = &tasks[..] else {
+        unreachable!()
+    };
+    let late = store.ask_first(tap(), &back.0, back.1 + 100).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    done(store.ask_first(tap(), &back.0, back.1).await?);
+    desk.drop(&dropped.0).await?;
+    desk.take_up(&dropped.0).await?;
+    done(store.revise(tap(), &design.0, "Another", 1).await?);
+    done(desk.set(&waits.0, Some("flag"), &[]).await?.unwrap());
+    let result = desk.phases(&reopened.0).await?.remove(0).3.unwrap();
+    let undoes = Undoes { publication: 1, ..Undoes::default() };
+    done(store.reopen(tap(), &result, undoes, "Again").await?);
+    // The owner did not wait for it.
+    let run = done(desk.start(&worker.0, 0).await?).worker;
+    assert_eq!(goes_on(&worker.0).await?, None, "used up");
+    store.fence(&run).await?;
+    store.confirm_stopped(&run).await?;
+    let start = async |(task, _, phase): &(String, i64, String), who| {
+        let plan = desk.plan(task).await?.version;
+        let order = Order { plan, ..order() };
+        store.start_approved("home", phase, "", order, who).await
+    };
+    let ask = Refusal::Handoff(Blocked::AskOwner);
+    assert_eq!(start(person, Some("somebody else")).await?.unwrap_err(), ask);
+
+    let left = store.to_start("home").await?;
+    let left: Vec<_> = left.iter().map(|one| &one.task).collect();
+    assert_eq!(left, [&stays.0]);
+    for one in [back, dropped, design, waits, reopened, worker, person] {
+        assert_eq!(start(one, Some("drew")).await?.unwrap_err(), ask);
+    }
+    for one in [back, dropped, design, waits, person] {
+        assert!(goes_on(&one.0).await?.unwrap().ended.is_some());
+    }
+    assert_eq!(start(stays, Some("drew")).await?.unwrap().worker.generation, 2);
+    assert_eq!(start(stays, Some("drew")).await?.unwrap_err(), ask, "once");
+    assert!(store.to_start("home").await?.is_empty());
     Ok(())
 }
 

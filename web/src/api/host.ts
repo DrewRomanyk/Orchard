@@ -141,8 +141,6 @@ export class Host {
    * that ends every session. So the page is loaded again instead of going on with its old script.
    */
   #old = false;
-  /** Runs whose log the owner has had on screen up to its last line. */
-  #ends = new Set<string>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. */
@@ -226,17 +224,6 @@ export class Host {
   /** Drops a text that was sent, unless the owner has written more since. */
   dropDraft(key: string, sent: unknown): void {
     if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
-  }
-
-  /** The end of this run's log was on screen. */
-  sawEnd(run: string): void {
-    if (this.#ends.has(run)) return;
-    this.#ends.add(run);
-    this.#tell();
-  }
-
-  hasSeenEnd(run: string): boolean {
-    return this.#ends.has(run);
   }
 
   hasDrafts(): boolean {
@@ -757,7 +744,6 @@ export class Host {
     this.#line = new AbortController();
     this.#key = undefined;
     this.#entries.clear();
-    this.#ends.clear();
     this.#busy.clear();
     this.#unsure.clear();
     this.#renewed = this.#changes;

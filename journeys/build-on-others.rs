@@ -2990,13 +2990,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     };
     let says = |task: &str| text(&orchard.task(task)["startsItself"]["says"]).to_owned();
 
-    // Nothing starts by itself on an account before the owner decided what it may spend.
-    let (path, body) = approve(&alarms, &["Implement"]);
-    let (_, why) = orchard.refused(&path, &body);
-    assert!(why.starts_with("Decide first what"), "{why}");
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
-    orchard.tap("/api/accounts/stand-in/budget", &budget);
-
+    orchard.allow_spending();
     let names = orchard.task(&alarms)["phases"].clone();
     let names = names.as_array().unwrap().iter();
     let names: Vec<_> = names.map(|phase| text(&phase["name"])).collect();

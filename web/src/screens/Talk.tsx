@@ -2,22 +2,20 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { cn } from "cn";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
-import type { Account, LeadMessage, LogLine, Paused, Run, ThreadMessage, WriteInThread, WriteToLead } from "../api/types.ts";
+import type { Account, LeadMessage, Paused, Run, ThreadMessage, WriteInThread, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Tick } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
-import { useConfirmed, useShown } from "../ui/shown.ts";
-import { useDraft, useHost, useSeenEnd, VoiceContext, type Change } from "../ui/use.ts";
+import { useShown } from "../ui/shown.ts";
+import { useDraft, useHost, VoiceContext, type Change } from "../ui/use.ts";
 import { accountName, howItEnded, tooLong } from "../ui/words.ts";
 import { COPYING } from "./Folder.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, notReady, pauseChanged, type Terms } from "./facts.ts";
 import { Commit } from "./Folder.tsx";
 import { Limit } from "./Limit.tsx";
-import { Log, logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
 import { atBeginning, joinMessages, MOST, overlaps, prepend } from "./talkHistory.ts";
 
@@ -33,10 +31,8 @@ export interface Partner {
   talk: Read<Line[]>;
   /** What the Host answers with to those. */
   answers: Read<unknown>;
-  log: Read<LogLine[]>;
   atWork: boolean;
   run: Run | undefined;
-  needsReview: boolean;
 }
 
 /** At the beginning of a sentence. */
@@ -234,27 +230,6 @@ export function LastRun({ to: { is, run } }: { to: Pick<Partner, "is" | "run"> }
   return run && <p>{is === "Lead" ? "The Lead’s last run" : "The last run"} {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.ending !== "finished" && run.detail && <> <Inert text={run.detail} /></>}</p>;
 }
 
-export const lookFirst = ({ is }: Pick<Partner, "is">) => `First confirm that you looked at the ${is}’s log.`;
-
-/** How the last run ended and its log, with the owner's word that they looked at it. */
-export function LookedAt({ to, checked, changed, onTick }: {
-  to: Pick<Partner, "is" | "log" | "run">; checked: boolean; changed: boolean; onTick: (on: boolean) => void;
-}) {
-  const { log, run } = to;
-  const seen = useSeenEnd(run && logOf(log, run));
-  return (
-    <>
-      <LastRun to={to} />
-      <p>
-        It may have used your own logins, and Orchard cannot see everything it did there. Read its log before you ask again.
-      </p>
-      <More title="The log of its last run">{() => <Log path={log} run={run} />}</More>
-      <Tick checked={checked} disabled={!seen || changed} onTick={onTick}>I looked at what the {to.is} did</Tick>
-      {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
-    </>
-  );
-}
-
 /** Which account gets the owner's words, and what they read about it. */
 export interface Payer {
   account: Account | undefined;
@@ -288,7 +263,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
   to: Partner; talk: Line[]; payer: Payer; calm?: boolean; paused?: Paused | undefined; written?: Written; focus: string; change: Change; off?: string | undefined; reads?: string | undefined; thread?: HandedOver; done?: () => void; next?: () => void; children: ReactNode;
 }) {
   const { account } = payer;
-  const { run, needsReview, atWork } = to;
+  const { run, atWork } = to;
   const lead = to.is === "Lead";
   // Without a field this only starts it. The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
   const starts = !written || !atWork;
@@ -297,17 +272,15 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
   const idle = !text && (thread !== undefined || !(starts && waiting(talk).length > 0));
   const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
   const shown = useShown(account && (written || !atWork) ? {
-    payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number }, thread: thread && { newest: written?.told?.thread?.newest ?? thread.newest },
+    payer: payer.facts, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number }, thread: thread && { newest: written?.told?.thread?.newest ?? thread.newest },
   } : undefined, {
     payer: named((was, now) => payer.changed(was, now, starts)),
-    // A new need is never silent, because a confirmation counts for one run only. That it is met takes nothing from anybody.
-    needsReview: (_, now) => (now ? `whether you have to look at the ${to.is}’s log` : undefined),
     // Once it is at work, a message starts nothing any more. That takes nothing from what the owner read.
     run: (was, now) => {
       // Without words there was nothing to tap while it was at work. And the Host writes down the rest of an ordinary end a
       // moment after it, which is no news for whoever saw it at rest.
       const nothingNew = was.working ? !text : was.generation === now.generation && was.ending === now.ending;
-      return now.working || !needsReview && (idle || nothingNew) ? undefined : `that the ${to.is} is not at work any more`;
+      return now.working || idle || nothingNew ? undefined : `that the ${to.is} is not at work any more`;
     },
     // One at work gets it, whatever is paused.
     pause: named((was, now) => (starts ? pauseChanged(was, now) : undefined)),
@@ -317,13 +290,11 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
     // Where the owner writes, they know their own words.
     talk: named((was, now) => (now.some(({ n, from }) => (from !== "owner" || !written) && n > (was.at(-1)?.n ?? 0)) ? `what you and the ${to.is} wrote` : undefined)),
   });
-  const [reviewed, setReviewed] = useConfirmed(shown);
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? calm ? "Write what you want first." : "Write your message first."
     : !starts ? undefined
     : account && notReady(account) ? notReady(account)
     : payer.off ? payer.off
     : not ? not
-    : needsReview && !reviewed ? lookFirst(to)
     : undefined);
   const lastRun = !atWork && (lead || run?.ending !== "finished") && <LastRun to={to} />;
   return (
@@ -333,7 +304,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
       {starts && paused && <p className="text-muted-foreground">The project is paused. Only the Lead starts with this tap.</p>}
       {starts && account && <RunsAs account={account} />}
       {calm && starts && account?.byUse && <p>Each use costs money. <Inert text={account.pays} /></p>}
-      {starts && (needsReview ? <LookedAt to={to} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !calm && lastRun)}
+      {starts && !calm && lastRun}
       {starts && account && <Through account={account} who={to.is === "Lead" ? "Lead" : "thread"} />}
       {starts && account && <Limit account={account} />}
       {starts && account && !calm && <Kept account={account} />}
@@ -342,7 +313,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
         const by = payer.of(was.payer);
         if (!by) return;
         const told = written?.told ?? {
-          ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed, ...was.pause,
+          ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, ...was.pause,
           ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
         };
         const over = () => written?.tell(undefined);

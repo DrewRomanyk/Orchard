@@ -14,8 +14,8 @@ export const leadChanged = (was: Terms, now: Terms) =>
 
 /** Without one, only what an earlier Lead wrote is left. */
 export const theLead = (project: Project["id"], lead: Lead | undefined): Partner => ({
-  is: "Lead", talk: paths.read.leadTalk(project), answers: paths.read.leadTalk(project), log: paths.read.leadLog(project),
-  atWork: lead?.status === "working", run: lead?.run, needsReview: lead?.needsReview ?? false,
+  is: "Lead", talk: paths.read.leadTalk(project), answers: paths.read.leadTalk(project),
+  atWork: lead?.status === "working", run: lead?.run,
 });
 
 /** One sentence for each button that starts the Lead. */

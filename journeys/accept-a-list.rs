@@ -563,6 +563,12 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
     ));
     assert!(store.open_proposals("home").await?.is_empty());
 
+    // Its agent may also run through a plugin. The owner's yes to the list counts there too.
+    let mut plugged = example();
+    starts("plugged", "Implement")(&mut plugged);
+    let through = store.propose(&lead, "plugged", None, &plugged, &workflows());
+    assert!(matches!(through.await?, Proposed::Open(_)));
+
     // A list of nothing does not take the place of a good one.
     let good = desk.sends(&lead, "good", &example()).await?;
     let nothing = List {

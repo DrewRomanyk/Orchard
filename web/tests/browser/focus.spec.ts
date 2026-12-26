@@ -171,7 +171,7 @@ test("an answer and a refusal leave the search its focus", async ({ page, orchar
   await orchard.open("tasks/t-council");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   const refusal = await hold(page, "**/api/requests/*/answer");
-  const record = page.getByRole("button", { name: "Record for r1" });
+  const record = page.getByRole("button", { name: "Answer and continue" });
   await record.click();
   await search(page, "late");
   // It is not only about fields.
@@ -207,7 +207,7 @@ test("an answer and a refusal leave the field its focus in which the owner write
   const link = page.getByLabel("Paste a link or a path");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   const refusal = await hold(page, "**/api/requests/*/answer");
-  await page.getByRole("button", { name: "Record for r1" }).click();
+  await page.getByRole("button", { name: "Answer and continue" }).click();
   await link.focus();
   await page.keyboard.type("https://");
   refusal();
@@ -225,7 +225,7 @@ test("a refusal out of sight of the field in which the owner writes is named, wi
   const link = page.getByLabel("Paste a link or a path");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   const refusal = await refuses(page, "Somebody holds it.");
-  const record = page.getByRole("button", { name: "Record for r1" });
+  const record = page.getByRole("button", { name: "Answer and continue" });
   await record.click();
   await link.focus();
   await link.evaluate((field) => field.scrollIntoView({ block: "center" }));

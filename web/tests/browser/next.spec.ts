@@ -10,7 +10,7 @@ const result = (page: Page) => page.getByRole("article", { name: "Result of Buil
 for (const where of ["show", "beside"]) {
   test(`an approved design leads to the start of its first phase, read in ${where === "show" ? "its tab" : "the place beside the task"}`, async ({ page, orchard }) => {
     await orchard.open(`tasks/t-guide?${where}=design`);
-    await page.getByRole("button", { name: "Approve r1" }).click();
+    await page.getByRole("button", { name: "Approve, start later" }).click();
     const next = page.locator("#approved");
     await expect(next).toHaveText("Approved. Build is ready to start.Go to Build");
     await expect(next).toBeFocused();
@@ -29,9 +29,8 @@ test("an approved design whose phases start by themselves says that instead", as
   const { mock } = orchard;
   const task = mock.task("t-guide");
   await orchard.open("tasks/t-guide?show=design");
-  await page.getByRole("checkbox", { name: "Then let phases start by themselves" }).check();
   await page.getByRole("region", { name: /^Approve r/ }).getByRole("radio", { name: /Codex/ }).check();
-  await page.getByRole("button", { name: "Approve r1 and let agents start" }).click();
+  await page.getByRole("button", { name: "Approve and start" }).click();
   const next = page.locator("#approved");
   await expect(next).toContainText("Approved. Build starts by itself with Codex.");
   await expect(next).toBeFocused();
@@ -53,7 +52,7 @@ test("an approved design and its next step fit on a small phone with text twice 
   await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
   orchard.mock.task("t-guide").phaseDetails[0]!.name = "Untersuchungsausschuss";
   await orchard.open("tasks/t-guide?show=design");
-  await page.getByRole("button", { name: "Approve r1" }).click();
+  await page.getByRole("button", { name: "Approve, start later" }).click();
   await expect(page.locator("#approved")).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
@@ -144,7 +143,7 @@ test("a next step that cannot begin yet says why", async ({ page, orchard }) => 
   const [build] = mock.phase("t-guide-build");
   build.handoffBlocked = "The agent of another phase of this task may still be working.";
   await orchard.open("tasks/t-guide?show=design");
-  await page.getByRole("button", { name: "Approve r1" }).click();
+  await page.getByRole("button", { name: "Approve, start later" }).click();
   const next = page.locator("#approved");
   await expect(next).toHaveText("Approved. Build cannot start yet: The agent of another phase of this task may still be working.Go to Build");
   await expect(next).toBeFocused();

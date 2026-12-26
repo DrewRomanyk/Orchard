@@ -61,7 +61,6 @@ test("a choice that the owner takes back is no unfinished work", async ({ page, 
 
 test("an effort that the model does not have any more can be taken away", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-drafts-build");
-  phase.needsReview = false;
   phase.run!.asks = { model: "gpt-large", effort: "high" };
   orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", efforts: [] }]);
   await orchard.open("tasks/t-drafts");
@@ -99,7 +98,6 @@ test("a model that is in no list goes to the tool as the owner writes it", async
 
 test("the next worker of a phase asks for the same, and an older choice is one tap away", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-drafts-build");
-  phase.needsReview = false;
   phase.run!.asks = { model: "gpt-large", effort: "high" };
   const [fresh] = orchard.mock.phase("t-logs-build");
   fresh.chosenBefore = [{ accountId: "acc-codex", asks: { effort: "low" } }];
@@ -180,7 +178,7 @@ test("the owner chooses the model for what a list of the Lead starts by itself",
 test("the owner chooses the model of the Lead with its account, and it counts from the next run", async ({ page, orchard }) => {
   const { mock } = orchard;
   const project = mock.project("prj-pack");
-  project.lead = { accountId: "acc-codex", startsItself: false, status: "idle", isEnding: false, had: 0, needsReview: false, waiting: [] };
+  project.lead = { accountId: "acc-codex", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] };
   await orchard.open("projects/prj-pack");
   const change = page.getByRole("button", { name: "Change the Lead" });
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });

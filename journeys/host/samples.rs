@@ -18,6 +18,7 @@ pub fn run() -> Run {
         generation: 2,
         account_id: s("codex"),
         started_at: s(AT),
+        own_logins: true,
         publication: 3,
         revision: 1,
         asks: Some(asks()),
@@ -166,6 +167,7 @@ pub fn phase() -> Phase {
         base_commit: None,
         base_problem: None,
         newer_base: None,
+        goes_on: None,
         run: None,
         save: None,
         result: None,
@@ -291,6 +293,13 @@ pub fn full_phase() -> Phase {
         base_commit: Some(s("c0")),
         base_problem: Some(s("Each has commits that the other has not.")),
         newer_base: Some(s("c9")),
+        goes_on: Some(GoesOn {
+            number: 4,
+            account_id: s("codex"),
+            holds: true,
+            says: s("Build goes on with your answer on Codex."),
+            stuck: Some(s("This account’s budget is used up.")),
+        }),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -613,6 +622,10 @@ pub fn project(lead: Option<Lead>) -> Project {
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
+        agent: lead.as_ref().map(|_| Agent {
+            account_id: s("codex"),
+            asks: Some(asks()),
+        }),
         lead,
     }
 }
