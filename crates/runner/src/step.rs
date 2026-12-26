@@ -14,6 +14,15 @@ use crate::{
 const MOST_OF_ONE: usize = 1_000_000;
 /// A text up to this length comes along with the list of lines. A longer one is read by itself.
 const ALONG: usize = 2_000;
+/// The same for all of a step together.
+const ALL_ALONG: usize = 4 * ALONG;
+/// So many files and lines of a plan one step keeps, and so many files come along with a list.
+const MOST_FILES: usize = 1_000;
+const FILES_ALONG: usize = 100;
+const LONGEST_PATH: usize = 1_000;
+const LONGEST_ID: usize = 200;
+/// What a file or a line of a plan needs besides its text.
+const ONE: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,23 +142,34 @@ impl Step {
             *text = plain(without_colors(text).as_bytes(), MOST_OF_ONE);
             cut |= text.chars().nth(MOST_OF_ONE).is_some();
         }
+        cut |= self.edits.len() > MOST_FILES || self.plan.len() > MOST_FILES;
         self.cut |= cut;
+        self.edits.truncate(MOST_FILES);
+        self.plan.truncate(MOST_FILES);
         for edit in &mut self.edits {
-            edit.path = short(&edit.path);
+            edit.path = plain(short(&edit.path).as_bytes(), LONGEST_PATH);
+        }
+        for id in [Some(&mut self.id), self.within.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            *id = plain(id.as_bytes(), LONGEST_ID);
         }
     }
 
+    /// All that is kept of it.
     pub(crate) fn size(&mut self) -> usize {
-        self.texts().map(|text| text.len()).sum()
+        let names = self.id.len() + self.within.as_ref().map_or(0, String::len);
+        let paths: usize = self.edits.iter().map(|edit| edit.path.len() + ONE).sum();
+        let texts: usize = self.texts().map(|text| text.len()).sum();
+        names + paths + self.plan.len() * ONE + texts
     }
 
-    /// Only that it happened and how it went.
+    /// Only that it happened and how it went. The line still names the files.
     pub(crate) fn emptied(&mut self) {
         (self.given, self.got, self.cut) = (None, None, true);
         self.plan.clear();
-        for edit in &mut self.edits {
-            (edit.was, edit.now) = (None, None);
-        }
+        self.edits.clear();
     }
 
     /// Without its long texts, for a list of many. `None` if it has none.
@@ -166,10 +186,16 @@ impl Step {
             }
         }
         // Many short ones are long too.
-        if short.clone().size() > 4 * ALONG {
-            let plan = std::mem::take(&mut short.plan);
-            short.emptied();
-            (short.plan, short.cut, left_out) = (plan, self.cut, true);
+        if short.size() > ALL_ALONG {
+            (short.given, short.got, left_out) = (None, None, true);
+            short.edits.truncate(FILES_ALONG);
+            for edit in &mut short.edits {
+                (edit.was, edit.now) = (None, None);
+            }
+            let plan: usize = short.plan.iter().map(|todo| todo.text.len() + ONE).sum();
+            if plan > ALL_ALONG {
+                short.plan.clear();
+            }
         }
         left_out.then_some(short)
     }
@@ -322,5 +348,42 @@ mod tests {
         let short = step.in_short().unwrap();
         assert_eq!(short.edits.len(), 5, "The files are still named");
         assert!(short.edits.iter().all(|edit| edit.now.is_none()) && !short.cut);
+        let todo = Todo {
+            text: "z".repeat(ALL_ALONG),
+            state: None,
+        };
+        let step = Step {
+            plan: vec![todo],
+            ..Step::default()
+        };
+        assert!(step.in_short().unwrap().plan.is_empty());
+    }
+
+    #[test]
+    fn everything_that_a_step_keeps_has_an_end_and_counts() {
+        let edit = |_| Edit {
+            path: "p".repeat(5_000),
+            ..Edit::default()
+        };
+        let todo = |_| Todo {
+            text: String::new(),
+            state: None,
+        };
+        let mut step = Step {
+            id: "i".repeat(5_000),
+            within: Some("w".repeat(5_000)),
+            edits: (0..5_000).map(edit).collect(),
+            plan: (0..5_000).map(todo).collect(),
+            ..Step::default()
+        };
+        step.tidy(str::to_owned);
+        assert!(step.cut);
+        assert_eq!((step.edits.len(), step.plan.len()), (1_000, 1_000));
+        let kept = serde_json::to_string(&step).unwrap().len();
+        assert!(kept < 1_100_000 && step.size() >= kept, "{kept}");
+        assert_eq!(step.in_short().unwrap().edits.len(), FILES_ALONG);
+        step.emptied();
+        let left = serde_json::to_string(&step).unwrap().len();
+        assert!(left < 600, "{left} do not count any more");
     }
 }

@@ -1,10 +1,10 @@
-import { together } from "../api/host.ts";
+import { useId } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project } from "../api/types.ts";
 import { Composer, Tool, useWritten } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Missing, Title, WaitPage } from "../ui/parts.tsx";
+import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
@@ -37,21 +37,23 @@ export function WithLead({ project }: { project: Project }) {
   const talk = useRead(paths.read.leadTalk(id));
   const accounts = useAccounts().value;
   return (
-    <WaitPage of={together({ talk })} name="project">
-      {({ talk }) => (
+    <Wait of={talk} what="what was said">
+      {(talk) => (
         <Conversation key={id} to={theLead(id, lead)} talk={talk} accounts={accounts} project={id}
           foot={lead ? <Reply project={project} lead={lead} talk={talk} /> : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id])}>Choose one</a>, and then you can write to it.</p>} />
       )}
-    </WaitPage>
+    </Wait>
   );
 }
 
 function Reply({ project, lead, talk }: { project: Project; lead: Lead; talk: LeadMessage[] }) {
   const written = useWritten(`lead ${project.id}`);
   const change = useChange(undefined, true);
+  // The same conversation can stand on the page and beside it.
+  const field = useId();
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
-    <Composer to={theLead(project.id, lead)} talk={talk} written={written} id="to-lead" label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
+    <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={field} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
       tools={<><LeadTool project={project.id} lead={lead} />{project.paused && <span>The project is paused.</span>}</>} />
   );
 }

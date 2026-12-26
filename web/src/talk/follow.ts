@@ -38,7 +38,7 @@ export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HT
       if (!(event.target as Element).closest("summary, button")) return;
       follows.current = false;
       clearTimeout(timer);
-      timer = setTimeout(look, 200);
+      timer = setTimeout(() => { timer = undefined; look(); }, 200);
     };
     const grows = new ResizeObserver(() => { if (follows.current) down(); else if (timer === undefined) look(); });
     grows.observe(own);

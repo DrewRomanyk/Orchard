@@ -665,6 +665,23 @@ mod tests {
     }
 
     #[test]
+    fn a_long_text_is_cut_between_two_words_and_nothing_of_it_is_lost() {
+        let word = "gewürzte-Äpfel ";
+        let text = word.repeat(LONGEST_TEXT / word.chars().count() * 2);
+        let (mut rest, mut pieces) = (text.as_str(), vec![]);
+        while !rest.is_empty() {
+            let (first, then) = rest.split_at(piece(rest));
+            assert!(first.chars().count() <= LONGEST_TEXT && first.ends_with(' '));
+            pieces.push(first);
+            rest = then;
+        }
+        assert!(pieces.len() > 1);
+        assert_eq!(pieces.concat(), text);
+        let one = "a".repeat(LONGEST_TEXT + 5);
+        assert_eq!(piece(&one), LONGEST_TEXT, "one word is cut anywhere");
+    }
+
+    #[test]
     fn a_tool_gives_signs_without_a_line_and_with_a_full_log_but_not_too_many() {
         let (send, events) = std::sync::mpsc::channel();
         let mut log = Log::new(Box::new(Mute), send, PathBuf::new());
