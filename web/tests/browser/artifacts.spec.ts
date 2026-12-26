@@ -352,8 +352,10 @@ test("the page stays where the owner answered, and the question that follows is 
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   const unsure = page.getByRole("region", { name: "Did “Write a comment” happen?" });
-  await page.getByRole("button", { name: "Show the question" }).click();
-  await expect(unsure).toBeInViewport();
+  // It comes right below the button that was tapped, so nobody has to be led there.
+  await expect(unsure.getByRole("heading")).toBeInViewport();
+  await expect(edge(page).filter({ hasText: "Show the question" })).toHaveCount(0);
+  await unsure.getByRole("button", { name: "It did not" }).scrollIntoViewIfNeeded();
   const there = await top();
   await unsure.getByRole("button", { name: "It did not" }).click();
   await expect(unsure).toBeHidden();
@@ -365,6 +367,8 @@ test("a draft that goes only after its question closed leaves the focus to the a
   const { mock } = orchard;
   // Else the page says a second later that the news was seen, and that answer has the artifact too.
   Object.assign(mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
+  // With a warning it is sent from the whole question.
+  mock.artifacts.kind("orchard/pull-request").actions.find(({ name }) => name === "answer")!.unsure = "Nobody knows for sure where this is.";
   await orchard.open(PULL);
   const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
   const asks = draft.getByRole("button", { name: "Change or send…" });
