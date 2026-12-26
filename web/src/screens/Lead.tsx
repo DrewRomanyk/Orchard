@@ -47,7 +47,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
   const accepts = useRead(paths.read.accepts(project.id)).value;
   const may = accepts && !accepts.onlyByTap ? standing(accepts.settings, lead) : [];
   const inFlows = may.filter((one) => one.since === "same").length;
-  const proposes = useRead(paths.read.inbox).value?.proposals.includes(project.id);
+  const proposes = useRead(paths.read.inbox).value?.proposals.find((one) => one.projectId === project.id);
   return (
     <>
       <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design or give permission. It accepts results only where you let it.</p>
@@ -66,7 +66,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
         </>] as [string, ReactNode]] : []),
       ]} />
       <p><a href={href(["projects", project.id, "lead"])}>Write to the Lead</a></p>
-      {proposes && <p><a href={href(["projects", project.id, "proposal"])}>Read its list of new tasks and decide</a></p>}
+      {proposes && <p><a href={href(["projects", project.id, "proposal"], { message: proposes.message })}>Read its list of new tasks and decide</a></p>}
       {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
       {lead.status === "working" && run && (
         <>

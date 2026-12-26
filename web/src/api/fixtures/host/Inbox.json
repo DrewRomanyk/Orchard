@@ -298,7 +298,13 @@
     ],
     "plugins": 1,
     "proposals": [
-      "project-1"
+      {
+        "projectId": "project-1"
+      },
+      {
+        "message": 7,
+        "projectId": "project-1"
+      }
     ],
     "threads": [
       "h1"

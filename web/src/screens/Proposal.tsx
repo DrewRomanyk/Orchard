@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, Account, DeclineProposal, Id, InitiativeSummary, Project, Proposal, ProposalLine } from "../api/types.ts";
+import type { AcceptProposal, Account, DeclineProposal, Id, InitiativeSummary, Project, Proposal, ListWaits as Waits, ProposalLine } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
@@ -21,14 +21,16 @@ import { Limit, useAccounts } from "./Limit.tsx";
 import { Line } from "./Needs.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
-const pageOf = (project: Id) => href(["projects", project, "proposal"]);
+const pageOf = ({ projectId, message }: Waits) => href(["projects", projectId, "proposal"], { message });
+/** Of the lists for one message of the owner, or of those for none. The newest stands first. */
+const forThat = (lists: Proposal[] | undefined, message: number | undefined) => lists?.find((one) => one.message?.n === message);
 
-/** The Lead's list, as a row under "Needs you". The Host's inbox says which project has one that waits. */
-export function ListWaits({ id, project }: { id: Id; project: Project | undefined }) {
-  const newest = useRead(paths.read.proposals(id)).value?.[0];
+/** The Lead's list, as a row under "Needs you". The Host's inbox says which ones wait. */
+export function ListWaits({ of, project }: { of: Waits; project: Project | undefined }) {
+  const newest = forThat(useRead(paths.read.proposals(of.projectId)).value, of.message);
   const list = newest?.state === "open" ? newest : undefined;
   return (
-    <Line id={`p-${id}`} to={pageOf(id)} where={project?.name} name="New tasks" state="approve_design" {...(list && { at: list.at })}
+    <Line id={`p-${of.projectId}-${of.message ?? ""}`} to={pageOf(of)} where={project?.name} name="New tasks" state="approve_design" {...(list && { at: list.at })}
       title={list ? `Accept the Lead’s list of ${count(list.tasks.length, "new task")}?` : "Accept the Lead’s list of new tasks?"}>
       {list && <p className="line-clamp-3 text-sm text-muted-foreground"><Titles of={list.tasks} /></p>}
     </Line>
@@ -37,12 +39,13 @@ export function ListWaits({ id, project }: { id: Id; project: Project | undefine
 
 const Titles = ({ of }: { of: ProposalLine[] }) => <Inert text={both(of.map(({ title }) => `“${title}”`))} />;
 
-/** The newest list of tasks that a project's Lead proposes. Until the owner accepts all of it, none of them exists. */
-export function ProposalPage({ id }: { id: Id }) {
+/** A list of tasks that a project's Lead proposes: the newest for that message of the owner, or without one the newest of all. Until the owner accepts all of it, none of them exists. */
+export function ProposalPage({ id, message }: { id: Id; message?: number | undefined }) {
   const [projects, lists, initiatives] = [useRead(paths.read.projects), useRead(paths.read.proposals(id)), useRead(paths.read.initiatives).value];
   return (
     <WaitPage of={together({ projects, lists })} name="project">
-      {({ projects, lists: [list] }) => {
+      {({ projects, lists }) => {
+        const list = message === undefined ? lists[0] : forThat(lists, message);
         const project = projects.find((one) => one.id === id);
         if (!project) return <Missing title="This project does not exist" />;
         return (
