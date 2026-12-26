@@ -234,7 +234,7 @@ test("a start in a paused project lets that task go on, until the owner holds it
   // Only a task that goes on may ask, so only its row can be amber.
   const rows = page.getByRole("region", { name: "Tasks" }).getByRole("listitem");
   const amber = rows.filter({ has: page.locator("svg.text-needs") });
-  await expect(rows.filter({ hasText: "Name branches the same way everywhere" })).toContainText("Waits, because its project is paused");
+  await expect(rows.filter({ hasText: "Name branches the same way everywhere" })).toContainText("The Lead is looking at a question");
   await expect(amber).toHaveCount(0);
   Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "ready" });
   mock.changed(["t-logs"]);
