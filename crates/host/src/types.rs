@@ -1311,7 +1311,14 @@ sent! {
         kind: MessageKind,
         text: String,
         at: String,
+        ;
+        /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
+        /// names no commit. `text` is for agents and does.
+        check: CheckNews,
     }
+
+    /// `output` is the end of what it printed, and empty once a later run on that commit replaced it.
+    struct CheckNews { name: String, state: CheckState, commit: String, output: String, }
 
     /// Everything a question needs as plain text, so a terminal can show the same.
     struct HelpRequest {

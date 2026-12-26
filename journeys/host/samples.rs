@@ -277,12 +277,19 @@ pub fn full_phase() -> Phase {
             kind,
             text: s("Keep it."),
             at: s(AT),
+            check: (kind == MessageKind::Check).then(|| CheckNews {
+                name: s("Unit"),
+                state: CheckState::Fail,
+                commit: s("abc123"),
+                output: s("1 failed"),
+            }),
         }),
         taken_up: vec![Message {
             id: s("m-0"),
             kind: MessageKind::Note,
             text: s("Keep the old name too."),
             at: s(AT),
+            check: None,
         }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
@@ -1011,6 +1018,7 @@ pub fn lead(status: LeadStatus) -> Lead {
             kind: MessageKind::Question,
             text: s("Where do tests live?"),
             at: s(AT),
+            check: None,
         }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),

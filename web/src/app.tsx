@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
+import { BarEnd } from "./frame/Bar.tsx";
 import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
 import { useWalk } from "./frame/lines.ts";
@@ -82,18 +83,19 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
         event.preventDefault();
         document.getElementById("main")?.focus();
       }}>Skip to the page</a>
-      <div className={`grid min-h-dvh content-start sm:content-stretch ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
+      <div className={`grid min-h-dvh max-sm:grid-rows-[auto_1fr] ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
         {wide
           // Not sticky: the browser would scroll the page for what has the focus in there.
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
           : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
-        <div className="stage col-start-2">
+        {/* As high as the window at least. A page that fills it takes with `grow` whatever is left below what stands above it. */}
+        <div className="stage col-start-2 flex flex-col">
           {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work, show)} />}
           <Offline />
           <Old />
           <Demo />
-          {!panel && walk && <div className="sticky top-(--bar) z-2 flex justify-end border-b border-border bg-background px-4 py-1.5 font-sans">{walk}</div>}
-          <main id="main" tabIndex={-1}>{children}</main>
+          {!panel && walk && <BarEnd><span className="-order-1">{walk}</span></BarEnd>}
+          <main id="main" tabIndex={-1} className="flex grow flex-col *:shrink-0">{children}</main>
         </div>
         {panel && room && <SidePanel panel={panel} walk={walk} />}
       </div>

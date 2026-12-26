@@ -41,7 +41,7 @@ export function LeadPanel({ id }: { id: string }) {
         const project = projects.find((one) => one.id === id);
         if (!project) return <PanelTitle name="Not found">This project does not exist</PanelTitle>;
         return (
-          <div className="flex min-h-[calc(100dvh-var(--panel-top))] flex-col">
+          <div className="flex grow flex-col">
             <PanelTitle name={`The Lead of ${project.name}`}>The Lead of <Inert text={project.name} /></PanelTitle>
             <div className="flex flex-1 flex-col px-4 pt-3"><WithLead project={project} opened /></div>
           </div>

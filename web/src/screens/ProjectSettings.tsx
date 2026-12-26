@@ -61,7 +61,7 @@ function Form({ project }: { project: Project }) {
   const nothing = !outdated && agree(wanted, saved);
   const elsewhere = running && !now.checks.some((c) => runsAlike(commandOf(c), running.check) && now.base.trim() === running.base) ? running : undefined;
   return (
-    <div className="min-h-[calc(100dvh-var(--bar))] bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+    <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-9">
         <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <Inert text={project.name} /></Title>
         {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
@@ -160,11 +160,11 @@ function Form({ project }: { project: Project }) {
 }
 
 function ArchiveSetting({ project }: { project: Project }) {
-  const { archive, ...area } = useArchiving(project);
+  const archiving = useArchiving(project);
   return (
     <Setting id="archive-it" name="Archive" says="Hides it and stops its work. You can bring it back, or delete it for good after that."
-      end={<Button variant="outline" size="sm" className="touch:min-h-touch" onClick={archive}>Archive</Button>}>
-      <ArchiveArea project={project} back="archive-it" {...area} />
+      end={<Button variant="outline" size="sm" className="touch:min-h-touch" onClick={archiving.archive}>Archive</Button>}>
+      <ArchiveArea project={project} back="archive-it" {...archiving} />
     </Setting>
   );
 }

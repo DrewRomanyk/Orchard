@@ -32,7 +32,7 @@ interface Written {
 /** With a `thread`, the owner adds it to turn that into a task, and goes on there. */
 export function NewProjectPage({ thread }: { thread?: string | undefined }) {
   return (
-    <div className="min-h-[calc(100dvh-var(--bar))] bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+    <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-4">
         <Title name="New project" className="font-sans text-xl font-bold tracking-tight">Which repository?</Title>
         {useDemo() ? (

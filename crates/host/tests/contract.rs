@@ -712,6 +712,7 @@ const PARTS: &[&str] = &[
     "Became",
     "CameFrom",
     "CheckThen",
+    "CheckNews",
     "ReviewThen",
     "Preparing",
     "Unseen",

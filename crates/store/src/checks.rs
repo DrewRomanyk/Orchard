@@ -91,7 +91,7 @@ impl CheckState {
         found.expect("every state is listed").1
     }
 
-    pub(crate) fn named(name: &str) -> Self {
+    pub fn named(name: &str) -> Self {
         let found = STATES.iter().find(|(_, known)| *known == name);
         found.map_or(Self::Unknown, |(state, _)| *state)
     }

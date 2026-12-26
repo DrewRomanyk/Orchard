@@ -932,6 +932,14 @@ export type CheckCommand = {
   loopback?: boolean,
 };
 
+/** `output` is the end of what it printed, and empty once a later run on that commit replaced it. */
+export type CheckNews = {
+  name: string,
+  state: CheckState,
+  commit: string,
+  output: string,
+};
+
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
 export type CheckThen = {
@@ -2259,6 +2267,11 @@ export type Message = {
   kind: MessageKind,
   text: string,
   at: string,
+  /**
+   * How a check ended that a phase still has to hear of. Only the owner's page gets it, which
+   * names no commit. `text` is for agents and does.
+   */
+  check?: CheckNews,
 };
 
 /** `artifact` is news of a linked artifact, in the words of its kind and of others. */
@@ -4867,6 +4880,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
   Check: { state: "CheckState" },
+  CheckNews: { state: "CheckState" },
   CheckState: ["waiting", "running", "pass", "fail", "cancelled", "skipped", "unknown"],
   CheckThen: { state: "CheckState" },
   ChosenBefore: { asks: "Asks" },
@@ -4934,7 +4948,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LogLine: { kind: "LogKind", step: "AgentStep" },
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
-  Message: { kind: "MessageKind" },
+  Message: { kind: "MessageKind", check: "CheckNews" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
