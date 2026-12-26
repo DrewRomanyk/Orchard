@@ -17,7 +17,7 @@ use crate::{
     pauses,
     read::open_tasks,
     runs::{AtWork, Of, at_work, cut_off},
-    values::json,
+    values::{from_json, json},
 };
 
 /// What archiving the project would be about now.
@@ -413,11 +413,11 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
                 .map(|(.., from, to)| (format!("c.{from} IS NOT NULL"), format!("p.{to}=c.{from}")))
                 .unzip();
             let (given, same) = (given.join(" AND "), same.join(" AND "));
-            let gone = sqlx::query(&format!(
+            let gone = format!(
                 "DELETE FROM {child} AS c WHERE {given}
                 AND NOT EXISTS (SELECT 1 FROM {parent} p WHERE {same})"
-            ));
-            if gone.execute(&mut *tx).await?.rows_affected() > 0 && !shrunk.contains(child) {
+            );
+            if sqlx::query(&gone).execute(&mut *tx).await?.rows_affected() > 0 && !shrunk.contains(child) {
                 shrunk.push(child.clone());
             }
         }
