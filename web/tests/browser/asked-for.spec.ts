@@ -218,7 +218,7 @@ test("one that left without a tap says so, and what allowed it", async ({ page, 
   task.pullRequest!.allowedBy = "Orchard opens a pull request by itself.";
   mock.changed([task.id], [task.projectId]);
   await expect(card(page)).toContainText("by rule");
-  await card(page).getByText("Details").click();
+  await card(page).getByText("What was sent").click();
   await expect(card(page)).toContainText("RuleOrchard opens a pull request by itself.");
   await audit(page);
 });
