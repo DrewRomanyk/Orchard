@@ -280,12 +280,12 @@ function WhenItStarts({ line: { title, waits, workflow }, phases, account }: { l
 const WAYS = { now: "Accept and start when ready", later: "Accept, start later" };
 
 /** What the button starts, with whom, and who pays. */
-function Outcome({ many, used, accounts, choosing }: { many: number; used: [Id, Begins[]][]; accounts: Account[] | undefined; choosing: Choosing }) {
+function Outcome({ many, used, paused, accounts, choosing }: { many: number; paused: boolean; used: [Id, Begins[]][]; accounts: Account[] | undefined; choosing: Choosing }) {
   const n = used.reduce((sum, [, mine]) => sum + mine.length, 0);
   if (n === 0) return "Nothing starts. Each task asks you first.";
   return (
     <>
-      {share(n, many)} {n === 1 ? "starts by itself" : "start by themselves"}{used.length > 1 && ":"}
+      {share(n, many)} {n === 1 ? "starts by itself" : "start by themselves"}{paused && " once the project goes on,"}{used.length > 1 && ":"}
       {used.map(([id, mine], i) => {
         const account = accounts?.find((a) => a.id === id);
         return <span key={id}>{i > 0 && ";"}{used.length > 1 && ` ${mine.length}`} with {account && <AgentWords account={account} asks={choosing.of(id).asks} />}</span>;
@@ -337,6 +337,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
         }),
         ...(begins.some((one) => one.usual) && { usual: was.agent ? { agent: was.agent } : {} }),
+        ...(begins.length > 0 && was.pause),
       }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
   return (
@@ -372,7 +373,6 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
           </div>
         );
       })}
-      {used.length > 0 && project.paused && <p className="note">Nothing starts before the project goes on.</p>}
       {used.length > 0 && <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
       {approved.some(({ untouched }) => untouched) && (
         <div id="untouched" className="grid gap-1">
@@ -381,7 +381,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
       )}
       <div className="flex flex-wrap items-start justify-end gap-2">
         <div className="mr-auto grid grow basis-64 gap-1 self-center">
-          {known && <p><Outcome many={tasks.length} used={used} accounts={accounts} choosing={choosing} /></p>}
+          {known && <p><Outcome many={tasks.length} used={used} paused={project.paused !== undefined} accounts={accounts} choosing={choosing} /></p>}
           <p className="text-sm text-muted-foreground">You take all of it or nothing: for changes, <ToTheLead project={list.projectId}>write to the Lead</ToTheLead>.</p>
         </div>
         <Decline list={list} draft={choosing.draft} change={declining} off={change.busy && "Off while the list is being accepted."} />

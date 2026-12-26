@@ -200,6 +200,34 @@ fn accept_and_start(orchard: &Orchard, list: &Value, keys: &[&str], agent: &Valu
     body
 }
 
+/// A project whose Lead works on a wish, so that it can send lists.
+fn with_a_lead(place: &Place) -> (Orchard, String, Value) {
+    scripts(place);
+    place.script("lead", "hang\n");
+    let orchard = Orchard::start(place);
+    let project = orchard.add_project_with(place, &json!([]));
+    orchard.add_lead(&project);
+    let wish = json!({
+        "text": "Make the nights quiet.", "accountId": STAND_IN,
+        "signedIn": orchard.signed_in(STAND_IN), "generation": 0, "working": false, "newest": 0,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &wish);
+    let runs = "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL";
+    loop {
+        if let Some(phase) = place.rows(runs).pop() {
+            let lead = json!({ "id": phase, "run": { "generation": 1 } });
+            return (orchard, project, lead);
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+/// The tasks that an accepted list became, in its order.
+fn made(lists: &Value) -> Vec<String> {
+    let tasks = lists[0]["tasks"].as_array().unwrap().iter();
+    tasks.map(|line| text(&line["taskId"]).to_owned()).collect()
+}
+
 /// What of these tasks needs the owner, by the names in the list.
 fn needs(orchard: &Orchard, tasks: &[&str; 3]) -> Vec<(&'static str, String)> {
     let inbox = orchard.get("/api/inbox");
@@ -221,29 +249,9 @@ fn needs(orchard: &Orchard, tasks: &[&str; 3]) -> Vec<(&'static str, String)> {
 #[test]
 fn a_list_starts_what_its_tap_approved_or_waits_until_it_is_ready() {
     let place = Place::new();
-    scripts(&place);
-    place.script("lead", "hang\n");
-    let orchard = Orchard::start(&place);
-    let project = orchard.add_project_with(&place, &json!([]));
-    orchard.add_lead(&project);
+    let (orchard, project, lead) = with_a_lead(&place);
     let at = |rest: &str| format!("/api/projects/{project}/{rest}");
-    let wish = json!({
-        "text": "Make the nights quiet.", "accountId": STAND_IN,
-        "signedIn": orchard.signed_in(STAND_IN), "generation": 0, "working": false, "newest": 0,
-    });
-    orchard.tap(&at("lead/messages"), &wish);
-    let lead = loop {
-        let runs = "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL";
-        if let Some(phase) = place.rows(runs).pop() {
-            break json!({ "id": phase, "run": { "generation": 1 } });
-        }
-        thread::sleep(Duration::from_millis(40));
-    };
     let accept = at("proposals/accept");
-    let made = |lists: &Value| {
-        let tasks = lists[0]["tasks"].as_array().unwrap().iter();
-        Vec::from_iter(tasks.map(|line| text(&line["taskId"]).to_owned()))
-    };
     let row = |name: &'static str, kind: &str| (name, kind.to_owned());
 
     // “Accept, start later” starts nothing and pauses nothing.
@@ -305,6 +313,48 @@ fn a_list_starts_what_its_tap_approved_or_waits_until_it_is_ready() {
     for (task, runs) in [(free, 1), (held, 1), (draft, 0)] {
         assert_eq!(ran(&orchard.task(task), "Implement"), runs);
     }
+    orchard.stop();
+}
+
+/// What a list lets start is an approval as any other. It counts in the pause that was on screen, and
+/// ends when the owner takes back what its account may spend.
+#[test]
+fn what_a_list_lets_start_ends_with_the_budget_of_its_account() {
+    let place = Place::new();
+    let (orchard, project, lead) = with_a_lead(&place);
+    let at = |rest: &str| format!("/api/projects/{project}/{rest}");
+    let agent = json!({ "accountId": STAND_IN });
+    orchard.tap(&at("agent"), &json!({ "agent": agent }));
+    let list = a_list(&orchard, &place, &lead, &project);
+    let accept = at("proposals/accept");
+    let mut body = accept_and_start(&orchard, &list, &["held"], &agent);
+    let paused = orchard.tap(&at("pause"), &json!({ "newest": 0 }));
+    let number = &paused["paused"]["number"];
+    let (status, said) = orchard.refused(&accept, &body);
+    assert!(status == 409, "it saw no pause: {status}: {said}");
+    body["pause"] = number.clone();
+    let on = json!({ "pause": number, "starts": [] });
+    orchard.tap(&at("go-on"), &on);
+    let (status, said) = orchard.refused(&accept, &body);
+    assert!(status == 409, "it saw a pause: {status}: {said}");
+
+    body.as_object_mut().unwrap().remove("pause");
+    body["requestId"] = new_id().into();
+    let tasks = made(&orchard.tap(&accept, &body));
+    let [held, draft] = [1, 2].map(|n| &*tasks[n]);
+    let holds = || orchard.task(held)["startsItself"]["holds"].clone();
+    assert_eq!(holds(), true);
+    let budget = |now: &str, was: &str| {
+        let set = json!({ "budget": now, "was": was });
+        orchard.tap("/api/accounts/stand-in/budget", &set);
+    };
+    budget("not_set", "no_limit");
+    assert_eq!(holds(), false);
+    // Giving it again is no yes to this task, also when nothing else is in its way.
+    budget("no_limit", "not_set");
+    let design = approval(&orchard.task(draft));
+    orchard.tap(&format!("/api/tasks/{draft}/approve"), &design);
+    stays_with(&orchard, &project, held, 0);
     orchard.stop();
 }
 

@@ -3307,6 +3307,9 @@ received! {
         /// Present if one of them starts with the usual agent of the project, which neither the Lead
         /// nor the owner named. If the project has another one now, the tap is outdated.
         usual: Option<UsualAgent>,
+        /// `Paused.number` on screen, with `starts`. What starts then waits until the project goes on.
+        /// Absent if the project is not paused. If that is different now, the tap is outdated.
+        pause: Option<i64>,
     }
 
     struct UsualAgent {

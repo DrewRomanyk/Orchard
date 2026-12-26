@@ -354,11 +354,20 @@ test("while the project is paused the page says that nothing starts yet", async 
   mock.proposes();
   await orchard.open(AT);
   await expect(accept(page)).toHaveAccessibleDescription("");
-  await expect(decide(page)).not.toContainText("Nothing starts before the project goes on.");
+  await expect(decide(page)).not.toContainText("goes on");
   mock.project("prj-orchard").paused = { number: 1, at: new Date().toISOString(), by: "Drew", goesOn: [] };
   mock.changed([], ["prj-orchard"]);
   await expect(changed(page)).toContainText("that the project is paused now");
-  await expect(decide(page)).toContainText("Nothing starts before the project goes on.");
+  await expect(decide(page)).toContainText("start by themselves once the project goes on, with Codex, on your ChatGPT plan.");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
+  // It goes on in another window, and the tap is faster than the news of it.
+  await page.route("**/proposals/accept", (route) => { delete mock.project("prj-orchard").paused; return route.fallback(); }, { times: 1 });
+  await accept(page).click();
+  await expect(decide(page).getByRole("alert")).toContainText("The project is not paused any more. Look at it again.");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(lists(orchard).map(({ body }) => body["pause"])).toEqual([1, undefined]);
 });
 
 test("only one of the two taps is possible at a time, and the focus stays when another window decides", async ({ page, orchard }) => {

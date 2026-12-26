@@ -41,6 +41,11 @@ export type AcceptProposal = {
    * nor the owner named. If the project has another one now, the tap is outdated.
    */
   usual?: UsualAgent,
+  /**
+   * `Paused.number` on screen, with `starts`. What starts then waits until the project goes on.
+   * Absent if the project is not paused. If that is different now, the tap is outdated.
+   */
+  pause?: number,
 };
 
 export type AcceptRisk = {

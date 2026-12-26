@@ -714,7 +714,6 @@ impl Store {
     }
 }
 
-/// With `only_the_first`, one that the project has by now stays.
 pub(crate) async fn agent_of(
     tx: &mut SqliteConnection,
     space: &str,
@@ -728,6 +727,7 @@ pub(crate) async fn agent_of(
     Agent::from(&row)
 }
 
+/// With `only_the_first`, one that the project has by now stays.
 pub(crate) async fn set_agent(
     tx: &mut SqliteConnection,
     space: &str,

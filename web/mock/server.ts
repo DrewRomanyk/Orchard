@@ -1835,7 +1835,7 @@ export class Mock {
   }
 
   /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
-  #fittingList(projectId: string, { proposal, base, startsFrom, flags, starts, usual }: T.AcceptProposal): T.Proposal {
+  #fittingList(projectId: string, { proposal, base, startsFrom, flags, starts, usual, pause }: T.AcceptProposal): T.Proposal {
     const list = this.#openList(projectId, proposal);
     const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
     for (const { key, accountId, signedIn, asks } of starts) {
@@ -1860,6 +1860,7 @@ export class Mock {
       || (usual && JSON.stringify(usual.agent) !== JSON.stringify(this.project(projectId).agent))) {
       throw outdated("This has changed since the page showed it. Look at it again.");
     }
+    if (starts.length) this.#samePause(projectId, pause);
     const again = "since the Lead made this list. Ask it for a new one.";
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
     for (const { workflow } of list.tasks) {

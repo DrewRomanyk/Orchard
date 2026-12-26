@@ -25,9 +25,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Accept, Agent, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit,
-    NotAccepted, On, OpenList, Order, ProjectView, Proposed, Refusal, Saving, Settings, StartsOn,
-    Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker, Workflow,
-    WorkflowPhase,
+    NotAccepted, On, OpenList, Order, ProjectView, Proposed, Refusal, Running, Saving, Settings,
+    StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker,
+    Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -130,6 +130,7 @@ struct Screen {
     from: String,
     flags: BTreeMap<String, Option<String>>,
     usual: Option<Option<Agent>>,
+    pause: Option<i64>,
 }
 
 impl Screen {
@@ -150,6 +151,7 @@ impl Screen {
             from: its.map_or_else(String::new, ProjectView::starts_from),
             flags,
             usual: None,
+            pause: None,
         })
     }
 
@@ -169,6 +171,7 @@ impl Screen {
             starts_from: &self.from,
             flags: &self.flags,
             usual: self.usual.as_ref().map(Option::as_ref),
+            pause: self.pause,
         };
         store.accept_proposal(tap, accept, &today()).await
     }
@@ -491,6 +494,52 @@ async fn the_usual_agent_is_the_one_on_screen() -> Result<()> {
     Ok(())
 }
 
+/// “Nothing starts before the project goes on” has to hold for as long as the page says it, and a
+/// page that shows no pause promises a start.
+#[tokio::test]
+async fn the_pause_is_the_one_on_screen() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (project, lead) = (&desk.project, desk.lead().await?);
+    let number = desk.sends(&lead, "c1", &example()).await?;
+    let tapped = async |request, number, pause, starts| {
+        let screen = Screen {
+            pause,
+            starts,
+            ..Screen::of(store, number).await?
+        };
+        screen.accept(store, named(request), number).await
+    };
+    let outdated = Ok(Tapped::Refused(Refusal::Outdated));
+    assert_eq!(tapped("early", number, Some(1), starts()).await?, outdated);
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    // Also a page from before that says nothing of it.
+    assert_eq!(tapped("none", number, None, starts()).await?, outdated);
+    assert_eq!(tapped("other", number, Some(2), starts()).await?, outdated);
+    done(store.go_on(tap(), project, 1, &[]).await?);
+    assert_eq!(tapped("late", number, Some(1), starts()).await?, outdated);
+    assert_eq!(desk.count().await?, 0);
+
+    done(store.pause(tap(), project, 1, Running::MayFinish).await?);
+    let yes = tapped("yes", number, Some(2), starts()).await?;
+    done(yes.unwrap());
+    // The same tap is known again also after the project went on, and says one thing only.
+    let ready = store.starts_when_it_goes_on("home", project).await?;
+    let ready = Vec::from_iter(ready.into_iter().map(|one| (one.phase, one.approval)));
+    assert_eq!(ready.len(), 1, "it waited for the pause");
+    done(store.go_on(tap(), project, 2, &ready).await?);
+    let same = tapped("yes", number, Some(2), starts()).await?;
+    assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
+    let conflict = Ok(Tapped::Refused(Refusal::Conflict));
+    assert_eq!(tapped("yes", number, None, starts()).await?, conflict);
+
+    // Where nothing starts, a pause is no news.
+    let second = desk.sends(&lead, "c2", &example()).await?;
+    done(store.pause(tap(), project, 2, Running::MayFinish).await?);
+    done(tapped("later", second, None, Starts::new()).await?.unwrap());
+    Ok(())
+}
+
 /// The owner takes another account than the one that the Lead suggested.
 #[tokio::test]
 async fn the_owner_chooses_the_account() -> Result<()> {
@@ -574,6 +623,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
         starts_from: &screen.from,
         flags: &screen.flags,
         usual: None,
+        pause: None,
     };
     for workflows in [later, BTreeMap::new()] {
         let refused = store.accept_proposal(tap(), accept, &workflows);

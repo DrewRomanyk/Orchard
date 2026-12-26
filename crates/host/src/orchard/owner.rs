@@ -1846,6 +1846,7 @@ impl OwnerDesk for Orchard {
             starts_from: &accept.starts_from,
             flags: &flags,
             usual: usual.as_ref().map(Option::as_ref),
+            pause: accept.pause,
         };
         let accepted = self.store.accept_proposal(tap, screen, &today);
         match accepted.await? {

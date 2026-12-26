@@ -21,7 +21,7 @@ use crate::{
     home::rank,
     initiatives::Found,
     leads::may_act,
-    pauses::PauseShown,
+    pauses::{PauseShown, is_same},
     projects::{Agent, agent_of, kind_name, kind_named, starts_from},
     tasks::{NewPhase, NewTask, insert, publish},
     threads::{became, begins, was_given},
@@ -222,6 +222,9 @@ pub struct Accept<'a> {
     /// The project's agent on screen, if the page let a line start with the usual one. Inside it is
     /// `None` if the project had none.
     pub usual: Option<Option<&'a Agent>>,
+    /// The number of the pause on screen. Without one the page saw none. It counts only if something
+    /// starts.
+    pub pause: Option<i64>,
 }
 
 /// An account on which lines start by themselves.
@@ -419,6 +422,7 @@ impl Store {
             starts_from: from,
             flags,
             usual,
+            pause,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
@@ -427,6 +431,10 @@ impl Store {
         // Without one a tap is stored as it always was, so that it can come again after an update.
         let what = match usual {
             Some(agent) => json(&(what, agent)),
+            None => what,
+        };
+        let what = match pause {
+            Some(number) => json(&(what, "pause", number)),
             None => what,
         };
         let mut tx = self.write().await?;
@@ -446,6 +454,10 @@ impl Store {
         if let Some(usual) = usual
             && agent_of(&mut tx, space, &shown.project).await?.as_ref() != usual
         {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        let pause = pause.unwrap_or(0);
+        if !starts.is_empty() && !is_same(&mut tx, space, &shown.project, pause).await? {
             return Ok(Ok(Refusal::Outdated.into()));
         }
         let changed = (shown.workflows.iter())
