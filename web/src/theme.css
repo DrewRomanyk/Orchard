@@ -62,7 +62,7 @@
   --text-2xl: 1.5rem;
   --text-2xl--line-height: 1.2;
   /* Below this size, a phone zooms in as soon as one starts to type. */
-  --text-field: 1rem;
+  --text-field: max(1rem, 16px);
 
   /* What a finger needs does not grow with the text. */
   --spacing-touch: 44px;
@@ -86,6 +86,8 @@
   :root { color-scheme: light dark; }
   :root[data-scheme="light"] { color-scheme: light; }
   :root[data-scheme="dark"] { color-scheme: dark; }
+  :root[data-text="small"] { font-size: 93.75%; }
+  :root[data-text="large"] { font-size: 112.5%; }
 
   /* The frame: a bar that says where one is, and a sidebar beside it, which folds to a row of signs, or opens as a drawer.
      The panel at the right leaves the page at least the room that it has on the smallest screen with a sidebar. */
@@ -142,5 +144,10 @@
 
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
+  }
+  :root[data-motion="reduce"] *, :root[data-motion="reduce"] ::before, :root[data-motion="reduce"] ::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
   }
 }

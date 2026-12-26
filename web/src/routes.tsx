@@ -14,7 +14,6 @@ import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
-import { ConnectedToolsPage } from "./screens/ConnectedTools.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
@@ -59,10 +58,14 @@ const ROUTES = [
   route("threads/:thread/task", ({ thread }, query) => <HandOverPage key={thread} id={thread} chosen={query.get("project") ?? undefined} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <AccountsPage />),
-  route("connected-tools", () => <ConnectedToolsPage />),
+  route("connected-tools", () => <SettingsPage section="connected-tools" />),
   route("packs", (_, query) => <PacksPage params={query} />),
   route("kinds", () => <KindsPage />),
   route("settings", () => <SettingsPage />),
+  route("settings/appearance", () => <SettingsPage section="appearance" />),
+  route("settings/notifications", () => <SettingsPage section="notifications" />),
+  route("settings/connected-tools", () => <SettingsPage section="connected-tools" />),
+  route("settings/projects", () => <SettingsPage section="projects" />),
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
