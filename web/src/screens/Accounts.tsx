@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, SetBudget, SetStarts } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Title, Wait } from "../ui/parts.tsx";
+import { Act, Facts, More, Title, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { budgetWord } from "../ui/words.ts";
@@ -20,18 +20,22 @@ export function AccountsPage() {
     <div className="page">
       <Title name="Accounts">Accounts</Title>
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
-      <p className="quiet">
-        Is your work paid by use, or does it go through a company gateway? Add an account for that in a terminal, with <code>target/release/orchard account add</code> in Orchard’s own folder, then restart Orchard. The page cannot do it, because such an account has a command that Orchard runs as you.
-      </p>
-      <p className="quiet">
-        When a run ends, Orchard ends what its agent left running. If Orchard runs on a Mac, a program can hide from that. The end of a run then only means that Orchard found nothing more of it.
-      </p>
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
           ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>
           : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}
       </Wait>
       <Plugins />
+      <More title="Details">{() => (
+        <>
+          <p className="quiet">
+            For work paid by use or through a company gateway, add an account in a terminal with <code>target/release/orchard account add</code> in Orchard’s own folder, then restart Orchard.
+          </p>
+          <p className="quiet">
+            When a run ends, Orchard ends what its agent left running. On a Mac, a program can hide from that.
+          </p>
+        </>
+      )}</More>
     </div>
   );
 }
@@ -48,7 +52,7 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {
-      say: budget === "no_limit" ? "No limit chosen" : "Budget choice removed", focus: `account-${was.id}`,
+      say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>
   );
 }
@@ -108,12 +112,12 @@ function Row({ account }: { account: Account }) {
       {account.pays !== "" && account.budget === "not_set" && (
         <>
           <p className="quiet">
-            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work. What you approved before you removed “no limit” does not come back.
+            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work. What you approved before you turned off automatic starts does not come back.
           </p>
           <Budget account={account} budget="no_limit">Allow without a limit</Budget>
         </>
       )}
-      {account.budget === "no_limit" && <Budget account={account} budget="not_set">Remove “no limit”</Budget>}
+      {account.budget === "no_limit" && <Budget account={account} budget="not_set">Turn off automatic starts</Budget>}
       {account.byUse !== undefined && <StartsItself key={account.starts} account={account} />}
       {account.confirmedAt !== undefined && <TakeBack yes={{ of: "account", id: account.id, name: account.name, at: account.confirmedAt }} />}
     </li>

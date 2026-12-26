@@ -17,7 +17,7 @@ export const ToTask = ({ id, title }: { id: string; title: string }) => <a class
 function Sentence({ says, on, title }: { says: string; on: string; title: string | undefined }) {
   const quoted = `“${title}”`;
   const at = title === undefined ? -1 : says.indexOf(quoted);
-  if (at < 0) return <><Inert text={says} /> <a className="text-primary" href={href(["tasks", on])}>Open that task</a></>;
+  if (at < 0) return <><Inert text={says} /> <a className="text-primary" href={href(["tasks", on])}>Open task</a></>;
   return <><Inert text={says.slice(0, at + 1)} /><ToTask id={on} title={title!} /><Inert text={says.slice(at + quoted.length - 1)} /></>;
 }
 

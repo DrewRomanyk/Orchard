@@ -86,7 +86,7 @@ function StopLead({ project, generation }: { project: Project; generation: numbe
   return (
     <Act look="stop" change={change} shown={shown} onAct={(was) =>
       void change.send(paths.project(project.id) + "/lead/stop", { generation: was.generation }, { say: "The Lead was stopped", focus: "lead" })}>
-      Stop the Lead
+      Stop
     </Act>
   );
 }
@@ -181,7 +181,8 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       )}
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
-      <div className="btns">
+      <div className="flex flex-wrap items-start justify-end gap-2">
+        <Button variant="outline" onClick={() => { choosing.drop(); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && (notReady(account) ?? notNamed(asking))} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
@@ -191,7 +192,6 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
         }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
         </Act>
-        <button type="button" className="btn plain" onClick={() => { choosing.drop(); close(); }}>Cancel</button>
       </div>
     </div>
   );

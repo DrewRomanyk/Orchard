@@ -167,7 +167,7 @@ test("the owner chooses the model for what a list of the Lead starts by itself",
   await starts.getByRole("radio", { name: /GPT Small/ }).check();
   await expect(starts).toContainText("Codex, gpt-small, on your ChatGPT plan · Change");
   await audit(page);
-  await page.getByRole("button", { name: "Accept all 3 tasks" }).click();
+  await page.getByRole("button", { name: "Accept all 3" }).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(orchard.sent().at(-1)!.body.starts).toMatchObject([{ key: "format", accountId: "acc-codex", asks: { model: "gpt-small" } }]);
   const made = mock.world.tasks.find((task) => task.title === "Write a month as CSV")!;

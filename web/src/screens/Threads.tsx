@@ -8,10 +8,12 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Dots, Plus } from "../components/icons.tsx";
+import { BarEnd } from "../frame/Bar.tsx";
 import { ThreadGlyph } from "../frame/Glyph.tsx";
 import { CLEANS_UP, Composer, Field, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { arrive } from "../ui/focus.ts";
 import { Act, More, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
@@ -26,10 +28,10 @@ import { Pays, usePayer } from "./Payer.tsx";
 
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
-const PAGE = "grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6";
+const PAGE = "mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7";
 const HEADING = "font-sans text-xl font-bold tracking-normal";
 /** As high as the window, so that the field stands at its end. */
-export const TALK = "flex min-h-[calc(100dvh-var(--bar))] flex-col bg-background px-[max(1rem,(100%-54rem)/2)] pt-5 font-sans text-base sm:px-[max(1.5rem,(100%-54rem)/2)]";
+export const TALK = "mx-auto flex min-h-[calc(100dvh-var(--bar))] w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
 
 export function ThreadsPage() {
   return (
@@ -75,7 +77,7 @@ export function NewThreadPage() {
   const threads = useRead(paths.read.threads);
   return (
     <div className={PAGE}>
-      <Title name="New thread" className={HEADING}>New thread</Title>
+      <Title name="New thread" focus={false} className="sr-only">New thread</Title>
       <Wait of={threads} what="your last thread">{([last]) => <Begin last={last} />}</Wait>
     </div>
   );
@@ -92,6 +94,7 @@ function Begin({ last }: { last: Thread | undefined }) {
   const [told, tell] = useDraft<Omit<StartThread, "requestId">>("new-thread sent");
   const over = told !== undefined && !unsure && !sending;
   useEffect(() => { if (over) tell(undefined); }, [over, tell]);
+  useEffect(() => { arrive(document.getElementById("new-thread")); }, []);
   const set = (more: Partial<Draft>) => {
     const next = { ...draft, ...more };
     keep(next.text || next.account !== undefined || next.folder ? next : undefined);
@@ -172,10 +175,9 @@ export function ThreadPage({ id }: { id: string }) {
     <WaitPage of={together({ thread, talk })} name="thread">
       {({ thread, talk }) => (
         <div className={TALK}>
-          <div className="flex items-start gap-2 pb-3">
-            <Title name={thread.begins} className="min-w-0 flex-1 font-sans text-lg font-semibold tracking-normal"><span className="line-clamp-2"><Inert text={thread.begins} /></span></Title>
-            <Menu thread={thread} accounts={accounts} />
-          </div>
+          <Title name={thread.begins} focus={false} className="sr-only"><Inert text={thread.begins} /></Title>
+          <Menu thread={thread} accounts={accounts} />
+          <Place id="thread-menu" />
           <Became thread={thread} />
           <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
           <Seen key={`seen ${id}`} thread={thread} talk={talk} />
@@ -189,7 +191,7 @@ export function ThreadPage({ id }: { id: string }) {
 function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
   const { id, newest, away, status, reads } = thread;
   const [log, open] = useState(false);
-  const change = useChange();
+  const change = useChange("thread-menu");
   const shown = useShown({ tap: { newest, away: away === undefined } }, {
     // Only the owner puts it away or takes it back, so that is no news to them, and this starts nothing. But a message that brings
     // the thread back turns the row around.
@@ -198,20 +200,21 @@ function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | unde
   const put = () => {
     if (!shown.facts || shown.changed.length) return;
     const { tap } = shown.facts;
-    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, tap, { say: tap.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: "title" });
+    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, tap, { say: tap.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: FIELD });
   };
   return (
-    <div className="grid justify-items-end gap-1">
-      <DropdownMenu onOpenChange={(open) => { if (open) shown.read(shown.round); }}>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem render={<a href={href(["threads", id, "task"])} />}>Turn into a task</DropdownMenuItem>
-          {/* Not while an agent is at work: its answer would only bring the thread back. */}
-          {status !== "working" && <DropdownMenuItem disabled={change.busy} onClick={put}>{away === undefined ? "Put away" : "Take it back"}</DropdownMenuItem>}
-          <DropdownMenuItem onClick={() => open(true)}>The log of its runs</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Place id={change.place} />
+    <>
+      <BarEnd>
+        <DropdownMenu onOpenChange={(open) => { if (open) shown.read(shown.round); }}>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem render={<a href={href(["threads", id, "task"])} />}>Turn into a task</DropdownMenuItem>
+            {/* Not while an agent is at work: its answer would only bring the thread back. */}
+            {status !== "working" && <DropdownMenuItem disabled={change.busy} onClick={put}>{away === undefined ? "Put away" : "Take it back"}</DropdownMenuItem>}
+            <DropdownMenuItem onClick={() => open(true)}>The log of its runs</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </BarEnd>
       <Dialog open={log} onOpenChange={open}>
         <DialogContent className="max-w-3xl">
           <DialogHeader><DialogTitle>The log of its runs</DialogTitle></DialogHeader>
@@ -219,7 +222,7 @@ function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | unde
           <Conversation to={{ is: "worker", log: paths.read.threadLog(id), atWork: status === "working", run: thread.run }} accounts={accounts} opened />
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }
 
@@ -271,6 +274,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   const paying = usePayer({
     about: `${key} ${run.generation}`, accounts, picked: written.told?.accountId ?? picked, before: run, reader: works ? run.accountId : undefined,
   });
+  useEffect(() => { arrive(document.getElementById(FIELD)); }, [id]);
   return (
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} done={() => { pick(undefined); paying.choosing.drop(); }}

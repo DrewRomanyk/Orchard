@@ -17,7 +17,7 @@ import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
-import { Follows } from "./TaskHead.tsx";
+import { DesignWaits, Follows } from "./TaskHead.tsx";
 import { WaitList } from "./Waits.tsx";
 
 /** The accepted results of earlier phases that the next worker is told about. */
@@ -243,6 +243,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       )}
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} title="The next worker gets this first" />
+      <DesignWaits view={view} />
       <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
       {/* The choices ask for all of them. */}
       {account && !agent.open && <AskAgain account={account} useful={Boolean(account.asking) && !account.needsRestart} />}

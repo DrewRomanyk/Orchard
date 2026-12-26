@@ -50,7 +50,8 @@ test("only a question that is short with all that belongs to it is answered in t
   assert.equal(inRow({ ...short, requestedScope: "Write to the calendar" }, task), false, "it asks to be allowed something");
   assert.equal(inRow({ ...short, original: request }, task), false, "the Lead has put it into other words");
   assert.equal(inRow({ ...short, leadNote: "Look at the costs" }, task), true, "the row says it");
-  for (const more of ["situation", "safeDefault", "leadNote", "ownerBecause", "recommendation"]) assert.equal(inRow({ ...short, [more]: "x".repeat(300) }, task), false, more);
+  assert.equal(inRow({ ...short, safeDefault: "x".repeat(300) }, task), true, "it stands only on the page of the question");
+  for (const more of ["situation", "leadNote", "ownerBecause", "recommendation"]) assert.equal(inRow({ ...short, [more]: "x".repeat(300) }, task), false, more);
   assert.equal(inRow({ ...short, options: [{ ...short.options[0]!, consequence: "x".repeat(300) }] }, task), false);
   assert.equal(inRow({ ...short, with: "lead" }, task), false);
   assert.equal(inRow({ ...short, publication: request.publication - 1 }, task), false, "the design was approved again");

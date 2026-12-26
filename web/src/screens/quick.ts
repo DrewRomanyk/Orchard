@@ -11,10 +11,10 @@ const WORDS = 320;
 /** So many titles of new tasks stand in a row. */
 export const TITLES = 5;
 
-/** The question with all that belongs to it is short, and so are its answers, at most three. */
+/** The question with all that belongs to it is short, and so are its answers, at most three. What happens without an answer stands only on its page. */
 export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design">): boolean {
   const { options, state, with: who, original, requestedScope, publication } = request;
-  const words = [request.ask, request.situation, request.safeDefault, request.leadNote, request.ownerBecause, reasoned(request), ...options.map(({ consequence }) => consequence)];
+  const words = [request.ask, request.situation, request.leadNote, request.ownerBecause, reasoned(request), ...options.map(({ consequence }) => consequence)];
   return state === "open" && who === "owner" && task.stage !== "dropped" && task.design.publication?.number === publication
     && original === undefined && requestedScope === undefined && words.join("").length <= WORDS
     && options.length > 0 && options.length <= 3 && options.every(({ label }) => label.length <= SHORT);

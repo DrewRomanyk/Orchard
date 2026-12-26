@@ -13,7 +13,7 @@ const openPanel = async (page: Page) => {
   await page.getByText("Conversations and files", { exact: true }).click();
   await expect(page.locator('iframe[title="Panel by orchard/pull-request"][data-shown]')).toBeVisible();
 };
-const openActions = (page: Page) => page.getByText(/^All actions & permissions/).click();
+const openActions = (page: Page) => page.getByText(/^All actions and permissions/).click();
 const openHappened = (page: Page) => page.locator("#happened").click();
 
 /** A panel of a stranger, instead of the one that comes with the kind. */
@@ -305,10 +305,23 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
   expect(orchard.sent().at(-1)?.body).toMatchObject({ shown: "newer files", uses: ["art-flag"] });
 });
 
-test("updates of an artifact that is called like its task do not say the name twice or say news", async ({ page, orchard }) => {
+test("updates say what is new in one line, and never news or only that something came", async ({ page, orchard }) => {
   await orchard.open("");
-  const updates = page.getByRole("row").filter({ hasText: "Update from outside" });
-  await expect(updates.getByRole("link", { name: "Updates: Show who pays before every start", exact: true })).toBeVisible();
+  const updates = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Updates: Show who pays before every start", exact: true }) });
+  await expect(updates).toContainText("jonas: “The name says plan, but this holds the account.” and 1 more");
+  await expect(page.getByText("Update from outside")).toHaveCount(0);
+  const line = updates.getByText(/^jonas: /);
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  pull.over = 4;
+  writes(orchard.mock.artifacts, "One line that never ends.\n".repeat(40));
+  await expect(updates).toContainText("jonas: “One line that never ends.");
+  expect(await line.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
+  // What nobody wrote has the words that its kind has for it.
+  for (const news of pull.news) delete news.entry;
+  orchard.mock.artifacts.changed(pull);
+  await page.goto(`${orchard.url}#/work`);
+  const row = page.getByRole("listitem").filter({ hasText: "Show who pays before every start" });
+  await expect(row).toContainText("Updates: Somebody wrote about a line and 1 more");
   await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });
 
@@ -1029,8 +1042,8 @@ test("what decides in a dialog is in sight on a phone, and never covers the end 
   await inSight(ask.getByRole("button", { name: "Let this happen" }), would.getByRole("listitem").last());
   expect(orchard.sent().slice(sent).map(({ path }) => path).filter((path) => path.includes("override"))).toEqual(["/api/kinds/orchard%2Fpull-request/override/look"]);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Open it outside" }).click();
-  await inSight(ask.getByRole("link", { name: "Open it" }), ask.getByText("https://example.com/"));
+  await page.getByRole("button", { name: "Open outside" }).click();
+  await inSight(ask.getByRole("link", { name: "Open", exact: true }), ask.getByText("https://example.com/"));
 });
 
 /** What the owner chose for the merge at the place of the pull request. */
