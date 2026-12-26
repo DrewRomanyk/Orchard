@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "kind": "orchard/jira-ticket",
+  "defaults": {
+    "settings": { "blocked_by": "is blocked by, needs first" },
+    "fields": { "state": { "valueTitles": { "done": "shipped" } } },
+    "actions": {
+      "hand_to_review": {
+        "title": "Hand to review",
+        "does": "move",
+        "with": { "to": "Code Review" },
+        "who": { "may": "worker", "conditions": [{ "field": "open_blockers", "atMost": 0 }] }
+      },
+      "assign": { "title": "Take it", "with": { "who": "me" } }
+    }
+  },
+  "places": {
+    "acme.atlassian.net/KITCHEN": {
+      "actions": { "hand_to_review": { "with": { "to": "Tasting" } } }
+    }
+  }
+}

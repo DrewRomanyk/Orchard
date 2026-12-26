@@ -1,0 +1,456 @@
+{
+  "why": "An answer is written once, found again by its mark, not written if the thread changed, and calls nobody",
+  "steps": [
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"e79a084d585f17b0769bb603d21f78fefbe9f53c"},
+        "action": "answer",
+        "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
+        }
+      ],
+      "answers": [{"unsure":"Slack shows no sign of it. It can still have happened, so look there before you try again."}]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"e79a084d585f17b0769bb603d21f78fefbe9f53c"},
+        "action": "answer",
+        "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/chat.postMessage",
+          "sends": {
+            "channel": "C0KITCHEN",
+            "thread_ts": "1782000000.000100",
+            "text": "Thank you, @ana!\n\nThe &lt;b&gt;order&lt;/b&gt; &amp; the rest are fine 🍳",
+            "reply_broadcast": false,
+            "unfurl_links": false,
+            "unfurl_media": false,
+            "metadata": {
+              "event_type": "orchard_operation",
+              "event_payload": {"operation":"op-7","signs":"🍳","words":"28c4b1ee372eb10881345fa51dd59baffd1376454c42c07f567141e8320ee677"}
+            }
+          },
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": "C0KITCHEN",
+            "ts": "1782000060.000200",
+            "message": {
+              "type": "message",
+              "user": "U0ORCH",
+              "text": "Thank you, @ana!\n\nThe &lt;b&gt;order&lt;/b&gt; &amp; the rest are fine :fried_egg:",
+              "ts": "1782000060.000200",
+              "thread_ts": "1782000000.000100",
+              "parent_user_id": "U0ANA",
+              "app_id": "A0ORCH",
+              "bot_id": "B0ORCH",
+              "bot_profile": {"id":"B0ORCH","name":"Orchard"}
+            }
+          }
+        }
+      ],
+      "answers": [{"did":{"says":"The answer is there.","entry":"message-1782000060.000200","version":"cba08bc4f4ec5dc5417561eac6832a01b159a5c6"}}]
+    },
+    {
+      "ask": {
+        "question": "did_it",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"e79a084d585f17b0769bb603d21f78fefbe9f53c"},
+        "action": "answer",
+        "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [
+              {"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","thread_ts":"1782000000.000100"},
+              {
+                "type": "message",
+                "user": "U0ORCH",
+                "text": "Thank you, @ana!\n\nThe &lt;b&gt;order&lt;/b&gt; &amp; the rest are fine :fried_egg:",
+                "ts": "1782000060.000200",
+                "thread_ts": "1782000000.000100",
+                "parent_user_id": "U0ANA",
+                "app_id": "A0ORCH",
+                "bot_id": "B0ORCH",
+                "bot_profile": {"id":"B0ORCH","name":"Orchard"},
+                "metadata": {
+                  "event_type": "orchard_operation",
+                  "event_payload": {"operation":"op-7","signs":"🍳","words":"28c4b1ee372eb10881345fa51dd59baffd1376454c42c07f567141e8320ee677"}
+                }
+              }
+            ],
+            "has_more": false
+          }
+        }
+      ],
+      "answers": [{"did":{"says":"The answer is there.","entry":"message-1782000060.000200"}}]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"e79a084d585f17b0769bb603d21f78fefbe9f53c"},
+        "action": "answer",
+        "input": {"text":"Thank you, @ana!\n\nThe <b>order</b> & the rest are fine 🍳"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [
+              {"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","thread_ts":"1782000000.000100"},
+              {
+                "type": "message",
+                "user": "U0ORCH",
+                "text": "Thank you, @ana!\n\nThe &lt;b&gt;order&lt;/b&gt; &amp; the rest are fine :fried_egg:",
+                "ts": "1782000060.000200",
+                "thread_ts": "1782000000.000100",
+                "parent_user_id": "U0ANA",
+                "app_id": "A0ORCH",
+                "bot_id": "B0ORCH",
+                "bot_profile": {"id":"B0ORCH","name":"Orchard"},
+                "metadata": {
+                  "event_type": "orchard_operation",
+                  "event_payload": {"operation":"op-7","signs":"🍳","words":"28c4b1ee372eb10881345fa51dd59baffd1376454c42c07f567141e8320ee677"}
+                }
+              }
+            ],
+            "has_more": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        }
+      ],
+      "answers": [{"refused":"Something is different since you looked: a message of the thread, who can read the channel, or the account that writes."}]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"cba08bc4f4ec5dc5417561eac6832a01b159a5c6"},
+        "action": "answer",
+        "input": {"text":"Lunch, @here!"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [
+              {"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","thread_ts":"1782000000.000100"},
+              {
+                "type": "message",
+                "user": "U0ORCH",
+                "text": "Thank you, @ana!\n\nThe &lt;b&gt;order&lt;/b&gt; &amp; the rest are fine :fried_egg:",
+                "ts": "1782000060.000200",
+                "thread_ts": "1782000000.000100",
+                "parent_user_id": "U0ANA",
+                "app_id": "A0ORCH",
+                "bot_id": "B0ORCH",
+                "bot_profile": {"id":"B0ORCH","name":"Orchard"},
+                "metadata": {
+                  "event_type": "orchard_operation",
+                  "event_payload": {"operation":"op-7","signs":"🍳","words":"28c4b1ee372eb10881345fa51dd59baffd1376454c42c07f567141e8320ee677"}
+                }
+              }
+            ],
+            "has_more": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "refused": "This text calls everybody or a group, with a word such as @here or @channel. Only you can do that, with the action “Answer and call everybody”."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"T0ACME/C0KITCHEN/1782000000.000100","version":"cba08bc4f4ec5dc5417561eac6832a01b159a5c6"},
+        "action": "answer",
+        "input": {"text":"Hello"},
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "messages": [
+              {"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100","thread_ts":"1782000000.000100"},
+              {
+                "type": "message",
+                "user": "U0ORCH",
+                "text": "Thank you, @ana!\n\nThe &lt;b&gt;order&lt;/b&gt; &amp; the rest are fine :fried_egg:",
+                "ts": "1782000060.000200",
+                "thread_ts": "1782000000.000100",
+                "parent_user_id": "U0ANA",
+                "app_id": "A0ORCH",
+                "bot_id": "B0ORCH",
+                "bot_profile": {"id":"B0ORCH","name":"Orchard"},
+                "metadata": {
+                  "event_type": "orchard_operation",
+                  "event_payload": {"operation":"op-7","signs":"🍳","words":"28c4b1ee372eb10881345fa51dd59baffd1376454c42c07f567141e8320ee677"}
+                }
+              }
+            ],
+            "has_more": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/chat.postMessage",
+          "sends": {
+            "channel": "C0KITCHEN",
+            "thread_ts": "1782000000.000100",
+            "text": "Hello",
+            "reply_broadcast": false,
+            "unfurl_links": false,
+            "unfurl_media": false,
+            "metadata": {
+              "event_type": "orchard_operation",
+              "event_payload": {"operation":"op-7","signs":"","words":"185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969"}
+            }
+          },
+          "status": 503,
+          "body": "<h1>Slack is down</h1>"
+        }
+      ],
+      "answers": [{"unsure":"Slack did not answer as it should (503)."}]
+    }
+  ]
+}

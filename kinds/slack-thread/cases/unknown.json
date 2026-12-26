@@ -1,0 +1,338 @@
+{
+  "why": "Without the app in the channel, after a limit, with a page instead of an answer, with a thread that Slack does not find and with an old token the last reading stays",
+  "steps": [
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":true,"messages":[{"type":"message","user":"U0ANA","text":"Do we have a new menu?","ts":"1782000000.000100"}],"has_more":false}
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/users.info?user=U0ANA",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "user": {
+              "id": "U0ANA",
+              "team_id": "T0ACME",
+              "name": "ana",
+              "real_name": "Ana Ünal",
+              "deleted": false,
+              "is_bot": false,
+              "profile": {"real_name":"Ana Ünal","display_name":"Ana Ünal"}
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "T0ACME/C0KITCHEN/1782000000.000100",
+          "reading": {
+            "title": "Ana Ünal in #kitchen: Do we have a new menu?",
+            "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100",
+            "place": "acme.slack.com/kitchen",
+            "version": "e79a084d585f17b0769bb603d21f78fefbe9f53c",
+            "actsAs": "the app orchard",
+            "fields": {
+              "began_by": "Ana Ünal",
+              "channel": "#kitchen",
+              "start": "there",
+              "answers": 0,
+              "answered_by": "nobody",
+              "last_by": "Ana Ünal",
+              "last_at": "2026-06-21T00:00:00.000Z",
+              "private": false,
+              "shared": false,
+              "closed": false,
+              "as_app": true,
+              "calls_without_you": false
+            },
+            "entries": [
+              {
+                "id": "message-1782000000.000100",
+                "type": "start",
+                "by": {"name":"Ana Ünal","id":"T0ACME/U0ANA"},
+                "text": "Do we have a new menu?",
+                "at": "2026-06-21T00:00:00.000Z",
+                "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100"
+              }
+            ],
+            "data": {
+              "start": {
+                "id": "message-1782000000.000100",
+                "type": "start",
+                "by": {"name":"Ana Ünal","id":"T0ACME/U0ANA"},
+                "text": "Do we have a new menu?",
+                "at": "2026-06-21T00:00:00.000Z",
+                "link": "https://acme.slack.com/archives/C0KITCHEN/p1782000000000100"
+              },
+              "reactions": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":false,"error":"not_in_channel"}
+        }
+      ],
+      "answers": [{"id":"T0ACME/C0KITCHEN/1782000000.000100","unknown":"The app is not in this channel. Invite it there: write /invite and @ with its name."}]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 429,
+          "headers": {"date":"Fri, 25 Dec 2026 09:00:00 GMT","retry-after":"30"},
+          "body": {"ok":false,"error":"ratelimited"}
+        }
+      ],
+      "answers": [
+        {
+          "id": "T0ACME/C0KITCHEN/1782000000.000100",
+          "unknown": "Slack answers this app no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T09:00:30.000Z"
+        }
+      ]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {"method":"GET","url":"https://slack.com/api/conversations.info?channel=C0KITCHEN","status":200,"body":"<!doctype html><title>Sign in</title>"}
+      ],
+      "answers": [
+        {
+          "id": "T0ACME/C0KITCHEN/1782000000.000100",
+          "unknown": "This is no answer of Slack's. Perhaps a page to sign in or to repair something stands before it."
+        }
+      ]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://slack.com/api/auth.test",
+          "sends": {},
+          "status": 200,
+          "body": {
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "orchard",
+            "team_id": "T0ACME",
+            "user_id": "U0ORCH",
+            "bot_id": "B0ORCH",
+            "is_enterprise_install": false
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.info?channel=C0KITCHEN",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C0KITCHEN",
+              "name": "kitchen",
+              "is_channel": true,
+              "is_group": false,
+              "is_im": false,
+              "is_mpim": false,
+              "is_private": false,
+              "created": 1781000000,
+              "creator": "U0KIM",
+              "is_archived": false,
+              "is_frozen": false,
+              "is_general": false,
+              "is_member": true,
+              "is_shared": false,
+              "is_ext_shared": false,
+              "is_org_shared": false,
+              "is_pending_ext_shared": false
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://slack.com/api/conversations.replies?channel=C0KITCHEN&ts=1782000000.000100&limit=200&include_all_metadata=true",
+          "status": 200,
+          "body": {"ok":false,"error":"thread_not_found"}
+        }
+      ],
+      "answers": [
+        {
+          "id": "T0ACME/C0KITCHEN/1782000000.000100",
+          "unknown": "Slack does not find this thread. It was deleted, or Slack does not show it any more, and it does not say which."
+        }
+      ]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"T0ACME/C0KITCHEN/1782000000.000100"}]},
+      "outside": [{"method":"POST","url":"https://slack.com/api/auth.test","sends":{},"status":200,"body":{"ok":false,"error":"invalid_auth"}}],
+      "answers": [
+        {
+          "id": "T0ACME/C0KITCHEN/1782000000.000100",
+          "unknown": "Slack does not accept the token any more. Take a new one from the page of your app, and put it where orchard-slack-sign-in reads it."
+        }
+      ]
+    }
+  ]
+}

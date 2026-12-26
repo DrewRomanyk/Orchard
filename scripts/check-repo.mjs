@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
-import { changedFiles, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -151,7 +151,8 @@ function checkChoice() {
   const all = Object.keys(uses).sort();
   const some = (...names) => names.map(name => "orchard-" + name);
   assert.ok(["host", "task", "work"].every(name => EVERY_SPEC.includes(name)));
-  for (const [files, rust, others, specs] of [
+  assert.ok(["jira-ticket", "pull-request"].every(name => EVERY_KIND.includes(name)));
+  for (const [files, rust, others, specs, kinds = []] of [
     [[], [], []],
     [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
     [["docs/decisions/005-join.md"], some("host"), []],
@@ -165,16 +166,20 @@ function checkChoice() {
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
+    [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], ["artifacts"], ["jira-ticket"]],
+    [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], ["artifacts"], ["jira-ticket", "pull-request"]],
+    [["kinds/flag-file/main.mjs", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], ["artifacts"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"], EVERY_SPEC]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"], EVERY_SPEC, EVERY_KIND]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
     assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
   // Rust code that takes in a file from elsewhere has to be tested when that file changes.

@@ -433,7 +433,7 @@ A company calls a column "Shipped", merges only through its bot, or wants one re
 }
 ```
 
-[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [A made-up company "Acme"](overrides/acme.json) merges only by a comment to its bot, and starts one job itself if it is missing. It also begins each [new one](#opening-a-new-one) as a draft.
+[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [Acme’s Jira](overrides/jira-acme.json) does the same for [one that does](../../kinds/jira-ticket). [A made-up company "Acme"](overrides/acme.json) merges only by a comment to its bot, and starts one job itself if it is missing. It also begins each [new one](#opening-a-new-one) as a draft.
 
 An override can name, hide, fill in and allow the actions, add some, name the fields and their values, and fill in the settings. Nothing else of a kind can be changed: not its fields' meaning, `always`, `possibleIf`, `protects`, `risk`, what it reaches or its program.
 
