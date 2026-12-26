@@ -208,7 +208,7 @@ export function SettingsPage({ section }: { section?: Section }) {
   const active = section ?? "appearance";
   const [title, Page] = PAGES[active];
   return (
-    <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] items-start gap-10 px-4 pt-5 pb-16 font-sans text-base min-[56rem]:grid-cols-[13rem_minmax(0,1fr)] min-[56rem]:px-7 min-[56rem]:pt-7">
+    <div className="grid max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] items-start gap-10 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7 min-[56rem]:grid-cols-[13rem_minmax(0,1fr)]">
       <div className={cn("grid gap-5 min-[56rem]:sticky min-[56rem]:top-7", section && "max-[56rem]:hidden")}>
         {section ? <p className={cn(HEADING, "px-2.5")}>Settings</p> : <Title name="Settings" className={cn(HEADING, "min-[56rem]:px-2.5")}>Settings</Title>}
         <nav aria-label="Settings" className="grid gap-0.5 max-[56rem]:gap-0 max-[56rem]:divide-y max-[56rem]:divide-border max-[56rem]:rounded-lg max-[56rem]:border max-[56rem]:border-border max-[56rem]:bg-background">
@@ -224,7 +224,7 @@ export function SettingsPage({ section }: { section?: Section }) {
           <Button variant="outline" onClick={() => void host.signOut()}>Sign out</Button>
         </div>
       </div>
-      <div className={cn("grid max-w-2xl min-w-0 grid-cols-[minmax(0,1fr)] gap-5", !section && "max-[56rem]:hidden")}>
+      <div className={cn("grid max-w-(--col-reading) min-w-0 grid-cols-[minmax(0,1fr)] gap-5", !section && "max-[56rem]:hidden")}>
         {section && <a href={href(["settings"])} className="inline-flex min-h-touch w-fit items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground min-[56rem]:hidden"><ArrowLeft className="size-4" />Settings</a>}
         {/* A new one for each section, so that it takes the focus. */}
         {section ? <Title key={section} name={title} className={HEADING}>{title}</Title> : <h2 className={HEADING}>{title}</h2>}

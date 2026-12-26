@@ -45,7 +45,7 @@ html { scroll-padding: calc(24px + var(--bar)) 24px 24px; }
 body { margin: 0; background: var(--ground); color: var(--ink); font: .9375rem/1.5 var(--sans); text-wrap: pretty; }
 h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, blockquote, pre, fieldset { margin: 0; padding: 0; }
 fieldset { border: 0; min-width: 0; }
-h1 { font: 500 clamp(1.6875rem, 3.2vw, 2.25rem)/1.14 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+h1 { font: 600 var(--text-xl)/var(--text-xl--line-height) var(--font-sans); letter-spacing: -.01em; text-wrap: balance; }
 h2 { font-size: 1.125rem; font-weight: 650; letter-spacing: -.01em; }
 h3, h4, h5, h6 { font-size: .9375rem; font-weight: 650; }
 b, strong, dt, legend, label { font-weight: 650; }

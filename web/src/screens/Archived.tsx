@@ -208,7 +208,7 @@ export function NoProject({ id }: { id: string }) {
   const one = all.value?.find((project) => project.id === id);
   if (!one) return all.value || all.refusal ? <Missing title="This project does not exist" /> : null;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-8 sm:pt-8">
+    <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] justify-items-start gap-3 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <Title name={one.name} className="font-sans text-xl font-bold tracking-tight"><Inert text={one.name} /> is archived</Title>
       <p>Archived <When at={one.at} />, with {count(one.tasks, "task")}. It comes back paused. No agent starts. Checks and accepted branches go on.</p>
       <BringBack project={one} />

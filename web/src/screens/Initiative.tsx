@@ -60,7 +60,7 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
         </PriorityMenu>
         <LeadButton project={initiative.projectId} asks={false} />
       </BarEnd>
-      <div className="grid max-w-216 gap-1">
+      <div className="grid max-w-(--col-reading) gap-1">
         <p><span className="sr-only">Goal: </span><Inert text={goal} /></p>
         <p className="text-sm text-muted-foreground">Reached when: <Inert text={reachedWhen} /></p>
         <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{tasks.length > 0 && !over && `, ${done} of ${tasks.length} done`}</Sign>{wantedBy !== undefined && <span>Wanted by {dayOf(wantedBy)}</span>}</p>

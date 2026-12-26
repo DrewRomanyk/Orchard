@@ -28,7 +28,7 @@ import { Bars } from "./Priority.tsx";
 
 /** Around the page that shows it, and on its own ground. What stands last in it with `mt-auto` stays at the bottom of the window. */
 export const Page = ({ children }: { children: ReactNode }) => (
-  <div className="flex min-h-[calc(100dvh-var(--bar))] flex-col bg-background px-4 pt-4 font-sans text-base sm:px-8 sm:pt-7"><div className="mx-auto flex w-full max-w-277 flex-1 flex-col gap-4 *:shrink-0">{children}</div></div>
+  <div className="flex min-h-[calc(100dvh-var(--bar))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7"><div className="flex w-full max-w-(--col-table) flex-1 flex-col gap-4 *:shrink-0">{children}</div></div>
 );
 
 const VIEWS: Record<View, string> = { list: "List", graph: "Dependencies", board: "Board" };
