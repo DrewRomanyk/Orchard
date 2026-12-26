@@ -113,7 +113,9 @@ const whole = (nodes) => ({ totalCount: nodes.length, pageInfo: { hasNextPage: f
 function forTheKind(pull) {
   const url = link(pull);
   const oid = newest(pull);
-  const done = ({ runs }) => Date.now() - pull.pushed >= runs;
+  // One moment for all of the answer. Otherwise a check that ends meanwhile lets it contradict itself.
+  const now = Date.now();
+  const done = ({ runs }) => now - pull.pushed >= runs;
   const check = (one) => ({
     name: one.name, status: done(one) ? "COMPLETED" : "IN_PROGRESS", conclusion: done(one) ? (one.fails ? "FAILURE" : "SUCCESS") : null, isRequired: Boolean(one.isRequired), detailsUrl: `${url}/checks`, url: `${url}/checks`,
     startedAt: minutes(0, pull.pushed), completedAt: done(one) ? new Date(pull.pushed + one.runs).toISOString() : null,
