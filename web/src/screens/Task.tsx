@@ -30,6 +30,7 @@ import { Head } from "./TaskHead.tsx";
 import { Sent } from "./TaskSent.tsx";
 import { DidSoFar, Works } from "./TaskWork.tsx";
 import { TaskWaits } from "./Waits.tsx";
+import { Wishes } from "./Wish.tsx";
 
 export type Show = "design" | "changes" | "checks" | "log";
 
@@ -151,6 +152,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                   : typeof at === "string" ? <Sent at={at} view={view} artifacts={artifacts} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
                   : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} />}
               </div>
+              {above && <Wishes task={task} />}
               {at === "ok" && phase && <Others of={task.requests.filter((one) => one.phaseId === phase.id && one.state === "open")} task={task} />}
               {task.review && (at === "ok" ? <Reviews of={task.review} /> : at !== "design" && <More title="What is reviewed">{() => <Reviews of={task.review!} />}</More>)}
               {at === "ok" && <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />}

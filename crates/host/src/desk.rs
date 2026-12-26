@@ -159,6 +159,8 @@ desk! {
         who_accepts(project: &str) -> WhoAccepts;
         /// Who may trigger the actions of kinds, as the owner set it.
         rules(project: &str) -> Rules;
+        /// Who may open a pull request there, and the sentence for each choice. This asks GitHub.
+        may_create(project: &str) -> MayCreate;
         /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
@@ -175,6 +177,7 @@ desk! {
         set_rule(owner: &str, project: &str, set: SetRule) -> Rules;
         /// Ends all of them, so that only the owner may.
         end_rules(owner: &str, project: &str, end: EndRules) -> Rules;
+        set_may_create(owner: &str, project: &str, set: SetMayCreate) -> MayCreate;
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
@@ -258,6 +261,9 @@ desk! {
         send_pull_request(owner: &str, task: &str, send: SendPullRequest) -> Task;
         finish_pull_request(owner: &str, task: &str, finish: FinishPullRequest) -> Task;
         leave_pull_request(owner: &str, task: &str, leave: LeavePullRequest) -> Task;
+        decline_wish(owner: &str, task: &str, no: DeclineWish) -> Task;
+        put_wish_away(owner: &str, task: &str, away: PutWishAway) -> Task;
+        let_rule_count(owner: &str, task: &str, again: LetRuleCount) -> Task;
     }
 }
 
@@ -334,6 +340,8 @@ desk! {
         wait_for(worker: &Worker, call: &str, wait: WaitFor) -> Waits;
         /// Leaves an action for the owner. The same call again is the same one.
         propose_action(worker: &Worker, call: &str, wanted: ProposeAction) -> ActionProposed;
+        /// Keeps what an agent wants to open for its work. The same again is the same one.
+        create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }
@@ -517,6 +525,22 @@ told! {
         /// never an order.
         #[serde(skip_serializing_if = "Option::is_none")]
         program_said: Option<String>,
+    }
+
+    /// How it stands with something that an agent wants to open.
+    #[derive(Deserialize)]
+    struct CreateAnswer {
+        task: Id,
+        /// `waits` for the accepted result, `asks` the owner, `sending`, `opened`, `declined`, or `old` if
+        /// it does not fit the work any more.
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+        /// Of an opened one, once Orchard follows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
     }
 
     /// Facts, but `outcome` and `part` are names from its source.
@@ -1168,6 +1192,8 @@ taken! {
         reading: i64,
         why: String,
     }
+
+    struct CreateArtifact { task: Option<Id>, input: Vec<InputAsText>, why: String, }
 
     /// Model providers refuse a field that can have several types.
     struct InputAsText { name: String, value: String, }

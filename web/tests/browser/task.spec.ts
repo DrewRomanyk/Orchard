@@ -172,6 +172,7 @@ test("the button says who starts, with room for the way, on a small phone with l
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await start.getByRole("radio", { name: /Claude Code/ }).check();
+  await expect(start).toContainText("Claude Code, through T3 Code, on your Claude plan.");
   const go = dock(page).getByRole("button", { name: "Start with Claude Code, through T3 Code" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await dock(page).boundingBox())!];
@@ -745,5 +746,6 @@ test("what the Lead accepted says so, with its reason and its account", async ({
 test("a start says that the Lead may accept what comes of it", async ({ page, orchard }) => {
   orchard.mock.phase("t-logs-build")[0].leadAcceptsIf = ["checks_passed", "independent_review"];
   await orchard.open("tasks/t-logs");
+  await page.getByRole("region", { name: "Start Build" }).getByText("Details", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Start Build" })).toContainText("You let the Lead accept the result if every check passed and an independent review says that it is clear.");
 });

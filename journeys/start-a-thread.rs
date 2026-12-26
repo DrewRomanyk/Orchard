@@ -185,11 +185,17 @@ fn an_agent_in_a_thread_has_no_way_to_a_project() {
 #[test]
 fn a_thread_does_not_end_without_its_brief() {
     let place = Place::new();
-    place.script("thread", "hang\n");
+    place.script("thread", "say Here.\nhang\n");
     let orchard = Orchard::start_as(&place, REAL_LIMITS);
     orchard.allow_spending();
     let thread = started(&orchard, "Why is it slow?");
     let run = run_of(&place, 1);
+    // Its tools work before it runs, and one that is over by then never starts.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !log(&orchard, &thread).contains("Here.") {
+        assert!(Instant::now() < deadline, "no agent");
+        sleep(Duration::from_millis(40));
+    }
     call(&place, &run, "take_messages", &json!({})).unwrap();
     let answer = json!({ "answers": 1, "text": "The cache is missing." });
     call(&place, &run, "reply_to_owner", &answer).unwrap();

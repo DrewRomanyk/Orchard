@@ -256,8 +256,10 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   // Only after the last one is there something to send.
   const last = isLast(task, phase) && isSent(task) && project?.upstream !== undefined && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
   const one = useProposal(task, project, { accepting: result.id, on: last, tested: own });
-  const [only, setOnly] = useState<string>();
-  const sends = last && only !== result.id && !one.refusal;
+  // After a no to a pull request nothing proposes one, until the owner chooses it again.
+  const [chose, choose] = useState<{ about: string; only: boolean }>();
+  const only = chose?.about === result.id ? chose.only : task.saidNo !== undefined;
+  const sends = last && !only && !one.refusal;
   // Where that ends, the page is at another step already.
   const change = useChange("task");
   const { run } = phase;
@@ -345,7 +347,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         <Button variant="outline" onClick={() => setReturning(result.id)}>Ask for changes</Button>
         {last && !one.refusal ? (
           <Ways<Way> of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
-            setOnly(way === "only" ? result.id : undefined);
+            choose({ about: result.id, only: way === "only" });
             if (way !== "only" && isReady(one) && ways.draft) one.write({ draft: way === "draft" });
           }}>{button}</Ways>
         ) : button}
@@ -357,7 +359,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       <h3 id={id} className="sr-only">What a yes does</h3>
       <WhyYours offer={result.offer} returning={back} />
       {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
-      {last && !back && only !== result.id && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
+      {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
       {!sends && !back && <p className="text-sm text-muted-foreground">{phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository, and merges nothing.</>}</p>}
       {dock}
     </section>

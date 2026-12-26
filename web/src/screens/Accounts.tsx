@@ -91,6 +91,7 @@ function Row({ account }: { account: Account }) {
       {/* One that is gone has nothing to say, but earlier work still names it. */}
       {account.pays !== "" && <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
+        ...(account.runsAs === undefined ? [] : [["Runs as", <Inert text={account.runsAs} />]] as [string, ReactNode][]),
         ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
         ["Starts", account.starts === "ask" && account.byUse !== undefined
           ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."

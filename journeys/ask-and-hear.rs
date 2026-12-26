@@ -1539,6 +1539,7 @@ async fn a_later_commit_and_a_merge_that_was_asked_for_wait_for_each_other() -> 
         files,
         author: "Kim <kim@example.com>".into(),
         title: "New menu".into(),
+        request_title: None,
         text: String::new(),
         credit: String::new(),
         at: 1,
@@ -1552,7 +1553,7 @@ async fn a_later_commit_and_a_merge_that_was_asked_for_wait_for_each_other() -> 
         confirms: None,
         operation: String::new(),
     };
-    let sent = done(store.send(tap(), task, &new, None).await?);
+    let sent = done(store.send(tap(), task, &new, (None, None)).await?);
     // As if this opened the pull request, and the next one is a commit on top.
     let half = "UPDATE sendings SET state='half', onto=12, branch_there='no', request_there='no'";
     sqlx::query(half).execute(&world.desk.raw).await?;

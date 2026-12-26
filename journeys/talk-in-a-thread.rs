@@ -661,7 +661,6 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
         generation: lead.generation,
         working: true,
         newest: talk.lines[0].seq,
-        ..nothing
     };
     done(write(tap(), hand("With this", &id, newest), shown).await?);
     let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
@@ -699,7 +698,6 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
         generation: lead.generation,
         working: true,
         newest: store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq,
-        ..shown
     };
     let wrote = store.write_to_lead(tap(), project, Some(hand(early)), shown, "base", order());
     done(wrote.await?);

@@ -1,20 +1,17 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
-import type { Approval, ByItself, CheckCommand, NewRevision, Task } from "../api/types.ts";
+import type { NewRevision, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
-import { Decide, Ways } from "../frame/Bar.tsx";
+import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
-import { same, useShown } from "../ui/shown.ts";
+import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { accountName, count, list, ONLY_YOU, stillTemplate, tooLong } from "../ui/words.ts";
-import { Plan } from "./Begin.tsx";
-import { KeepAgent, Starting, starting, startingFacts, startingNames, useStarting, whyNotStarting } from "./ByItself.tsx";
-import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
-import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, undecided } from "./facts.ts";
+import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
+import { Approve } from "./Approve.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -155,101 +152,6 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
 function nameOf(n: number, approved: number | undefined, newest: number): string {
   const marks = [...(n === approved ? ["approved"] : []), ...(n === newest ? ["newest"] : [])];
   return `r${n}${marks.length ? ` (${marks.join(", ")})` : ""}`;
-}
-
-const CHECKS = "the checks that count for this task";
-
-function Approve({ view, shown: revision, off, write }: { view: TaskView; shown: number; off: string | false; write: (() => void) | undefined }) {
-  const { task, project, projectUnread, accounts } = view;
-  const [later, setLater] = useState(false);
-  const change = useChange("task");
-  const known = commandsOf({ task, project, projectUnread });
-  const { publication, edit, latest, untouched } = task.design;
-  const asks = new Map(task.requests.map((r) => [r.id, r]));
-  const now = {
-    revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
-    sections: edit && [edit.protectedSections, edit.otherSections],
-    ...startingFacts(task, project, accounts),
-    // Before the first approval the task has none of its own.
-    checks: publication && known?.commands,
-    closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
-    running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
-    results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
-    leftOut: leftOut(task),
-  };
-  const itself = useStarting(task, project);
-  const { chosen, choosing } = itself;
-  const [kept, keep] = useState(true);
-  const [refused, setRefused] = useState(false);
-  const { closes, running, results, leftOut: left } = now;
-  const shown = useShown(known && now, {
-    revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
-    checks: CHECKS, ...startingNames(chosen, itself.picked),
-    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
-  });
-  // The owner's own tap just below is no news to them. Whatever else changed still is.
-  const [taken, setTaken] = useState<CheckCommand[]>();
-  const { changed, round, read } = shown;
-  const own = taken && same(taken, now.checks) && same(changed, [CHECKS]);
-  useLayoutEffect(() => {
-    if (!own) return;
-    read(round);
-    setTaken(undefined);
-  }, [own, read, round]);
-  const starts = itself.phases.length > 0;
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off;
-  const approve = (was: typeof now, startsItself?: ByItself) => {
-    setRefused(false);
-    void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
-      revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
-      stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...(startsItself && { startsItself }),
-    }, {
-      say: (now) => `Approved r${was.revision}. ${startsItself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
-    });
-  };
-  const begins = starts && !later;
-  const button = (
-    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, chosen, accounts, choosing)} onAct={(was) => {
-      if (!begins) return approve(was);
-      const itself = starting(was, chosen, choosing);
-      if (itself) approve(was, { ...itself, ...(kept && project && !project.agent && { keep: true }) });
-    }}>{begins ? "Approve and start" : starts ? "Approve, start later" : `Approve r${revision}`}</Act>
-  );
-  return (
-    <section aria-label={`Approve r${revision}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
-      {closes.length > 0 && (
-        <>
-          <p>Approving closes {count(closes.length, "open question")} about r{publication?.revision}, without an answer:</p>
-          <ul className="pl-4.5">{closes.map((r) => <li key={r.id}>{r.ask === undefined ? "A question that has not loaded" : <Inert text={r.ask} />}</li>)}</ul>
-        </>
-      )}
-      {running.length > 0 && (
-        <>
-          <p><b>Approving stops work that is running now:</b></p>
-          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. It waits until you continue it.</li>)}</ul>
-        </>
-      )}
-      {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
-      {left && <p>You went on without <Inert text={list(left.phases)} />. That was for the design before this one, so approving brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
-      <Plan task={task} />
-      {projectUnread && <Unread />}
-      <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
-      {starts && !later && (
-        <>
-          <Starting id={`approve ${task.id}`} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />
-          <KeepAgent project={project} kept={kept} keep={keep} />
-        </>
-      )}
-      {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide next={<Follows view={view} />}>
-        {write && <Button variant="outline" onClick={write}>Edit the design</Button>}
-        {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
-      </Decide>
-      {refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
-    </section>
-  );
 }
 
 /** What was taken out and what came, line by line. */

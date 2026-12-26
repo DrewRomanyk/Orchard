@@ -338,15 +338,13 @@ test("a list of a plugin that leaves models out helps, and another name still go
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
   await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
-  expect(orchard.mock.askedForModels, "nobody asks a plugin before the list is opened").toBe(0);
   const chosen = card.getByRole("region", { name: "Model and effort" });
-  await chosen.getByText("Choose the model and the effort").click();
   await expect(chosen).toContainText("T3 Code does not list all models. You can write another name.");
   await chosen.getByRole("radio", { name: "<b>Large</b> gpt-large" }).check();
   const efforts = chosen.getByRole("radiogroup", { name: "Effort" });
   await efforts.getByRole("radio", { name: "high" }).check();
   await expect(efforts.getByRole("radio", { name: "medium" })).toHaveCount(0);
-  await expect(chosen).toContainText("It asks for gpt-large with high effort.");
+  await expect(card).toContainText("Codex through t3-code, gpt-large, high effort. Who pays: The plugin says: your ChatGPT plan, within its limits.");
   await audit(page);
   await chosen.getByRole("radio", { name: /Another one/ }).check();
   await chosen.getByLabel("Its name").fill("gpt-older");

@@ -16,6 +16,7 @@ import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { actsMore, actsThen, checkWord, count, list, short, withoutOf } from "../ui/words.ts";
 import { delivered } from "./Drop.tsx";
 import { Files } from "./Files.tsx";
+import { StopIt, Theirs } from "./Wish.tsx";
 
 const HEAD = "pull-request";
 const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
@@ -121,7 +122,7 @@ export function useProposal(task: Task, project: Project | undefined, { acceptin
   // Asking GitHub takes a while, so no event does it. This is all that Orchard itself knows of it. The words of a
   // failure are not in it: the question itself can change them, and would be asked without end.
   const { shown: tried, state, stands, changed } = task.pullRequest ?? {};
-  const rests = JSON.stringify([accepting ?? delivered(task), tried, state, stands, changed, project?.upstream?.host, project?.upstream?.repository, project?.upstream?.branch]);
+  const rests = JSON.stringify([accepting ?? delivered(task), task.wish?.id, tried, state, stands, changed, project?.upstream?.host, project?.upstream?.repository, project?.upstream?.branch]);
   const asked = useRef(rests);
   useEffect(() => {
     if (asked.current === rests) return;
@@ -137,18 +138,24 @@ export function useProposal(task: Task, project: Project | undefined, { acceptin
   const place = `${sends.host}/${sends.repository}`;
   // What the owner fixed for this place stands here, whatever was written before.
   const always = (name: string) => (of.create?.fixed.some((one) => one.name === name) ? `It is always this, ${fromWord(of.create.from[`with.${name}`], place)}.` : undefined);
+  const withTested = (text: string) => (tested ? `${text.trimEnd()}\n\n**What the owner tested**\n\n${tested}\n` : text);
   const word = (name: "title" | "text", from: Pick<PullRequest, "title" | "text"> = of) =>
-    (always(name) ? undefined : written[name]) ?? (name === "text" && tested && !always(name) ? `${from.text.trimEnd()}\n\n**What the owner tested**\n\n${tested}\n` : from[name]);
+    (always(name) ? undefined : written[name]) ?? (name === "text" && !always(name) ? withTested(from.text) : from[name]);
   // The text belongs to the pull request, and with `onto` that is there already.
   const [title, text] = [word("title"), sends.onto ? "" : word("text")];
   const draft = !sends.onto && ((always("draft") ? undefined : written.draft) ?? of.draft ?? false);
+  const { wish } = of;
   const problem = title.trim() === of.title ? of.titleProblem : undefined;
   return {
     of, refusal, asking, again, key, written, always, title, text, draft, problem, place,
     write: (next: Partial<Written>) => keep({ ...written, ...next }),
+    /** Whether an agent wrote what stands there now. */
+    theirs: (name: "title" | "text") => wish !== undefined && wish.gave.includes(name) && word(name) === (name === "text" ? withTested(of.text) : of.title),
+    /** Orchard's own proposal in the place of what an agent asked for. */
+    takeOwn: () => wish && keep({ ...written, title: wish.ownTitle, ...(!sends.onto && { text: withTested(wish.ownText), draft: wish.ownDraft }) }),
     off: !title.trim() ? "Write a title first." : problem ? "Change the title first." : seen(title) !== title ? "Take the signs that one cannot see out of the title first." : undefined,
     /** What the tap sends, from what was read. */
-    body: (was: Read) => ({ sends: was.sends, ...(was.instead && { instead: was.instead }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(draft && { draft }) }),
+    body: (was: Read) => ({ sends: was.sends, ...(was.instead && { instead: was.instead }), ...(was.wish !== undefined && { wish: was.wish }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(draft && { draft }) }),
   };
 }
 type Prepared = ReturnType<typeof useProposal>;
@@ -157,7 +164,7 @@ export const isReady = (one: Prepared): one is Ready => one.of !== undefined;
 
 export const SENDS: Names<Read> = {
   sends: sendsChanged, instead: "how far the earlier one came", changes: "the files", leaves: "the branches that stay there",
-  title: "the title that Orchard proposes", text: "the text that Orchard proposes", programsUnsure: "whether GitHub takes such files from you", mergedUnsure: "whether what was merged before is still there",
+  title: "the title that is proposed", text: "the text that is proposed", wish: "what somebody asked for", programsUnsure: "whether GitHub takes such files from you", mergedUnsure: "whether what was merged before is still there",
 };
 
 /** Why nothing can be sent now, with a way to ask again. */
@@ -181,7 +188,7 @@ function Proposal({ task, project, sent, next, leave }: { task: Task; project: P
   const { sends } = one.of;
   return (
     <>
-      <WhatGoes task={task} one={one} busy={change.busy} again={sent?.resultId === sends.resultId && !sent.onto} />
+      <WhatGoes task={task} one={one} busy={change.busy} again={sent?.resultId === sends.resultId && !sent.onto && sent.allowedBy === undefined} />
       <Decide next={next}>
         {leave && <Button variant="outline" onClick={leave}>Not now</Button>}
         <Act look="go" change={change} shown={shown} off={one.off} late="Still asking GitHub…" onAct={(was) =>
@@ -193,8 +200,8 @@ function Proposal({ task, project, sent, next, leave }: { task: Task; project: P
   );
 }
 
-export type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; programsUnsure: boolean; mergedUnsure: boolean };
-export const factsOf = ({ sends, instead, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
+export type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; wish: string | undefined; programsUnsure: boolean; mergedUnsure: boolean };
+export const factsOf = ({ sends, instead, wish, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, wish: wish?.id, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
 
 /** Where one reads it, if that is at the host that Orchard sent it to. */
 export const addressOf = (sent: SentPullRequest | undefined) => (sent?.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined);
@@ -220,19 +227,21 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
  * before it. Title, text, files and the commit open from one line.
  */
 export function WhatGoes({ task, one, busy, again = false }: { task: Task; one: Ready; busy: boolean; again?: boolean }) {
-  const { of, written, always, title, text, draft, problem, place, write } = one;
+  const { of, written, always, theirs, title, text, draft, problem, place, write } = one;
   const { sends, changes, leaves, instead } = of;
   const { onto, becomes } = sends;
   const without = withoutOf(task.phaseDetails);
   const says = text.includes("**Not done:**");
   const own = of.create?.from["starts.text"];
-  const whose = again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.`
+  const whose = theirs("text") ? "An agent wrote this, and nobody checked it. Orchard took words apart that would do something on GitHub. What you write yourself is sent as it is."
+    : again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.`
     : own ? `It begins with your own words, ${fromWord(own, place)}. It is sent as it is.`
     : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is.";
   const [locked, lockedText, lockedDraft] = [always("title"), always("text"), always("draft")];
   return (
     <>
       {instead && task.pullRequest?.state === "half" && <p className="note">It takes the place of the one that did not get to the end.</p>}
+      {of.wish && <Theirs wish={of.wish} own={one.takeOwn} busy={busy} />}
       {problem && <p className="note bad"><Inert text={problem} /></p>}
       <Branches all={leaves} now />
       {(sends.programs.length > 0 || of.programsUnsure) && (
@@ -259,7 +268,7 @@ export function WhatGoes({ task, one, busy, again = false }: { task: Task; one: 
         <span className="font-normal">{onto ? <>A commit onto #{onto}</> : <>“<Inert text={title} />”</>} goes to <Name of={sends.repository} /> as <Inert text={sends.author} />. {readers(sends)}</span>
       )}>{() => (
         <>
-          <Field label={onto ? "First line of the commit" : "Title"} hint={locked ?? (onto ? "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit.")}>
+          <Field label={onto ? "First line of the commit" : "Title"} hint={`${theirs("title") ? "An agent wrote this. " : ""}${locked ?? (onto ? theirs("title") ? "Say in it what changed." : "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit.")}`}>
             {(ids) => <input {...ids} value={title} readOnly={busy || locked !== undefined} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
           </Field>
           {!onto && <Field label="Text" hint={lockedText ?? whose}>
@@ -371,8 +380,10 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
         ["Branch", <><Name of={sent.branch} /> for <Name of={sent.base} /></>],
         ["Commit", <code>{short(sent.commit)}</code>],
-        ["You sent it", <><When at={sent.sentAt} />{sent.draft && ", as a draft"}</>],
+        [sent.allowedBy ? "Sent" : "You sent it", <><When at={sent.sentAt} />{sent.draft && ", as a draft"}</>],
       ]} />}</More>
+      {sent.allowedBy && <p className="text-muted-foreground"><b>Orchard sent it without your tap.</b> You allowed that for this project: <Inert text={sent.allowedBy} /></p>}
+      {sent.wish && <StopIt task={task} wish={sent.wish} />}
       <Branches all={sent.left} now={false} />
       {next && project && (
         <Decide next={coming}>
@@ -433,7 +444,7 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
   };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text you agreed to.</p>}
+      {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text {sent.allowedBy ? "that it began with" : "you agreed to"}.</p>}
       {own && becomes && <Counts of={becomes} follows="Orchard follows it under this task once it is there." />}
       <Decide>
         {!sent.letBe && <Button variant="outline" aria-disabled={change.busy} onClick={leave}>Leave it</Button>}

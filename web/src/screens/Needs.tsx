@@ -40,7 +40,7 @@ type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
 const kindOf: Partial<Record<InboxItem["kind"], Kind>> = {
-  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start", unseen: "unseen", action: "action", news: "news",
+  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start", unseen: "unseen", action: "action", wish: "action", news: "news",
 };
 
 /** What is chosen stands in the address, so that Back from a task finds it again. */
@@ -164,6 +164,7 @@ function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
   if (item.kind === "question") return <><span className="sr-only">Question: </span><Inert text={item.title} /></>;
   if (item.kind === "approve_design") return "Read and approve the design";
   if (item.kind === "pull_request") return "Look at the pull request that stopped halfway";
+  if (item.kind === "wish") return "Decide about a pull request for this work";
   if (item.kind === "action" || item.kind === "news") return <Inert text={item.title} />;
   if (!task) return stateWord[item.kind];
   const phase = task.phases.find((one) => one.id === item.phaseId)?.name;

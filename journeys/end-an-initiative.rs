@@ -13,18 +13,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{
-    artifact::Values,
+    artifact::{Values, Who},
     handoff::{Asker, Blocked},
     initiative::Standing,
+    may_create::{Bound, Right},
     phase::Status,
     point::{Point, Source, Stage},
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing,
     Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewSending, NewsView, NotNow, PauseShown, Plan, Planned, Receiver,
-    Refusal, Replaced, Report, Rest, Saving, Shown, Store, TakingUp, Tap, Tapped, ToActFor, Told,
-    Undoes, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Worker,
+    LinkedSending, Moved, NewSending, NewWish, NewsView, NotNow, PauseShown, Plan, Planned,
+    Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped,
+    ToActFor, ToCreate, Told, Undoes, UpstreamView, Waiting, WaitsFor, Wanted, WantedAction,
+    WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -950,6 +952,14 @@ const STILL: &[(&str, &str)] = &[
     ("accept_as_lead", "refused, see lead-accepts.rs"),
     ("hand_up_result", "refused, see lead-accepts.rs"),
     ("take_result", "refused, see lead-accepts.rs"),
+    ("send_by_rule", "refused, see the next test"),
+    ("send_on_by_rule", "refused, see the next test"),
+    ("wait_for_owner", "refused, see the next test"),
+    ("rule_ended", "only takes a right away"),
+    ("decline_wish", "only says no"),
+    ("put_wish_away", "only takes one off the page"),
+    ("let_rule_count", "about a right, which opens nothing here"),
+    ("may_ask", "refused, see the next test"),
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
@@ -1057,6 +1067,10 @@ const STILL: &[(&str, &str)] = &[
         "set_rule",
         "the owner says who may, and nothing happens by it",
     ),
+    (
+        "set_create_rule",
+        "the owner says who may, and nothing happens by it",
+    ),
     ("end_rules", "only takes a right away"),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
@@ -1098,6 +1112,36 @@ fn writers() -> BTreeSet<String> {
         }
     }
     names
+}
+
+/// The work on a task as it goes to `tide/timer`.
+fn sending(result: &str) -> NewSending {
+    NewSending {
+        result: result.into(),
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        public: false,
+        internal: false,
+        base: "main".into(),
+        branch: "orchard/x".into(),
+        parent: "base".into(),
+        files: "save".into(),
+        author: "Kim <kim@example.com>".into(),
+        title: "Alarms".into(),
+        request_title: None,
+        text: String::new(),
+        credit: "Made with Orchard".into(),
+        at: 1,
+        commit: "sent".into(),
+        onto: None,
+        joined: None,
+        draft: false,
+        chose: None,
+        shown: None,
+        opens: None,
+        confirms: None,
+        operation: String::new(),
+    }
 }
 
 /// Whoever adds a method that writes has to say here whether a dropped task refuses it.
@@ -1220,32 +1264,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("reopen", said == Tapped::Refused(NO)).await?;
     let said = store.retry_branch(tap(), &accepted, "orchard/x").await?;
     check("retry_branch", said == Tapped::Refused(NO)).await?;
-    let new = NewSending {
-        result: result.clone(),
-        host: "github.com".into(),
-        repository: "tide/timer".into(),
-        public: false,
-        internal: false,
-        base: "main".into(),
-        branch: "orchard/x".into(),
-        parent: "base".into(),
-        files: "save".into(),
-        author: "Kim <kim@example.com>".into(),
-        title: "Alarms".into(),
-        text: String::new(),
-        credit: "Made with Orchard".into(),
-        at: 1,
-        commit: "sent".into(),
-        onto: None,
-        joined: None,
-        draft: false,
-        chose: None,
-        shown: None,
-        opens: None,
-        confirms: None,
-        operation: String::new(),
-    };
-    let said = store.send(tap(), &undecided, &new, None).await?;
+    let new = sending(&result);
+    let said = store.send(tap(), &undecided, &new, (None, None)).await?;
     check("send", said == Tapped::Refused(NO)).await?;
     let said = store.send_on(tap(), &undecided, ("s1", 1)).await?;
     check("send_on", said == Tapped::Refused(NO)).await?;
@@ -1342,6 +1362,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         why: "It is ready.",
         call: "1",
     };
+    let wish = NewWish {
+        call: "1",
+        task: &half,
+        input: &input,
+        why: "It is ready.",
+        how: "gh",
+    };
+    let said = store.wish_to_create(&lead, wish, 4).await?;
+    check("wish_to_create", said == Wished::Refused(NO)).await?;
     let said = store.propose_action(&lead, wanted, 4).await?;
     check("propose_action", said == Wanted::Refused(NO)).await?;
     let by_itself = ByRule {
@@ -1486,6 +1515,79 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .interpret(&lead, choice, "The design", order.policy)
         .await?;
     assert!(matches!(answered, Answered::Recorded(_)), "{answered:?}");
+    Ok(())
+}
+
+/// The Host asks what it may open first, and the owner can drop the task before it is written down.
+#[tokio::test]
+async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let place = UpstreamView {
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        branch: "main".into(),
+        opens: None,
+    };
+    done(
+        store
+            .set_upstream(tap(), &desk.project, Some(&place), None)
+            .await?,
+    );
+    let right = Right {
+        who: Who::ByItself,
+        draft: true,
+        words: false,
+        bound: Bound::default(),
+    };
+    let new = Some((&right, "By itself.", "", "digest"));
+    done(
+        store
+            .set_create_rule(tap(), &desk.project, new, 0, 1)
+            .await?,
+    );
+    let ready = async |title: &str| -> Result<ToCreate> {
+        let task = desk.ready(title).await?;
+        for position in 0..desk.phases(&task).await?.len() {
+            desk.accept(&task, position).await?;
+        }
+        let mut due = store.to_create("home").await?;
+        due.retain(|one| one.task == task);
+        Ok(due.remove(0))
+    };
+    let with = (None, "gh");
+    let of = ready("Opened").await?;
+    let new = NewSending {
+        files: "base".into(),
+        ..sending(&of.result)
+    };
+    desk.drop(&of.task).await?;
+    let said = store.send_by_rule("home", &of, &new, with, 4).await?;
+    assert_eq!(said, None);
+    desk.take_up(&of.task).await?;
+    let sent = store.send_by_rule("home", &of, &new, with, 4).await?;
+    let sent = sent.expect("taken up, it goes");
+    let this = (&*sent.id, sent.tries);
+    desk.drop(&of.task).await?;
+    assert_eq!(store.may_ask("home", this).await?, Err(Stops::Changed));
+    desk.take_up(&of.task).await?;
+    assert_eq!(store.may_ask("home", this).await?, Ok(()));
+    store.stopped_sending().await?;
+    let shown = (&*sent.id, sent.tries);
+    desk.drop(&of.task).await?;
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert_eq!(said, None);
+    desk.take_up(&of.task).await?;
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert!(said.is_some(), "taken up, it goes on");
+
+    let of = ready("Asked").await?;
+    let why = ("gh", "A check did not pass.");
+    desk.drop(&of.task).await?;
+    assert!(!store.wait_for_owner("home", &of, None, why, 5).await?);
+    assert_eq!(store.wish("home", &of.task).await?, None);
+    desk.take_up(&of.task).await?;
+    assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
     Ok(())
 }
 

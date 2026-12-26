@@ -216,11 +216,12 @@ test("an accepted phase promises no next worker for what still waits there", asy
   await expect(page.getByText("Waiting for the next worker")).toHaveCount(0);
 });
 
-test("what an earlier worker marked as handled stands before Continue, whole, until a result is accepted", async ({ page, orchard }) => {
+test("what an earlier worker marked as handled is under the details of Continue, whole, until a result is accepted", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.waiting = [{ id: "m-2", kind: "decision", text: "Which counts?\n\nThe note", at: new Date().toISOString() }];
   phase.takenUp = [{ id: "m-1", kind: "note", text: "1. Ring the bell.\n2. Only once.", at: new Date().toISOString() }];
   await orchard.open("tasks/t-drafts");
+  await page.getByRole("region", { name: "Continue Build" }).getByText("Details", { exact: true }).click();
   const taken = page.locator("section", { has: page.getByRole("heading", { name: "The next worker can also read this" }) }).last();
   await expect(taken.getByRole("listitem").filter({ hasText: "Only once." }).last()).toBeVisible();
   await expect(taken).not.toContainText("Which counts?");
@@ -236,7 +237,7 @@ test("what an earlier worker marked as handled stands before Continue, whole, un
   await expect(page.getByRole("heading", { name: "The next worker gets this first" })).toBeVisible();
 });
 
-test("every tap that starts an agent says if nobody can tell who is signed in", async ({ page, orchard }) => {
+test("the account and the Lead say if nobody can tell who is signed in, and a start notices when that changes", async ({ page, orchard }) => {
   const { mock } = orchard;
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
   mock.project("prj-pack").lead!.accountId = "acc-codex";
@@ -244,29 +245,14 @@ test("every tap that starts an agent says if nobody can tell who is signed in", 
 
   await orchard.open("tasks/t-logs");
   const start = main.getByRole("region", { name: "Start Build" });
-  await start.getByRole("radio", { name: "Claude Code" }).check();
-  await expect(start).toContainText("Your Claude plan.");
-  await expect(start).not.toContainText("cannot tell who is signed in");
-  await start.getByRole("radio", { name: "Codex" }).check();
-  await expect(start).toContainText(whoever);
   // A tool that names the person can stop doing so while the owner reads.
-  await start.getByRole("radio", { name: "Claude Code" }).check();
+  await start.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
   mock.world.accounts.find((one) => one.id === "acc-claude")!.runsAs = whoever.replace("Codex", "Claude Code");
   mock.changed();
   await expect(dock(page)).toContainText("Changed while you were here: who is signed in to Claude Code");
-  await expect(start).toContainText("Orchard cannot tell who is signed in to Claude Code");
 
-  await page.goto(`${orchard.url}#/tasks/t-names`);
-  mock.phase("t-names-build")[0].status = "stopped";
-  mock.changed(["t-names"]);
-  const again = main.getByRole("region", { name: "Continue Build" });
-  await again.getByText(/^With /).click();
-  await again.getByRole("radio", { name: "Codex" }).check();
-  await expect(again).toContainText(whoever);
-
-  await page.goto(`${orchard.url}#/tasks/t-council`);
-  await main.getByText("Ask the Lead instead").click();
-  await expect(main.getByRole("article", { name: /Is a change to a public contract/ })).toContainText(whoever);
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) })).toContainText(whoever);
   await page.goto(`${orchard.url}#/projects/prj-pack/lead`);
   await expect(main.getByText(whoever)).toBeVisible();
   await audit(page);

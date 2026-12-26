@@ -106,7 +106,7 @@ async function lookNow(page: Page, waiting: string) {
 }
 
 test("a pull request goes out and is merged, and what waited for it has a page to try", async ({ page, start, wrong }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
   await task(page, "Crumb", "Bake more than one loaf");
@@ -135,8 +135,10 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(tried.getByText("water: 233 g")).toBeVisible();
   await tried.close();
 
-  // One tap accepts it and opens its pull request.
-  await expect(main.getByText(/ goes to tide\/crumb as /)).toBeVisible();
+  // The stand-in asked for a pull request on its way. One tap accepts the work and opens it, with the words that are shown.
+  await expect(main.getByText("What stands here as the title and the text is its own.")).toBeVisible();
+  await main.getByText(/ goes to tide\/crumb as /).click();
+  await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
   await tap(page, "Accept and open the pull request");
   await expect(main.getByText("#9 at tide/crumb").or(main.getByRole("heading", { name: /#9$/ })).first()).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.

@@ -20,6 +20,7 @@ import { ChangesRow } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 import { Window } from "./TaskBar.tsx";
+import { Wishes } from "./Wish.tsx";
 
 /** What follows the owner's yes: the pull request, what happens to it there, and that it is merged. */
 export function Sent({ at, view, artifacts, looking, look }: {
@@ -30,6 +31,7 @@ export function Sent({ at, view, artifacts, looking, look }: {
   const sent = task.pullRequest?.state === "opened" ? task.pullRequest : undefined;
   return (
     <>
+      {looking === undefined && <Wishes task={task} />}
       {at === "merged" && phase?.result && <Said plain by="What the worker says it made"><Doc text={phase.result.summary} top={3} /></Said>}
       {at !== "pull-request" && sent && <There sent={sent} phase={phase} view={view} artifacts={artifacts} />}
       {/* Without a repository there is no step for one, so this one says where to name it. */}

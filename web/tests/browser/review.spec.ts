@@ -245,7 +245,7 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   Object.assign(phase.run!, { endedAt: "2026-12-24T10:00:00Z", ending: "stopped" });
   phase.status = "stopped";
   mock.changed([task.id], [task.projectId]);
-  await page.getByText(/^With /).click();
+  await page.getByRole("region", { name: /^Continue/ }).getByRole("button", { name: "Change", exact: true }).click();
   await expect(page.getByRole("radio", { name: /^Codex through t3-code An agent through a plugin works outside/ })).toBeDisabled();
 
   mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };

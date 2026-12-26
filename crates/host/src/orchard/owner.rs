@@ -435,6 +435,8 @@ impl Orchard {
                 ..becomes
             });
         }
+        shown.wish = self.wish_on_page(&view, &project).await?;
+        shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
         self.with_artifacts(shown).await
     }
 
@@ -803,6 +805,19 @@ impl OwnerDesk for Orchard {
 
     async fn end_rules(&self, owner: &str, project: &str, end: EndRules) -> Reply<Rules> {
         self.stop_rules(owner, project, end).await
+    }
+
+    async fn may_create(&self, project: &str) -> Reply<MayCreate> {
+        self.show_may_create(project).await
+    }
+
+    async fn set_may_create(
+        &self,
+        owner: &str,
+        project: &str,
+        set: SetMayCreate,
+    ) -> Reply<MayCreate> {
+        self.keep_may_create(owner, project, set).await
     }
 
     async fn panel(&self, address: &str) -> Reply<String> {
@@ -1279,6 +1294,7 @@ impl OwnerDesk for Orchard {
         };
         // This also wakes what starts by itself.
         self.changed();
+        self.create_soon();
         self.full_project(project).await
     }
 
@@ -1876,12 +1892,15 @@ impl OwnerDesk for Orchard {
         mut decision: ResultDecision,
     ) -> Reply<Task> {
         let task = self.task_of(phase).await?;
-        match decision.sends.take() {
-            None => self.decide(owner, phase, decision).await?,
+        let done = match decision.sends.take() {
+            None => self.decide(owner, phase, decision).await,
             Some(then) => {
-                (self.accept_and_send(owner, (&task, phase), decision, then)).await?;
+                (self.accept_and_send(owner, (&task, phase), decision, then)).await
             }
-        }
+        };
+        // Only now, or a right to open could send it before the owner's own words are on record.
+        self.create_soon();
+        done?;
         self.full_task(&task).await
     }
 
@@ -2413,6 +2432,21 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn decline_wish(&self, owner: &str, task: &str, no: DeclineWish) -> Reply<Task> {
+        self.decline_a_wish(owner, task, no).await?;
+        self.full_task(task).await
+    }
+
+    async fn put_wish_away(&self, owner: &str, task: &str, away: PutWishAway) -> Reply<Task> {
+        self.put_a_wish_away(owner, task, away).await?;
+        self.full_task(task).await
+    }
+
+    async fn let_rule_count(&self, owner: &str, task: &str, again: LetRuleCount) -> Reply<Task> {
+        self.let_the_rule_count(owner, task, again).await?;
+        self.full_task(task).await
+    }
+
     async fn leave_out(&self, owner: &str, task: &str, leave: LeaveOut) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let shown = store::Rest {
@@ -2424,6 +2458,8 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &leave.request_id);
         did(self.store.leave_out(tap, task, &shown).await?)?;
         self.changed();
+        // With that all of the task can be accepted.
+        self.create_soon();
         self.full_task(task).await
     }
 

@@ -162,7 +162,8 @@ test("the page asks once more after a limit started again, whatever is drawn mea
   left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 41 }] });
   // The limit has started again by then, and the Host asks the tool only a minute after it last did.
   await page.clock.fastForward(9000);
-  await card.getByRole("radio", { name: /Claude Code/ }).check();
+  // It has no models, so this asks for nothing. An answer would set the page's clock back.
+  await card.getByRole("radio", { name: /Stand-in/ }).check();
   await expect(line).toContainText("Weekly 42% left");
   await page.clock.runFor(12_000);
   await expect(line).toContainText("Weekly 41% left");
