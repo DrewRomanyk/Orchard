@@ -112,8 +112,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
   await task(page, "Crumb", "Bake more than one loaf");
-  await tap(page, "Open a pull request…");
-  await tap(page, "Send it to tide/crumb");
+  await tap(page, "Open pull request");
   await expect(main.getByText("#8 at tide/crumb")).toBeVisible();
   await main.getByRole("link", { name: "Bake more than one loaf" }).click();
   const panel = page.frameLocator("iframe[data-shown]");
@@ -138,7 +137,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(tried.getByText("water: 233 g")).toBeVisible();
   await tried.close();
   // The stand-in asked for a pull request on its way. That is no row before all of it is accepted.
-  await expect(main.getByRole("group", { name: "Asked for" })).toContainText("You decide once everything of the task is accepted.");
+  await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("Waits for your tap once the task is accepted.");
   const accept = async () => {
     // A check can end while the result is on screen, and then the page asks to read that first.
     const [yes, read] = [page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ }), page.getByRole("button", { name: "I read what changed" })];
@@ -158,9 +157,8 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   }
   await go("needs-you");
   await main.getByRole("link", { name: /^Pull request: / }).click();
-  await tap(page, "Open a pull request…");
   await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
-  await tap(page, "Send it to tide/crumb");
+  await tap(page, "Open pull request");
   await expect(main.getByText("#9 at tide/crumb")).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
@@ -171,9 +169,8 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "Crumb" }).click();
   await main.getByRole("link", { name: "Review a pull request" }).click();
-  await page.getByLabel("Link to the pull request").fill("https://github.com/tide/crumb/pull/7");
-  await tap(page, "Look at it");
+  await page.getByLabel("Pull request link").fill("https://github.com/tide/crumb/pull/7");
   await page.getByRole("radio", { name: /^Stand-in/ }).check();
-  await tap(page, "Start the review of #7 with Stand-in");
+  await tap(page, "Review #7 with Stand-in");
   await expect(main.getByText("100 grams show as 4 oz and not as 3.5 oz")).toBeVisible();
 });

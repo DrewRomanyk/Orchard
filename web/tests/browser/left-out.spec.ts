@@ -41,8 +41,8 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(left).toContainText("No agent did Review. Drew went on without it");
   await expect(left.getByRole("heading")).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { rest: { publication: 1, resultId: task.phaseDetails[0]!.result!.id, phaseIds: ["t-index-review"] } } });
-  // Above the title, in its own part, and on the card for a pull request.
-  await expect(page.getByText("accepted, without Review")).toHaveCount(3);
+  // Above the title and in its own part.
+  await expect(page.getByText("accepted, without Review")).toHaveCount(2);
   await expect(page.locator("#phase-t-index-review")).toContainText("Left out by you");
   await audit(page);
 
@@ -53,15 +53,13 @@ test("the owner goes on without a review, and it is said wherever the task count
   await page.getByText(NAME).click();
   await part.getByRole("button", { name: NAME }).click();
   const card = page.getByRole("region", { name: "Pull request" });
-  await expect(card).toContainText("This task is accepted, without Review.");
-  await card.getByRole("button", { name: "Open a pull request…" }).click();
+  await expect(card).toContainText("Accepted, without Review.");
   const proposed = await card.getByLabel("Text", { exact: true }).inputValue();
-  await expect(card).toContainText("You accepted it, without Review. The text says so.");
   await card.getByLabel("Text", { exact: true }).fill("Mine");
-  await expect(card).toContainText("The text does not say so.");
+  await expect(card).toContainText("Not noted in the text.");
   await card.getByLabel("Text", { exact: true }).fill(proposed);
   await expect(card.getByLabel("Text", { exact: true })).toHaveValue(/\*\*Not done:\*\* Review\. The owner went on without them\./);
-  await card.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await card.getByRole("button", { name: "Open pull request" }).click();
   await expect(left).toContainText("So you cannot bring it back");
   await expect(left.getByRole("button")).toHaveCount(0);
 });

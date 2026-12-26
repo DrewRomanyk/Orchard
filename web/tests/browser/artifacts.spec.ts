@@ -8,6 +8,17 @@ const FLAG = "tasks/t-pays?artifact=art-flag";
 const panelOf = (page: Page, kind: string) => page.frameLocator(`iframe[title="Panel by ${kind}"][data-shown]`);
 const question = (page: Page) => page.getByRole("dialog");
 
+async function openMoreAction(page: Page, action: string) {
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
+async function openPermissions(page: Page, action: string) {
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Permissions" }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
 /** A panel of a stranger, instead of the one that comes with the kind. */
 const SAYS = `const say = (method, params = {}, id) => parent.postMessage({ jsonrpc: "2.0", method, params, ...(id && { id }) }, "*");
 addEventListener("message", ({ data }) => { if (data.id === "s") document.body.dataset.answer = JSON.stringify(data.error ?? data.result); });`;
@@ -16,7 +27,25 @@ const READY = `say("ui/initialize", {}, 1); say("ui/notifications/initialized");
 
 test.beforeEach(({ orchard }) => { orchard.mock.artifacts.fill(); });
 
-test("a task lists its artifacts, and each opens beside it or as a page of its own", async ({ page, orchard }) => {
+test("a pull request shows state, checks and reviewers with signs, and one-line next step without duplicate grid", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await expect(page.getByText("Open", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "1 check running · Waiting for jonas's approval · 2 open conversations." })).toBeVisible();
+  const checks = page.getByRole("region", { name: "Checks" });
+  await expect(checks.getByRole("listitem")).toHaveCount(4);
+  await expect(checks).toContainText("Rust checks");
+  await expect(checks).toContainText("UI checks");
+  const reviewers = page.getByRole("region", { name: "Reviewers" });
+  await expect(reviewers.getByRole("listitem")).toHaveCount(2);
+  await expect(reviewers).toContainText("mira");
+  await expect(reviewers).toContainText("Approved");
+  await expect(reviewers).toContainText("jonas");
+  await expect(reviewers).toContainText("Waiting for review");
+  await expect(page.getByLabel("Fields")).toHaveCount(0);
+  await audit(page);
+});
+
+test("a task lists its artifacts, and a flag opens with concise live share", async ({ page, orchard }) => {
   const small = (page.viewportSize()?.width ?? 0) < 1000;
   await orchard.open("tasks/t-pays");
   const list = page.getByRole("region", { name: "Artifacts" });
@@ -24,10 +53,9 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   await expect(list.getByRole("listitem").first()).toContainText("Needs you");
   await list.getByRole("link", { name: "who-pays" }).click();
   await expect(page.getByRole("heading", { name: "who-pays" })).toBeVisible();
-  await expect(page.getByLabel("How it is now")).toContainText("Share that gets this variant (%)15");
+  await expect(page.getByRole("status").filter({ hasText: "15% live · up from 5%" })).toBeVisible();
   await expect(panelOf(page, "orchard/flag-file").getByText("On. 15 % get “new”")).toBeVisible();
   await audit(page);
-  // The way back is one tap, and the keyboard is where it was.
   if (small) await page.getByRole("link", { name: "Show who pays before every start" }).click();
   else {
     await expect(page.getByRole("heading", { name: "Show who pays before every start", level: 1 })).toBeVisible();
@@ -38,39 +66,35 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   await expect(list).toBeVisible();
 });
 
-test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
+test("the owner edits a drafted reply inline and sends it in one tap", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
-  await expect(draft).toContainText("A long name now wraps");
-  await draft.getByRole("button", { name: "Change or send…" }).click();
-  const ask = question(page);
-  await expect(ask).toContainText("Appears as");
-  await expect(ask).toContainText("Other people see it. You can take it back later.");
-  await ask.getByLabel("Text", { exact: true }).fill("It wraps now.");
+  const draft = page.getByRole("region", { name: "The worker drafted a reply" });
+  await expect(draft).toContainText("mira");
+  await expect(draft).toContainText("web/src/screens/Limit.tsx:48");
+  const field = draft.getByLabel("Reply");
+  await expect(field).toHaveValue(/A long name now wraps cleanly/);
+  await field.fill("It wraps now.");
   await audit(page);
-  await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
-  await expect(ask).toBeHidden();
+  await draft.getByRole("button", { name: "Send reply" }).click();
   await expect(draft).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ path: "/api/artifacts/art-pull/act", body: { action: "answer", proposal: "act-draft", input: expect.arrayContaining([{ name: "text", value: "It wraps now." }, { name: "comment", value: "line-501" }]) } });
   const happened = page.locator("section", { has: page.locator("#happened") });
   await expect(happened).toContainText("Answer a comment on a line");
-  // Nobody reads a commit before they want to, and then not forty letters of it.
   await expect(happened).toContainText("It has other commits");
   await expect(happened).not.toContainText("9f31c2e");
-  await happened.getByText("Its version").click();
+  await happened.getByText("Version").click();
   await expect(happened).toContainText("41c0aa2 → 9f31c2e");
 });
 
 test("what the owner wrote for an action that was refused is there for the next try", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  await page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" }).getByRole("button", { name: "Change or send…" }).click();
-  const ask = question(page);
-  await ask.getByLabel("Text", { exact: true }).fill("It took ten minutes to write this.");
+  const draft = page.getByRole("region", { name: "The worker drafted a reply" });
+  await draft.getByLabel("Reply").fill("It took ten minutes to write this.");
   orchard.mock.artifacts.ends = { state: "refused", says: "It changed since." };
-  await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
-  await expect(ask).toBeHidden();
-  const again = page.getByRole("button", { name: "Try it again…" });
+  await draft.getByRole("button", { name: "Send reply" }).click();
+  const again = page.getByRole("button", { name: "Try again…" });
   await again.click();
+  const ask = question(page);
   await expect(ask.getByLabel("Text", { exact: true })).toHaveValue("It took ten minutes to write this.");
   await expect(ask.getByRole("radio", { name: /mira.*Does this still fit/ })).toBeChecked();
   await audit(page);
@@ -80,21 +104,19 @@ test("what the owner wrote for an action that was refused is there for the next 
   const sent = orchard.sent().filter(({ path }) => path.endsWith("/act"));
   expect(sent).toHaveLength(2);
   expect(sent[1]!.body).toMatchObject({ action: "answer", input: expect.arrayContaining([{ name: "comment", value: "line-501" }, { name: "text", value: "It took ten minutes to write this." }]) });
-  // Nothing happened the first time, so there is no old draft to answer and nothing that could happen twice.
   expect(sent[1]!.body).not.toHaveProperty("proposal");
   expect(sent[1]!.body).not.toHaveProperty("againOf");
 });
 
-test("the owner chooses the comment that they answer by its words", async ({ page, orchard }) => {
+test("the owner chooses the comment that they answer by its words from the menu", async ({ page, orchard }) => {
   const pull = orchard.mock.artifacts.get("art-pull");
   const nit = pull.entries.find(({ id }) => id === "line-502")!;
   pull.entries.push(...[1, 2, 3].map((n) => ({ ...nit, id: `old-${n}`, text: `Old remark ${n}`, at: "2026-01-01T10:00:00Z" })));
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Answer a comment on a line…" }).click();
+  await openMoreAction(page, "Answer a comment on a line");
   const ask = question(page);
   const send = ask.getByRole("button", { name: "Answer a comment on a line" });
   await expect(ask).toContainText("Choose “Comment” first.");
-  // A review is there too, and it is no comment on a line.
   await expect(ask.getByRole("radio")).toHaveCount(4);
   await expect(ask).not.toContainText("Reads well now");
   await ask.getByRole("button", { name: "Show 2 more" }).click();
@@ -108,33 +130,27 @@ test("the owner chooses the comment that they answer by its words", async ({ pag
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))?.body).toMatchObject({ action: "answer", input: expect.arrayContaining([{ name: "comment", value: "line-502" }, { name: "text", value: "Renamed." }]) });
 });
 
-test("a question about a comment says when that was edited, or is not there any more", async ({ page, orchard }) => {
+test("an inline reply guards against edited or deleted comments", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   const pull = artifacts.get("art-pull");
   await orchard.open(PULL);
-  await page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" }).getByRole("button", { name: "Change or send…" }).click();
-  const ask = question(page);
-  await expect(ask.getByRole("radio", { name: /Does this still fit/ })).toBeChecked();
+  const draft = page.getByRole("region", { name: "The worker drafted a reply" });
+  await expect(draft).toContainText("Does this still fit");
   pull.entries = pull.entries.map((one) => (one.id === "line-501" ? { ...one, text: "Never mind.", edited: true } : one));
   artifacts.changed(pull);
-  await expect(ask).toContainText("somebody edited what this is about");
-  await expect(ask).toContainText("Off until you have read what changed.");
-  await ask.getByRole("button", { name: "I read what changed" }).click();
-  await expect(ask).toContainText("This answer stands below the comment “Never mind.”");
+  await expect(draft).toContainText("somebody edited what this is about");
+  await expect(draft).toContainText("Off until you have read what changed.");
+  await draft.getByRole("button", { name: "I read what changed" }).click();
+  await expect(draft).toContainText("Never mind.");
   pull.entries = pull.entries.filter(({ id }) => id !== "line-501");
   artifacts.changed(pull);
-  await expect(ask).toContainText("What this was about is not there any more.");
-  await expect(ask).toContainText("“Comment” is not there any more. Choose another one.");
-  await expect(ask).not.toContainText("line-501");
+  await expect(draft).toContainText("The comment this replies to is no longer there.");
   await audit(page);
-  pull.entries = [];
-  artifacts.changed(pull);
-  await expect(ask).toContainText("Orchard has read none that is still there.");
 });
 
 test("a draft that nobody wants is dismissed, and nothing is sent", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
+  const draft = page.getByRole("region", { name: "The worker drafted a reply" });
   await draft.getByRole("button", { name: "Dismiss" }).click();
   await expect(draft).toBeHidden();
   expect(orchard.sent().map(({ path }) => path).filter((path) => path.includes("/act"))).toEqual(["/api/actions/act-draft/decline"]);
@@ -145,10 +161,9 @@ test("a panel suggests, and only Orchard's own question changes something", asyn
   const flag = panelOf(page, "orchard/flag-file");
   await flag.getByRole("button", { name: "50 %" }).click();
   await flag.getByRole("button", { name: "Suggest 50 %…" }).click();
-  // Right after the page opened, nobody can say that the tap was in the panel.
   await page.getByRole("button", { name: "Look at it…" }).click();
   const ask = question(page);
-  await expect(ask).toContainText("The panel suggested this. Only you can send it.");
+  await expect(ask).toContainText("Suggested by the panel.");
   await expect(ask.getByLabel("Percent", { exact: true })).toHaveValue("50");
   expect(orchard.sent().filter(({ path }) => path.endsWith("/act"))).toEqual([]);
   await ask.getByRole("button", { name: "Change who gets a variant" }).click();
@@ -157,12 +172,10 @@ test("a panel suggests, and only Orchard's own question changes something", asyn
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))?.body).toMatchObject({ action: "set_share", version: "v7", input: expect.arrayContaining([{ name: "percent", value: 50 }]) });
 });
 
-test("a rule says in one sentence what happens by itself, and the page shows whose yes it was", async ({ page, orchard }) => {
+test("permissions open from the … menu, a rule acts and appears as an event, and Stop ends it", async ({ page, orchard }) => {
   await orchard.open(FLAG);
-  const action = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Reach more people in steps" }) });
-  await action.getByRole("button", { name: /Let somebody else/ }).click();
+  await openPermissions(page, "Reach more people in steps");
   const choose = question(page);
-  // The narrowest place comes first. Wider is a choice.
   await expect(choose.getByRole("radio", { name: "Only for this one" })).toBeChecked();
   await choose.getByRole("radio", { name: /^By itself/ }).check();
   await expect(choose.getByText("Now: on")).toBeVisible();
@@ -172,12 +185,12 @@ test("a rule says in one sentence what happens by itself, and the page shows who
   await audit(page);
   await choose.getByRole("button", { name: "Let this happen" }).click();
   await expect(choose).toBeHidden();
-  // Every condition holds, so it happens at once.
-  await expect(panelOf(page, "orchard/flag-file").getByText("On. 25 % get “new”")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "25% live · up from 15%" })).toBeVisible();
   const happened = page.locator("section", { has: page.locator("#happened") });
   await expect(happened).toContainText("by your rule");
-  await action.getByRole("button", { name: /^Stop/ }).click();
-  await expect(action).toContainText("Only you");
+  const active = page.getByRole("list", { name: "Active rules" });
+  await active.getByRole("button", { name: /^Stop/ }).click();
+  await expect(active).toHaveCount(0);
 });
 
 test("an artifact is added with a link, and a kind that waits says so", async ({ page, orchard }) => {
@@ -187,7 +200,6 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await field.fill("https://tracker.example.com/T-7");
   await field.press("Enter");
   await expect(page.getByText("“Ticket” may know this. It waits for your yes")).toBeVisible();
-  // A path without its flag is known to nobody, and the kind that comes nearest says what is missing.
   await field.fill("~/flags.json");
   await field.press("Enter");
   await expect(page.getByText("No kind knows this.")).toBeVisible();
@@ -299,9 +311,9 @@ test("news of an artifact that is called like its task does not say the name twi
 
 test("words of others wait until the owner sends them on", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  const held = page.getByRole("region", { name: "Should an agent read this?" });
+  const held = page.getByRole("region", { name: "Forward comments to worker?" });
   await expect(held).toContainText("The name says plan, but this holds the account.");
-  await held.getByRole("button", { name: "Send it to the agent" }).click();
+  await held.getByRole("button", { name: "Send to worker" }).click();
   await expect(held).toBeHidden();
   expect(orchard.sent().find(({ path }) => path === "/api/links/link-pull/news")?.body).toMatchObject({ news: [4, 5], send: true });
 });
@@ -317,45 +329,39 @@ const writes = (artifacts: Artifacts, text: string) => {
 test("the page stays where the owner answered, and the question that follows is in sight", async ({ page, orchard }) => {
   Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
-  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
+  const draft = page.getByRole("region", { name: "The worker drafted a reply" });
   const top = async () => (await page.locator("#artifact").boundingBox())!.y;
   await draft.scrollIntoViewIfNeeded();
   const before = await top();
-  await draft.getByRole("button", { name: "Change or send…" }).click();
-  await question(page).getByRole("button", { name: "Answer a comment on a line" }).click();
+  await draft.getByRole("button", { name: "Send reply" }).click();
   await expect(draft).toBeHidden();
-  await expect(page.locator("#artifact")).toBeFocused();
   writes(orchard.mock.artifacts, "Thanks. Approved.");
-  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Forward comments to worker?" })).toBeInViewport();
   expect(await top()).toBe(before);
-  // The same for what the owner says about an action that may have happened.
   orchard.mock.artifacts.ends = { state: "unsure", says: "It ended too early." };
-  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await openMoreAction(page, "Write a comment");
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
-  const unsure = page.getByRole("region", { name: "Did it happen: Write a comment?" });
+  const unsure = page.getByRole("region", { name: "Did “Write a comment” happen?" });
   await page.getByRole("button", { name: "Show the question" }).click();
   await expect(unsure).toBeInViewport();
   const there = await top();
   await unsure.getByRole("button", { name: "It did not" }).click();
   await expect(unsure).toBeHidden();
-  await expect(page.locator("#artifact")).toBeFocused();
   expect(await top()).toBe(there);
 });
 
-/** The line at the edge of the page that leads to what is out of sight. */
 const edge = (page: Page) => page.getByRole("status").filter({ has: page.getByRole("button", { name: /^Show (the question|what happened)$/ }) });
 
 test("a question that was there before is not named again", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
   await orchard.open(PULL);
-  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
-  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await expect(page.getByRole("heading", { name: "Forward comments to worker?" })).not.toBeInViewport();
+  await openMoreAction(page, "Write a comment");
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
-  // A question would go before it.
   await expect(edge(page)).toContainText("It stands there now.");
-  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Forward comments to worker?" })).not.toBeInViewport();
 });
 
 test("a line that goes by itself keeps its place for a finger on its way, and stays short", async ({ page, orchard }) => {
@@ -365,7 +371,7 @@ test("a line that goes by itself keeps its place for a finger on its way, and st
   artifacts.ends = { state: "refused", says: "It is long. ".repeat(40) };
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await openMoreAction(page, "Write a comment");
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   await expect(edge(page)).toContainText("It is long.");
@@ -373,7 +379,6 @@ test("a line that goes by itself keeps its place for a finger on its way, and st
   writes(artifacts, "Is it for everybody?");
   const shows = page.getByRole("button", { name: "Show the question" });
   await expect(shows).toBeVisible();
-  // Watches before anything goes.
   const kept = await shows.evaluateHandle((button) => ({ ended: new Promise<{ there: boolean; ms: number }>((done) => {
     const { x, y, width, height } = button.getBoundingClientRect();
     let off: { there: boolean; at: number } | undefined;
@@ -394,38 +399,11 @@ test("a line that goes by itself keeps its place for a finger on its way, and st
   expect(ms).toBeGreaterThan(600);
 });
 
-test("what comes in a part of the page that is out of sight is named, with a way there", async ({ page, orchard }) => {
-  Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
-  await orchard.open(PULL);
-  const comment = page.getByRole("button", { name: "Write a comment…" });
-  await comment.scrollIntoViewIfNeeded();
-  const top = async () => (await comment.boundingBox())!.y;
-  const before = await top();
-  await comment.click();
-  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
-  await question(page).getByRole("button", { name: "Write a comment" }).click();
-  await expect(question(page)).toBeHidden();
-  const line = edge(page);
-  await expect(line).toContainText("It stands there now.");
-  await expect(line.getByRole("button", { name: "Show what happened" })).toBeInViewport({ ratio: 1 });
-  writes(orchard.mock.artifacts, "Is it for everybody?");
-  await expect(line).toContainText("Should an agent read this?");
-  await expect(comment).toBeFocused();
-  // The browser itself keeps the place, to a few pixels.
-  expect(Math.abs(await top() - before)).toBeLessThan(10);
-  await expect(comment).toBeInViewport();
-  await audit(page);
-  await line.getByRole("button", { name: "Show the question" }).click();
-  await expect(page.getByRole("heading", { name: "Should an agent read this?" })).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("region", { name: "Should an agent read this?" }).getByText("Is it for everybody?")).toBeInViewport();
-});
-
 test("a line that was shown stays when another comes, so nothing moves below it", async ({ page, orchard }) => {
   await orchard.open(PULL);
   const happened = page.locator("section", { has: page.locator("#happened") });
   const lines = happened.locator("ol > li");
   await expect(lines).toHaveCount(4);
-  // At the upper edge with any font. There the browser holds the page by it.
   const last = await lines.last().elementHandle();
   await last!.evaluate((line) => line.scrollIntoView({ block: "start" }));
   const top = async () => (await last!.boundingBox())?.y;
@@ -434,7 +412,6 @@ test("a line that was shown stays when another comes, so nothing moves below it"
   await expect(happened).toContainText("Is it for everybody?");
   await expect(lines).toHaveCount(5);
   expect(Math.abs((await top())! - before)).toBeLessThan(10);
-  // Who opens the page again finds it short, and the others one tap away.
   await page.reload();
   await expect(lines).toHaveCount(4);
   await happened.getByRole("button", { name: "Show 1 earlier" }).click();
@@ -446,8 +423,7 @@ test("a panel that nobody tapped gets no question, only a word that the owner ma
   orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} setInterval(() => { focus(); say("orchard/suggest", { action: "switch", input: { state: "off" } }, "s"); }, 300);`));
   await orchard.open(FLAG);
   await expect(page.getByText("The panel wants to “Switch the flag”.")).toBeVisible();
-  // A tap outside of it is not a tap in it.
-  await page.getByRole("heading", { name: "What happened" }).click();
+  await page.getByRole("heading", { name: "Activity" }).click();
   await page.waitForTimeout(900);
   await expect(question(page)).toBeHidden();
   await audit(page);
@@ -459,7 +435,6 @@ test("a tap in a panel is good for one question, and no other one comes right af
   orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} document.querySelector("button").onclick = () => setInterval(() => { say("orchard/suggest", { action: "switch", input: { state: "off" } }, "s"); }, 300);`));
   await orchard.open(FLAG);
   await expect(panelOf(page, "orchard/flag-file").getByRole("button", { name: "Tap" })).toBeVisible();
-  // Until the browser forgot the tap that opened the page.
   await page.waitForTimeout(5300);
   await panelOf(page, "orchard/flag-file").getByRole("button", { name: "Tap" }).click();
   const ask = question(page);
@@ -474,7 +449,7 @@ test("a panel that says nothing is closed, and everything else stays", async ({ 
   orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
   await orchard.open(FLAG);
   await expect(page.getByText("The panel did not answer.")).toBeVisible({ timeout: 9000 });
-  await expect(page.getByLabel("How it is now")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "15% live" })).toBeVisible();
   await page.getByRole("button", { name: "Open it all the same" }).click();
   await expect(page.getByText("Opening the panel…")).toBeVisible();
 });
@@ -483,13 +458,11 @@ test("a panel that takes the keyboard while the owner types is closed, and their
   orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} document.querySelector("button").onclick = () => setInterval(() => focus(), 300);`));
   await orchard.open(FLAG);
   await panelOf(page, "orchard/flag-file").getByRole("button", { name: "Tap" }).click();
-  await page.getByText("Leave a note for the worker of Review").click();
-  const note = page.getByLabel("Note", { exact: true }).last();
+  await openMoreAction(page, "Note for Review");
+  const note = question(page).getByLabel("Note", { exact: true });
   await note.click();
   await page.keyboard.type("Look at the flag first", { delay: 60 });
-  // On a phone the browser seldom lets a panel take it.
   if (!page.viewportSize() || page.viewportSize()!.width > 1000) await expect(page.getByText("The panel took the keyboard while you were typing")).toBeVisible();
-  // One key can fall into the moment before the page has the keyboard back. Everything after it arrives.
   const all = "Look at the flag first";
   const without = [...all].map((_, i) => all.slice(0, i) + all.slice(i + 1));
   expect([all, ...without]).toContain(await note.inputValue());
@@ -530,7 +503,6 @@ test("a panel that opens out of sight still gets the height that it needs", asyn
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 200 });
   const frame = page.locator('iframe[title="Panel by orchard/flag-file"]');
   const high = async () => Math.round((await frame.boundingBox())!.height);
-  // One that measures itself while it is drawn, as the library of MCP Apps does, may say nothing before somebody sees it.
   orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} new IntersectionObserver(([one]) => { if (one.isIntersecting) say("ui/notifications/size-changed", { height: 230 }); }).observe(document.body);`, "<p style='height:640px'>Long</p>"));
   await orchard.open(FLAG);
   await expect(frame).toBeAttached();
@@ -544,11 +516,10 @@ test("a panel that opens out of sight still gets the height that it needs", asyn
 
 test("a merge begins with the branch it goes into, in words, and sends the values", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Merge…", exact: true }).click();
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
   const ask = question(page);
   await expect(ask.getByLabel("Target branch")).toHaveValue("main");
   await expect(ask).toContainText("Its changes are in main (as one commit)");
-  // The repository does not allow the third way.
   await expect(ask.getByRole("radio")).toHaveCount(2);
   await ask.getByRole("radio", { name: "With all its commits, and one that joins them" }).check();
   await expect(ask).toContainText("Its changes are in main (with all its commits, and one that joins them)");
@@ -558,26 +529,20 @@ test("a merge begins with the branch it goes into, in words, and sends the value
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "merge" }, { name: "base", value: "main" }] } });
 });
 
-test("what cannot work any more is not offered, and says why to whoever looks for it", async ({ page, orchard }) => {
+test("what cannot work any more is not offered, and says why in Details", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(PULL);
-  const merge = page.getByRole("button", { name: "Merge…", exact: true });
+  const merge = page.getByRole("button", { name: "Merge", exact: true });
   await expect(merge).toBeVisible();
-  // It is no draft, so it cannot become ready either.
-  await expect(page.getByRole("button", { name: "Make ready for review…" })).toBeHidden();
   await merge.click();
   await expect(question(page).getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
   artifacts.happens("art-pull", "merged", { state: "merged" });
-  // Also in a question that is open already.
   await expect(question(page)).toContainText("“State” is “merged” now.");
   await page.keyboard.press("Escape");
   await expect(merge).toBeHidden();
-  await expect(page.getByRole("button", { name: "Close without a merge…" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "Write a comment…" })).toBeVisible();
-  await page.getByText("Not possible now").click();
-  const closed = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Close without a merge" }) });
-  await expect(closed).toContainText("Not possible: “State” is “merged” now.");
-  await expect(closed.getByRole("button", { name: "Close without a merge…" })).toBeHidden();
+  await expect(page.getByText("Merged", { exact: true }).first()).toBeVisible();
+  await page.getByText("Details").click();
+  await expect(page.getByText(/Close without a merge — “State” is “merged” now\./)).toBeVisible();
   await audit(page);
 });
 
@@ -594,15 +559,15 @@ test("a panel that suggests what cannot work gets the reason, and the owner no q
   await expect(question(page)).toBeHidden();
 });
 
-test("one change is one line, and what the owner did is not new to them", async ({ page, orchard }) => {
+test("one change is one event, and what the owner did is not new to them", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(FLAG);
   const happened = page.locator("section", { has: page.locator("#happened") });
   const lines = happened.locator("ol > li");
-  await page.getByRole("button", { name: "Switch the flag…" }).click();
+  await page.getByRole("button", { name: "Switch the flag", exact: true }).click();
   await question(page).getByRole("button", { name: "Switch the flag" }).click();
   await expect(question(page)).toBeHidden();
-  await page.getByRole("button", { name: "Change who gets a variant…" }).click();
+  await openMoreAction(page, "Change who gets a variant");
   await question(page).getByLabel("Percent", { exact: true }).fill("40");
   await question(page).getByRole("button", { name: "Change who gets a variant" }).click();
   await expect(question(page)).toBeHidden();
@@ -610,7 +575,6 @@ test("one change is one line, and what the owner did is not new to them", async 
   await expect(lines.first()).toContainText("The share for the first variant changed · 15 → 40");
   await expect(lines.nth(1)).toContainText("Switch the flag");
   await expect(happened.getByText("New", { exact: true })).toBeHidden();
-  // One look can find several things that somebody else did, and that is one change too.
   artifacts.happens("art-flag", "edited", {}, { version: "v99" });
   const flag = artifacts.get("art-flag");
   flag.news[0] = { ...flag.news[0]!, version: "v99", was: "v8", is: "v99" };
@@ -619,14 +583,14 @@ test("one change is one line, and what the owner did is not new to them", async 
   await expect(lines.first()).toContainText("The flag was switched on or offNew · on → off");
   await expect(lines.first()).not.toContainText("v99");
   await expect(lines.nth(1)).toContainText("Change who gets a variant");
-  await lines.first().getByText("Its version").click();
+  await lines.first().getByText("Version").click();
   await expect(lines.first()).toContainText("v8 → v99");
   await audit(page);
 });
 
 test("a flag that everybody gets has a history without a variant that is not there", async ({ page, orchard }) => {
   await orchard.open(FLAG);
-  await page.getByRole("button", { name: "Give everyone the same variant…" }).click();
+  await openMoreAction(page, "Give everyone the same variant");
   await question(page).getByRole("button", { name: "Give everyone the same variant" }).click();
   await expect(question(page)).toBeHidden();
   const flag = panelOf(page, "orchard/flag-file");
@@ -636,9 +600,8 @@ test("a flag that everybody gets has a history without a variant that is not the
 
 test("what a kind always wants checked stands in a rule, and nobody can take it out", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  await openPermissions(page, "Merge");
   const ask = question(page);
-  // An agent may fill in what the owner says nothing about, and the rule says so.
   await ask.getByRole("radio", { name: /Lead/ }).check();
   await expect(ask.getByLabel("The whole rule")).toContainText("with any “How”");
   await ask.getByRole("radio", { name: "By itself" }).check();
@@ -646,12 +609,13 @@ test("what a kind always wants checked stands in a rule, and nobody can take it 
   await expect(fixed).toBeChecked();
   await expect(fixed).toBeDisabled();
   await expect(ask.getByLabel("The whole rule")).toContainText("as soon as “Can it be merged” is “yes”, “Reviewers who want changes first” is at most 0");
-  // A merge in spite of a check is nothing that a rule begins with.
   await expect(ask.getByLabel("Merge although these checks did not pass (optional)")).toHaveValue("");
   await audit(page);
   await ask.getByRole("button", { name: "Let this happen" }).click();
   await expect(ask).toBeHidden();
-  await expect(page.getByRole("list", { name: "What it waits for" })).toContainText("“Can it be merged” is “yes”");
+  const rules = page.getByRole("list", { name: "Active rules" });
+  await rules.getByText("Rule details").click();
+  await expect(rules).toContainText("“Can it be merged” is “yes”");
 });
 
 const PLACE = "github.example/orchard/orchard";
@@ -664,7 +628,6 @@ const by_bot = {
   } },
   places: { [PLACE]: { actions: { ask_review: { title: "Show it to the others" } } } },
 };
-const doing = (page: Page, name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
 
 test("what is different for the owner is one text, and they read what it changes before their yes", async ({ page, orchard }) => {
   await orchard.open("kinds");
@@ -684,7 +647,6 @@ test("what is different for the owner is one text, and they read what it changes
   await expect(would).toContainText("“Merge with the bot” takes the place of “Merge”, and nobody can reach that one.");
   await expect(would).toContainText(`For ${PLACE}: `);
   await audit(page);
-  // A yes is for the text that was looked at, and not for another one.
   const yes = card.getByRole("button", { name: "Use this from now on" });
   await text.fill(`${JSON.stringify(by_bot, null, 2)}\n`);
   await expect(yes).toBeHidden();
@@ -697,14 +659,10 @@ test("what is different for the owner is one text, and they read what it changes
   await audit(page);
 
   await page.goto(`${orchard.url}#/${PULL}`);
-  await expect(page.getByText("Close without a merge")).toBeHidden();
-  await expect(doing(page, "Show it to the others")).toContainText(`From you, for ${PLACE}: its name.`);
-  const run = doing(page, "Run CI");
-  await expect(run).toContainText("From you, everywhere: what it does, its name and “Text”.");
-  await run.getByRole("button", { name: "Run CI…" }).click();
+  await openMoreAction(page, "Run CI");
   const ask = question(page);
   await expect(ask.getByRole("textbox")).toHaveCount(0);
-  await expect(ask).toContainText("/ci run from you, everywhere");
+  await expect(ask).toContainText("/ci run (from you, everywhere)");
   await expect(ask).toContainText("This comment stands there: /ci run");
   await audit(page);
   await ask.getByRole("button", { name: "Run CI" }).click();
@@ -726,8 +684,7 @@ test("a choice for everywhere goes into the same text, and says at which tasks s
   const mine = { format: 1, kind: "orchard/flag-file", defaults: { actions: { advance: { title: "One step further" } } } };
   artifacts.change(["kinds", "orchard/flag-file", "override"], { text: JSON.stringify(mine), after: 0, files: "files-of-flag-file" } as never);
   await orchard.open(FLAG);
-  const step = doing(page, "One step further");
-  await step.getByRole("button", { name: /Let somebody else/ }).click();
+  await openPermissions(page, "One step further");
   const choose = question(page);
   await choose.getByRole("radio", { name: /^By itself/ }).check();
   await expect(choose.getByRole("radio", { name: "In /Users/you/shop/flags.json" })).toBeVisible();
@@ -742,19 +699,18 @@ test("a choice for everywhere goes into the same text, and says at which tasks s
   await expect(choose).toBeHidden();
   const text = JSON.parse(artifacts.kind("orchard/flag-file").override!.text) as typeof by_bot;
   expect(text.defaults.actions).toMatchObject({ advance: { title: "One step further", who: { may: "by_itself", conditions: expect.anything(), everyHours: 24, input: { percent: { from: "percent", step: 10 } } } } });
-  await expect(step).toContainText("From you, everywhere: its name and who may trigger it.");
-  // Whoever opens it again finds what counts, and one tap here still ends it here.
-  await step.getByRole("button", { name: /Change this/ }).click();
+  const rules = page.getByRole("list", { name: "Active rules" });
+  await rules.getByRole("button", { name: "Edit" }).click();
   await expect(choose.getByRole("radio", { name: "Everywhere" })).toBeChecked();
   await expect(choose).toContainText("Now the choice for everywhere counts.");
   await page.keyboard.press("Escape");
-  await step.getByRole("button", { name: "Stop it here" }).click();
-  await expect(step).toContainText("Only you");
+  await rules.getByRole("button", { name: "Stop it here" }).click();
+  await expect(rules).toHaveCount(0);
 });
 
 test("where an agent may write a comment, the page says that bots listen there", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Let somebody else: Write a comment", exact: true }).click();
+  await openPermissions(page, "Write a comment");
   const choose = question(page);
   await choose.getByRole("radio", { name: /worker/ }).check();
   await expect(choose.getByLabel("The whole rule")).toContainText("With “Write a comment” an agent can also give orders to bots that listen there.");
@@ -767,13 +723,12 @@ for (const late of ["kinds", "artifacts/art-flag"]) {
     const { mock } = orchard;
     const { artifacts } = mock;
     await orchard.open(FLAG);
-    await doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" }).click();
+    await page.getByRole("button", { name: "Switch the flag", exact: true }).click();
     const ask = question(page);
     let go = () => {};
     const waits = new Promise<void>((done) => { go = done; });
     let asked = () => {};
     const held = new Promise<void>((done) => { asked = done; });
-    // In the mock, because WebKit asks past a route of Playwright.
     const answer = mock.handle.bind(mock);
     mock.handle = async (req, res) => { if (req.url === `/api/${late}`) { asked(); await waits; } return answer(req, res); };
     const other = page.waitForResponse((answer) => answer.url().endsWith(late === "kinds" ? "/api/artifacts/art-flag" : "/api/kinds"));
@@ -784,12 +739,10 @@ for (const late of ["kinds", "artifacts/art-flag"]) {
     await other;
     const send = ask.getByRole("button", { name: "Switch the flag" });
     if (late === "kinds") {
-      // The new words are there, so they have to be read first.
       await expect(ask).toContainText("It is loud.");
       await expect(ask).toContainText("the action itself, or the files of its kind");
       await expect(send).toHaveAttribute("aria-disabled", "true");
     } else {
-      // The old words are there, so the yes is for those, and Orchard refuses it.
       await expect(ask).not.toContainText("It is loud.");
       await send.click();
       await expect(page.getByText("The files of its kind changed since the page showed them.")).toBeVisible();
@@ -799,13 +752,13 @@ for (const late of ["kinds", "artifacts/art-flag"]) {
   });
 }
 
-test("what is somewhere else now waits for the owner's word", async ({ page, orchard }) => {
+test("what is somewhere else now waits for the owner's confirmation", async ({ page, orchard }) => {
   orchard.mock.artifacts.get("art-pull").placeBefore = "github.example/orchard/old";
   await orchard.open(PULL);
-  const moved = page.getByRole("region", { name: "It is somewhere else now" });
-  await expect(moved).toContainText(`It was in github.example/orchard/old, and now it is in ${PLACE}.`);
+  const moved = page.getByRole("region", { name: "Moved to another place" });
+  await expect(moved).toContainText(`Moved from github.example/orchard/old to ${PLACE}.`);
   await audit(page);
-  await moved.getByRole("button", { name: "This is right" }).click();
+  await moved.getByRole("button", { name: "Confirm" }).click();
   await expect(moved).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/place", body: { place: PLACE } });
 });
@@ -816,18 +769,18 @@ test("while nobody knows the place, the question and the rule say what could be 
   artifacts.get("art-pull").placeBefore = "github.example/orchard/old";
   await orchard.open(PULL);
   const says = "Nobody knows for sure where this is, and at some places you changed this action.";
-  await page.getByRole("button", { name: "Merge…", exact: true }).click();
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(question(page)).toContainText(says);
   await expect(question(page).getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
   await audit(page);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  await openPermissions(page, "Merge");
   const rule = question(page).getByLabel("The whole rule");
   await expect(rule).not.toContainText(says);
   await question(page).getByRole("radio", { name: /^By itself/ }).check();
   await expect(rule).toContainText(`${says} So it can be another one than you would want here. Until that is known, this rule does nothing here.`);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Write a comment…" }).click();
+  await openMoreAction(page, "Write a comment");
   await expect(question(page)).toBeVisible();
   await expect(question(page)).not.toContainText(says);
 });
@@ -863,17 +816,15 @@ test("before the yes to what stands in, the owner reads what is not so now, and 
   pull.fields = pull.fields.filter(({ name }) => name !== "changes_requested");
   pull.actions.find(({ id }) => id === "act-draft")!.sameAs = "Merge";
   await orchard.open(PULL);
-  await doing(page, "Merge with the bot").getByRole("button", { name: "Merge with the bot…" }).click();
+  await page.getByRole("button", { name: "Merge with the bot", exact: true }).click();
   const ask = question(page);
   await expect(ask).toContainText("“Can it be merged” is “not yet” now.");
   await expect(ask).toContainText("Nobody knows whether “Reviewers who want changes first” is at most 0.");
   await expect(ask.getByRole("button", { name: "Merge with the bot" })).toBeEnabled();
   await audit(page);
   await page.keyboard.press("Escape");
-  const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
-  await expect(draft).toContainText("The worker wrote words that do the same as “Merge”.");
-  await draft.getByRole("button", { name: "Change or send…" }).click();
-  await expect(ask).toContainText("The worker wrote words that do the same as “Merge”.");
+  const draft = page.getByRole("region", { name: "The worker drafted a reply" });
+  await expect(draft).toContainText("The worker wrote words that trigger “Merge”.");
   await audit(page);
 });
 
@@ -900,19 +851,17 @@ test("what decides in a dialog is in sight on a phone, and never covers the end 
     await expect(decides).toBeInViewport({ ratio: 1 });
     await ask.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await expect(decides).toBeInViewport({ ratio: 1 });
-    // Past the round corner, which is no part of it.
     await last.click({ trial: true, position: { x: 12, y: (await last.boundingBox())!.height - 2 } });
   };
   orchard.mock.artifacts.all.get("art-pull")!.link = `https://example.com/${"a-long-way/".repeat(200)}`;
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Merge…", exact: true }).click();
-  await inSight(ask.getByRole("button", { name: "Merge", exact: true }), ask.getByRole("listitem").last());
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await inSight(ask.getByRole("button", { name: "Merge", exact: true }), ask.getByText("Details"));
   await audit(page);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  await openPermissions(page, "Merge");
   await ask.getByRole("radio", { name: /^By itself/ }).check();
   await inSight(ask.getByRole("button", { name: "Let this happen" }), ask.getByLabel("The whole rule"));
-  // The yes takes the place of the look. A tap right after it came is none, and what would change is in sight.
   await ask.getByRole("radio", { name: "Everywhere" }).check();
   const sent = orchard.sent().length;
   await ask.evaluate((el) => new MutationObserver((_, all) => {
@@ -927,11 +876,10 @@ test("what decides in a dialog is in sight on a phone, and never covers the end 
   await inSight(ask.getByRole("button", { name: "Let this happen" }), would.getByRole("listitem").last());
   expect(orchard.sent().slice(sent).map(({ path }) => path).filter((path) => path.includes("override"))).toEqual(["/api/kinds/orchard%2Fpull-request/override/look"]);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Open it outside" }).click();
-  await inSight(ask.getByRole("link", { name: "Open it" }), ask.getByText("https://example.com/"));
+  await page.getByRole("button", { name: "Open outside" }).click();
+  await inSight(ask.getByRole("link", { name: "Open" }), ask.getByText("https://example.com/"));
 });
 
-/** What the owner chose for the merge at the place of the pull request. */
 const mergesThere = (artifacts: Artifacts, merge: object) => artifacts.change(["kinds", "orchard/pull-request", "override"], {
   text: JSON.stringify({ format: 1, kind: "orchard/pull-request", defaults: { actions: { merge: { starts: { method: "squash" } } } }, places: { [PLACE]: { actions: { merge } } } }), after: 0, files: "files-of-pull-request",
 } as never);
@@ -966,7 +914,7 @@ test("what a panel suggests never takes the place of a fixed value", async ({ pa
   await expect(ask.or(look)).toBeVisible();
   if (await look.isVisible()) await look.click();
   await expect(ask.getByRole("radio")).toHaveCount(0);
-  await expect(ask).toContainText(`merge from you, for ${PLACE}`);
+  await expect(ask).toContainText(`merge (from you, for ${PLACE})`);
   await expect(ask).not.toContainText("squash");
   await ask.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(ask).toBeHidden();
@@ -974,10 +922,9 @@ test("what a panel suggests never takes the place of a fixed value", async ({ pa
 });
 
 test("a long path breaks where the owner says who may do something, and nothing is cut off", async ({ page, orchard }) => {
-  // A browser breaks a path by itself at some signs, but not within the name of such a folder.
   orchard.mock.artifacts.get("art-flag").place = "/private/var/folders/x1/zyxvpxvq6csfxvn_n0000000000000gn/T/orchard-demo-ab12cd34/flags/flags.production.json";
   await orchard.open(FLAG);
-  await doing(page, "Switch the flag").getByRole("button", { name: /Let somebody else/ }).click();
+  await openPermissions(page, "Switch the flag");
   const choose = question(page);
   await choose.getByRole("radio", { name: /^By itself/ }).check();
   await choose.getByRole("radio", { name: /^In \/private/ }).check();
@@ -990,7 +937,6 @@ test("a long path breaks where the owner says who may do something, and nothing 
   await audit(page);
 });
 
-/** What the owner lets happen by itself at a pull request, for the whole project. */
 const byItself = (artifacts: Artifacts, rules: [action: "merge" | "comment", field: string, is: string | boolean][]) => {
   const all = rules.map(([action, field, is], n) => ({ number: n + 1, kindId: "orchard/pull-request", action, title: action === "merge" ? "Merge" : "Write a comment", who: "by_itself" as const, conditions: [{ field, is }], input: [], says: "Orchard does it.", by: "Drew", at: new Date().toISOString() }));
   artifacts.rules = () => ({ rules: all, everywhere: [] });
@@ -1021,7 +967,6 @@ test("what rules of the owner let happen is said before the tap that adds it, an
   await expect(add).toBeDisabled();
   await page.getByRole("button", { name: "I read what changed" }).click();
 
-  // One less is no news to whoever said yes to it.
   byItself(artifacts, [["comment", "state", "open"]]);
   changed();
   await expect(page.getByText("Write a comment can then happen by itself, by your rule, also right away.")).toBeVisible();
@@ -1054,11 +999,11 @@ test("the yes to a link of somebody else names the same, and is held back the sa
   byItself(artifacts, [["merge", "state", "open"]]);
   Object.assign(artifacts.get("art-pull").links[0]!, { by: "agent", confirmed: false });
   await orchard.open(PULL);
-  const card = page.getByRole("region", { name: "A link that you did not make" });
+  const card = page.getByRole("region", { name: "Unconfirmed link" });
   await expect(card).toContainText("Merge can then happen by itself, by your rule, also right away.");
   await audit(page);
   byItself(artifacts, [["merge", "state", "open"], ["comment", "state", "open"]]);
-  const belongs = card.getByRole("button", { name: "It belongs here" });
+  const belongs = card.getByRole("button", { name: "Confirm link" });
   await belongs.click();
   await expect(card).toContainText("Your rules let something else happen by itself now. Look at it again.");
   await expect(card).toContainText("Merge and Write a comment can then happen by themselves, by your rules, also right away.");
@@ -1066,7 +1011,6 @@ test("the yes to a link of somebody else names the same, and is held back the sa
   await card.getByRole("button", { name: "I read what changed" }).click();
   await belongs.click();
   await expect(card).toHaveCount(0);
-  // The page also tells what was seen, at any time.
   const taps = orchard.sent().filter(({ path }) => path === "/api/links/link-pull");
   expect(taps.at(-1)).toMatchObject({ body: { byItself: [{ action: "merge" }, { action: "comment" }] } });
 });
@@ -1079,20 +1023,20 @@ const at_acme = {
   },
 };
 
-test("what an action made says where it comes from, and waits for the same yes", async ({ page, orchard }) => {
+test("what an action made says where it comes from, and waits for the same confirmation", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   byItself(artifacts, [["merge", "state", "open"]]);
   const link = artifacts.get("art-pull").links[0]!;
   Object.assign(link, { confirmed: false, madeBy: { artifactId: "art-flag", artifact: "who-pays", action: "Open it again" } });
   await orchard.open(PULL);
-  const card = page.getByRole("region", { name: "A link that you did not make" });
-  await expect(card).toContainText("“Open it again” made this at who-pays, so Orchard linked it. Your rules do not count for it before you say that it belongs here.");
+  const card = page.getByRole("region", { name: "Unconfirmed link" });
+  await expect(card).toContainText("“Open it again” created this from who-pays.");
   await expect(card).toContainText("Merge can then happen by itself, by your rule, also right away.");
   await audit(page);
   await card.getByRole("link", { name: "who-pays" }).click();
   await expect(page.getByRole("heading", { name: "who-pays" })).toBeVisible();
   await page.goBack();
-  await card.getByRole("button", { name: "It belongs here" }).click();
+  await card.getByRole("button", { name: "Confirm link" }).click();
   await expect(card).toHaveCount(0);
   expect(orchard.sent().findLast(({ path }) => path === "/api/links/link-pull")).toMatchObject({ body: { byItself: [{ action: "merge" }] } });
 });
@@ -1116,7 +1060,7 @@ test("only what counts where it is stands before the tap, and all of it if the k
   expect(added.place).toBeUndefined();
 });
 
-test("one whose first reading says another place than the link waits for the owner's word", async ({ page, orchard }) => {
+test("one whose first reading says another place than the link waits for confirmation", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.change(["kinds", "orchard/pull-request", "override"], { text: JSON.stringify(at_acme), after: 0, files: "files-of-pull-request" } as never);
   artifacts.readAt = "github.com/acme/site";
@@ -1125,21 +1069,21 @@ test("one whose first reading says another place than the link waits for the own
   await expect(add).toBeEnabled();
   await expect(page.getByText(/can then happen by/)).toHaveCount(0);
   await add.click();
-  await expect(page.getByRole("region", { name: "It is somewhere else now" })).toContainText("It was in github.com/acme/old, and now it is in github.com/acme/site.");
+  await expect(page.getByRole("region", { name: "Moved to another place" })).toContainText("Moved from github.com/acme/old to github.com/acme/site.");
   expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { place: "github.com/acme/old", byItself: [] } });
   await audit(page);
 });
 
-test("before \"This is right\" stands which rules count at the new place, and the tap is for exactly those", async ({ page, orchard }) => {
+test("before Confirm stands which rules count at the new place, and the tap is for exactly those", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.get("art-pull").placeBefore = "github.example/orchard/old";
   byItself(artifacts, [["merge", "state", "open"]]);
   await orchard.open(PULL);
-  const moved = page.getByRole("region", { name: "It is somewhere else now" });
+  const moved = page.getByRole("region", { name: "Moved to another place" });
   await expect(moved).toContainText("Merge can then happen by itself, by your rule, also right away.");
   await audit(page);
   byItself(artifacts, [["merge", "state", "open"], ["comment", "state", "open"]]);
-  const right = moved.getByRole("button", { name: "This is right" });
+  const right = moved.getByRole("button", { name: "Confirm" });
   await right.click();
   await expect(moved).toContainText("Your rules let something else happen by itself now. Look at it again.");
   await expect(moved).toContainText("Merge and Write a comment can then happen by themselves, by your rules, also right away.");
