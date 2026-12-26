@@ -32,6 +32,7 @@
       "accountId": "acc-codex",
       "startsItself": true,
       "status": "working",
+      "isEnding": false,
       "had": 3,
       "needsReview": false,
       "waiting": [],
@@ -66,6 +67,7 @@
       "accountId": "acc-claude",
       "startsItself": false,
       "status": "idle",
+      "isEnding": false,
       "had": 0,
       "needsReview": false,
       "waiting": []

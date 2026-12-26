@@ -511,7 +511,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("a message to an agent whose last run is still cleaned up waits, and is not refused", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const late = page.getByText("Orchard still cleans up after the last run. That takes a moment.");
+  const late = page.getByText("Orchard still cleans up after the last run. That takes a moment. If it takes longer than a minute, the end of its log says what may still run.");
   const one = mock.threads.start({ text: "One", accountId: "acc-codex" });
   mock.threads.reads(one);
   mock.threads.replies(one, "First.");
@@ -520,20 +520,26 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   await orchard.open("threads/h3");
   await field(page).fill("Two");
   await expect(late).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send and start" })).toBeDisabled();
   one.isEnding = false;
   mock.changed([], [], ["h3"]);
   await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
   await expect(late).toHaveCount(0);
 
+  // The owner stopped the Lead, and its run has no end yet.
   const lead = mock.project("prj-pack").lead!;
-  lead.run = { generation: 1, accountId: lead.accountId, startedAt: one.run.startedAt, publication: 0, revision: 0, ending: "finished", endedAt: new Date().toISOString(), closing: true };
+  const run = { generation: 1, accountId: lead.accountId, startedAt: one.run.startedAt, publication: 0, revision: 0 };
+  Object.assign(lead, { status: "stopped", isEnding: true, run });
   mock.changed([], ["prj-pack"]);
   await orchard.open("projects/prj-pack/lead");
   await page.getByLabel("Give the Lead work, or ask it something").fill("Is the review skill too long?");
+  const send = page.getByRole("button", { name: "Send and start the Lead" });
   await expect(late).toBeVisible();
-  const { closing: _, ...run } = lead.run;
-  lead.run = run;
+  await expect(send).toBeDisabled();
+  lead.isEnding = false;
+  Object.assign(run, { ending: "stopped", endedAt: new Date().toISOString() });
   mock.changed([], ["prj-pack"]);
-  await page.getByRole("button", { name: "Send and start the Lead" }).click();
+  await expect(late).toHaveCount(0);
+  await send.click();
   await expect.poll(() => lead.status).toBe("working");
 });

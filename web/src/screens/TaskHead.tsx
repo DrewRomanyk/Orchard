@@ -50,7 +50,7 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
 }
 
 function wordOf(phase: Phase, task: Task): string {
-  if (phase.status === "stopped" && phase.run && isStopping(phase.run)) return "Being stopped";
+  if (phase.status === "stopped" && phase.run && isStopping(phase.run)) return "Told to stop";
   if (phase.status === "result" && phase.result?.offer?.with === "lead") return "With the Lead";
   if (phase.status !== "asks") return phaseWord[phase.status];
   const open = task.requests.filter((r) => r.phaseId === phase.id && r.state === "open");

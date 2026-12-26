@@ -1285,6 +1285,7 @@ pub fn project(
                 store::LeadStatus::Working => LeadStatus::Working,
                 store::LeadStatus::Stopped => LeadStatus::Stopped,
             },
+            is_ending: lead.is_ending,
             had: lead.had,
             needs_review,
             waiting: lead.waiting.iter().map(message).collect(),

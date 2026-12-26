@@ -164,6 +164,8 @@ pub struct LeadView {
     pub starts_itself: bool,
     pub asks: Asks,
     pub status: LeadStatus,
+    /// The last run is over or cut off and not settled, so no other one can start.
+    pub is_ending: bool,
     pub run: Option<RunView>,
     /// The questions it has not handled, oldest first. A next run gets those that are left.
     pub waiting: Vec<MessageView>,
@@ -1277,6 +1279,7 @@ async fn lead(
             LastRun::Never | LastRun::Finished => LeadStatus::Idle,
             LastRun::Limited { .. } | LastRun::Failed { .. } => LeadStatus::Stopped,
         },
+        is_ending: lead.last != LastRun::Working && !lead.settled,
         run: run.as_ref().map(RunView::from).transpose()?,
         had: lead.questions,
         skip,

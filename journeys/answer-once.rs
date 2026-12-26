@@ -19,12 +19,12 @@ use orchard_core::{
 };
 use orchard_store::{
     Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
-    CheckView, Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus,
+    CheckView, Choice, Decide, Ending, Finds, Finished, Handed, LeadShown, LeadStarted, LeadStatus,
     LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask,
     Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
     ProjectCheck, Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role,
-    Saving, SetAside, Shown, Steered, Store, Tap, Tapped, TaskView, Undoes, Verdict, Wording,
-    Worker, Wrote, Yes,
+    RunView, Saving, SetAside, Shown, Steered, Store, TalkShown, Tap, Tapped, TaskView, Undoes,
+    Verdict, Wording, Worker, Wrote, Yes,
 };
 use sqlx::Result;
 
@@ -3727,6 +3727,199 @@ async fn no_lead_follows_one_of_a_plugin_before_its_edits_are_kept() -> Result<(
     team.one.set_aside(&lead, None).await?;
     let next = team.wake(&team.project).await?;
     assert!(matches!(next, LeadStarted::New(_)), "{next:?}");
+    Ok(())
+}
+
+/// The Lead, a thread or a phase, each with one run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Whose {
+    Lead,
+    Thread,
+    Phase,
+}
+
+/// How far its run got before the owner stopped it.
+#[derive(Clone, Copy, Debug)]
+enum Got {
+    NoAgent,
+    Process,
+    /// The plugin has it, and was not told to go.
+    Plugin,
+    PluginGoes,
+}
+
+impl Team {
+    async fn began(&self, whose: Whose) -> Result<Worker> {
+        let one = &self.one;
+        Ok(match whose {
+            Whose::Lead => {
+                self.set_lead(&self.project, Some("codex")).await?;
+                let shown = TalkShown::default();
+                let order = on("codex", 0);
+                let wrote = one.write_to_lead(
+                    tap(),
+                    &self.project,
+                    Some("One".into()),
+                    shown,
+                    "empty",
+                    order,
+                );
+                done(wrote.await?).unwrap().worker
+            }
+            Whose::Thread => {
+                let started = one.start_thread(tap(), "One", None, "empty", on("codex", 0));
+                done(started.await?).1.worker
+            }
+            Whose::Phase => self.start(&self.phases[0]).await?,
+        })
+    }
+
+    /// Whether the page is told that Orchard still cleans up, if it is told, and the last run.
+    async fn cleans_up(&self, whose: Whose) -> Result<(Option<bool>, RunView)> {
+        Ok(match whose {
+            Whose::Lead => {
+                let lead = self.lead_view(&self.project).await?.unwrap();
+                (Some(lead.is_ending), lead.run.unwrap())
+            }
+            Whose::Thread => {
+                let thread = self.two.threads("home").await?.remove(0);
+                (Some(thread.is_ending), thread.run)
+            }
+            Whose::Phase => (None, self.phase(&self.phases[0]).await?.runs.remove(0)),
+        })
+    }
+
+    /// The owner's next tap that would start one, with what the page shows.
+    async fn follows(&self, whose: Whose, account: &str) -> Result<Option<Blocked>> {
+        let tapped = match whose {
+            Whose::Lead => {
+                let lead = self.lead_view(&self.project).await?.unwrap();
+                let talk = self.two.talk_before("home", &self.project, None, 50);
+                let shown = TalkShown {
+                    generation: lead.run.unwrap().generation,
+                    newest: talk.await?.last().unwrap().seq,
+                    ..TalkShown::default()
+                };
+                let (says, order) = (Some("Two".into()), on(account, 0));
+                let wrote =
+                    (self.one).write_to_lead(tap(), &self.project, says, shown, "empty", order);
+                wrote.await?
+            }
+            Whose::Thread => {
+                let thread = self.two.threads("home").await?.remove(0);
+                let shown = TalkShown {
+                    generation: thread.run.generation,
+                    newest: thread.newest,
+                    ..TalkShown::default()
+                };
+                let finds = Finds {
+                    base: "empty",
+                    reads: None,
+                };
+                let (id, order) = (&thread.id, on(account, 0));
+                let wrote = (self.one).write_in_thread(tap(), id, Some("Two"), shown, finds, order);
+                wrote.await?
+            }
+            Whose::Phase => match self.resume_tap(tap(), &self.phases[0]).await? {
+                Tapped::Refused(refusal) => Tapped::Refused(refusal),
+                other => Tapped::Done(Some(done(other))),
+            },
+        };
+        Ok(match tapped {
+            Tapped::Refused(Refusal::Handoff(why)) => Some(why),
+            other => {
+                assert_eq!(done(other).unwrap().worker.generation, 2);
+                None
+            }
+        })
+    }
+}
+
+/// From the owner's stop on, the page hears that no other run can follow, until one really can.
+#[tokio::test]
+async fn whoever_is_stopped_is_shown_as_ending_until_another_run_can_follow() -> Result<()> {
+    for whose in [Whose::Lead, Whose::Thread, Whose::Phase] {
+        for got in [Got::NoAgent, Got::Process, Got::Plugin, Got::PluginGoes] {
+            let case = format!("{whose:?}, {got:?}");
+            let team = Team::open().await?;
+            let one = &team.one;
+            let worker = team.began(whose).await?;
+            let let_go = matches!(got, Got::Process | Got::PluginGoes);
+            if matches!(got, Got::Process) {
+                let process = Process {
+                    group: 7,
+                    started: "23:01".into(),
+                };
+                assert!(one.record_process(&worker, &process).await?);
+            }
+            if matches!(got, Got::Plugin | Got::PluginGoes) {
+                assert!(one.record_plugin(&worker, "t3", "run-1").await?);
+            }
+            if matches!(got, Got::PluginGoes) {
+                assert!(one.record_go(&worker, None).await?);
+            }
+            let is_told = |ending| (whose != Whose::Phase).then_some(ending);
+            let (told, run) = team.cleans_up(whose).await?;
+            assert_eq!((told, run.settled), (is_told(false), false), "{case}");
+
+            // It is only cut off. Its run has no end yet, and what it had started works on.
+            done(one.stop(tap(), &worker.phase, 1).await?);
+            let (told, run) = team.cleans_up(whose).await?;
+            assert_eq!((told, run.settled), (is_told(true), false), "{case}");
+            assert_eq!(run.ended_at, None, "{case}");
+            // The next worker of a phase may follow one that never had an agent at once.
+            let waits = whose != Whose::Phase || let_go;
+            if waits {
+                let why = team.follows(whose, "codex").await?;
+                assert_eq!(why, Some(Blocked::NotStopped), "{case}");
+            }
+
+            one.end_run(&worker, Ending::Stopped, "", None).await?;
+            let (told, run) = team.cleans_up(whose).await?;
+            assert_eq!((told, run.settled), (is_told(true), false), "{case}");
+            assert!(run.ended_at.is_some(), "{case}");
+            if waits {
+                let why = team.follows(whose, "codex").await?;
+                assert_eq!(why, Some(Blocked::NotStopped), "{case}");
+            }
+
+            // Nothing of it is left. Only one that had an agent can have left edits.
+            assert!(one.confirm_stopped(&worker).await?);
+            let (told, run) = team.cleans_up(whose).await?;
+            assert_eq!((told, run.settled), (is_told(let_go), !let_go), "{case}");
+            if let_go {
+                let why = match whose {
+                    Whose::Phase => Blocked::EditsNotKept,
+                    Whose::Lead | Whose::Thread => Blocked::NotStopped,
+                };
+                assert_eq!(team.follows(whose, "codex").await?, Some(why), "{case}");
+                assert!(one.set_aside(&worker, None).await?);
+                let (told, run) = team.cleans_up(whose).await?;
+                assert_eq!((told, run.settled), (is_told(false), true), "{case}");
+            }
+            assert_eq!(team.follows(whose, "codex").await?, None, "{case}");
+            let (told, _) = team.cleans_up(whose).await?;
+            assert_eq!(told, is_told(false), "{case}: the next one works");
+        }
+    }
+    Ok(())
+}
+
+/// Another account cuts the Lead off without a stop of the owner.
+#[tokio::test]
+async fn a_lead_whose_account_was_changed_is_shown_as_ending() -> Result<()> {
+    let team = Team::open().await?;
+    let worker = team.began(Whose::Lead).await?;
+    let cut_off = team.set_lead(&team.project, Some("claude")).await;
+    assert_eq!(cut_off?, Some(worker.clone()));
+    let (told, run) = team.cleans_up(Whose::Lead).await?;
+    assert_eq!((told, run.ended_at), (Some(true), None));
+    let why = team.follows(Whose::Lead, "claude").await?;
+    assert_eq!(why, Some(Blocked::NotStopped));
+    team.stopped(&worker, Ending::Stopped).await?;
+    let (told, _) = team.cleans_up(Whose::Lead).await?;
+    assert_eq!(told, Some(false));
+    assert_eq!(team.follows(Whose::Lead, "claude").await?, None);
     Ok(())
 }
 
