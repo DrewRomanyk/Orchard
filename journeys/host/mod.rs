@@ -309,7 +309,7 @@ impl OwnerDesk for Desk {
         tap go_on(GoOn) -> Project = samples::project(None);
         tap archive_project(ArchiveProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
         tap bring_project_back(BringProjectBack) -> Project = samples::project(None);
-        tap delete_project(DeleteProject) -> Vec<ArchivedProject> = vec![];
+        tap delete_project(DeleteProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
         tap choose_task(InPause) -> Task = samples::full_task();
         tap hold_task(InPause) -> Task = samples::full_task();
         tap renew_checks(RenewChecks) -> Task = samples::full_task();

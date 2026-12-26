@@ -795,7 +795,7 @@ const DOES: &[(&str, &str)] = &[
         "Drew throw_away_draft x 1",
     ),
     ("GET /api/repository", "repository c1"),
-    ("GET /api/folders", "folders None"),
+    ("GET /api/folders", "folders Some(\"c1\")"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",
@@ -988,6 +988,7 @@ fn sample_of(answer: &str) -> Value {
         "ArchivedProject" => json!(samples::archived_project()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
+        "Folders" => json!(samples::folders(None)),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
