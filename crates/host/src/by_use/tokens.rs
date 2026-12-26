@@ -59,15 +59,20 @@ impl Tokens {
         });
         let answer = answer.await.clone();
         if let Ok(token) = &answer {
-            let mut given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
-            if token.text().len() >= SHORTEST && !given.contains(token) {
-                given.push_back(token.clone());
-            }
-            if given.len() > REMEMBERED {
-                given.pop_front();
-            }
+            self.know(token.clone());
         }
         answer
+    }
+
+    /// So that [`Self::hide`] finds it, also if something else than a command of the owner's gave it.
+    pub fn know(&self, token: Token) {
+        let mut given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
+        if token.text().len() >= SHORTEST && !given.contains(&token) {
+            given.push_back(token);
+        }
+        if given.len() > REMEMBERED {
+            given.pop_front();
+        }
     }
 
     /// The text without any token. A gateway can repeat the one that it refuses, and the tool then

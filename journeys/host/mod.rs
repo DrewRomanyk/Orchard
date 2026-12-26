@@ -247,6 +247,7 @@ impl OwnerDesk for Desk {
         read downloads(project: &str) -> Downloads = samples::downloads();
         read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         read rules(project: &str) -> Rules = samples::rules();
+        read may_create(project: &str) -> MayCreate = samples::may_create();
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -296,6 +297,7 @@ impl OwnerDesk for Desk {
         tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap set_rule(SetRule) -> Rules = samples::rules();
         tap end_rules(EndRules) -> Rules = samples::rules();
+        tap set_may_create(SetMayCreate) -> MayCreate = samples::may_create();
         tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
@@ -338,6 +340,9 @@ impl OwnerDesk for Desk {
         tap send_pull_request(SendPullRequest) -> Task = samples::full_task();
         tap finish_pull_request(FinishPullRequest) -> Task = samples::full_task();
         tap leave_pull_request(LeavePullRequest) -> Task = samples::full_task();
+        tap decline_wish(DeclineWish) -> Task = samples::full_task();
+        tap put_wish_away(PutWishAway) -> Task = samples::full_task();
+        tap let_rule_count(LetRuleCount) -> Task = samples::full_task();
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
@@ -724,6 +729,22 @@ impl WorkerDesk for Desk {
         };
         self.change(by, call, Tool::ProposeAction, |_| Ok(made))
             .await
+    }
+
+    async fn create_artifact(
+        &self,
+        _: &Worker,
+        _: &str,
+        wanted: CreateArtifact,
+    ) -> Reply<CreateAnswer> {
+        self.note(format!("create_artifact {}", wanted.why));
+        Ok(CreateAnswer {
+            task: "t-1".into(),
+            state: "waits".into(),
+            why: None,
+            artifact: None,
+            link: None,
+        })
     }
 
     async fn wait_for(&self, by: &Worker, call: &str, wait: WaitFor) -> Reply<Waits> {

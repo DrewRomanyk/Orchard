@@ -239,8 +239,9 @@ mod tests {
         }).listen(0, "127.0.0.1", function () { console.log(this.address().port); });
     "#;
 
-    #[test]
-    fn a_host_sends_nobody_on_and_gets_only_its_own_sign_in() {
+    /// Reads from that server with this program in place of `gh`, and gives what the server heard. `held`
+    /// takes the token before somebody else signs in.
+    fn heard(gh: &str, held: bool) -> String {
         use std::{io::BufRead, os::unix::fs::PermissionsExt, process::Stdio};
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
@@ -267,16 +268,15 @@ mod tests {
         let said = server.stdout.take().unwrap();
         std::io::BufReader::new(said).read_line(&mut port).unwrap();
 
-        let gh =
-            "#!/bin/sh\n[ \"$HOME\" = \"${0%/gh}\" ] && printf 'username=kim\\npassword=x\\n'\n";
         fs::write(at("gh"), gh).unwrap();
+        fs::write(at("account"), "kim").unwrap();
         fs::set_permissions(at("gh"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(at(".netrc"), "default login everyone password y\n").unwrap();
         let env = [
             ("HOME", dir.path().to_str().unwrap()),
             ("GIT_SSL_NO_VERIFY", "1"),
         ];
-        let sign_in = SignIn {
+        let mut sign_in = SignIn {
             program: at("gh"),
             env: env.map(|(name, value)| (name.into(), value.into())).into(),
         };
@@ -285,13 +285,69 @@ mod tests {
             ..Upstream::at("github.com", "tide/timer", "next").unwrap()
         };
         let copy = Project::open(&at("copy")).unwrap();
+        if held {
+            sign_in = sign_in.hold(&from).unwrap().sign_in;
+            fs::write(at("account"), "lee").unwrap();
+        }
         let read = copy.read_upstream(&from, Some(&sign_in));
         server.kill().unwrap();
         server.wait().unwrap();
         assert!(read.is_err());
-        let log = fs::read_to_string(at("log")).unwrap();
+        fs::read_to_string(at("log")).unwrap()
+    }
+
+    #[test]
+    fn a_host_sends_nobody_on_and_gets_only_its_own_sign_in() {
+        let gh =
+            "#!/bin/sh\n[ \"$HOME\" = \"${0%/gh}\" ] && printf 'username=kim\\npassword=x\\n'\n";
         let own = "/tide/timer.git/info/refs";
-        assert_eq!(log, format!("{own} \n{own} kim:x\n"));
+        assert_eq!(heard(gh, false), format!("{own} \n{own} kim:x\n"));
+    }
+
+    /// Git itself asks `gh` each time, and by then somebody else can be signed in.
+    #[test]
+    fn git_goes_on_with_the_token_that_is_held() {
+        let gh = "#!/bin/sh\ntoken=${GH_TOKEN:-$(cat \"${0%/gh}/account\")}\n\
+            case \"$*\" in\n'auth token --hostname github.com') echo \"$token\";;\n\
+            *) printf 'username=it\\npassword=%s\\n' \"$token\";;\nesac\n";
+        let own = "/tide/timer.git/info/refs";
+        assert_eq!(heard(gh, true), format!("{own} \n{own} it:kim\n"));
+    }
+
+    #[test]
+    fn a_held_token_is_the_only_one_and_nobody_prints_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("gh");
+        let says = |script: &str| {
+            fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        says("echo one");
+        let own = ["HOME", "GH_TOKEN", "GITHUB_TOKEN"].map(|name| (name.into(), "another".into()));
+        let sign_in = SignIn {
+            program: program.clone(),
+            env: own.into(),
+        };
+        let at = |host| Upstream::at(host, "tide/timer", "next").unwrap();
+        for (host, name) in [
+            ("github.com", "GH_TOKEN"),
+            ("tide.ghe.com", "GH_TOKEN"),
+            ("git.example.com", "GH_ENTERPRISE_TOKEN"),
+        ] {
+            let held = sign_in.hold(&at(host)).unwrap();
+            let env = [
+                ("HOME".into(), "another".into()),
+                (name.into(), "one".into()),
+            ];
+            assert_eq!(held.sign_in.env, env);
+            assert_eq!((held.name, &*held.token), (name, "one"));
+            assert!(!format!("{held:?}").contains("one"));
+        }
+        for no in ["exit 1", "true", "echo one; echo two", "echo one; exit 1"] {
+            says(no);
+            assert!(sign_in.hold(&at("github.com")).is_err(), "{no}");
+        }
     }
 
     #[test]

@@ -21,7 +21,7 @@ At `9fdb5deb`, December 25, 2026. What was decided on the way is in [decided for
 | Paid by use | Works with the real tools against a stand-in gateway. A run is held to its gateway on Linux only. |
 | "Try it" | On a Mac and on Linux |
 | Closed rooms and Omnigent | Linux only. One small run with a real model worked. |
-| Upgrades | The data has number 40. There is a copy before each upgrade, and `orchard go-back`. |
+| Upgrades | The data has number 45. There is a copy before each upgrade, and `orchard go-back`. |
 | Checks | The whole check at `931b987c` on Linux: 3,313 passed, none failed. The Mac ran its part. |
 
 ## Not proven

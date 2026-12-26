@@ -14,6 +14,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    artifact_actions::ActionWords,
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
@@ -69,6 +70,17 @@ pub struct LinkView {
     pub confirmed: bool,
     pub number: i64,
     pub at: i64,
+    pub made_by: Option<MadeBy>,
+}
+
+/// The action through Orchard that made the artifact of a link, which so linked itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeBy {
+    pub artifact: String,
+    /// How that one is called now.
+    pub of: String,
+    /// How the action was called then.
+    pub action: String,
 }
 
 /// Something that a kind found, and what it is for the task.
@@ -219,7 +231,7 @@ impl Store {
         if !stands_at(&mut tx, tap.space, &new).await? {
             return Ok(Refusal::Outdated.into());
         }
-        let owner = (LinkedBy::Owner, tap.owner);
+        let owner = (LinkedBy::Owner, tap.owner, true);
         let ids = match link(&mut tx, tap.space, new, owner, now).await? {
             Linked::New(ids) => ids,
             Linked::Already(ids) => {
@@ -265,7 +277,7 @@ impl Store {
             return Ok(Linked::Missing);
         }
         let who = format!("{} {}", worker.phase, worker.generation);
-        let linked = link(&mut tx, space, new, (by, &who), now).await?;
+        let linked = link(&mut tx, space, new, (by, &who, false), now).await?;
         tx.commit().await?;
         Ok(linked)
     }
@@ -920,8 +932,11 @@ async fn read_links(
     of: Option<&str>,
 ) -> Result<Vec<(LinkView, i64)>> {
     let sql = format!(
-        "SELECT l.* FROM artifact_links l WHERE l.space=?1 AND {which} AND l.ended IS NULL
-        ORDER BY l.at, l.rowid"
+        "SELECT l.*, x.artifact AS from_artifact, f.title AS from_title, x.words AS from_words
+        FROM artifact_links l
+        LEFT JOIN artifact_actions x ON x.space=l.space AND x.id=l.who AND x.made=l.artifact
+        LEFT JOIN artifacts f ON f.space=x.space AND f.id=x.artifact
+        WHERE l.space=?1 AND {which} AND l.ended IS NULL ORDER BY l.at, l.rowid"
     );
     let rows = sqlx::query(&sql).bind(space).bind(of).fetch_all(tx).await?;
     let read = |row: &SqliteRow| {
@@ -944,6 +959,17 @@ async fn read_links(
             confirmed: row.try_get("confirmed")?,
             number: row.try_get("number")?,
             at: row.try_get("at")?,
+            made_by: match row.try_get("from_artifact")? {
+                Some(artifact) => {
+                    let words: ActionWords = from_json(row.try_get("from_words")?)?;
+                    Some(MadeBy {
+                        artifact,
+                        of: row.try_get("from_title")?,
+                        action: words.title,
+                    })
+                }
+                None => None,
+            },
         };
         Ok((link, row.try_get("batches")?))
     };
@@ -1005,11 +1031,12 @@ pub(crate) async fn stands_at(
     Ok(true)
 }
 
+/// `confirmed` only counts for a link that is not there yet.
 pub(crate) async fn link(
     tx: &mut SqliteConnection,
     space: &str,
     new: NewLink<'_>,
-    (by, who): (LinkedBy, &str),
+    (by, who, confirmed): (LinkedBy, &str, bool),
     now: i64,
 ) -> Result<Linked> {
     let known: Option<String> =
@@ -1067,7 +1094,7 @@ pub(crate) async fn link(
     .bind(new.about.phase)
     .bind(by.name())
     .bind(who)
-    .bind(by == LinkedBy::Owner)
+    .bind(confirmed)
     .bind(now)
     .execute(tx)
     .await?;

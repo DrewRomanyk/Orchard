@@ -210,6 +210,8 @@ pub(super) struct Listed {
 
 #[derive(Deserialize)]
 pub(super) struct Who {
+    /// Where people are only named, nobody needs it.
+    pub id: Option<u64>,
     pub login: String,
 }
 
@@ -839,26 +841,13 @@ impl Request {
         let as_written = |one: &&&Listed| one.has_words(&self.title, &self.text);
         if by_us.is_none()
             && ours.iter().any(|one| as_written(&one))
-            && let Some(me) = self.signed_in_as()?
+            && let Some(me) = self.sign_in.signed_in_as(&self.place)?
         {
             let mine = |one: &&&Listed| one.user.as_ref().is_some_and(|who| who.login == me.login);
             by_us = ours.iter().find(|one| as_written(one) && mine(one));
         }
         let one = by_us.unwrap_or(first);
         Ok(Found::Ours(one.opened(&self.commit, by_us.is_some())))
-    }
-
-    /// `None` if GitHub tells this sign-in nothing about itself, such as that of an app.
-    fn signed_in_as(&self) -> Result<Option<Who>> {
-        let answer = (self.sign_in).ask(&self.place, &["--method", "GET", "user"], b"")?;
-        if answer.status.success() {
-            return Ok(serde_json::from_slice(&answer.stdout).ok());
-        }
-        let said = String::from_utf8_lossy(&answer.stderr);
-        match said.contains("(HTTP 403") || said.contains("(HTTP 404") {
-            true => Ok(None),
-            false => refused(no_answer(&self.place, &answer)),
-        }
     }
 
     fn ask_to_open(&self) -> std::result::Result<Listed, NotOpened> {
