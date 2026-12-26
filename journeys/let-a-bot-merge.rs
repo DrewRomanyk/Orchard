@@ -1,5 +1,5 @@
 //! At a company nobody merges but a bot. The demo has such a repository, with the real program for
-//! pull requests and a stand-in for GitHub. The owner only adds the two pull requests to a task.
+//! pull requests and a stand-in for GitHub. The owner only adds the pull requests to a task.
 
 mod program;
 
@@ -7,7 +7,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     thread::sleep,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use program::Orchard;
@@ -69,7 +69,9 @@ impl Acme {
     fn look_until(&self, at: &str, what: &str, is: impl Fn(&Value) -> bool) -> Value {
         until(what, || {
             let now = self.host.get(at);
-            if is(&now["actions"][0]["request"]) {
+            let mut merges = now["actions"].as_array().unwrap().iter();
+            let newest = merges.find(|one| one["action"] == "merge");
+            if is(newest.map_or(&Value::Null, |one| &one["request"])) {
                 return Ok(now);
             }
             self.host.tap(&format!("{at}/look"), &json!({}));
@@ -88,6 +90,13 @@ impl Acme {
         let mut said: Value = serde_json::from_slice(&said).unwrap();
         let comments = said[number.to_string()]["comments"].take();
         serde_json::from_value(comments).unwrap()
+    }
+
+    /// What was written there for the bots, without the mark of Orchard.
+    fn orders(&self, number: u32) -> Vec<String> {
+        let lines = self.lines(number).into_iter();
+        let first = |line: Value| text(&line["body"]).lines().next().unwrap().to_owned();
+        lines.map(first).collect()
     }
 
     fn pause_over(&self) {
@@ -150,5 +159,101 @@ fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_fai
         link.starts_with("https://github.com/acme/site/pull/42/checks"),
         "{news}"
     );
+    assert!(acme.host.stop().success());
+}
+
+fn done(now: &Value, action: &str) -> Vec<Value> {
+    let all = now["actions"].as_array().unwrap().iter();
+    all.filter(|one| one["action"] == action).cloned().collect()
+}
+
+fn rule<'a>(now: &'a Value, action: &str) -> &'a Value {
+    let mut all = now["rules"].as_array().unwrap().iter();
+    all.find(|one| one["action"] == action)
+        .unwrap_or(&Value::Null)
+}
+
+fn waits_for(now: &Value) -> Vec<&str> {
+    let all = rule(now, "merge")["waitsFor"].as_array().unwrap();
+    all.iter().map(|one| text(&one["title"])).collect()
+}
+
+/// The owner adds all four, so that none counts on another.
+#[test]
+fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_for() {
+    let acme = Acme::demo();
+    let missing = acme.add(43);
+
+    // Orchard asks for the job at once, and for the merge only once the job passed.
+    let now = until("a job that was asked for", || {
+        let now = acme.host.get(&missing);
+        let asked = done(&now, "run_ci").len() == 1;
+        if asked { Ok(now) } else { Err(now) }
+    });
+    assert_eq!(acme.orders(43), ["/ci run"]);
+    assert_eq!(done(&now, "merge"), Vec::<Value>::new());
+    assert_eq!(
+        waits_for(&now),
+        ["All checks ended, and none failed", "Can it be merged"]
+    );
+    let [reviewed, real, flaky] = [44, 42, 41].map(|number| acme.add(number));
+    let happened = |request: &Value| request["state"] == "happened";
+    let now = acme.look_until(&missing, "merged after its job", happened);
+    assert_eq!(acme.orders(43), ["/ci run", "/merge"]);
+    let [ci, merge] = ["run_ci", "merge"].map(|action| done(&now, action));
+    let tries = |all: &[Value]| all[0]["request"]["tries"].as_array().unwrap().len();
+    assert_eq!((ci.len(), tries(&ci)), (1, 1), "{now}");
+    assert_eq!(ci[0]["request"]["state"], "happened", "{now}");
+    assert_eq!((merge.len(), tries(&merge)), (1, 1), "{now}");
+
+    // GitHub would merge this one. Only the reviewer who commented is still waited for.
+    let now = until("a rule for all reviewers", || {
+        let now = acme.host.get(&reviewed);
+        let only = "Asked for a review and did not approve what it is now";
+        if waits_for(&now) == [only] {
+            return Ok(now);
+        }
+        Err(now)
+    });
+    let field = |name: &str| {
+        let mut all = now["fields"].as_array().unwrap().iter();
+        all.find(|one| one["name"] == name).unwrap()["value"].clone()
+    };
+    assert_eq!(field("merge"), "ready", "{now}");
+    assert_eq!(field("reviews_awaited"), 0, "{now}");
+    let said = text(&rule(&now, "merge")["says"]);
+    assert!(said.contains(" for this one as soon as "), "{said}");
+    acme.host.tap(&format!("{reviewed}/look"), &json!({}));
+    assert_eq!(acme.orders(44), Vec::<String>::new());
+
+    // A minute later. The time of the demo's file is when both began to count.
+    let count = fs::File::options()
+        .append(true)
+        .open(acme.file("reviewers-count"));
+    let earlier = SystemTime::now() - Duration::from_secs(60);
+    count.unwrap().set_modified(earlier).unwrap();
+    let now = acme.look_until(&reviewed, "merged once both approved", happened);
+    assert_eq!(acme.orders(44), ["/merge"]);
+    assert_eq!(done(&now, "merge").len(), 1, "{now}");
+
+    // The other two go their own ways beside these, and nobody starts a job there.
+    let failed = |request: &Value| request["state"] == "failed";
+    acme.look_until(&flaky, "a job that ran out of time", failed);
+    acme.look_until(&real, "a job that failed", failed);
+    for number in [41, 42] {
+        assert_eq!(acme.orders(number), ["/merge"]);
+    }
+
+    // Only there. Elsewhere nobody can see it, because no other repository has that bot.
+    let all = acme.host.get("/api/artifacts");
+    let mut all = all.as_array().unwrap().iter();
+    let timer = "https://github.com/tide/timer/pull/12";
+    let timer = all.find(|one| one["link"] == timer).unwrap();
+    let elsewhere = format!("/api/artifacts/{}", text(&timer["id"]));
+    for (at, is_there) in [(&missing, true), (&elsewhere, false)] {
+        let now = acme.host.get(at);
+        let mut can = now["can"].as_array().unwrap().iter();
+        assert_eq!(can.any(|one| one["name"] == "run_ci"), is_there, "{now}");
+    }
     assert!(acme.host.stop().success());
 }

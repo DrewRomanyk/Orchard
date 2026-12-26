@@ -1,13 +1,24 @@
 // The repository of "Acme" in the demo, where nobody merges but a bot. A comment `/merge` starts its job, and what became
-// of that stands only in a check of that name. How it goes is written down here, so that both cases can be shown.
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+// of that stands only in a check of that name. How it goes is written down here, so that each case can be shown.
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 
 const file = new URL("../../bot.json", import.meta.url);
+/** Written once the demo chose the rule of 44, because the bot must not be asked before that. */
+const chosen = new URL("../../reviewers-count", import.meta.url);
 const PLACE = "acme/site";
 const JOB = "acme/merge";
+const E2E = "acme/e2e";
+/** What a comment starts. */
+const ORDERS = [[/^\/merge\b/m, JOB], [/^\/ci run\b/m, E2E]];
+/** The usual look a minute after the choice finds the second approval. */
+const JO_NEEDS = 45_000;
 const PULLS = {
-  41: { title: "Show the timer on the first page", head: "5a0c3e81b7d24f96a1c8e0b35d7f42961e8c0a41", jobs: ["TIMED_OUT", "SUCCESS"] },
-  42: { title: "Let visitors choose a sound", head: "9e41d7a2c05b8f3d6e17a4c9b28f50d3718ac642", jobs: ["FAILURE"] },
+  41: { title: "Show the timer on the first page", head: "5a0c3e81b7d24f96a1c8e0b35d7f42961e8c0a41", ends: ["TIMED_OUT", "SUCCESS"] },
+  42: { title: "Let visitors choose a sound", head: "9e41d7a2c05b8f3d6e17a4c9b28f50d3718ac642", ends: ["FAILURE"] },
+  // GitHub demands a job here that nobody started.
+  43: { title: "Ring in every open window", head: "3c7f90d15e2ab8846f01d9c37a5be2084d61f7c9", ends: ["SUCCESS"], demands: E2E },
+  // Mira approved it. Jo only commented, which is enough for GitHub.
+  44: { title: "Write the time in the name of the window", head: "c81e5d0f7a3946b2d8f41c60e97ab35d204e8f16", ends: ["SUCCESS"], isReviewed: true },
 };
 
 const link = (number) => `https://github.com/${PLACE}/pull/${number}`;
@@ -27,12 +38,40 @@ function write(all) {
   renameSync(next, file);
 }
 
+const runsOf = (jobs, name) => jobs.filter((job) => job.name === name);
+
 /** A job runs in the first look after it began, and in the one after that it has ended. So nobody has to wait for a clock. */
 function goOn({ jobs }) {
-  const job = jobs.at(-1);
-  if (!job || job.conclusion) return;
-  if (job.seen) job.conclusion = PULLS[job.pull].jobs[Math.min(jobs.length, PULLS[job.pull].jobs.length) - 1];
-  job.seen = true;
+  for (const name of [JOB, E2E]) {
+    const runs = runsOf(jobs, name);
+    const job = runs.at(-1);
+    if (!job || job.conclusion) continue;
+    const ends = name === JOB ? PULLS[job.pull].ends : ["SUCCESS"];
+    if (job.seen) job.conclusion = ends[Math.min(runs.length, ends.length) - 1];
+    job.seen = true;
+  }
+}
+
+/** Since when the rule of 44 is there, or nothing before that. */
+const chosenAt = () => statSync(chosen, { throwIfNoEntry: false })?.mtimeMs;
+
+/** Who was asked, and what they said. A comment takes Jo off GitHub's own list, so only the history still names both. */
+function reviewed(url, head, like) {
+  const since = chosenAt() ?? Date.now();
+  const review = (id, [login, databaseId], state, body, at) => ({
+    fullDatabaseId: String(id), state, body, url: `${url}#pullrequestreview-${id}`, createdAt: new Date(at).toISOString(), submittedAt: new Date(at).toISOString(),
+    authorCanPushToRepository: true, commit: { oid: head }, author: { __typename: "User", login, databaseId },
+  });
+  const [mira, jo] = [["mira", 4101], ["jo", 4102]];
+  const all = [
+    review(7441, mira, "APPROVED", "", since - 20 * 60_000),
+    review(7442, jo, "COMMENTED", "Looks good. I still want to try it with two timers.", since - 10 * 60_000),
+    ...(Date.now() - since >= JO_NEEDS ? [review(7443, jo, "APPROVED", "Two timers work too.", since + JO_NEEDS)] : []),
+  ];
+  return {
+    reviewDecision: "APPROVED", reviews: list(all), opinions: list(all.filter(({ state }) => state === "APPROVED")),
+    asked: list([mira, jo].map(([login]) => ({ __typename: "ReviewRequestedEvent", createdAt: like.createdAt, requestedReviewer: { __typename: "User", login } }))),
+  };
 }
 
 const list = (nodes) => ({ totalCount: nodes.length, pageInfo: { hasNextPage: false, hasPreviousPage: false, endCursor: null }, nodes });
@@ -40,25 +79,28 @@ const byGitHub = { databaseId: 15368, name: "GitHub Actions" };
 
 /** `like` is another pull request, for everything that is the same here. */
 function shown(number, { comments, jobs }, like) {
-  const { title, head } = PULLS[number];
+  const { title, head, demands, isReviewed } = PULLS[number];
   const url = link(number);
-  const merged = jobs.at(-1)?.conclusion === "SUCCESS";
-  const failed = jobs.length > 0 && !merged;
+  const newest = [E2E, JOB].flatMap((name) => runsOf(jobs, name).slice(-1));
+  const passed = (name) => newest.some((job) => job.name === name && job.conclusion === "SUCCESS");
+  const merged = passed(JOB);
+  const tests = isReviewed && !chosenAt() ? null : "SUCCESS";
+  const merges = merged ? "UNKNOWN" : demands && !passed(demands) ? "BLOCKED" : !tests || newest.some(({ conclusion }) => conclusion !== "SUCCESS") ? "UNSTABLE" : "CLEAN";
   const check = ({ name, conclusion, at, id }) => ({
-    name, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, isRequired: false, detailsUrl: `${url}/checks?check_run_id=${id}`, url: `${url}/checks`, startedAt: at, completedAt: conclusion && at,
+    name, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, isRequired: name === demands, detailsUrl: `${url}/checks?check_run_id=${id}`, url: `${url}/checks`, startedAt: at, completedAt: conclusion && at,
     checkSuite: { app: byGitHub, workflowRun: { runNumber: id, event: "pull_request", workflow: { databaseId: id, name } } },
   });
   const began = like.createdAt;
   return {
     ...like, id: idOf(number), number, title, url, body: "At Acme only the bot merges, once somebody writes `/merge`.", headRefOid: head, headRefName: `site/${number}`, isDraft: false,
-    state: merged ? "MERGED" : "OPEN", mergeStateStatus: merged ? "UNKNOWN" : failed ? "UNSTABLE" : "CLEAN", reviewDecision: null,
+    state: merged ? "MERGED" : "OPEN", mergeStateStatus: merges, reviewDecision: null,
     headRepositoryOwner: { login: "acme" }, repository: { ...like.repository, nameWithOwner: PLACE },
-    baseRef: { ...like.baseRef, branchProtectionRule: null }, labels: { nodes: [] },
-    reviewRequests: list([]), asked: list([]), reviews: list([]), opinions: list([]), threads: list([]),
+    baseRef: { ...like.baseRef, branchProtectionRule: demands ? { requiredStatusChecks: [{ context: demands, app: null }] } : null }, labels: { nodes: [] },
+    reviewRequests: list([]), asked: list([]), reviews: list([]), opinions: list([]), threads: list([]), ...(isReviewed && reviewed(url, head, like)),
     comments: list(comments.map((one) => ({ ...one, isMinimized: false, url: `${url}#issuecomment-${one.fullDatabaseId}`, author: { __typename: "User", login: "you", databaseId: 4100 }, viewerDidAuthor: true }))),
     statusCheckRollup: { commit: { checkSuites: list([]) }, contexts: list([
-      check({ name: "Tests", conclusion: "SUCCESS", at: began, id: 1 }),
-      ...jobs.slice(-1).map((job) => check({ name: JOB, ...job })),
+      check({ name: "Tests", conclusion: tests, at: began, id: 1 }),
+      ...newest.map(check),
     ]) },
   };
 }
@@ -84,17 +126,17 @@ export function send(method, path, body) {
   const [, head, what] = rest.match(/^commits\/(\w+)\/([a-z-]+)\?/) ?? [];
   if (what) {
     const { jobs } = Object.entries(PULLS).filter(([, pull]) => pull.head === head).map(([number]) => all[number])[0];
-    const runs = jobs.map(({ id, at, conclusion, pull }) => ({
-      id, name: JOB, status: conclusion ? "completed" : "in_progress", conclusion: conclusion?.toLowerCase() ?? null, started_at: at, details_url: `${link(pull)}/checks?check_run_id=${id}`,
+    const runs = jobs.map(({ id, name, at, conclusion, pull }) => ({
+      id, name, status: conclusion ? "completed" : "in_progress", conclusion: conclusion?.toLowerCase() ?? null, started_at: at, details_url: `${link(pull)}/checks?check_run_id=${id}`,
     }));
-    return what === "statuses" ? [] : { check_runs: rest.includes(encodeURIComponent(JOB)) ? runs : [] };
+    return what === "statuses" ? [] : { check_runs: runs.filter(({ name }) => rest.includes(`check_name=${encodeURIComponent(name)}&`)) };
   }
   const [, number] = rest.match(/^issues\/(\d+)\/comments$/) ?? [];
   if (method !== "POST" || !PULLS[number]) throw new Error("In this demo one can only comment there.");
   const { comments, jobs } = all[number];
   const [id, at] = [Number(`${number}${100 + comments.length}`), new Date().toISOString()];
   comments.push({ fullDatabaseId: String(id), body: body.body, createdAt: at });
-  if (/^\/merge\b/m.test(body.body)) jobs.push({ id, at, pull: number, conclusion: null });
+  for (const [order, name] of ORDERS) if (order.test(body.body)) jobs.push({ id, name, at, pull: number, conclusion: null });
   write(all);
   return { id };
 }

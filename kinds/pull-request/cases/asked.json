@@ -339,6 +339,7 @@
               ],
               "awaited": [],
               "conversations": [],
+              "unapproved": ["lou"],
               "chain": [
                 {
                   "number": 12,
@@ -507,6 +508,7 @@
               ],
               "awaited": [],
               "conversations": [],
+              "unapproved": ["lou", "cafe/kitchen"],
               "chain": [
                 {
                   "number": 12,
@@ -696,6 +698,7 @@
               ],
               "awaited": [],
               "conversations": [],
+              "unapproved": ["cafe/bar"],
               "chain": [
                 {
                   "number": 12,
