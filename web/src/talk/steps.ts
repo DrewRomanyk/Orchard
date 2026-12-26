@@ -89,10 +89,10 @@ export function within(all: Did[]): { top: Did[]; of: (did: Did) => Did[] } {
   return { top, of: (did) => (did.kind === "step" ? inside.get(did.step.id) ?? [] : []) };
 }
 
-const BRIEF = "orchard get_brief";
+const OWN: [does: string, says: string][] = [["orchard get_brief", "Read the brief"], ["orchard take_messages", "Looked for messages"]];
 
 /** What a run does only to hear from Orchard: it says which tools it has, reads its brief and looks for messages. */
-const isOwn = (did: Did) => (did.kind === "step" ? did.step.state === "done" && [BRIEF, "orchard take_messages"].includes(did.text) : did.kind === "note" && did.text.startsWith("Connected. Tools: "));
+const isOwn = (did: Did) => (did.kind === "step" ? did.step.state === "done" && OWN.some(([does]) => does === did.text) : did.kind === "note" && did.text.startsWith("Connected. Tools: "));
 
 /** The same, with what was only between the run and Orchard in one line wherever nothing else came between. */
 export type Shown = Did | { kind: "own"; key: string; text: string; all: Did[] };
@@ -104,7 +104,7 @@ export function inShort(all: Did[]): Shown[] {
     else if (before?.kind === "own") before.all.push(did);
     else out.push({ kind: "own", key: `own ${did.key}`, text: "", all: [did] });
   }
-  return out.map((one) => (one.kind === "own" ? { ...one, text: one.all.some(({ text }) => text === BRIEF) ? "Read the brief" : "Looked for messages" } : one));
+  return out.map((one) => (one.kind === "own" ? { ...one, text: OWN.find(([does]) => one.all.some(({ text }) => text === does))?.[1] ?? "Connected" } : one));
 }
 
 export interface Tally { commands: number; files: number; other: number; failed: number }

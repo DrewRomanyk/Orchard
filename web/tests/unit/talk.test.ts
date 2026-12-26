@@ -76,6 +76,7 @@ test("what is only between a run and Orchard is one line, as long as nothing els
   ]);
   const shown = inShort(all);
   assert.deepEqual(shown.map(({ text }) => text), ["Read the brief", "ls", "Looked for messages", "orchard take_messages", "orchard finish_phase"]);
+  assert.deepEqual(inShort(all.slice(0, 1)).map(({ text }) => text), ["Connected"], "nothing else is known of that run yet");
   // Nothing of it is lost.
   assert.deepEqual(shown.flatMap((one) => (one.kind === "own" ? one.all : [one])), all);
   assert.deepEqual(tally(all), { commands: 1, files: 0, other: 2, failed: 1 });
