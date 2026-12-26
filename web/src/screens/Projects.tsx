@@ -58,7 +58,6 @@ export function ProjectPage({ id }: { id: string }) {
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className="page">
-            <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
             <div className="top">
               <Title name={project.name}><Inert text={project.name} /></Title>
               <div className="btns">
@@ -153,7 +152,7 @@ function TaskRow({ task, needs }: { task: TaskSummary; needs: Set<string | undef
       <ol className="trail">
         {task.phases.map((p) => {
           const words = <><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}<PhaseUnseen phase={p} /></>;
-          return needs.has(p.id) ? <li key={p.id} className="is-act"><Sign state="action">{words}</Sign></li> : <li key={p.id} className={`is-${phaseTone[p.status]}`}><span>{words}</span></li>;
+          return needs.has(p.id) ? <li key={p.id} className="is-act"><Sign state="action">{words}</Sign></li> : <li key={p.id} className={`is-${phaseTone[p.status].replace("act", "wait")}`}><span>{words}</span></li>;
         })}
       </ol>
       <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>
@@ -175,7 +174,6 @@ interface ProjectDraft {
 export function NewProjectPage({ thread }: { thread?: string | undefined }) {
   return useDemo() ? (
     <div className="page">
-      <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
       <Title name="New project">Add a project</Title>
       <p>
         This is a demo, and it works only in its own projects. To add a repository of yours, stop it and start Orchard

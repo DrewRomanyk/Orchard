@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Thread } from "../api/types.ts";
+import { Talk } from "../components/icons.tsx";
 import type { State } from "./state.ts";
 
 // Drawn for Orchard on a field of 16 by 16. The filled amber one needs the owner, whatever for. A ring does not.
@@ -38,9 +39,9 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
   </span>
 );
 
-/** Only what waits or is at work has a sign. The names of the others stay in line. */
+/** Only what waits or is at work has a sign of a state. */
 export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread, "status" | "waits"> }) {
-  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <span className="size-4 shrink-0" />;
+  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <Talk className="size-4 shrink-0 text-muted-foreground" />;
 }
 
 /** How many things need the owner. */

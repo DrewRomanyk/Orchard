@@ -27,16 +27,15 @@ export function InitiativePage({ id }: { id: string }) {
   // Its tasks have names only in the list of all tasks, and nobody should decide about a number. What each is at rests on the inbox too.
   return (
     <WaitPage of={useMemo(() => together({ initiative, work }), [initiative, work])} name="initiative">
-      {({ initiative, work: { projects, tasks, inbox } }) => (
-        <Page initiative={initiative} project={projects.find((p) => p.id === initiative.projectId)?.name}
-          tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} states={states!} inbox={inbox.items} asks={inbox.asks.includes(id)} />
+      {({ initiative, work: { tasks, inbox } }) => (
+        <Page initiative={initiative} tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} states={states!} inbox={inbox.items} asks={inbox.asks.includes(id)} />
       )}
     </WaitPage>
   );
 }
 
-function Page({ initiative, project, tasks, all, states, inbox, asks }: {
-  initiative: Initiative; project: string | undefined; tasks: TaskSummary[]; all: TaskSummary[]; states: Map<string, State>; inbox: InboxItem[]; asks: boolean;
+function Page({ initiative, tasks, all, states, inbox, asks }: {
+  initiative: Initiative; tasks: TaskSummary[]; all: TaskSummary[]; states: Map<string, State>; inbox: InboxItem[]; asks: boolean;
 }) {
   const { state, name, goal, reachedWhen, wantedBy, running, warning } = initiative;
   const about = useMemo(() => Map.groupBy(inbox, (item) => item.taskId), [inbox]);
@@ -46,7 +45,6 @@ function Page({ initiative, project, tasks, all, states, inbox, asks }: {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={href(["projects", initiative.projectId])}>{project === undefined ? "Project" : <Inert text={project} />}</a></p>
         <p><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}</Sign></p>
         <Title name={name} className="font-sans text-xl font-bold tracking-normal"><Inert text={name} /></Title>
       </div>

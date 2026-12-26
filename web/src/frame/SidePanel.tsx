@@ -26,7 +26,7 @@ const Whole = createContext(false);
 /** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. */
 export function PanelTitle({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div className="sticky top-(--panel-top) z-1 flex min-h-12 items-center border-b border-border bg-background py-2 pr-13 pl-4">
+    <div className="sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center border-b border-border bg-background py-2 pr-13 pl-4">
       {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <h2 className="text-lg font-semibold">{children}</h2>}
     </div>
   );
@@ -67,7 +67,7 @@ export function SidePanel({ panel }: { panel: Panel }) {
   return (
     <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="sticky top-0 col-start-3 h-dvh min-w-0 border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
       <Edge of={box} />
-      <div className="absolute top-2 right-2 z-2 size-8"><CloseIt /></div>
+      <div className="absolute top-2.5 right-2 z-2 size-8"><CloseIt /></div>
       <div key={panel.at} className="h-full overflow-y-auto overscroll-contain">{panel.body}</div>
     </aside>
   );

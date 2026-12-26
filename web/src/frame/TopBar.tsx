@@ -1,14 +1,37 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { Menu, Search } from "../components/icons.tsx";
+import { OneLine } from "../text/Text.tsx";
 import { landed } from "../ui/focus.ts";
-import { NEEDS_YOU } from "../ui/route.ts";
-import { Logo, NeedsNumber } from "./Glyph.tsx";
+import { NeedsNumber } from "./Glyph.tsx";
 import { New } from "./New.tsx";
+import type { Step } from "./where.ts";
+
+/** The way to the page that one is on, above it. Where the bar on top has only room for the page itself, `up` shows the rest of the way. */
+export function Where({ steps, up = false }: { steps: Step[]; up?: boolean }) {
+  const shown = up ? steps.slice(0, -1) : steps;
+  if (up && shown.length === 0) return null;
+  return (
+    <nav aria-label="Where you are" className={cn("flex items-center bg-background px-4 font-sans text-foreground", up ? "-mb-3 text-sm" : "sticky top-0 z-6 h-(--bar) border-b border-border text-base sm:px-6")}>
+      <ol className="flex min-w-0 list-none items-center gap-2">
+        {shown.map((step, i) => (
+          <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === steps.at(-1) ? "shrink" : "max-w-56 shrink-[2]")}>
+            {i > 0 && <span aria-hidden="true" className="text-input">/</span>}
+            {step === steps.at(-1) ? <span aria-current="page" className="min-w-0 font-semibold"><Name of={step} /></span>
+              : <a href={step.to} className="flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch"><Name of={step} /></a>}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+const Name = ({ of: { name, own } }: { of: Step }) => (own ? <span className="block truncate">{name}</span> : <OneLine text={name} />);
 
 /** What a small screen has instead of the sidebar, which it opens as a drawer. */
-export function TopBar({ place, searching, needs, target, onSearch, children }: { place: string; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {
+export function TopBar({ place, here, searching, needs, target, onSearch, children }: { place: string; here: Step | undefined; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const left = useRef<"page" | "search">(undefined);
   useEffect(() => { if (open) left.current = undefined; }, [open]);
@@ -40,10 +63,7 @@ export function TopBar({ place, searching, needs, target, onSearch, children }: 
           {children}
         </DialogContent>
       </Dialog>
-      {/* With large text on a small phone there is only room for the sign. */}
-      <div className="@container min-w-0 flex-1">
-        <a href={NEEDS_YOU} className="flex min-h-touch w-fit items-center gap-2 px-1.5 font-bold tracking-tight text-foreground no-underline"><Logo /><span className="sr-only @[7rem]:not-sr-only">Orchard</span></a>
-      </div>
+      <p className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>
       <Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button>
       <New target={target} look="ghost" />
     </header>

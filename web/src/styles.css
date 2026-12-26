@@ -72,7 +72,7 @@ time { white-space: nowrap; }
 .offline { min-height: 64px; padding: 9px 24px; background: var(--blush); border-bottom: 1px solid var(--red); }
 .demo { padding: 9px 32px; background: var(--muted); border-bottom: 1px solid var(--line); font-size: 15px; }
 .stage > div[role="status"] { position: sticky; top: var(--bar); z-index: 5; }
-.stage:has(.offline) { --over: 64px; }
+.stage:has(.offline) { --over: calc(var(--bar) + 64px); }
 .warning { position: fixed; z-index: 12; left: var(--side); right: 0; top: 14px; display: grid; justify-items: center; pointer-events: none; padding: 0 16px; }
 .warning .note { pointer-events: auto; max-width: 620px; margin: 0; font-size: 15px; box-shadow: 0 10px 30px rgb(0 0 0 / .22); padding: 14px 18px; }
 .warning .link { padding: 4px 0; }

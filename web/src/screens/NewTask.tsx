@@ -132,7 +132,6 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
         if (!project) return <Missing title="This project does not exist" />;
         const form = (
           <div className="page form">
-            <p className="crumb"><a href={href(["projects", projectId])}><Inert text={project.name} /></a></p>
             <Title key={projectId} focus={picked.current !== projectId} name="New task">Write a task</Title>
             <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
             {thread !== undefined && !wide && <More title="The thread that it comes from">{() => <Beside id={thread} />}</More>}

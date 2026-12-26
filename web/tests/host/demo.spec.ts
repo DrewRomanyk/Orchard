@@ -66,7 +66,7 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   await main.getByRole("link", { name: "Write to the Lead" }).click();
   await page.getByLabel("Give the Lead work, or ask it something").fill("What is missing in Tide?");
   await tap(page, "Send and start the Lead");
-  await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("Two things are missing in Tide")).toBeVisible();
   await go("needs-you");
   await expect(heading(page)).toHaveText("6 things need you");
   await main.getByRole("link", { name: /^Accept the Lead’s list of 2 new tasks/ }).click();
