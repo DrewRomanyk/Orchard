@@ -36,7 +36,7 @@ The default, with the owner's picks and only the new fields:
 | `stop` | The worker ends, and a tap starts the next | Each approval of a design (`tasks.rs`) |
 | `ignore` | Only the page shows it | `observe` |
 
-`what` is the design, an earlier phase or the role of a linked artifact. A running agent hears it in the same run. If none runs, [the rule for awaited news](../decisions/003-dispatch.md#news-that-an-agent-waited-for) counts, so Claude needs a tap. A finished phase stays accepted if it still fits. A changed result is accepted anew.
+`what` is the design, an earlier phase or the role of a linked artifact. A running agent hears it in the same run. If none runs, [the rule for awaited news](../decisions/003-dispatch.md#news-that-an-agent-waited-for) counts, so Claude needs a tap. A result that still fits stays accepted, and a changed one is accepted anew.
 
 - **Data:** `results` gets its sort, version and text. Each "still fits" is a row. Old tasks keep `stop`.
 - **Risk:** "still fits" is an agent's word. The page says so, and Verify sees it. "Send back" at Verify has to offer the phase with the fault, which is today's "reopen".
@@ -46,14 +46,14 @@ The default, with the owner's picks and only the new fields:
 - **Today:** `tasks.snapshot` is a frozen copy already. The owner can only leave out phases at the end.
 - **Change:** the Lead's list can carry a difference: a phase left out or added, or another purpose, skill, acceptance or `follows`. The owner sees only that, with the reason. `core` works out template, project and task in one place, as `effective.rs` does for kinds.
 - **Data:** a table `task_differences` with what the owner accepted. The snapshot never changes.
-- **Risk:** who accepts counts only for tasks with the same snapshot (`counting_settings`). That goes on looking at the template, and a phase in the difference has what the owner accepted there. If fewer people look, that stands first: "Nobody verifies this." Phases that began cannot change.
+- **Risk:** who accepts counts only for tasks with the same snapshot (`counting_settings`). That goes on looking at the template, and a phase in the difference has what the owner accepted there. If fewer people look, that stands first: "Nobody verifies this."
 
 ## 3 · A design is an artifact
 
 - **Today:** a design is a text in `revisions`, and an approval names one (`publications`). Seven headings stand in the code (`document.rs`), and a pack without three of them is refused (`pack.rs`).
 - **Parts** come from the template. `needed`: not empty. `yours`: each change goes to the owner. The seven headings move into the default.
 - **A source** is a linked artifact with the role "design". Its kind answers one new question, `document`, with the text of exactly one version, as Markdown or HTML.
-- **An approval counts for the kept copy:** the text, its hash and the source's version. Agents get only that. If the source changes, a new revision waits with its difference, the approval stays, and no agent hears of it before the owner approved it. If the source is gone, the copy stays.
+- **An approval counts for the kept copy:** the text, its hash and the source's version. Agents get only that. If the source changes, a new revision waits with its difference, the approval stays, and no agent hears of it before the owner approved it.
 - **HTML** is drawn like a [panel](../decisions/018-artifacts.md#a-panel-of-its-own), without network. Beside it stands the text that agents get, because a page can hide words.
 
 | Kind | What is different |
@@ -70,7 +70,7 @@ The default, with the owner's picks and only the new fields:
 - **Today:** `request_help` always ends the run, and a run asks once. `blocking` is stored and changes nothing (`requests.rs`).
 - **Change:** with `blocking: false` the run goes on with its `safeDefault`: "I make it blue." A question for a permission or about a part that is `yours` always blocks.
 - **Another answer than the default** marks the saves since the question, and the agent repairs them. No result is accepted while a question is open, as today.
-- **A tool that takes no message in the middle of its run** needs none. Every agent calls Orchard's tools, so the reply to its next `save_progress` says that an answer waits, and `finish_phase` is refused until it was read. If the run ends first, the next one gets it. `hint` of the runner contract would only be faster, and no plugin offers it.
+- **A tool that takes no message in the middle of its run** needs none. Every agent calls Orchard's tools, so the reply to its next `save_progress` says that an answer waits, and `finish_phase` is refused until it was read. If the run ends first, the next one gets it.
 - **Data:** the table `requests` is made anew without "one for each run", by [the rules of 017](../decisions/017-threads.md#how-it-is-stored).
 - **Risk:** the agent calls a large question small. So the Lead and the owner can make it block.
 
@@ -99,14 +99,14 @@ The default, with the owner's picks and only the new fields:
 - **Data:** a kind without `hosts` stands still until its update or that yes. Links and rules stay.
 - **Risk:** a room does not stop misuse of an allowed server. A file that an agent links must be in the project's repository, or a text could open any file. Node's `fetch` has to be told to use a proxy, so try that first.
 
-**Measure first:** each recorded case, on both systems, with and without the room in turns, 100 times. Take the time to the first line and to the answer, processor time and memory, as median and 95th percentile. Then one minute with 1, 16 and 100 artifacts. Compare with the network time of the same look, and write down before what is too slow.
+**Measure first:** each recorded case, on both systems, with and without the room in turns, 100 times. Take the time to the first line and to the answer, processor time and memory, as median and 95th percentile. Then one minute with 1, 16 and 100 artifacts. The yardstick is the network time of the same look, and what is too slow is written down before.
 
 ## 8 · Begin with a prompt
 
 - **Today:** `NewTask.tsx` wants title, outcome, workflow and design. Three buttons make things (`Sidebar.tsx`), and a thread sees no project.
 - **One button "New"** for project, thread and task, with the open project chosen. A task is one field that goes to the Lead. That tap [may start it](../decisions/003-dispatch.md#the-owner-writes-to-the-project-lead), and a list comes back. "Write it myself" keeps today's form, also without a Lead.
 - **Two prompts at once:** a newer list replaces the open one today, so the second wish would erase the first. A list then replaces only the one for the same message.
-- **A thread in a project** reads the last commit, designs, plan and accepted results of this project. Its account and model are filled in.
+- **A thread in a project** reads the last commit, designs, plan and accepted results of this project. Its account and model are filled in, and only the owner's tap starts it.
 - **The reason of 017 stays met:** a stranger's text must not travel through an agent into every project. So it is one project, chosen before the first message and never changed, no tool writes there, and words of others from artifacts are left out.
 - **Data:** a table `thread_projects`. In `phases`, a project without a task means the Lead.
 - **Risk:** more goes to the company behind the account. The page names it before the start.
@@ -117,7 +117,7 @@ Later, with a design of its own. Until then the apps of T3 Code and Omnigent.
 
 ## Order
 
-Each step works alone, with contract, data, Host, page and tests.
+Each step works alone, with every layer it needs.
 
 | | Behavior | Rests on | Size |
 |---|---|---|---|
