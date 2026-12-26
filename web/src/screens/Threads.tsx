@@ -75,9 +75,7 @@ export function NewThreadPage() {
   const threads = useRead(paths.read.threads);
   return (
     <div className={PAGE}>
-      <div className="grid gap-1">
-        <Title name="New thread" className={HEADING}>New thread</Title>
-      </div>
+      <Title name="New thread" className={HEADING}>New thread</Title>
       <Wait of={threads} what="your last thread">{([last]) => <Begin last={last} />}</Wait>
     </div>
   );
