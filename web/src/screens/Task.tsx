@@ -167,7 +167,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const needsApproval = !dropped && (!publication || edit !== undefined);
 
   return (
-    <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background ${aside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div className={`grid sm:min-h-[calc(100dvh-var(--over))] bg-background ${aside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="task grid min-w-0 font-sans grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 sm:px-6">
         <Head task={task} accounts={accounts} />
         <Phases task={task} chosen={phase?.id} choose={(id) => go(address({ phase: id, question: undefined, correct: undefined, of: undefined }), { replace: true })} />

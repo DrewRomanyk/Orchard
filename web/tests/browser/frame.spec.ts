@@ -235,11 +235,11 @@ test("a project folds away with its tasks, says how many need the owner, and sta
   await expect(task).toHaveCount(0);
   await audit(page);
   // Whatever is open there is still marked, at its project.
-  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
   await sidebar(page);
   await expect(row).toHaveAttribute("aria-current", "true");
   await fold.click();
-  await expect(nav.locator("[aria-current]")).toHaveAttribute("href", "#/tasks/t-late");
+  await expect(nav.locator("[aria-current]")).toHaveAttribute("href", "#/tasks/t-logs");
 });
 
 test("the bar on top says where one is, with the way up", async ({ page, orchard }) => {
