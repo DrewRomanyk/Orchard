@@ -16,7 +16,7 @@ import { fromWord } from "../ui/kinds.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { actsMore, actsThen, checkWord, count, list, short, withoutOf } from "../ui/words.ts";
 import { delivered } from "./Drop.tsx";
-import { prState } from "./pullRequestView.ts";
+import { prState, type PrState } from "./pullRequestView.ts";
 import { PrBadge } from "./PullState.tsx";
 import { Files } from "./Files.tsx";
 import { Asked, Decline, Theirs } from "./Wish.tsx";
@@ -371,6 +371,12 @@ export function Unseen({ title, text, clear }: { title: string; text: string; cl
   );
 }
 
+/** What stands there now is the artifact's. Without one, a draft is what was sent, and somebody can have made it ready since. */
+export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined {
+  const linked = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
+  return sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
+}
+
 function Sent({ task, project, sent, result, may, next: coming, quiet, looking, look }: Looking & { next: ReactNode; quiet: boolean; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
@@ -384,9 +390,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
   const into = project && project.base !== sent.base ? "the project’s base branch" : <Name of={sent.base} />;
   const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
   const link = address ? <a className="inline-flex min-h-6 items-center gap-1 font-semibold text-primary touch:min-h-touch" href={address} target="_blank" rel="noreferrer">{named}</a> : <span className="font-semibold">{named}</span>;
-  // What stands there now is the artifact's. Without one, a draft is what was sent, and somebody can have made it ready since.
-  const linked = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
-  const state = sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
+  const state = standsOf(task, sent);
 
   return (
     <>

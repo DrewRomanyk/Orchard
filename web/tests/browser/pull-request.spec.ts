@@ -14,7 +14,7 @@ function accepted({ mock }: Orchard) {
 }
 
 /** Where the page of the task says how it stands with the pull request, and the bar that decides about it. */
-const card = (page: Page): Locator => page.getByRole("main");
+const card = (page: Page): Locator => page.getByRole("main").filter({ has: page.getByRole("list", { name: "The way of this task" }) });
 
 async function look(page: Page, orchard: Orchard): Promise<Locator> {
   await orchard.open("tasks/t-index");
@@ -462,7 +462,7 @@ test("the card says what is true of a pull request once the task went on", async
     mock.changed([task.id], [task.projectId]);
     await expect(part).toContainText(what);
   };
-  await says("Open", () => {});
+  await says("One index #7Open", () => {});
   await says("merge with a merge commit", () => { one.changed = true; });
   one.changed = false;
   // Only an address at the host that it was sent to is a link.

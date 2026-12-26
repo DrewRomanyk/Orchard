@@ -382,6 +382,12 @@ test("every card of a task fits on a small phone with text twice as large", asyn
   await page.setViewportSize({ width: 360, height: 740 });
   await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
   await orchard.open("tasks/t-aside");
+  // The fonts of some computers are wider than others.
+  await page.evaluate(() => {
+    const wide = new CSSStyleSheet();
+    wide.replaceSync('* { font-family: Verdana, "DejaVu Sans" !important }');
+    document.adoptedStyleSheets = [wide];
+  });
   for (const at of ["t-aside", "t-council", "t-late", "t-drafts", "t-pays", "t-index?phase=t-index-build&question=req-sort", "t-late?show=changes", "t-late?show=checks", "t-drafts?show=log"]) {
     await page.goto(`${orchard.url}#/tasks/${at}`);
     await expect(page.locator("#main h1")).toBeAttached();

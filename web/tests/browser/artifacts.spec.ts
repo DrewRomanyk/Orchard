@@ -1244,7 +1244,8 @@ test("a pull request says in one line what it waits for, with its checks and rev
   await expect(overview.getByRole("button", { name: "Merge…", exact: true })).toHaveClass(/border/);
   await expect(page.getByLabel("How it is now")).toHaveCount(0);
   await audit(page);
-  await page.getByText("Details", { exact: true }).click();
+  // On a wide screen the task beside it has some of its own.
+  await page.getByText("Details", { exact: true }).last().click();
   await expect(page.getByLabel("How it is now")).toContainText("Can it be merged");
 });
 
