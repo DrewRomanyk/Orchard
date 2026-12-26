@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { AllowReader, LetDraft, Reader, TakeBackReader } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -9,7 +9,7 @@ import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
-import { Act, Field, Summary, Unsure, useCopy, Wait, When } from "../ui/parts.tsx";
+import { Act, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
@@ -21,62 +21,32 @@ import { Drafts } from "./Drafts.tsx";
 
 type ToolKind = "claude" | "codex" | "other";
 
-const TOOL_LABELS: Record<ToolKind, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  other: "Other",
-};
+const TOOLS: Record<ToolKind, string> = { claude: "Claude Code", codex: "Codex", other: "Other" };
 
-const TOOL_PREFIX: Record<ToolKind, string> = {
-  claude: "claude mcp add --scope user orchard -- ",
-  codex: "codex mcp add orchard -- ",
-  other: "",
-};
+/** What each tool is told once. `orchard` is only the name under which it lists what it can do. */
+const PREFIX: Record<ToolKind, string> = { claude: "claude mcp add --scope user orchard -- ", codex: "codex mcp add orchard -- ", other: "" };
 
-const PRESET_NAME: Record<ToolKind, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  other: "",
-};
+const FIRST = { kind: "claude" as ToolKind, name: TOOLS.claude };
 
-function isPreset(name: string): boolean {
-  const clean = name.trim();
-  return clean === "" || clean === PRESET_NAME.claude || clean === PRESET_NAME.codex;
-}
+const nameOf = (kind: ToolKind) => (kind === "other" ? "" : TOOLS[kind]);
 
-function guessKind(name: string): ToolKind {
-  if (/claude/i.test(name)) return "claude";
-  if (/codex/i.test(name)) return "codex";
-  return "other";
-}
+/** The Host does not keep which tool it is. */
+const guess = (name: string): ToolKind => (/claude/i.test(name) ? "claude" : /codex/i.test(name) ? "codex" : "other");
 
 export function ConnectedToolsSection() {
   const readers = useRead(paths.read.readers);
   const projects = useRead(paths.read.projects).value;
-  const [fresh, setFresh] = useState<{ id: string; kind: ToolKind }>();
-  const [knownKinds, setKnownKinds] = useState<Record<string, ToolKind>>({});
-
-  const onConnected = (id: string, kind: ToolKind) => {
-    setFresh({ id, kind });
-    setKnownKinds((was) => ({ ...was, [id]: kind }));
-  };
-
+  // Those connected since this page opened.
+  const [fresh, setFresh] = useState<Record<string, ToolKind>>({});
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-      <Connect connected={onConnected} />
+      <Connect connected={(id, kind) => setFresh((was) => ({ ...was, [id]: kind }))} />
       <Wait of={readers} what="connected tools">
         {(all) => (
           <section aria-labelledby="connected" className="grid grid-cols-[minmax(0,1fr)] gap-3">
             <h2 id="connected" tabIndex={-1} className="text-base font-semibold text-foreground">Connected</h2>
             {all.length === 0 && <p className="text-sm text-muted-foreground">No tools connected.</p>}
-            {all.map((one) => (
-              <One
-                key={one.id}
-                reader={one}
-                fresh={one.id === fresh?.id}
-                initialKind={knownKinds[one.id] ?? guessKind(one.name)}
-              />
-            ))}
+            {all.map((one) => <One key={one.id} reader={one} fresh={fresh[one.id]} />)}
           </section>
         )}
       </Wait>
@@ -87,52 +57,30 @@ export function ConnectedToolsSection() {
 
 const DRAFT = "connected-tool";
 
-interface ToolDraft {
-  kind: ToolKind;
-  name: string;
-}
-
-const DEFAULT_DRAFT: ToolDraft = { kind: "claude", name: PRESET_NAME.claude };
-
 /** As the Host counts it. */
 const NAME = 100;
 
 function Connect({ connected }: { connected: (id: string, kind: ToolKind) => void }) {
-  const [saved, keep] = useDraft<ToolDraft>(DRAFT);
-  const draft = saved ?? DEFAULT_DRAFT;
+  const [draft = FIRST, set] = useDraft<typeof FIRST>(DRAFT);
+  // What stood there at first is nothing that could be lost.
+  const keep = (next: typeof FIRST) => set(next.kind === FIRST.kind && next.name === FIRST.name ? undefined : next);
   const change = useChange(undefined, true);
   const unsure = useUnsure(paths.readers);
   const clean = draft.name.trim();
   const off = !clean ? "Give it a name." : [...clean].length > NAME ? `The name has ${[...clean].length} characters. At most ${NAME} are possible.` : undefined;
 
-  const update = (next: ToolDraft) => {
-    keep(next.kind === DEFAULT_DRAFT.kind && next.name === DEFAULT_DRAFT.name ? undefined : next);
-  };
-
-  const pickKind = (kind: ToolKind) => {
-    update({ kind, name: isPreset(draft.name) ? PRESET_NAME[kind] : draft.name });
-  };
+  // A name of the owner's own stays when they choose another tool.
+  const pick = (kind: ToolKind) => keep({ kind, name: !clean || clean === nameOf(draft.kind) ? nameOf(kind) : draft.name });
 
   return (
     <section aria-labelledby="connect" className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border border-border bg-background p-4 sm:p-5">
       <h2 id="connect" className="text-base font-semibold text-foreground">Connect a tool</h2>
-      <div className="grid gap-4">
-        <Segmented aria-label="Tool" className="w-fit" options={TOOL_LABELS} value={draft.kind} onValueChange={pickKind} />
-        <Fields change={change} unsure={unsure} className="gap-3">
-          <Field label="Name">
-            {(ids) => (
-              <Input
-                {...ids}
-                value={draft.name}
-                autoComplete="off"
-                placeholder={draft.kind === "other" ? "My tool" : PRESET_NAME[draft.kind]}
-                className="sm:min-h-9 sm:max-w-sm sm:py-1.5 touch:min-h-touch"
-                onChange={(e) => update({ ...draft, name: e.target.value })}
-              />
-            )}
-          </Field>
-        </Fields>
-      </div>
+      <Fields change={change} unsure={unsure} className="gap-4">
+        <Segmented aria-label="Tool" className="w-fit" options={TOOLS} value={draft.kind} onValueChange={pick} />
+        <Field label="Name">
+          {(ids) => <Input {...ids} value={draft.name} autoComplete="off" placeholder="My tool" className="sm:max-w-sm" onChange={(e) => keep({ ...draft, name: e.target.value })} />}
+        </Field>
+      </Fields>
       <p className="text-sm text-muted-foreground">
         Shares names, titles, questions and summaries from every project with your model provider.
       </p>
@@ -159,124 +107,64 @@ function Connect({ connected }: { connected: (id: string, kind: ToolKind) => voi
   );
 }
 
-function One({ reader, fresh, initialKind }: { reader: Reader; fresh: boolean; initialKind: ToolKind }) {
-  const { id, name, allowedAt, lastUsedAt, cutOff, drafts } = reader;
-  const [override, setOverride] = useState<ToolKind>();
-  const kind = override ?? initialKind;
-  const [confirming, setConfirming] = useState(false);
-  const confirmBox = useRef<HTMLDivElement>(null);
-
-  const takeBackChange = useChange();
-  const takeBackShown = useShown(
-    { id, name, drafts },
-    { id: "the tool", name: "its name", drafts: "how many of its drafts wait" },
-  );
-
-  useEffect(() => {
-    if (confirming) confirmBox.current?.focus({ preventScroll: true });
-  }, [confirming]);
-
-  const commandText = TOOL_PREFIX[kind] + inShell(reader.command);
-
+function One({ reader, fresh }: { reader: Reader; fresh: ToolKind | undefined }) {
+  const { id, name, allowedAt, lastUsedAt, cutOff } = reader;
+  const [leaving, leave] = useState(false);
+  const menu = useRef<HTMLButtonElement>(null);
   return (
-    <article
-      className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background p-4"
-      aria-labelledby={`tool-${id}`}
-    >
+    <article className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background p-4" aria-labelledby={`tool-${id}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="grid min-w-0 gap-0.5">
-          <h3 id={`tool-${id}`} tabIndex={-1} className="font-semibold text-foreground">
-            <Inert text={name} />
-          </h3>
-          {cutOff ? (
-            <p className="text-sm text-destructive">
-              Can’t read any more. Disconnect and connect again.
-            </p>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {lastUsedAt === undefined
-                ? <>Not used yet · connected <When at={allowedAt} /></>
-                : <>Last used <When at={lastUsedAt} /></>}
-            </p>
+          <h3 id={`tool-${id}`} tabIndex={-1} className="font-semibold"><Inert text={name} /></h3>
+          {cutOff ? <p className="text-sm text-destructive">Can’t read any more. Disconnect and connect again.</p> : (
+            <p className="text-sm text-muted-foreground">{lastUsedAt === undefined ? <>Not used since Orchard started · connected <When at={allowedAt} /></> : <>Last used <When at={lastUsedAt} /></>}</p>
           )}
         </div>
         <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(name)}`} title="More actions" />}
-          >
-            <MoreHorizontal />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
-              Disconnect
-            </DropdownMenuItem>
+          <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(name)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" finalFocus={() => document.getElementById(`leave-${id}`) ?? true}>
+            <DropdownMenuItem variant="destructive" onClick={() => leave(true)}>Disconnect</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-
+      {leaving && <TakeBack reader={reader} cancel={() => { leave(false); menu.current?.focus(); }} />}
       {!cutOff && (
-        fresh ? (
-          <CommandBox kind={kind} onKind={setOverride} text={commandText} />
-        ) : (
-          <details>
-            <Summary className="text-sm font-medium text-muted-foreground">Setup command</Summary>
-            <div className="pt-2">
-              <CommandBox kind={kind} onKind={setOverride} text={commandText} />
-            </div>
-          </details>
-        )
+        <details open={fresh !== undefined}>
+          <Summary className="text-sm font-medium text-muted-foreground">Setup command</Summary>
+          <Command command={reader.command} first={fresh ?? guess(name)} />
+        </details>
       )}
-
-      {confirming && (
-        <div
-          ref={confirmBox}
-          tabIndex={-1}
-          className="grid gap-2.5 rounded-md border border-border bg-muted p-3"
-        >
-          <p className="text-sm text-foreground">
-            {drafts > 0
-              ? <>Disconnecting <Inert text={name} /> also throws away its {count(drafts, "waiting draft")}.</>
-              : <>Disconnect <Inert text={name} />? It will no longer be able to read Orchard.</>}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Act
-              look="stop"
-              change={takeBackChange}
-              shown={takeBackShown}
-              onAct={(was) => void takeBackChange.send<Reader[], TakeBackReader>(`${paths.reader(was.id)}/take-back`, {}, {
-                say: `${was.name} disconnected.`,
-                shows: paths.read.readers,
-                focus: "connected",
-              })}
-            >
-              <span>Disconnect <Inert text={name} /></span>
-            </Act>
-            <Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
-          </div>
-        </div>
-      )}
-
       {(!cutOff || reader.mayDraft) && <MayDraft key={String(reader.mayDraft)} reader={reader} />}
     </article>
   );
 }
 
-function CommandBox({ kind, onKind, text }: { kind: ToolKind; onKind: (next: ToolKind) => void; text: string }) {
-  const box = useRef<HTMLElement>(null);
-  const [said, copy] = useCopy(() => { if (box.current) getSelection()?.selectAllChildren(box.current); });
+/** Begins to read when it opens, so only what changes after that has to be read again. */
+function TakeBack({ reader: { id, name, drafts }, cancel }: { reader: Reader; cancel: () => void }) {
+  const change = useChange();
+  const shown = useShown({ id, name, drafts }, { id: "the tool", name: "its name", drafts: "how many of its drafts wait" });
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-md border border-border bg-hover p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">Run once in a terminal, then start a new conversation.</p>
-        <Segmented aria-label="Command format" className="w-fit" options={TOOL_LABELS} value={kind} onValueChange={onKind} />
+    <div id={`leave-${id}`} role="group" aria-labelledby={`leaves-${id}`} tabIndex={-1} className="grid gap-2.5 rounded-md border border-border bg-muted p-3">
+      <p id={`leaves-${id}`} className="text-sm">Disconnect <Inert text={name} />?{drafts > 0 && ` Its ${count(drafts, "waiting draft")} will be thrown away.`}</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send<Reader[], TakeBackReader>(`${paths.reader(was.id)}/take-back`, {}, {
+          say: `${was.name} disconnected.`, shows: paths.read.readers, focus: "connected",
+        })}>
+          <span>Disconnect <Inert text={name} /></span>
+        </Act>
+        <Button variant="outline" onClick={cancel}>Cancel</Button>
       </div>
-      <div className="rounded-md border border-border bg-background px-3 py-2">
-        <code ref={box} className="block bg-transparent p-0 font-mono text-xs leading-relaxed break-all text-foreground"><Inert text={text} /></code>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" size="sm" onClick={() => void copy(text)}>Copy command</Button>
-        <span className="text-xs text-muted-foreground" role="status">{said}</span>
-      </div>
+    </div>
+  );
+}
+
+function Command({ command, first }: { command: string[]; first: ToolKind }) {
+  const [kind, pick] = useState(first);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
+      <Segmented aria-label="Command format" className="w-fit" options={TOOLS} value={kind} onValueChange={pick} />
+      <p className="text-sm text-muted-foreground">Run once in a terminal, then start a new conversation.{kind === "claude" && <> If it says that <code>orchard</code> already exists, run <code>claude mcp remove --scope user orchard</code> first.</>}</p>
+      <ToCopy text={PREFIX[kind] + inShell(command)} what="command" />
     </div>
   );
 }
@@ -309,7 +197,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
       <Summary className="text-sm font-medium text-muted-foreground">Allow task drafts</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-2">
         <p className="text-sm text-muted-foreground">
-          Drafts wait for your review before creating a task. Because this tool reads worker output, always review drafts first.
+          They wait for you and start nothing. This tool reads what workers wrote, so a worker’s words can end up in a draft. Read all of it before you create the task.
         </p>
         <Act change={change} shown={shown} onAct={set(true)}>
           <span>Allow <Inert text={name} /> to leave drafts</span>

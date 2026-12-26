@@ -80,6 +80,8 @@ async function turnOn(page: Page, orchard: Orchard, how = "Show details", looks 
   await orchard.open("settings/notifications");
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await expect(choices(page).getByRole("radio", { name: "Off" })).toBeChecked();
+  // It is there before its words, or a screen reader would not say them.
+  await expect(page.locator("#main p[role=status]")).toHaveCount(1);
   await choices(page).getByRole("radio", { name: how }).click();
   await expect(choices(page).getByRole("radio", { name: how })).toBeChecked();
   if (!looks) await lookAway(page);
@@ -137,6 +139,7 @@ test("previews compare Private and Show details, and a test comes on enable with
   await turnOn(page, orchard);
   await expect(page.getByText("Requires an open, connected Orchard tab.")).toBeVisible();
   await expect(choices(page)).toContainText("Something needs you");
+  await expect(choices(page).getByRole("radio", { name: "Private Hides project and task names." })).toBeVisible();
   await expect(choices(page)).toContainText("Review: refunds go back to the card");
   const tests = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications({ tag: "test" })).map(({ title, body, timestamp }: Notification & { timestamp?: number }) => ({ title, body, timestamp })));
   await expect(page.getByText("Test notification sent. Nothing appeared? Allow this browser in your system’s notification settings and check Do Not Disturb.")).toBeVisible();

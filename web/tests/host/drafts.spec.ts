@@ -16,7 +16,7 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await page.getByLabel("Name").fill("My laptop");
   await page.getByRole("button", { name: "Allow reading" }).click();
   const tool = page.getByRole("article", { name: "My laptop" });
-  const line = await tool.locator("code").innerText();
+  const line = await tool.locator("code:not(p code)").innerText();
   const given = { project: await projectOf(page), title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: "## Outcome\n\nQuiet.\n\n## Money\n\nBuy a bell." };
   expect(await asked(line, given)).toContain("it may not leave drafts");
   await tool.getByText("Allow task drafts", { exact: true }).click();

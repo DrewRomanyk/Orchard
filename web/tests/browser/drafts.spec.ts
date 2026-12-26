@@ -332,7 +332,7 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   const allow = tool.getByRole("button", { name: "Allow Claude Code to leave drafts" });
   await expect(allow).toBeHidden();
   await tool.getByText("Allow task drafts").click();
-  await expect(tool).toContainText("Because this tool reads worker output, always review drafts first.");
+  await expect(tool).toContainText("a worker’s words can end up in a draft. Read all of it before you create the task.");
   await audit(page);
   await allow.click();
   await expect(tool).toContainText("Can leave task drafts under Needs you.");
@@ -347,8 +347,10 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await audit(page);
   await tool.getByRole("button", { name: "More actions for Claude Code" }).click();
   await page.getByRole("menuitem", { name: "Disconnect" }).click();
-  await expect(tool).toContainText("Disconnecting Claude Code also throws away its 2 waiting drafts.");
-  // They came after the owner opened the page, so the tap first asks whether they saw that.
+  await expect(tool).toContainText("Its 2 waiting drafts will be thrown away.");
+  // One that comes while the question stands there was not read yet.
+  leave(mock);
+  await expect(tool).toContainText("Its 3 waiting drafts will be thrown away.");
   await tool.getByRole("button", { name: "I read what changed" }).click();
   await tool.getByRole("button", { name: "Disconnect Claude Code" }).click();
   await expect(page.getByText("No tools connected.")).toBeVisible();

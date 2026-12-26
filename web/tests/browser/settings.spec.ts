@@ -52,7 +52,7 @@ test("a theme previews one real row of work, tints the whole page, and keeps amb
   const themes = page.getByRole("radiogroup", { name: "Theme" });
   await expect(themes.getByRole("radio", { name: "Orchard" })).toBeChecked();
   // Every theme card previews the same real task from the workspace.
-  const cards = themes.locator("label[data-theme]");
+  const cards = themes.locator("[data-theme]");
   await expect(cards).toHaveCount(3);
   for (let i = 0; i < 3; i++) await expect(cards.nth(i)).toContainText("Say when a council is worth it");
   // No repeated browser-storage notes.
@@ -73,7 +73,7 @@ test("a theme previews one real row of work, tints the whole page, and keeps amb
       all,
       old,
       needs,
-      samples: [...document.querySelectorAll("label[data-theme]")].map((one) => getComputedStyle(one).backgroundColor),
+      samples: [...document.querySelectorAll("[role=radiogroup] [data-theme]")].map((one) => getComputedStyle(one).backgroundColor),
     };
   });
   for (const colorScheme of ["light", "dark"] as const) {
@@ -109,6 +109,13 @@ test("text size and reduced motion apply live and survive reload", async ({ page
   await size.getByRole("radio", { name: "Large" }).check();
   await expect(page.locator("html")).toHaveAttribute("data-text", "large");
   expect(await rootFont()).toBeGreaterThan(normal);
+  // Also the pages that still have the old look.
+  expect(await page.evaluate(() => {
+    const old = document.body.appendChild(Object.assign(document.createElement("p"), { className: "quiet" }));
+    const size = parseFloat(getComputedStyle(old).fontSize);
+    old.remove();
+    return size;
+  })).toBeGreaterThan(14);
   await audit(page);
 
   await size.getByRole("radio", { name: "Small" }).check();
@@ -146,6 +153,13 @@ test("projects in settings leads straight to each project's settings", async ({ 
   await orchard.open("settings");
   await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Projects" }).click();
   await expect(page.locator("h1")).toHaveText("Projects");
+  // The new page takes the focus, so a screen reader says where the owner is.
+  await expect(page.locator("h1")).toBeFocused();
+  if (!phone()) {
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Notifications" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Notifications" })).toBeFocused();
+    await page.goBack();
+  }
   await page.getByRole("main").getByRole("link", { name: /Orchard/ }).click();
   await expect(page.locator("h1")).toHaveText("Settings of Orchard");
 });
