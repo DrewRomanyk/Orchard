@@ -45,7 +45,8 @@ test("only a question with a few short answers and nothing else to read is answe
   assert.equal(inRow({ ...short, options: [{ ...short.options[0]!, label: "x".repeat(29) }] }, task), false);
   assert.equal(inRow({ ...short, requestedScope: "Write to the calendar" }, task), false, "it asks to be allowed something");
   assert.equal(inRow({ ...short, original: request }, task), false, "the Lead has put it into other words");
-  assert.equal(inRow({ ...short, leadNote: "Look at the costs" }, task), false);
+  assert.equal(inRow({ ...short, leadNote: "Look at the costs" }, task), true, "the row says it");
+  assert.equal(inRow({ ...short, leadNote: "x".repeat(121) }, task), false);
   assert.equal(inRow({ ...short, with: "lead" }, task), false);
   assert.equal(inRow({ ...short, publication: request.publication - 1 }, task), false, "the design was approved again");
   assert.equal(inRow(short, { ...task, stage: "dropped" }), false);

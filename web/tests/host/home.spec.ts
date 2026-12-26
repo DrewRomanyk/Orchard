@@ -28,6 +28,8 @@ test("the owner answers in the row, and the Host keeps the order and the priorit
   await expect(page.getByRole("button", { name: "Order: Oldest first" })).toBeVisible();
 
   const question = rows.filter({ hasText: "Question: " });
+  // The Lead passed it up, and what it says about it stands there too.
+  await expect(question).toContainText("The Lead says: “This changes what a person sees, so it is yours. I would do as the worker recommends.”");
   const answer = question.getByRole("button").first();
   const words = (await answer.textContent())!.replace(", suggested", "");
   await answer.click();
