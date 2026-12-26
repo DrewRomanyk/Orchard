@@ -125,6 +125,13 @@
           "links": [
             {
               "by": "agent",
+              "byItself": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
+                }
+              ],
               "confirmed": false,
               "id": "link-1",
               "number": 1,
@@ -171,6 +178,19 @@
             "id": 7,
             "is": "failed",
             "reading": 3,
+            "request": {
+              "actionId": "action-1",
+              "also": [
+                "smoke"
+              ],
+              "askedFor": "8b0c",
+              "link": "https://shop.test/jobs/2",
+              "outcome": "timed_out",
+              "part": "roll-out",
+              "state": "failed",
+              "title": "Change how many people get it",
+              "why": "last_try"
+            },
             "says": "The test failed",
             "version": "9c1d",
             "was": "went well"
@@ -199,6 +219,19 @@
             "id": 7,
             "is": "failed",
             "reading": 3,
+            "request": {
+              "actionId": "action-1",
+              "also": [
+                "smoke"
+              ],
+              "askedFor": "8b0c",
+              "link": "https://shop.test/jobs/2",
+              "outcome": "timed_out",
+              "part": "roll-out",
+              "state": "failed",
+              "title": "Change how many people get it",
+              "why": "last_try"
+            },
             "says": "The test failed",
             "version": "9c1d",
             "was": "went well"
@@ -772,9 +805,22 @@
     "projectId": "pr-1",
     "pullRequest": {
       "base": "next",
+      "becomes": {
+        "byItself": [
+          {
+            "action": "merge",
+            "shown": "c04d",
+            "title": "Merge"
+          }
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": false,
+        "title": "Pull request"
+      },
       "branch": "orchard/t1-alarms",
       "changed": false,
       "commit": "c2",
+      "draft": false,
       "host": "github.com",
       "left": [
         {
@@ -784,6 +830,7 @@
         }
       ],
       "letBe": true,
+      "notLinked": false,
       "onto": false,
       "problem": "Nobody knows.",
       "repository": "tide/timer",

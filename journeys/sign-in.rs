@@ -732,12 +732,23 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/kinds/:kind/agree", "Drew agree_to_kind x 1"),
     ("POST /api/kinds/:kind/take-back", "Drew take_back_kind x 1"),
     ("POST /api/kinds/:kind/people", "Drew choose_person x 1"),
+    ("POST /api/kinds/:kind/override", "Drew set_override x 1"),
+    (
+        "POST /api/kinds/:kind/override/remove",
+        "Drew remove_override x 1",
+    ),
+    (
+        "POST /api/kinds/:kind/override/look",
+        "Drew look_at_override x 1",
+    ),
     ("GET /api/artifacts", ""),
     ("GET /api/artifacts/find", "find_artifact c1"),
+    ("GET /api/artifacts/would", "would_act c1 c1 c1 c1"),
     ("POST /api/artifacts", "Drew link_artifact 1"),
     ("GET /api/artifacts/:id", "artifact x"),
     ("POST /api/artifacts/:id/seen", "Drew see_news x 1"),
     ("POST /api/artifacts/:id/look", "Drew look_again x 1"),
+    ("POST /api/artifacts/:id/place", "Drew confirm_place x 1"),
     ("POST /api/artifacts/:id/act", "Drew act x 1"),
     ("POST /api/links/:id", "Drew change_link x 1"),
     ("POST /api/links/:id/unlink", "Drew unlink x 1"),
@@ -970,6 +981,7 @@ fn sample_of(answer: &str) -> Value {
         "Plugin" => json!(samples::plugin()),
         "Kinds" => json!(samples::kinds()),
         "Found" => json!(samples::found()),
+        "WouldAct" => json!(samples::would_act()),
         "ArtifactSummary" => {
             json!(samples::artifact_summary(
                 orchard_host::types::ArtifactState::Known
@@ -981,6 +993,7 @@ fn sample_of(answer: &str) -> Value {
                 orchard_host::types::ActionState::Did
             ))
         }
+        "OverrideLook" => json!(samples::override_look()),
         "Reader" => json!(samples::reader()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
@@ -1078,7 +1091,8 @@ fn every_tap_says_what_it_is_compared_with() {
             // The person or the artifact is named by the ID that its source gave it, and a second time
             // changes nothing.
             "POST /api/kinds/:kind/people",
-            "POST /api/artifacts",
+            // It keeps nothing, and what it shows is compared once the owner says yes to it.
+            "POST /api/kinds/:kind/override/look",
             // The same as for a thread, and a look changes nothing outside.
             "POST /api/artifacts/:id/seen",
             "POST /api/artifacts/:id/look",

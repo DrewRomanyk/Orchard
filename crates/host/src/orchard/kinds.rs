@@ -8,14 +8,23 @@ use std::{
     sync::Arc,
 };
 
-use orchard_core::artifact::{Condition as OfCore, How as HowOfCore, Test, Type, Value};
-use orchard_packs::{self as packs, Invalid, json_of};
-use orchard_store::{KindYes, OfEvent, OfKind};
+use orchard_core::{
+    artifact::{
+        Condition as OfCore, How as HowOfCore, OF_REQUESTS, Reach, Test, Titled, Type, Value,
+        Values, condition_says,
+    },
+    effective::{Effective, Layer, Override, Place, Resolved, Where, resolve, same_as},
+};
+use orchard_packs::{self as packs, CREATE, Invalid, json_of, parse_override};
+use orchard_store::{
+    ArtifactView, CanAct, ChosenOver, ComesLater, KindYes, OfEvent, OfKind, OverrideView,
+};
 use sha2::{Digest, Sha256};
 
 use super::{
     Orchard, Reply, SPACE, blocking,
     kinds_copied::Copies,
+    kinds_different::{Different, from_you, stands_for},
     nothing_here,
     owner::{did, outdated, tap},
     show::moment,
@@ -23,6 +32,7 @@ use super::{
 use crate::{secret, types::*};
 
 /// One kind as its folder is now.
+#[derive(Clone)]
 pub(super) struct Known {
     pub kind: Arc<packs::Kind>,
     /// All of its files as one text.
@@ -35,6 +45,7 @@ pub(super) struct Known {
     pub copied_from: Option<String>,
     /// A newer copy, which waits for the owner's yes.
     pub newer: Option<Box<Known>>,
+    pub different: Option<Different>,
 }
 
 impl Known {
@@ -53,7 +64,17 @@ impl Known {
             kind: Arc::new(kind),
             copied_from: None,
             newer: None,
+            different: None,
         })
+    }
+
+    /// The same files with what is different for the owner.
+    pub fn with(mut self, over: Option<OverrideView>) -> Self {
+        if let Some(newer) = self.newer.take() {
+            self.newer = Some(Box::new(newer.with(over.clone())));
+        }
+        self.different = over.map(|over| Different::of(&self.kind, over));
+        self
     }
 
     /// The owner agreed to exactly these files, so its program may run.
@@ -85,7 +106,169 @@ impl Known {
         })
     }
 
-    pub fn of_kind(&self) -> OfKind {
+    pub fn place<'a>(&self, there: &'a ArtifactView) -> Place<'a> {
+        match self.kind.place {
+            Some(_) => there.place.counts(),
+            None => Place::Everywhere,
+        }
+    }
+
+    /// Where rules can count for one without another word of the owner. If nobody said where it is,
+    /// that is any place, because the next look can say it.
+    pub fn places<'a>(&'a self, of: &'a Where) -> Vec<Place<'a>> {
+        if let Some(place) = of.counted().filter(|_| self.kind.place.is_some()) {
+            return vec![Place::At(place)];
+        }
+        let named = (self.different.iter()).flat_map(super::kinds_different::Different::places);
+        let named = named.map(|name| Place::At(name));
+        let named = named.filter(|_| self.kind.place.is_some());
+        [Place::Everywhere].into_iter().chain(named).collect()
+    }
+
+    /// What anybody can do at this artifact. Those that rest are there with the reason.
+    pub fn actions_at(&self, there: &ArtifactView) -> Vec<Effective> {
+        self.actions_in(self.place(there))
+    }
+
+    pub fn action_at(&self, there: &ArtifactView, name: &str) -> Option<Effective> {
+        named(self.actions_at(there), name)
+    }
+
+    /// The same where there is no artifact, such as for a rule of a project, or before one is created.
+    pub fn actions_in(&self, place: Place<'_>) -> Vec<Effective> {
+        self.at(place).actions
+    }
+
+    pub fn at(&self, place: Place<'_>) -> Resolved {
+        let mut all = resolve(self.kind.says(), self.over(), place);
+        // Orchard never goes back to what the owner may have forbidden.
+        if let Some(Err(why)) = self.different.as_ref().map(|one| &one.says) {
+            let all = all.actions.iter_mut().chain(&mut all.creates);
+            all.for_each(|one| one.rests = Some(why.clone()));
+        }
+        all
+    }
+
+    pub fn action_in(&self, place: Place<'_>, name: &str) -> Option<Effective> {
+        named(self.actions_in(place), name)
+    }
+
+    pub fn action_everywhere(&self, name: &str) -> Option<Effective> {
+        self.action_in(Place::Everywhere, name)
+    }
+
+    /// How it opens a new one at this place. This is no action, because those are for what is there.
+    pub fn creates_in(&self, place: &str) -> Option<Effective> {
+        self.at(Place::At(place)).creates
+    }
+
+    /// The same, or why it opens none there.
+    pub fn opens_at(&self, place: &str) -> Result<Effective, String> {
+        let kind = &self.kind.title;
+        let hidden = (self.over()).is_some_and(|over| over.hides(CREATE, place));
+        match (&self.kind.creates, self.creates_in(place)) {
+            (_, Some(one)) => match &one.rests {
+                None => Ok(one),
+                Some(why) => Err(format!(
+                    "What is different for you at the kind {kind} does not fit, so it opens nothing \
+                     at {place}. {why}"
+                )),
+            },
+            (own, None) if hidden => {
+                let title = own.as_ref().map_or("Open a new one", |own| &own.title);
+                Err(hid(title, kind, place))
+            }
+            (_, None) => Err(format!("The kind {kind} opens nothing any more.")),
+        }
+    }
+
+    /// The one that looked exactly like this, everywhere or at a place that the owner named.
+    pub fn action_shown(&self, name: &str, shown: &str) -> Option<Effective> {
+        let places = self.different.iter().flat_map(Different::places);
+        let places = places.map(|place| Place::At(place));
+        let all = [Place::Everywhere, Place::Unknown]
+            .into_iter()
+            .chain(places);
+        let mut all = all.filter_map(|place| self.action_in(place, name));
+        all.find(|one| self.shown(one) == shown)
+    }
+
+    /// Stands for this action as it is here, so a yes to it is one to exactly that.
+    pub fn shown(&self, action: &Effective) -> String {
+        stands_for(&self.digest, action)
+    }
+
+    fn over(&self) -> Option<&Override> {
+        self.different
+            .as_ref()
+            .and_then(|one| one.says.as_ref().ok())
+    }
+
+    pub fn fields_in(&self, place: Place<'_>) -> Vec<Titled> {
+        self.at(place).fields
+    }
+
+    pub fn fields_at(&self, there: &ArtifactView) -> Vec<Titled> {
+        self.fields_in(self.place(there))
+    }
+
+    pub fn settings_in(&self, place: Place<'_>) -> Values {
+        self.at(place).settings
+    }
+
+    /// The title of another action here that these words would trigger as well, see [`same_as`].
+    pub fn same_as(&self, there: &ArtifactView, what: (&Effective, &Values)) -> Option<String> {
+        same_as(&self.kind.actions, self.over()?, self.place(there), what)
+    }
+
+    /// Why this cannot work now, as far as the last look knows.
+    pub fn impossible(&self, there: &ArtifactView, action: &Effective) -> Option<String> {
+        if there.gone || there.why.is_some() {
+            return None;
+        }
+        let no = action.impossible(&there.fields)?;
+        let only_if = condition_says(no, &self.fields_at(there));
+        Some(format!("That works only if {only_if}."))
+    }
+
+    /// As it is for this artifact.
+    pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
+        self.of_kind_in(self.place(there))
+    }
+
+    pub fn of_kind_in(&self, place: Place<'_>) -> OfKind {
+        let here = self.at(place);
+        let titled = here.fields;
+        let reach = |action: &Effective| match (action.from.get("who"), place) {
+            (Some(Layer::Place), Place::At(place)) => Reach::Place(place),
+            _ => Reach::Everywhere,
+        };
+        let acts = here.actions.into_iter();
+        let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
+            let who = one.who.as_ref().zip(self.different.as_ref());
+            let who = who.map(|(choice, different)| ChosenOver {
+                says: one.rule(choice, reach(&one), &titled),
+                choice: choice.clone(),
+                by: different.view.by.clone(),
+                at: different.view.at,
+            });
+            let act = CanAct {
+                digest: self.shown(&one),
+                fixed: one
+                    .fixed
+                    .iter()
+                    .map(|(input, _)| input.name.clone())
+                    .collect(),
+                later: one.later.clone().map(|later| ComesLater {
+                    later,
+                    holds: one.stands_in_for.is_some() || one.tells_asked,
+                }),
+                runs: one.runs,
+                may_differ: one.may_differ,
+                who,
+            };
+            (one.name, act)
+        });
         let events = self.kind.events.iter().map(|one| OfEvent {
             event: one.event.clone(),
             says: one.says.clone(),
@@ -103,7 +286,34 @@ impl Known {
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
+            acts: acts.collect(),
+            settings: here.settings,
+            over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
+    }
+
+    /// What a task can want to hear of, besides that it is gone or that something is missing.
+    pub fn events(&self) -> Vec<KindEvent> {
+        let own = self.kind.events.iter().map(|one| KindEvent {
+            name: one.event.name.clone(),
+            says: one.says.clone(),
+            suggests: how(one.suggests),
+        });
+        let places = self.different.iter().flat_map(Different::places);
+        let mut places = [Place::Everywhere]
+            .into_iter()
+            .chain(places.map(|place| Place::At(place)));
+        let asks = places.any(|place| {
+            let mut all = self.actions_in(place).into_iter();
+            all.any(|one| one.later.is_some())
+        });
+        let of_requests = OF_REQUESTS.iter().filter(|_| asks);
+        let of_requests = of_requests.map(|(name, says)| KindEvent {
+            name: (*name).into(),
+            says: (*says).into(),
+            suggests: HowOfCore::of_own(name).map_or(How::Batch, how),
+        });
+        own.chain(of_requests).collect()
     }
 
     /// The files that are other ones than those of the last yes.
@@ -118,11 +328,22 @@ impl Known {
     }
 }
 
+fn hid(title: &str, kind: &str, place: &str) -> String {
+    format!("You hid “{title}” of the kind {kind} for {place}, so nobody can use it there.")
+}
+
+fn named(all: Vec<Effective>, name: &str) -> Option<Effective> {
+    all.into_iter().find(|one| one.name == name)
+}
+
 pub(super) struct AllKinds {
     pub known: Vec<Arc<Known>>,
     pub refused: Vec<Invalid>,
     /// The kinds whose yes the owner did not take back, also if their folder is not there.
     holding: BTreeSet<String>,
+    /// What is different for the owner at kinds that are not in `known`, such as one whose folder somebody
+    /// edits right now.
+    lost: Vec<(String, Override)>,
 }
 
 impl AllKinds {
@@ -139,6 +360,29 @@ impl AllKinds {
         }
     }
 
+    /// Why nobody opens anything new at this place by themselves: the owner hid that at a kind for it,
+    /// or nobody can read any more whether they did. That counts also while the kind may not run.
+    pub fn hides_create(&self, place: &str, address: &str) -> Option<String> {
+        let mut known = self.known.iter().filter(|one| one.kind.may_know(address));
+        let known = known.find(|one| match one.different.as_ref().map(|one| &one.says) {
+            None => false,
+            Some(Ok(over)) => over.hides(CREATE, place),
+            Some(Err(_)) => one.kind.creates.is_some(),
+        });
+        if let Some(known) = known {
+            return known.opens_at(place).err();
+        }
+        let (kind, _) = (self.lost.iter()).find(|(_, over)| over.hides(CREATE, place))?;
+        Some(hid("Open a new one", kind, place))
+    }
+
+    /// Those that may run and may know this address.
+    pub fn that_know(&self, address: &str) -> Vec<&Arc<Known>> {
+        let mut all: Vec<_> = self.known.iter().collect();
+        all.retain(|one| one.may_run() && one.kind.may_know(address));
+        all
+    }
+
     /// The kinds for which it is worth waiting. One whose files changed only stands still, and a
     /// folder that somebody edits right now can be any of them.
     pub fn worth_waiting_for(&self) -> BTreeSet<String> {
@@ -146,6 +390,9 @@ impl AllKinds {
         self.holding.iter().filter(there).cloned().collect()
     }
 }
+
+const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
+                      another one than you would want here.";
 
 /// Each folder in here that says that it is a kind.
 fn inside(folder: &Path) -> Vec<PathBuf> {
@@ -168,7 +415,13 @@ fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
     secret::hex(&all.finalize())
 }
 
-fn read(own: &Path, attached: &Path, copied: &Path, yeses: Vec<KindYes>) -> AllKinds {
+fn read(
+    own: &Path,
+    attached: &Path,
+    copied: &Path,
+    yeses: Vec<KindYes>,
+    mut different: Vec<OverrideView>,
+) -> AllKinds {
     let own: Vec<_> = inside(own);
     let copied = Copies::read(copied);
     let copies = copied.iter().map(|one| one.main(&yeses)).collect();
@@ -194,10 +447,22 @@ fn read(own: &Path, attached: &Path, copied: &Path, yeses: Vec<KindYes>) -> AllK
     for known in &mut known {
         copied.iter().for_each(|copies| copies.join(known));
     }
+    let known = known.into_iter().map(|known| {
+        let its = different
+            .extract_if(.., |over| over.kind == known.kind.name)
+            .next();
+        Arc::new(known.with(its))
+    });
+    let known = known.collect();
+    let lost = different.into_iter().filter_map(|over| {
+        let says = parse_override(&over.kind, &over.text).ok()?;
+        Some((over.kind, says))
+    });
     AllKinds {
-        known: known.into_iter().map(Arc::new).collect(),
+        known,
         refused,
         holding,
+        lost: lost.collect(),
     }
 }
 
@@ -209,9 +474,10 @@ impl Orchard {
 
     pub(super) async fn all_kinds(&self) -> Reply<AllKinds> {
         let yeses = self.store.kind_yeses(SPACE).await?;
+        let different = self.store.overrides(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
         let copied = self.copied_kinds();
-        blocking(move || read(&own, &attached, &copied, yeses)).await
+        blocking(move || read(&own, &attached, &copied, yeses, different)).await
     }
 
     /// Whether the owner's yes is still there and its files are still those. This is a look and no lock,
@@ -283,16 +549,17 @@ impl Orchard {
         let made = folder.clone();
         blocking(move || crate::data::private_folder(&made)).await??;
         let all = self.all_kinds().await?;
-        let linked = self.store.artifacts(SPACE).await?.into_iter();
-        let linked = linked.filter(|one| !one.links.is_empty());
-        let mut missing: Vec<_> = linked.map(|one| one.kind).collect();
+        let there = self.store.artifacts(SPACE).await?;
+        let linked = there.iter().filter(|one| !one.links.is_empty());
+        let mut missing: Vec<_> = linked.map(|one| one.kind.clone()).collect();
         missing.retain(|kind| all.named(kind).is_none());
         missing.sort();
         missing.dedup();
         let chosen = self.store.chosen_people(SPACE).await?;
         let mut attached = Vec::new();
         for known in &all.known {
-            let mut one = show(known, &chosen, self.artifacts.why(&known.kind.name));
+            let why = self.artifacts.why(&known.kind.name);
+            let mut one = show(known, &chosen, why, &there);
             if known.copied_from.is_some() {
                 one.uses = self.uses_of(known).await?;
             }
@@ -326,8 +593,11 @@ impl Orchard {
             .filter(|one| one.digest == agree.shown)
             .unwrap_or(known);
         let tap = tap(owner, &agree.request_id);
-        if known.digest != agree.shown && !self.store.was_made(tap).await? {
-            return Err(outdated("The files of this kind have changed since."));
+        let over = known.different.as_ref().map(|one| one.view.number);
+        if (known.digest != agree.shown || over != agree.over) && !self.store.was_made(tap).await? {
+            return Err(outdated(
+                "Its files or what is different for you have changed since.",
+            ));
         }
         let agreed = (self.store).agree_to_kind(tap, kind, &agree.shown, &known.files);
         did(agreed.await?)?;
@@ -364,24 +634,16 @@ impl Orchard {
     }
 }
 
-fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<String>) -> Kind {
+fn show(
+    known: &Known,
+    chosen: &[orchard_store::ChosenPerson],
+    why: Option<String>,
+    there: &[ArtifactView],
+) -> Kind {
     let kind = &known.kind;
     let mine = || chosen.iter().filter(|person| person.kind == kind.name);
     let agreed = known.yes.as_ref().filter(|_| known.may_run());
     let holds = known.yes.as_ref().filter(|yes| yes.holds);
-    let fields = kind.fields.iter().map(|one| KindField {
-        name: one.field.name.clone(),
-        title: one.title.clone(),
-        of: field_type(one.field.of),
-        closed: one.field.of.is_closed(),
-        values: one.values.clone(),
-        value_titles: one.value_titles.clone(),
-    });
-    let events = kind.events.iter().map(|one| KindEvent {
-        name: one.event.name.clone(),
-        says: one.says.clone(),
-        suggests: how(one.suggests),
-    });
     Kind {
         id: kind.name.clone(),
         version: kind.version.clone(),
@@ -398,16 +660,17 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
                 example: one.example.clone(),
             })
             .collect(),
-        fields: fields.collect(),
+        fields: shown_fields(known.fields_in(Place::Everywhere)),
         entries: (kind.entries.iter())
             .map(|(name, title)| KindEntry {
                 name: name.clone(),
                 title: title.clone(),
             })
             .collect(),
-        events: events.collect(),
-        actions: (kind.actions.iter()).map(|one| action(kind, one)).collect(),
+        events: known.events(),
+        actions: actions(known, known.actions_in(Place::Everywhere)),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
+        creates: kind.creates.is_some(),
         has_panel: known.panel.is_some(),
         changed: known.changed(),
         people: mine()
@@ -426,11 +689,38 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
         why: why.filter(|_| known.may_run()),
         uses: vec![],
         copied_from: known.copied_from.clone(),
-        newer: (known.newer.as_ref()).map(|newer| Box::new(show(newer, &[], None))),
+        newer: (known.newer.as_ref()).map(|newer| Box::new(show(newer, &[], None, there))),
+        settings: known.shown_settings(),
+        over: known.shown_different(there),
+        place: kind.place.as_ref().map(|place| KindPlace {
+            title: place.title.clone(),
+            example: place.example.clone(),
+        }),
+        parts: kind.parts.as_ref().map(|parts| KindParts {
+            title: parts.title.clone(),
+            outcomes: parts.outcomes.clone(),
+        }),
     }
 }
 
-pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindAction {
+pub(super) fn shown_fields(all: Vec<Titled>) -> Vec<KindField> {
+    let all = all.into_iter().map(|one| KindField {
+        of: field_type(one.field.of),
+        closed: one.field.of.is_closed(),
+        name: one.field.name,
+        title: one.title,
+        values: one.values,
+        value_titles: one.value_titles,
+    });
+    all.collect()
+}
+
+pub(super) fn actions(known: &Known, all: Vec<Effective>) -> Vec<KindAction> {
+    all.into_iter().map(|one| action(known, one)).collect()
+}
+
+fn action(known: &Known, action: Effective) -> KindAction {
+    let kind = &known.kind;
     // An entry says the title of its sort, so its input does too.
     let sorts = |names: &[String]| {
         let sorts = kind.entries.iter().filter(|(name, _)| names.contains(name));
@@ -449,19 +739,58 @@ pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindActi
         at_least: input.at_least.map(|n| scalar(&Value::Number(n))),
         at_most: input.at_most.map(|n| scalar(&Value::Number(n))),
     });
+    let title_of = |name: &String| kind.action(name).map(|of| of.title.clone());
+    let from = action.from.iter();
+    let given = |(name, value): (&String, &Value)| InputValue {
+        name: name.clone(),
+        value: scalar(value),
+    };
     KindAction {
-        name: action.name.clone(),
-        title: action.title.clone(),
-        says: action.says.clone(),
         input: input.collect(),
-        changes: action.changes.clone(),
-        protects: action.protects.clone(),
+        shown: known.shown(&action),
+        fixed: (action.fixed.iter())
+            .map(|(input, value)| FixedInput {
+                name: input.name.clone(),
+                title: input.title.clone(),
+                value: scalar(value),
+                value_title: match value {
+                    Value::Text(value) => input.value_titles.get(value).cloned(),
+                    _ => None,
+                },
+            })
+            .collect(),
+        starts: action.starts.iter().map(given).collect(),
+        from: from
+            .filter_map(|(key, from)| Some((key.clone(), from_you(*from)?)))
+            .collect(),
+        can_ask: action.can_ask,
+        stands_in_for: action.stands_in_for.as_ref().and_then(title_of),
+        unprotected: action.unprotected,
+        unsure: action.may_differ.then(|| UNSURE.into()),
+        rests: action.rests,
+        name: action.name,
+        title: action.title,
+        says: action.says,
+        changes: action.changes,
+        protects: action.protects,
         suggests: action.suggests.iter().map(condition).collect(),
         always: action.always.iter().map(condition).collect(),
         possible_if: action.possible_if.iter().map(condition).collect(),
         seen_by_others: action.seen_by_others,
         can_be_undone: action.can_be_undone,
-        risk: action.risk.clone(),
+        choices: (action.choices.iter())
+            .map(|one| KindChoice {
+                name: one.name.clone(),
+                title: one.title.clone(),
+                says: one.says.clone(),
+                conditions: one.conditions.iter().map(condition).collect(),
+            })
+            .collect(),
+        risk: action.risk,
+        later: action.later.map(|later| KindLater {
+            minutes: later.minutes.into(),
+            part: later.part,
+        }),
     }
 }
 
@@ -473,7 +802,7 @@ pub(super) fn condition(condition: &OfCore) -> Condition {
         Test::AtMost(n) => (None, None, number(*n)),
     };
     Condition {
-        field: condition.field.clone(),
+        field: condition.of.key().into_owned(),
         is,
         at_least,
         at_most,

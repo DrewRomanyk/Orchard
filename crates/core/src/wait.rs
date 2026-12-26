@@ -257,16 +257,40 @@ pub fn in_vain<Id: PartialEq>(
     Some(steps.min()?.max(at?))
 }
 
-/// What a waiting step says. `step` is its name and `title` gives the title of a task. `None` if
-/// nothing holds it.
+/// How the pull request that Orchard sent for a task stood at the last look. It has exactly the
+/// accepted result, so GitHub says for certain that this one is merged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    Open,
+    /// The base branch does not show it yet, and nothing starts before that.
+    Merged,
+}
+
+/// What a waiting step says. `step` is its name and `title` gives the title of a task. `sent` is what
+/// a wait for a merge can go by until the base branch has it. `None` if nothing holds it.
 pub fn sentence<'a, Id: PartialEq>(
     step: &str,
     holding: &[(&Wait<Id>, Reading)],
+    sent: impl Fn(&Wait<Id>) -> Option<Sent>,
     title: impl Fn(&Id) -> &'a str,
 ) -> Option<String> {
-    let until = clause(holding, &title, |_| true)?;
+    let until = clause(holding, &title, |wait, _| Some(wait.until))?;
     let mut text = format!("{step} waits until {until}.");
-    if let Some(unseen) = clause(holding, &title, |reading| reading == Reading::Unknown) {
+    let unknown = |knows: Option<Sent>| {
+        clause(holding, &title, |wait, reading| {
+            let of = reading == Reading::Unknown && sent(wait) == knows;
+            of.then_some(knows.map_or(wait.until, |_| Point::Merged))
+        })
+    };
+    if let Some(merged) = unknown(Some(Sent::Merged)) {
+        text += &format!(
+            " GitHub says that {merged}. Orchard looks for that in the base branch once a minute."
+        );
+    }
+    if let Some(asked) = unknown(Some(Sent::Open)) {
+        text += &format!(" Orchard asks GitHub once a minute whether {asked}.");
+    }
+    if let Some(unseen) = unknown(None) {
         text += &format!(" Orchard cannot see whether {unseen}. Say so once it is true.");
     }
     let mut never: Vec<(&Id, &str)> = Vec::new();
@@ -301,7 +325,9 @@ pub fn starts<'a, Id: PartialEq>(
     title: impl Fn(&Id) -> &'a str,
 ) -> String {
     let after = after.map(|phase| format!("{phase} is accepted"));
-    let parts = after.into_iter().chain(clause(holding, &title, |_| true));
+    let parts = after
+        .into_iter()
+        .chain(clause(holding, &title, |wait, _| Some(wait.until)));
     let parts: Vec<_> = parts.collect();
     let once = match parts.is_empty() {
         true => String::new(),
@@ -376,11 +402,12 @@ impl Without<'_> {
     }
 }
 
-/// Such as “A” and “B” are merged. Of two points of one task it names the later one.
+/// Such as “A” and “B” are merged. Of two points of one task it names the later one. `names` leaves
+/// some out, and says what to call the point of the others.
 fn clause<'a, Id: PartialEq>(
     holding: &[(&Wait<Id>, Reading)],
     title: &impl Fn(&Id) -> &'a str,
-    which: impl Fn(Reading) -> bool,
+    names: impl Fn(&Wait<Id>, Reading) -> Option<Point>,
 ) -> Option<String> {
     let mut points: BTreeMap<Point, Vec<&Id>> = BTreeMap::new();
     let last = |wait: &Wait<Id>| {
@@ -388,10 +415,10 @@ fn clause<'a, Id: PartialEq>(
         others.all(|(other, _)| other.until <= wait.until)
     };
     for (wait, reading) in holding {
-        if !last(wait) || !which(*reading) {
+        let Some(point) = names(wait, *reading).filter(|_| last(wait)) else {
             continue;
-        }
-        let tasks = points.entry(wait.until).or_default();
+        };
+        let tasks = points.entry(point).or_default();
         if !tasks.contains(&&wait.on) {
             tasks.push(&wait.on);
         }
@@ -1049,7 +1076,7 @@ mod tests {
         let title = |id: &usize| ["", "A", "B", "A"][*id];
         let says = |reading| {
             let held = holding(&waits, Step::Merging, |_, _| reading);
-            sentence("Merging", &held, title)
+            sentence("Merging", &held, |_| None, title)
         };
         let not_yet = "Merging waits until “A”, “B” and “A” are merged.";
         assert_eq!(says(Reading::NotYet).unwrap(), not_yet);
@@ -1065,7 +1092,7 @@ mod tests {
             Point::FlagSome => Reading::NoFlag,
             _ => Reading::NotYet,
         });
-        let says = sentence("Merging", &held, title).unwrap();
+        let says = sentence("Merging", &held, |_| None, title).unwrap();
         assert!(says.starts_with("Merging waits until “A” is done. “A” has no flag"));
     }
 

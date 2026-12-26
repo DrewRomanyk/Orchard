@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ActionRule, ArtifactEntry, ArtifactField, KindAction, KindField, KindInput } from "../../src/api/types.ts";
-import { changesSaid, clean, counting, entriesFor, holds, impossible, possible, ruleSaid, starts, valueSaid, wrong } from "../../src/ui/kinds.ts";
+import type { ActionRule, ArtifactEntry, ArtifactField, Kind, KindAction, KindField, KindInput } from "../../src/api/types.ts";
+import { changesSaid, clean, counting, entriesFor, holds, impossible, possible, ruleSaid, starts, valueSaid, whoIn, withWho, wrong } from "../../src/ui/kinds.ts";
 
 const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
 const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
@@ -112,4 +112,23 @@ test("a form begins with what the artifact has now, and never with what the inpu
   assert.deepEqual(starts({ input: [to] }, []), []);
   assert.deepEqual(starts({ input: [{ ...percent, startsWith: "percent" }] }, has), [{ name: "percent", value: 15 }]);
   assert.deepEqual(starts({ input: [{ ...percent, startsWith: "percent", atMost: 10 }] }, has), []);
+});
+
+test("a choice for everywhere or a place changes nothing else in the text of the owner", () => {
+  const who = { who: "worker" as const, conditions: [{ field: "state", is: "on" }], input: [{ name: "percent", atMost: 50 }], everyHours: undefined };
+  const mine = { format: 1, kind: "acme/ticket", defaults: { settings: { done: "Shipped" }, actions: { move: { title: "Put it" } } }, places: { "acme/Shop": { actions: { move: { hide: true } } } } };
+  const kind = { id: "acme/ticket", override: { text: JSON.stringify(mine) } as Kind["override"] & object };
+  const said = { may: "worker", conditions: [{ field: "state", is: "on" }], input: { percent: { atMost: 50 } } };
+  const everywhere = withWho(kind, "move", who);
+  assert.deepEqual(JSON.parse(everywhere), { ...mine, defaults: { settings: { done: "Shipped" }, actions: { move: { title: "Put it", who: said } } } });
+  assert.deepEqual(whoIn({ override: { ...kind.override, text: everywhere } }, "move"), who);
+  // The Host says the place in its own case, and that is no second one.
+  assert.deepEqual(JSON.parse(withWho(kind, "move", who, "ACME/shop")), { ...mine, places: { "acme/Shop": { actions: { move: { hide: true, who: said } } } } });
+  assert.deepEqual(JSON.parse(withWho({ id: "acme/ticket" }, "move", { ...who, conditions: [], input: [] }, "acme/new")), { format: 1, kind: "acme/ticket", places: { "acme/new": { actions: { move: { who: { may: "worker" } } } } } });
+});
+
+test("a rule for everywhere or a place says so, in the words of the Host", () => {
+  const rule = { who: "worker" as const, conditions: [], input: [] };
+  assert.equal(ruleSaid(kind, { title: "Merge", input: [] }, { ...rule, scope: "everywhere" }), "The worker of a linked task may do “Merge” everywhere without asking you. Otherwise it is a draft for you.");
+  assert.equal(ruleSaid(kind, { title: "Merge", input: [] }, { ...rule, who: "owner", scope: "place" }, "acme/shop"), "“Merge” waits for you each time for acme/shop.");
 });

@@ -148,7 +148,7 @@ pub fn says<'a, Id: PartialEq>(
     wait: &Wait<Id>,
     title: impl Fn(&Id) -> &'a str,
 ) -> String {
-    sentence(step, &[(wait, Reading::NotYet)], title).unwrap_or_default()
+    sentence(step, &[(wait, Reading::NotYet)], |_| None, title).unwrap_or_default()
 }
 
 /// What of a task waits. `phase` gives the name of one of its phases, counted from 1.

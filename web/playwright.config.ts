@@ -22,6 +22,7 @@ export default defineConfig({
   use: { ...(chrome ? { channel: "chrome" } : {}), locale: "en-GB", trace: "off" },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
-    { name: "phone", use: { viewport: { width: 360, height: 740 }, hasTouch: true }, testIgnore: "notices.spec.ts" }, // They look the same there.
+    { name: "phone", use: { viewport: { width: 360, height: 740 }, hasTouch: true }, testIgnore: "notices.spec.ts", // They look the same there.
+      grepInvert: /a change during the tap \(keyboard\)/ }, // A key does the same there.
   ],
 });

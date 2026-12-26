@@ -264,6 +264,14 @@ impl Place {
         });
     }
 
+    /// The data of an older program, before Orchard starts here.
+    pub fn new_database(&self, dump: &str) {
+        fs::write(self.data().join("private/orchard.db"), "").unwrap();
+        self.in_database(async |database| {
+            sqlx::raw_sql(dump).execute(database).await.unwrap();
+        });
+    }
+
     /// One number from Orchard's database, for what no page shows.
     pub fn number(&self, question: &str) -> Option<i64> {
         self.in_database(async |database| {
@@ -384,6 +392,11 @@ impl Hold {
 
     pub fn is_there(&self) -> bool {
         self.here.exists()
+    }
+
+    /// Nobody came since it was put on.
+    pub fn is_wanted(&self) -> bool {
+        self.file.exists()
     }
 
     pub fn go_on(&self) {

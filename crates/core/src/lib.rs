@@ -6,6 +6,7 @@ mod cases;
 pub mod comment;
 pub mod delivery;
 pub mod document;
+pub mod effective;
 pub mod handoff;
 pub mod initiative;
 pub mod lead;
@@ -16,6 +17,7 @@ pub mod point;
 pub mod question;
 #[cfg(test)]
 mod random;
+pub mod request;
 pub mod review;
 mod run_for;
 pub mod stack;

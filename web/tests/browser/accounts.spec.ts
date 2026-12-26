@@ -148,14 +148,22 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
 
 test("the page asks once more after a limit started again, whatever is drawn meanwhile", async ({ page, orchard }) => {
   const { left } = orchard.mock;
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-2) }, { name: "Weekly", left: 42 }], readAt: ago(57) });
+  await page.clock.install();
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
   const line = card.getByText("On Codex:");
+  await expect(line).toContainText("Weekly 42% left");
+  // While it opens, the page reads everything a second time. After that only an event or its own clock makes it ask.
+  await expect(card.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 42 }], readAt: ago(41) });
+  orchard.mock.changed();
   await expect(line).toContainText("Five hours 3% left");
   // No event tells the page of this.
   left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 41 }] });
-  await expect(line).toContainText("Weekly 42% left");
+  // The limit has started again by then, and the Host asks the tool only a minute after it last did.
+  await page.clock.fastForward(9000);
   await card.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(line).toContainText("Weekly 41% left", { timeout: 10_000 });
+  await expect(line).toContainText("Weekly 42% left");
+  await page.clock.runFor(12_000);
+  await expect(line).toContainText("Weekly 41% left");
 });

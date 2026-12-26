@@ -46,6 +46,16 @@ macro_rules! models {
 }
 pub(crate) use models;
 
+/// Whether the next one can follow the run `r` of the worker `w`: nothing of it is left, and its
+/// edits are kept.
+macro_rules! settled {
+    () => {
+        "w.stopped=1 AND (r.aside_files IS NOT NULL OR (SELECT o.let_go=0 FROM ran_on o
+            WHERE o.space=r.space AND o.phase=r.phase AND o.generation=r.generation))"
+    };
+}
+pub(crate) use settled;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountView {
     pub id: String,
@@ -116,6 +126,9 @@ pub struct HowToTry {
     pub note: String,
 }
 
+/// GitHub's own program. No kind has this name, because each has a slash in it.
+pub const GH: &str = "gh";
+
 /// A branch on GitHub, or on a GitHub of a company.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpstreamView {
@@ -123,6 +136,8 @@ pub struct UpstreamView {
     /// The owner and the name, such as `tide/timer`.
     pub repository: String,
     pub branch: String,
+    /// Who opens its pull requests, if the owner chose that: the name of a kind, or [`GH`].
+    pub opens: Option<String>,
 }
 
 /// The checks that count for a task while the project has others.
@@ -173,8 +188,8 @@ pub struct RunView {
     /// When a usage limit resets, in Unix seconds.
     pub limited_until: Option<i64>,
     pub set_aside: Option<SetAside>,
-    /// Nothing of it is running, as the Host confirmed.
-    pub stopped: bool,
+    /// Nothing of it is left and its edits are kept, so another one can follow.
+    pub settled: bool,
     /// Orchard started it by itself, and not the owner: a Lead, or a phase that the owner approved
     /// beforehand.
     pub automatic: bool,
@@ -625,16 +640,18 @@ pub(crate) async fn upstream(
     space: &str,
     project: &str,
 ) -> Result<Option<UpstreamView>> {
-    let row: Option<(String, String, String)> =
-        sqlx::query_as("SELECT host,repository,branch FROM upstreams WHERE space=? AND project=?")
-            .bind(space)
-            .bind(project)
-            .fetch_optional(tx)
-            .await?;
-    Ok(row.map(|(host, repository, branch)| UpstreamView {
+    let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT host,repository,branch,opens FROM upstreams WHERE space=? AND project=?",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_optional(tx)
+    .await?;
+    Ok(row.map(|(host, repository, branch, opens)| UpstreamView {
         host,
         repository,
         branch,
+        opens,
     }))
 }
 
@@ -1226,7 +1243,9 @@ async fn lead(
     };
     let skip = lead.may_take(tx, open, For::Lead(project)).await?.err();
     let run = sqlx::query(concat!(
-        "SELECT r.*, 0 AS revision, w.stopped, w.automatic, ",
+        "SELECT r.*, 0 AS revision, w.automatic, ",
+        settled!(),
+        " AS settled, ",
         models!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
@@ -1313,7 +1332,7 @@ impl RunView {
             set_aside: reference
                 .zip(files)
                 .map(|(reference, files)| SetAside { reference, files }),
-            stopped: row.try_get("stopped")?,
+            settled: row.try_get("settled")?,
             automatic: row.try_get("automatic")?,
             asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
@@ -1466,7 +1485,9 @@ async fn phase_summaries(
     look: &Look<'_>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
     let rows = sqlx::query(concat!(
-        "SELECT r.*, b.revision, w.stopped, w.automatic, ",
+        "SELECT r.*, b.revision, w.automatic, ",
+        settled!(),
+        " AS settled, ",
         models!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
@@ -1690,7 +1711,9 @@ async fn by_phase<T>(
 }
 
 const RUNS: &str = concat!(
-    "SELECT r.*, b.revision, w.stopped, w.automatic, ",
+    "SELECT r.*, b.revision, w.automatic, ",
+    settled!(),
+    " AS settled, ",
     models!(),
     "
     FROM runs r JOIN workers w USING(space,phase,generation)

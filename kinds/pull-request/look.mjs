@@ -1,10 +1,12 @@
 // Reads one pull request, with everything that is so now.
-import { checksOf, countedOn, notPassed, ORDER, outcome, requirementsOf } from "./checks.mjs";
+import { checksOf, countedOn, notPassed, ORDER, outcome, partsOf, requirementsOf } from "./checks.mjs";
 import { graphql } from "./github.mjs";
 
 const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository commit { oid } author { ${WHO} }`;
+
+const ASKED = "__typename ... on Actor { login } ... on Team { combinedSlug }";
 
 const contexts = (after) => `statusCheckRollup {
     ${after ? "" : "commit { checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion workflowRun { runNumber event workflow { databaseId } } } } }"}
@@ -23,6 +25,10 @@ const LISTS = {
     comments(last: 50) { pageInfo { hasPreviousPage } nodes {
       fullDatabaseId state isMinimized body url createdAt publishedAt originalCommit { oid } replyTo { fullDatabaseId } author { ${WHO} } } } } }`,
   opinions: (after) => `opinions: latestOpinionatedReviews(first: 100${after}) { ${PAGE} nodes { ${REVIEW} } }`,
+  // Everybody who was ever asked. GitHub's own list loses a person with any review, also one that only comments.
+  asked: (after) => `asked: timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT], first: 100${after}) { ${PAGE} nodes {
+    ... on ReviewRequestedEvent { __typename createdAt requestedReviewer { ${ASKED} } }
+    ... on ReviewRequestRemovedEvent { __typename createdAt requestedReviewer { ${ASKED} } } } }`,
   files: (after) => `files(first: 100${after}) { ${PAGE} nodes { path changeType additions deletions } }`,
 };
 const MOST_FILES = 300;
@@ -84,13 +90,38 @@ function reviewsOf(pr, opinions) {
 /** Anybody with an account can approve, and an app too. Only the word of people who may write counts. */
 const mayApprove = ({ author, authorCanPushToRepository }) => authorCanPushToRepository && author?.__typename === "User";
 
+/** Which people and teams were asked and have not approved this commit since. Nobody knows if GitHub does not show one of them. */
+async function withoutApproval(host, id, asked, opinions, version) {
+  const last = new Map();
+  for (const { __typename, createdAt, requestedReviewer: one } of asked) {
+    if (!one) return null;
+    if (one.__typename !== "Bot") last.set(`${one.__typename}/${one.login ?? one.combinedSlug}`, { ...one, at: createdAt, waits: __typename === "ReviewRequestedEvent" });
+  }
+  const waits = [...last.values()].filter((one) => one.waits);
+  const since = ({ at }) => opinions.filter(({ state, commit, submittedAt }) => state === "APPROVED" && commit?.oid === version && submittedAt > at);
+  const people = waits.filter(({ login }) => login);
+  const teams = waits.filter(({ login }) => !login);
+  const left = people.filter((one) => !since(one).some(({ author }) => author?.login === one.login)).map(({ login }) => login);
+  const names = (all) => [...left, ...all.map(({ combinedSlug }) => combinedSlug)];
+  if (!teams.some((team) => since(team).length)) return names(teams);
+  // Only this needs a right to see teams.
+  const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid
+    behalf: latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { fullDatabaseId onBehalfOf(first: 100) { pageInfo { hasNextPage } nodes { combinedSlug } } } } } } }`, { id });
+  const { pageInfo, nodes } = node.behalf ?? {};
+  if (hidden.size || node.headRefOid !== version || !nodes || [pageInfo, ...nodes.map(({ onBehalfOf }) => onBehalfOf.pageInfo)].some(({ hasNextPage }) => hasNextPage)) return null;
+  const of = new Map(nodes.map(({ fullDatabaseId, onBehalfOf }) => [fullDatabaseId, onBehalfOf.nodes]));
+  return names(teams.filter((team) => !since(team).some(({ fullDatabaseId }) => of.get(fullDatabaseId)?.some((one) => one?.combinedSlug === team.combinedSlug))));
+}
+
 export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAllowed }) {
   return [squashMergeAllowed && "squash", mergeCommitAllowed && "merge", rebaseMergeAllowed && "rebase"].filter(Boolean);
 }
 
-/** Stands before each comment. GitHub shows it to nobody, and it proves later which operation wrote the comment. */
-export const mark = (operation) => `<!-- orchard:${operation} -->\n`;
-const unmark = (text) => text.replace(/^<!-- orchard:[\w.-]+ -->\n/, "");
+/** Stands after each comment, because a bot can want its command first. GitHub shows it to nobody, and it proves later which operation wrote the comment. */
+export const marked = (text, operation) => `${text}\n\n<!-- orchard:${operation} -->`;
+/** Until version 1.1.0 it stood before the comment. */
+export const isMarked = (body, operation) => body.startsWith(`<!-- orchard:${operation} -->\n`) || body.trimEnd().endsWith(`\n<!-- orchard:${operation} -->`);
+const unmark = (body) => body.replace(/^<!-- orchard:[\w.-]+ -->\n/, "").replace(/(?:\r?\n){2}<!-- orchard:[\w.-]+ -->\s*$/, "");
 
 const REVIEWS = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", COMMENTED: "Reviewed", DISMISSED: "This review was dismissed" };
 
@@ -182,11 +213,24 @@ function fit(data, room) {
   return data;
 }
 
+const isFine = ({ state }) => state === "passed" || state === "skipped";
 const DECISIONS = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "needed" };
 const MERGE = { CLEAN: "ready", HAS_HOOKS: "ready", UNSTABLE: "ready_without_all_checks", BLOCKED: "not_allowed_yet", BEHIND: "needs_update", DIRTY: "conflicts", DRAFT: "draft" };
 
+/** What is known about the parts that Orchard follows, or nothing if GitHub does not say it all. */
+async function followed(host, repository, follow) {
+  const versions = [...new Set(follow.map(({ version }) => version))];
+  try {
+    const all = [];
+    for (const version of versions) all.push(...await partsOf(host, repository, version, follow.filter((one) => one.version === version).map(({ name }) => name)));
+    return { parts: all };
+  } catch {
+    return {};
+  }
+}
+
 /** `room` is how many bytes Orchard takes for this one. */
-export async function look(host, id, room) {
+export async function look(host, id, room, follow = []) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
   /** What GitHub did not say is unknown, and never none. */
   const known = (name, value) => (hidden.has(name) ? null : value);
@@ -194,14 +238,22 @@ export async function look(host, id, room) {
   // Nobody else sees the drafts of this account.
   const threads = (await whole(host, id, pr, hidden, "threads")).filter(({ comments }) => comments.nodes.some(({ state }) => state !== "PENDING"));
   const opinions = await whole(host, id, pr, hidden, "opinions");
+  const asked = await whole(host, id, pr, hidden, "asked");
   const files = await whole(host, id, pr, hidden, "files", MOST_FILES);
   const head = countedOn(pr.statusCheckRollup, await whole(host, id, pr, hidden, "checks"));
   const test = countedOn(pr.potentialMergeCommit?.statusCheckRollup, await whole(host, id, pr, hidden, "testChecks"));
   const requirements = requirementsOf(pr.baseRef, hidden);
   const { checks, clear } = checksOf(head.checks, test.checks, requirements.required);
+  // A job that only reports about a merge says nothing about the content, unless GitHub demands it.
+  const own = ({ name, required }) => !required && follow.some((part) => part.own && part.name === name);
+  const counted = checks.filter((check) => !own(check));
+  const ownAlone = checks.some((check) => own(check) && !isFine(check)) && counted.every(isFine) && head.whole && test.whole;
+  const status = pr.mergeStateStatus === "UNSTABLE" && ownAlone ? "CLEAN" : pr.mergeStateStatus;
   // GitHub knows of one that did not pass, or still makes the test merge.
-  const unsettled = pr.state === "OPEN" && (pr.mergeStateStatus === "UNSTABLE" || pr.mergeable === "UNKNOWN");
-  const allChecks = outcome(checks, clear && requirements.whole && head.whole && test.whole && !unsettled);
+  const unsettled = pr.state === "OPEN" && (status === "UNSTABLE" || pr.mergeable === "UNKNOWN");
+  const allChecks = outcome(counted, clear && requirements.whole && head.whole && test.whole && !unsettled);
+  const withoutWord = known("opinions", known("asked", true)) && await withoutApproval(host, id, asked, opinions, pr.headRefOid);
+  const checksNow = known("potentialMergeCommit", known("statusCheckRollup", allChecks));
   const { chain, behind, stacked } = await around(host, id, pr);
 
   const approvals = opinions.filter((review) => review.state === "APPROVED" && mayApprove(review));
@@ -218,6 +270,7 @@ export async function look(host, id, room) {
       file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
       comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
     })).sort((one, other) => one.resolved - other.resolved),
+    ...(withoutWord?.length && { unapproved: withoutWord }),
     chain,
     queue: pr.mergeQueueEntry && { position: pr.mergeQueueEntry.position, state: pr.mergeQueueEntry.state.toLowerCase() },
     sums: {
@@ -230,19 +283,23 @@ export async function look(host, id, room) {
   return {
     title: pr.title,
     link: pr.url,
+    place: `${host}/${pr.repository.nameWithOwner}`,
     version: pr.headRefOid,
     actsAs: viewer.login,
+    ...(follow.length && await followed(host, pr.repository.nameWithOwner, follow)),
     fields: {
       state: pr.state.toLowerCase(),
       draft: pr.isDraft,
-      checks: known("potentialMergeCommit", known("statusCheckRollup", allChecks)),
-      not_passed: notPassed(checks) || (pr.mergeStateStatus === "UNSTABLE" ? "one that GitHub does not show" : null),
-      merge: pr.state === "OPEN" ? MERGE[pr.mergeStateStatus] ?? null : null,
+      checks: checksNow,
+      checks_ended_well: checksNow && checksNow.startsWith("passed"),
+      not_passed: notPassed(counted) || (status === "UNSTABLE" ? "one that GitHub does not show" : null),
+      merge: pr.state === "OPEN" ? MERGE[status] ?? null : null,
       review: known("reviewDecision", DECISIONS[pr.reviewDecision] ?? "not_needed"),
       approvals: known("opinions", current),
       older_approvals: known("opinions", approvals.length - current),
       changes_requested: known("opinions", opinions.filter((review) => review.state === "CHANGES_REQUESTED" && review.authorCanPushToRepository).length),
       reviews_awaited: known("reviewRequests", pr.reviewRequests?.totalCount ?? null),
+      asked_without_approval: withoutWord && withoutWord.length,
       open_conversations: known("threads", open),
       conflicts: { CONFLICTING: true, MERGEABLE: false }[pr.mergeable] ?? null,
       behind,

@@ -740,14 +740,14 @@ class Accounts(Case):
                 self.server.log = None
                 run = self.begin()
                 self.server.log, self.server.stops_after = log, 4
-                began = time.monotonic()
+                # The log has three seconds and any other question eight. All else that a look takes says only how
+                # slow the computer is, so the server measures how long it was waited for.
                 self.assertEqual(self.look(run)["state"]["is"], "working")
-                self.assertLess(time.monotonic() - began, 5)
+                self.assertLess(self.server.waited.get(timeout=9), 4)
                 # What Codex may do was changed there, and its end is slow as well.
                 self.session["args"] = ["--yolo"]
-                began = time.monotonic()
                 self.assertIn("Somebody changed", self.look(run)["state"]["end"]["detail"])
-                self.assertLess(time.monotonic() - began, 9)
+                self.assertLess(self.server.waited.get(timeout=9), 4)
                 self.assertTrue(self.session["halted"])
                 self.server.log, self.server.stops_after = None, 0
                 self.assertEqual(self.read_to_the_end(run)[1]["missing"], "nothing")
@@ -768,7 +768,7 @@ class Accounts(Case):
         _, now = self.read_on(run)
         self.session["status"] = "idle"
         # What was on its way when it ended still comes.
-        self.server.on_stop = lambda: threading.Timer(1, self.server.says, (self.session, "assistant", "And this")).start()
+        self.server.on_stop = lambda: self.server.later(lambda: self.server.says(self.session, "assistant", "And this"))
         said, last = self.read_to_the_end(run, now["next"])
         self.assertEqual(said, [("said", "And this")])
         # Somebody writes there later. That is not in this run any more, wherever Orchard asks from.
@@ -803,13 +803,24 @@ class Accounts(Case):
         self.server = Server()
 
     def test_a_line_on_its_way_counts_also_if_the_run_was_ended_for_what_somebody_did(self):
-        run = self.begin()
-        _, now = self.read_on(run)
-        self.session["args"] = ["--yolo"]
-        now = self.look(run, now["next"])
-        self.assertEqual((now["state"]["is"], now["last"]), ("over", False))
-        self.server.says(self.session, "assistant", "And this")
-        self.assertEqual(self.read_to_the_end(run, now["next"])[0], [("said", "And this")])
+        def come():
+            self.server.slow = {}
+            self.server.says(self.session, "assistant", "And this")
+
+        # Also if the answer without it takes until nothing more is waited for.
+        for takes in (0, 2.2):
+            with self.subTest(takes):
+                self.server.sessions.clear()
+                run = self.begin()
+                _, now = self.read_on(run)
+                self.server.slow = {self.server.says(self.session, "assistant", "One")["id"]: takes}
+                self.server.on_stop = lambda: self.server.later(come)
+                self.session["args"] = ["--yolo"]
+                now = self.look(run, now["next"])
+                self.assertEqual(now["state"]["is"], "over")
+                said = [(one["kind"], one["text"]) for one in now["lines"]]
+                said += self.read_to_the_end(run, now["next"])[0]
+                self.assertEqual(said, [("said", "One"), ("said", "And this")])
 
     def test_a_permission_keeps_its_text_when_codex_gets_another_sign_in(self):
         run = self.begin()
@@ -1038,16 +1049,29 @@ class Accounts(Case):
 
     def test_a_command_and_its_refusal_can_be_on_their_way_when_the_agent_ends(self):
         late = lambda *outputs: self.server.does(self.session, "terminal_command", kind="output", stdout=outputs[0])  # noqa: E731
-        for name, now_, later, is_fine in (
-            ("an answer", lambda: self.person_runs(), lambda: late(REFUSED), True),
-            ("a command", lambda: None, lambda: self.person_runs("a secret line"), False),
+
+        def stops(now_, later, takes):
+            def come():
+                self.server.slow = {}
+                later()
+
+            now_()
+            self.server.slow = {self.session["items"][-1]["id"]: takes}
+            self.server.later(come)
+
+        # Also if the answer without it takes until nothing more is waited for.
+        for name, now_, later, is_fine, takes in (
+            (*one, takes) for takes in (0, 2.2) for one in (
+                ("an answer", lambda: self.person_runs(), lambda: late(REFUSED), True),
+                ("a command", lambda: self.person_runs(REFUSED), lambda: self.person_runs("a secret line"), False),
+            )
         ):
-            with self.subTest(name):
+            with self.subTest(name, takes=takes):
                 self.server.sessions.clear()
                 run = self.begin()
                 self.server.says(self.session, "assistant", "Done", phase="final_answer")
                 self.session["status"] = "idle"
-                self.server.on_stop = lambda: (now_(), threading.Timer(1, later).start())  # noqa: B023
+                self.server.on_stop = lambda: stops(now_, later, takes)  # noqa: B023
                 now = self.look(run)
                 if is_fine:
                     self.assertEqual(now["state"]["end"], {"is": "completed"})
@@ -1311,10 +1335,14 @@ class Accounts(Case):
         run = self.begin()
         self.person_runs("a secret line")
         self.session["args"] = ["--yolo"]
-        self.server.log = "fails"
+        # Nobody can say it before the server does, however long the first look takes.
+        items = f"/v1/sessions/{self.session['id']}/items"
+        self.server.gives[items] = (500, {})
         now = self.look(run)
         self.assertIn("Somebody changed", now["state"]["end"]["detail"])
         self.assertIsNone(self.steered(now))
+        del self.server.gives[items]
+        self.server.log = "fails"
         time.sleep(2)
         self.assertIs(self.steered(self.look(run)), True)
 

@@ -7,7 +7,7 @@ import { answer, begin, hear, input, knowsLink, lookOf, looksNow, refuse, result
 import { alive, forget, wasLeft } from "../ui/stuck.ts";
 
 /** What the owner's answer was, for the panel that suggested it. */
-export type Answered = { state: "did" | "refused" | "unsure" | "declined"; says: string };
+export type Answered = { state: "did" | "asked" | "refused" | "unsure" | "declined"; says: string };
 
 /** `suggest` and `open` say whether Orchard shows its question. The owner's answer comes later. */
 export interface Asks {

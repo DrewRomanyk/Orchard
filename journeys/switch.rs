@@ -89,12 +89,10 @@ impl Outside {
 }
 
 pub fn shown(host: &Orchard) -> Value {
-    host.get("/api/kinds")["attached"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|kind| kind["id"] == "example/switch-file")
-        .expect("it is attached")
+    let kinds = host.get("/api/kinds");
+    let mut all = kinds["attached"].as_array().unwrap().iter();
+    let one = all.find(|kind| kind["id"] == "example/switch-file");
+    one.unwrap_or_else(|| panic!("{}", kinds["refused"]))
         .clone()
 }
 
@@ -104,7 +102,17 @@ pub fn agree(host: &Orchard) {
 }
 
 pub fn link(host: &Orchard, outside: &Outside, name: &str, task: &str) -> Value {
-    host.tap("/api/artifacts", &to_link(outside, name, task))
+    let mut new = to_link(outside, name, task);
+    new["byItself"] = would_act(host, outside, name, task);
+    host.tap("/api/artifacts", &new)
+}
+
+/// What the page says before that tap: what rules of the owner let happen by itself at it then.
+pub fn would_act(host: &Orchard, outside: &Outside, name: &str, task: &str) -> Value {
+    let theirs = outside.file(name);
+    let theirs = theirs.display();
+    let of = format!("task={task}&kind=example%2Fswitch-file&theirs={theirs}");
+    host.get(&format!("/api/artifacts/would?{of}"))["byItself"].take()
 }
 
 pub fn to_link(outside: &Outside, name: &str, task: &str) -> Value {

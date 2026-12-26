@@ -745,6 +745,7 @@ pub fn upstream() -> Upstream {
         host: s("github.com"),
         repository: s("tide/timer"),
         branch: s("main"),
+        opens: Some(s("gh")),
         read_at: Some(s(AT)),
         problem: Some(s("The branch could not be read.")),
         problem_since: Some(s(AT)),
@@ -1284,6 +1285,8 @@ fn new_wait() -> Value {
     json!({"on": "t2", "step": "phase", "phase": "Build", "until": "merged", "why": "w"})
 }
 
+const OVERRIDE: &str = "{\"format\": 1, \"kind\": \"example/switch-file\"}";
+
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         (
@@ -1294,7 +1297,26 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "TakeOutKind",
             json!({"requestId": "1", "shown": "f1", "uses": ["a-1"]}),
         ),
-        ("AgreeToKind", json!({"requestId": "1", "shown": "f1"})),
+        (
+            "AgreeToKind",
+            json!({"requestId": "1", "shown": "f1", "override": 2}),
+        ),
+        (
+            "LookAtOverride",
+            json!({"requestId": "1", "text": OVERRIDE}),
+        ),
+        (
+            "SetOverride",
+            json!({"requestId": "1", "text": OVERRIDE, "after": 1, "files": "f1"}),
+        ),
+        (
+            "RemoveOverride",
+            json!({"requestId": "1", "after": 2, "files": "f1"}),
+        ),
+        (
+            "ConfirmPlace",
+            json!({"requestId": "1", "place": "shop/new", "byItself": [acts_then()]}),
+        ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -1302,13 +1324,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "LinkArtifact",
-            json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json",
-            "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1"}),
+            json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
+            "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
             json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
-            "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1"}),
+            "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
@@ -1320,7 +1344,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "kindId": "example/switch-file", "action": "set_percent", "taskId": "t-1",
             "artifactId": "artifact-1", "who": "by_itself", "conditions": [{"field": "test", "is": "passed"}],
             "input": [{"name": "percent", "from": "percent", "step": 10, "atMost": 50}], "everyHours": 24,
-            "shown": "f1", "number": 0}),
+            "when": "when_tested", "again": {"tries": 3, "minutes": 5}, "shown": "f1", "number": 0}),
         ),
         ("EndRules", json!({"requestId": "1"})),
         ("DeclineAction", json!({"requestId": "1"})),
@@ -1394,8 +1418,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetUpstream",
             json!({"requestId": "1",
-            "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next"},
-            "was": {"host": "github.com", "repository": "tide/timer", "branch": "main"}}),
+            "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next",
+                "opens": "gh"},
+            "was": {"host": "github.com", "repository": "tide/timer", "branch": "main",
+                "opens": "orchard/pull-request"}}),
         ),
         (
             "SetHowToTry",
@@ -1494,11 +1520,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SendPullRequest",
             json!({"requestId": "1", "sends": pull_request().sends, "instead": {"id": "s", "tries": 1},
-            "title": "t", "text": "x"}),
+            "title": "t", "text": "x", "draft": true}),
         ),
         (
             "FinishPullRequest",
-            json!({"requestId": "1", "shown": {"id": "s", "tries": 1}}),
+            json!({"requestId": "1", "shown": {"id": "s", "tries": 1},
+            "byItself": [{"action": "merge", "title": "Merge", "shown": "c04d"}]}),
         ),
         (
             "LeavePullRequest",
@@ -1789,6 +1816,13 @@ pub fn pull_request() -> PullRequest {
             }],
             onto: None,
             joined: None,
+            becomes: Some(Becomes {
+                kind_id: s("orchard/pull-request"),
+                title: s("Pull request"),
+                opens: true,
+                shown: Some(s("k1")),
+                by_itself: vec![merges()],
+            }),
         },
         base_commit: s("c0"),
         base_read_at: s(AT),
@@ -1801,10 +1835,13 @@ pub fn pull_request() -> PullRequest {
             text: s("They ring at eight."),
         }),
         title_problem: Some(s("The title says \"fixes #12\".")),
+        text_does: Some(s("On GitHub, “@kim” would call them.")),
         programs_unsure: Some(true),
         merged_unsure: Some(true),
         instead: Some(sending_shown()),
         leaves: vec![left_branch()],
+        create: Some(kind_action()),
+        draft: Some(true),
     }
 }
 
@@ -1841,8 +1878,18 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         left: vec![left_branch()],
         changed: false,
         onto: false,
+        draft: open,
+        not_linked: false,
+        artifact_id: open.then(|| s("a1")),
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
+        becomes: (state == SendingState::Half).then(|| Becomes {
+            kind_id: s("orchard/pull-request"),
+            title: s("Pull request"),
+            opens: false,
+            shown: None,
+            by_itself: vec![merges()],
+        }),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),
     }
 }
@@ -1966,6 +2013,7 @@ pub fn kind() -> Kind {
         }],
         actions: vec![kind_action()],
         moments: vec![s("result_accepted")],
+        creates: false,
         has_panel: true,
         changed: vec![s("main.mjs")],
         people: vec![ChosenPerson {
@@ -1985,6 +2033,47 @@ pub fn kind() -> Kind {
         }],
         copied_from: Some(s("/Users/drew/code/switch-file")),
         newer: None,
+        settings: vec![KindSetting {
+            name: s("column"),
+            title: s("Column for a review"),
+            value: Scalar::Text(s("Review")),
+            from: Some(FromYou::Everywhere),
+        }],
+        over: Some(KindOverride {
+            number: 2,
+            text: s(OVERRIDE),
+            changes: vec![s("“Change how many people get it” is called “Turn it up”.")],
+            rests: vec![override_problem()],
+            unused_places: vec![s("shop/old")],
+            by: s("Drew"),
+            at: s(AT),
+        }),
+        parts: Some(KindParts {
+            title: s("Check"),
+            outcomes: [(s("timed_out"), s("ran out of time"))].into(),
+        }),
+        place: Some(KindPlace {
+            title: s("Folder"),
+            example: s("shop/menu"),
+        }),
+    }
+}
+
+pub fn override_problem() -> OverrideProblem {
+    OverrideProblem {
+        at: s("Line 4, defaults, actions, set_percent"),
+        why: s("The kind has no action `set_percent`"),
+    }
+}
+
+pub fn override_look() -> OverrideLook {
+    OverrideLook {
+        problems: vec![override_problem()],
+        changes: vec![s("“Change how many people get it” is called “Turn it up”.")],
+        at_once: vec![TaskAtOnce {
+            task_id: s("t-1"),
+            title: s("New menu"),
+        }],
     }
 }
 
@@ -2001,7 +2090,40 @@ pub fn kind_action() -> KindAction {
         possible_if: vec![passed()],
         seen_by_others: true,
         can_be_undone: true,
+        choices: vec![KindChoice {
+            name: s("when_tested"),
+            title: s("When it is tested"),
+            says: s("Once the test passed."),
+            conditions: vec![passed()],
+        }],
+        shown: s("f1"),
+        fixed: vec![FixedInput {
+            name: s("why"),
+            title: s("Why"),
+            value: Scalar::Text(s("For {version}")),
+            value_title: Some(s("for {version}")),
+        }],
+        starts: vec![InputValue {
+            name: s("percent"),
+            value: Scalar::Number(20.into()),
+        }],
+        from: [
+            (s("title"), FromYou::Everywhere),
+            (s("who"), FromYou::Place),
+        ]
+        .into(),
+        can_ask: true,
+        stands_in_for: Some(s("Turn it off")),
+        unsure: Some(s("Nobody knows for sure where this is.")),
+        unprotected: Some(s(
+            "“Turn it up” then happens with whatever is there when it runs.",
+        )),
+        rests: Some(s("The kind has no action `set_percent`.")),
         risk: Some(s("If another program writes the file, one change is lost.")),
+        later: Some(KindLater {
+            minutes: 60,
+            part: Some(s("roll-out")),
+        }),
     }
 }
 
@@ -2033,6 +2155,7 @@ pub fn found_artifact() -> FoundArtifact {
         theirs: s("/home/kim/shop/new-menu.switch.json"),
         title: s("New menu"),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/menu")),
         artifact_id: Some(s("artifact-1")),
     }
 }
@@ -2083,6 +2206,29 @@ pub fn artifact_link() -> ArtifactLink {
         confirmed: false,
         number: 1,
         phase_id: Some(s("p-1")),
+        by_itself: Some(vec![acts_then()]),
+    }
+}
+
+pub fn would_act() -> WouldAct {
+    WouldAct {
+        by_itself: vec![acts_then()],
+    }
+}
+
+fn merges() -> ActsThen {
+    ActsThen {
+        action: s("merge"),
+        title: s("Merge"),
+        shown: s("c04d"),
+    }
+}
+
+pub fn acts_then() -> ActsThen {
+    ActsThen {
+        action: s("set_percent"),
+        title: s("Change the switch"),
+        shown: s("3f9a"),
     }
 }
 
@@ -2115,6 +2261,17 @@ pub fn artifact_news() -> ArtifactNews {
         is: Some(Scalar::Text(s("failed"))),
         entry: Some(artifact_entry()),
         action_id: Some(s("x-1")),
+        request: Some(AskedNews {
+            action_id: s("action-1"),
+            title: s("Change how many people get it"),
+            state: AskedState::Failed,
+            also: vec![s("smoke")],
+            why: Some(s("last_try")),
+            part: Some(s("roll-out")),
+            outcome: Some(s("timed_out")),
+            link: Some(s("https://shop.test/jobs/2")),
+            asked_for: Some(s("8b0c")),
+        }),
     }
 }
 
@@ -2124,6 +2281,7 @@ pub fn artifact() -> Artifact {
         entries: vec![artifact_entry()],
         more: true,
         news: vec![artifact_news()],
+        can: kind().actions,
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
             project_id: s("pr-1"),
@@ -2137,14 +2295,24 @@ pub fn artifact() -> Artifact {
                 says: s("“Test” is “passed”"),
                 holds: Some(true),
             }],
-            rests: Some(s("The files of its kind have changed.")),
+            waits_for: vec![NeededHere {
+                title: s("Test"),
+                needs: s("“passed”"),
+                is: Some(s("failed")),
+            }],
+            from: Some(FromYou::Place),
+            rests: Some(s("The project is paused.")),
         }],
+        kind_fields: kind().fields,
         data: s("{\"history\":[5,10]}"),
         panel: Some(PanelAt {
             address: s("p1"),
             version: s("f1"),
         }),
         began_again_at: Some(s(AT)),
+        place: Some(s("shop/new")),
+        place_before: Some(s("shop/old")),
+        by_itself: Some(vec![acts_then()]),
     }
 }
 
@@ -2180,6 +2348,32 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         says: Some(s("25 % of the people get it now.")),
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
+        request: Some(asked_outside(AskedState::Failed)),
+        same_as: Some(s("Give it to everybody")),
+    }
+}
+
+pub fn asked_outside(state: AskedState) -> AskedOutside {
+    AskedOutside {
+        state,
+        also: vec![s("smoke")],
+        tries: vec![AskedOnce {
+            action_id: s("action-1"),
+            at: s(AT),
+            state,
+            why: Some(AskedWhy::Flaky),
+            outcome: Some(s("timed_out")),
+            link: Some(s("https://shop.test/jobs/1")),
+        }],
+        why: Some(AskedWhy::Flaky),
+        part: Some(s("roll-out")),
+        outcome: Some(s("timed_out")),
+        link: Some(s("https://shop.test/jobs/1")),
+        since: Some(s(AT)),
+        until: Some(s(AT)),
+        next_at: Some(s(AT)),
+        stopped: Some(AskedStop::LastTry),
+        happened_to: Some(s("9c1e")),
     }
 }
 
@@ -2207,6 +2401,11 @@ pub fn action_rule() -> ActionRule {
         task_id: Some(s("t-1")),
         artifact_id: Some(s("artifact-1")),
         every_hours: Some(24),
+        when: Some(s("when_tested")),
+        again: Some(Again {
+            tries: 3,
+            minutes: 5,
+        }),
         rests: Some(s("The files of its kind have changed.")),
     }
 }
@@ -2214,6 +2413,16 @@ pub fn action_rule() -> ActionRule {
 pub fn rules() -> Rules {
     Rules {
         rules: vec![action_rule()],
+        everywhere: vec![RuleEverywhere {
+            kind_id: s("example/switch-file"),
+            action: s("set_percent"),
+            title: s("Turn it up"),
+            who: WhoMay::Worker,
+            says: s(
+                "The worker of a linked task may do “Turn it up” everywhere without asking you.",
+            ),
+            place: Some(s("shop/menu")),
+        }],
     }
 }
 

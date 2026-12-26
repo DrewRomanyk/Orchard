@@ -112,7 +112,7 @@ def go():
     add("asked", ask["run"])
     end = time.monotonic() + product.get("waits", 20)
     while read("ready") is None:
-        if time.monotonic() > end:
+        if time.monotonic() > end or (PLACE / "gives up").exists():
             return {"is": "refused", "why": "Its program is not ready"}
         time.sleep(0.02)
     demands = json.loads((files / "ask.json").read_text())
@@ -672,15 +672,13 @@ fn a_room_that_is_never_ready_ends_as_a_failure_of_the_room() {
 #[test]
 fn a_stop_while_the_room_gets_ready_does_not_wait_for_it() {
     let shop = Workshop::new("never ready", HANGS);
-    behaves(&shop.place, &json!({ "waits": 12 }));
+    behaves(&shop.place, &json!({ "waits": 600 }));
     let task = shop.begin();
     until(|| shop.count("asked") == 1, || "never asked".into());
-    let began = Instant::now();
-    assert!(shop.works());
+    until(|| shop.works(), || "nothing runs in the room".into());
     shop.stop(&task);
-    until(|| !shop.works(), || "the room goes on".into());
-    let ended = began.elapsed().as_secs();
-    assert!(ended < 9, "it waited for the plugin: {ended} s");
+    until(|| !shop.works(), || "it waits for the plugin".into());
+    fs::write(shop.place.path("gives up"), "").unwrap();
     assert!(shop.ended(&task).contains("You stopped it"));
     shop.until_clean();
     assert_eq!(shop.count("starts"), 0);

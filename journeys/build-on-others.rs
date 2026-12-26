@@ -2,10 +2,10 @@
 //! the owner's repository. The agents follow scripts, and the owner merges by hand, as they would.
 
 mod program;
+mod sending;
 
 use std::{
     collections::BTreeSet,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     thread::sleep,
     time::{Duration, Instant},
@@ -13,21 +13,8 @@ use std::{
 
 use orchard_store::{SendingState, Stood, Store, There};
 use program::*;
+use sending::*;
 use serde_json::{Value, json};
-
-/// `Implement` adds a line, and the later phases only look. The owner has nothing unfinished in the
-/// repository, so they can merge.
-fn scripts(place: &Place) {
-    place.git(&["reset", "--quiet", "--hard"]);
-    place.git(&["checkout", "--quiet", "main"]);
-    let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
-    place.script(
-        "default",
-        &format!("call take_messages {{}}\n{done}\nfinish\n"),
-    );
-    let edit = format!("call take_messages {{}}\nappend notes.txt x\n{done}\nfinish\n");
-    place.script("implement", &edit);
-}
 
 fn waits_for(orchard: &Orchard, task: &str, other: &str) {
     waits_for_all(orchard, task, &[other]);
@@ -49,14 +36,6 @@ fn branch_of(orchard: &Orchard, place: &Place, task: &str) -> String {
     let branch = text(&phase(&task, "Implement")["branch"]).to_owned();
     assert!(!place.git(&["branch", "--list", &branch]).is_empty());
     branch
-}
-
-fn until(what: &str, is: impl Fn() -> bool) {
-    let began = Instant::now();
-    while !is() {
-        assert!(began.elapsed() < Duration::from_secs(30), "{what}");
-        sleep(Duration::from_millis(40));
-    }
 }
 
 /// Taps Start with what is on screen each time, until it is accepted. If it never is, this says why
@@ -632,69 +611,6 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     });
 }
 
-/// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers.
-const GH: &str = r#"#!/bin/sh
-cd 'HERE'
-echo "$*" >> asked
-case "$*" in
-*--include*)
-    printf 'HTTP/2.0 200 OK\n\n'
-    private=true; [ ! -e public ] || private=false
-    who=private; [ ! -e internal ] || who=internal
-    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"visibility\":\"$who\",\"permissions\":{\"push\":true}}";;
-*POST*)
-    cat > posted
-    while [ -e slow ]; do sleep 0.05; done
-    [ ! -e refuses ] || { echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1; }
-    [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
-    head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
-    sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
-    number=$(cat number 2>/dev/null || echo 7)
-    says=$(sed 's/.*\("title":"[^"]*"\).*/\1/' posted)
-    one="{\"number\":$number,$says,\"body\":null,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
-    echo "[$one]" > all
-    echo "$one";;
-*commits*) echo '[]';;
-*pulls/*)
-    asked="$*"; one="${asked##*pulls/}"
-    [ ! -e "silent-$one" ] || { echo 'error connecting to api.github.com' >&2; exit 1; }
-    [ ! -e "gone-$one" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
-    [ ! -e "$one" ] || all="$one"
-    sed 's/^\[//; s/\]$//' "${all-all}";;
-*) cat all;;
-esac
-"#;
-
-/// The place where the project's work goes, and the folder of [`GH`].
-fn made_up_github(place: &Place) -> (PathBuf, PathBuf) {
-    scripts(place);
-    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
-    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
-    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
-    place.git(&["config", "user.name", "Kim"]);
-    place.git(&["config", "user.email", "kim@example.com"]);
-    let github = place.path("github");
-    std::fs::create_dir_all(&github).unwrap();
-    std::fs::write(github.join("all"), "[]").unwrap();
-    // In this order, because the one name ends like the other.
-    let gh = GH.replace("THERE", there.to_str().unwrap());
-    let gh = gh.replace("HERE", github.to_str().unwrap());
-    place.program_in_scripts("gh", &gh);
-    (there, github)
-}
-
-/// A project with a finished task.
-fn finished_task(orchard: &Orchard, place: &Place) -> (String, String) {
-    let project = orchard.add_project_with(place, &json!([]));
-    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
-    let path = format!("/api/projects/{project}/upstream");
-    orchard.tap(&path, &json!({ "upstream": at }));
-    let task = orchard.add_task(&project, "Alarms");
-    orchard.accept_all(&task);
-    (project, task)
-}
-
 /// Before the owner sends, they learn what GitHub would say after it. That refuses nothing, and an
 /// agent cannot make it start a program of the owner's.
 #[test]
@@ -937,16 +853,6 @@ fn the_owner_goes_on_without_the_phases_that_only_read() {
     assert_eq!(phase(&open, "Verify")["status"], "blocked");
 }
 
-/// How it stands once try number `tries` has ended.
-fn ended(orchard: &Orchard, task: &str, tries: i64) -> Value {
-    let sent = || orchard.task(task)["pullRequest"].clone();
-    until("the try has ended", || {
-        let sent = sent();
-        sent["state"] != "sending" && sent["shown"]["tries"] == tries
-    });
-    sent()
-}
-
 #[test]
 fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     let place = Place::new();
@@ -1104,73 +1010,12 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     assert!(without.is_null(), "{without}");
 }
 
-/// The owner reopens the work with a note, and accepts what comes of it.
-fn better(orchard: &Orchard, task: &str, note: &str) {
-    let was = orchard.task(task);
-    let phases = was["phaseDetails"].as_array().unwrap();
-    let undoes = phases[1..]
-        .iter()
-        .filter(|phase| !phase["result"].is_null())
-        .map(|phase| phase["result"]["id"].clone());
-    let saves = phases[1..]
-        .iter()
-        .filter(|phase| !phase["save"].is_null())
-        .map(|phase| json!({ "phaseId": phase["id"], "number": phase["save"]["number"] }));
-    let body = json!({
-        "resultId": phases[0]["result"]["id"], "publication": 1,
-        "undoes": undoes.collect::<Vec<_>>(), "closes": [], "saves": saves.collect::<Vec<_>>(),
-        "note": note,
-    });
-    orchard.tap(
-        &format!("/api/phases/{}/reopen", text(&phases[0]["id"])),
-        &body,
-    );
-    for phase in phases {
-        let name = text(&phase["name"]);
-        orchard.resume(task, name);
-        orchard.until_status(task, name, "result");
-        orchard.accept(task, name, true);
-    }
-}
-
 /// The data as version 16 had it, when a task could have only one pull request.
 const ONE_FOR_EACH_TASK: &str = "ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
     ALTER TABLE sendings DROP COLUMN joined;
     ALTER TABLE sendings DROP COLUMN later;
     CREATE UNIQUE INDEX sent_once ON sendings (space, task) WHERE state <> 'set_aside';
     PRAGMA user_version = 16; UPDATE clock SET last=last";
-
-/// As at GitHub, an open pull request has whatever its branch has. While `lags` is there, the push
-/// gets no answer and the pull request shows nothing of it.
-fn follows_its_branch(there: &Path, github: &Path) {
-    let follows = format!(
-        "cd '{}'\nwhile read old new ref; do\n\
-         touch arrived; [ ! -e lags ] || {{ while [ -e lags ]; do sleep 0.05; done; exit; }}\n\
-         for one in all 7; do\n\
-         grep -q '\"state\":\"open\"' $one 2>/dev/null || continue\n\
-         sed \"s/$old/$new/\" $one > new && mv new $one\ndone\ndone\n\
-         [ ! -e reopens ] || mv reopens 7",
-        github.display()
-    );
-    hook(there, "post-receive", &follows);
-}
-
-fn hook(there: &Path, name: &str, script: &str) {
-    let hook = there.join("hooks").join(name);
-    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// The tap for what the page shows, with nothing changed by the owner.
-fn send_all(would: &Value) -> Value {
-    let mut body = json!({
-        "sends": would["sends"], "title": would["title"], "text": would["text"],
-    });
-    if !would["instead"].is_null() {
-        body["instead"] = would["instead"].clone();
-    }
-    body
-}
 
 fn why_not(orchard: &Orchard, path: &str) -> String {
     let (code, why) = orchard.try_get(path).unwrap();
@@ -1190,7 +1035,8 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     let orchard = Orchard::start(&place);
     let (project, task) = finished_task(&orchard, &place);
     let path = format!("/api/tasks/{task}/pull-request");
-    orchard.tap(&path, &send_all(&orchard.get(&path)));
+    let words = send_all(&orchard.get(&path));
+    orchard.tap(&path, &words);
     let first = ended(&orchard, &task, 1);
     assert_eq!(
         (&first["number"], &first["onto"]),
@@ -1217,7 +1063,7 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     let all = github.join("all");
     let there_now = std::fs::read_to_string(&all).unwrap();
     let there_now = there_now.replace("\"title\":\"Alarms\"", "\"title\":\"Alarms ring\"");
-    let there_now = there_now.replace("\"body\":null", "\"body\":\"At eight.\"");
+    let there_now = there_now.replace(&words["text"].to_string(), "\"At eight.\"");
     std::fs::write(&all, there_now).unwrap();
     better(&orchard, &task, "Quieter.");
     let would = orchard.get(&path);
@@ -2541,8 +2387,10 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         let opened = |number| SendingState::Opened {
             number,
             as_sent: true,
+            draft: false,
             stood: Stood::Open,
             merged_as: None,
+            by_us: true,
         };
         let there = |request| There {
             branch: Some(true),
@@ -2864,7 +2712,9 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     scripts(&place);
     scripts(&other);
     place.before_git("");
-    let orchard = Orchard::start(&place);
+    let limit = place.path("limit");
+    let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
+    let orchard = Orchard::start_as(&place, limited);
     let slow = orchard.add_project_with(&place, &json!([]));
     let alarms = orchard.add_task(&slow, "Alarms");
     let quick = orchard.add_project_with(&other, &json!([]));
@@ -2894,13 +2744,11 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
         "{why}"
     );
     assert!(began.elapsed() < Duration::from_secs(20));
-    let began = Instant::now();
+    // Nobody gives up on the slow one from here on. So whatever waits for it does not start, however
+    // long everything else takes on this computer.
+    std::fs::write(&limit, "600000").unwrap();
     until_it_starts(&orchard, "Chimes starts", &chimes);
-    assert!(
-        began.elapsed() < Duration::from_secs(9),
-        "{:?}",
-        began.elapsed()
-    );
+    assert!(marker.exists());
 
     std::fs::remove_file(marker).unwrap();
     let branch = branch_of(&orchard, &place, &alarms);

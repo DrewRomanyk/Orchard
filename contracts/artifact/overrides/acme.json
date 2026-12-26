@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "kind": "orchard/pull-request",
+  "defaults": {
+    "actions": {
+      "create": { "starts": { "draft": true } },
+      "run_ci": {
+        "title": "Run CI",
+        "does": "comment",
+        "with": { "text": "/ci run" },
+        "later": { "part": "acme/e2e", "minutes": 90, "real": ["failure"], "flaky": ["timed_out", "startup_failure"] },
+        "who": { "may": "by_itself", "conditions": [{ "part": "acme/e2e", "is": "missing" }] }
+      },
+      "merge": {
+        "title": "Merge with the bot",
+        "does": "comment",
+        "with": { "text": "/merge" },
+        "later": {
+          "part": "acme/merge",
+          "happened": [{ "field": "state", "is": "closed" }, { "part": "acme/merge", "is": "passed" }]
+        },
+        "who": {
+          "may": "by_itself",
+          "when": "all_agreed",
+          "conditions": [{ "part": "acme/e2e", "is": "passed" }],
+          "again": { "tries": 3, "minutes": 5 }
+        }
+      },
+      "close": { "hide": true }
+    }
+  },
+  "places": {
+    "github.com/acme/handbook": {
+      "actions": {
+        "run_ci": { "hide": true },
+        "merge": { "does": "merge", "who": { "may": "owner" } }
+      }
+    }
+  }
+}

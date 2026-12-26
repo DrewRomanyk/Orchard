@@ -21,10 +21,10 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
-    Ending, InitiativeView, LeadShown, LeadStarted, Linked, Moved, NewSending, NewsView, NotNow,
-    PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Store,
-    TakingUp, Tap, Tapped, ToActFor, Told, Undoes, Waiting, WaitsFor, Wanted, WantedAction,
-    WarningView, Worker,
+    Ending, FoundSending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved,
+    NewSending, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Rest, Saving, Shown, Store, TakingUp, Tap, Tapped, ToActFor, Told, Undoes, Waiting, WaitsFor,
+    Wanted, WantedAction, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -989,6 +989,7 @@ const STILL: &[(&str, &str)] = &[
     ("save_account", "about an account"),
     ("know_account", "about an account"),
     ("know_plugin", "about an account"),
+    ("acted_before", "only reads"),
     ("agreed_before", "only reads"),
     ("confirmed_before", "only reads"),
     ("agree_to_plugin", "about an account"),
@@ -1042,6 +1043,9 @@ const STILL: &[(&str, &str)] = &[
     ("record_given", "a branch that was on its way"),
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),
+    ("next_try_waits", "only says that a rule waits"),
+    ("set_override", "about a kind of artifact"),
+    ("confirm_place", "about a thing outside, which has no task"),
     ("choose_person", "about people"),
     ("begin_look", "about a thing outside, which has no task"),
     ("keep_look", "what is new there waits, and nobody gets it"),
@@ -1156,6 +1160,13 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
     let of_half = phase(&half, 1).await?;
+    // What was sent of it is open, and no kind found that yet.
+    let open = "INSERT INTO sendings (space,id,task,result,kind,host,repository,public,base,branch,
+        parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there)
+        VALUES ('home','of half',?,?,'github','github.com','tide/timer',0,'main','orchard/x','base',
+        'save','Kim','Alarms','','',1,'drew','sent','opened',7,'open','yes')";
+    let open = sqlx::query(open).bind(&half).bind(&accepted);
+    open.execute(&desk.raw).await?;
     let before = desk.work().await?;
     let moments = store.moments("home", i64::MAX).await?;
     assert!(moments.iter().any(|one| one.name == "result_accepted"));
@@ -1225,6 +1236,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         commit: "sent".into(),
         onto: None,
         joined: None,
+        draft: false,
+        chose: None,
+        shown: None,
+        opens: None,
+        confirms: None,
+        operation: String::new(),
     };
     let said = store.send(tap(), &undecided, &new, None).await?;
     check("send", said == Tapped::Refused(NO)).await?;
@@ -1294,6 +1311,16 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("link_artifact", said == Tapped::Refused(NO)).await?;
     let said = store.link_for_agent(&lead, new, 4).await?;
     check("link_for_agent", said == Linked::Refused(NO)).await?;
+    let found = FoundSending {
+        kind: "letter",
+        theirs: "seven",
+        place: None,
+        title: "Alarms",
+        link: None,
+    };
+    let said = store.link_sending("home", "of half", found, 4).await?;
+    check("link_sending", said == LinkedSending::Over).await?;
+    assert_eq!(store.unlinked_sendings("home").await?.len(), 0);
     let input = Values::new();
     let words = ActionWords {
         title: "Send it".into(),
@@ -1326,7 +1353,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         },
         kind: &outside::letters("one"),
         operation: "o",
-        words: &|_| Ok(words.clone()),
+        words: &|given, _| Ok((given.clone(), words.clone())),
     };
     let said = store.begin_by_rule("home", by_itself, 4).await?;
     let over = Allowed::No(NotNow::TaskIsOver);

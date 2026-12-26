@@ -1,6 +1,7 @@
 // One question on standard input, one JSON line for each answer, and `done` at the end.
 import { readFileSync } from "node:fs";
 import { act, didIt, propose } from "./act.mjs";
+import { create } from "./create.mjs";
 import { graphql, signedIn, signIn } from "./github.mjs";
 import { look } from "./look.mjs";
 
@@ -21,7 +22,9 @@ async function find(text) {
     );
     const { id, title, url } = found.repository.pullRequest ?? {};
     if (!id) return { failed: "The repository has no such pull request." };
-    return { found: { id: `${host}/${id}`, title, link: url } };
+    // GitHub's own link has the names of now, and the text can have those from before a renaming.
+    const [, ownerNow, nameNow] = new URL(url).pathname.split("/");
+    return { found: { id: `${host}/${id}`, title, link: url, place: `${host}/${ownerNow}/${nameNow}` } };
   } catch (error) {
     return { failed: error.message };
   }
@@ -38,7 +41,7 @@ switch (asked.question) {
     for (const artifact of asked.artifacts) {
       // Orchard takes 4 MiB for all of them together.
       try {
-        say({ id: artifact.id, reading: await look(...place(artifact), 4_000_000 / asked.artifacts.length) });
+        say({ id: artifact.id, reading: await look(...place(artifact), 4_000_000 / asked.artifacts.length, artifact.follow) });
       } catch (error) {
         // Never `gone`: to GitHub a deleted repository and one that this account may not see are the same.
         const { message, notBefore } = error;
@@ -51,6 +54,9 @@ switch (asked.question) {
     break;
   case "did_it":
     say(await didIt(...place(asked.artifact), asked));
+    break;
+  case "create":
+    say(await create(asked));
     break;
   case "moment":
     say({ proposals: await propose(...place(asked.artifact), asked) });

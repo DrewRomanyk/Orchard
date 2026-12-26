@@ -245,12 +245,17 @@ fn step_at(position: usize) -> Step {
 impl Orchard {
     /// Looks at every project. One slow repository keeps no other one waiting.
     pub(super) async fn look_everywhere(&self) {
-        let unsure = self.spawn(|orchard| async move { orchard.look_at_unsure_sendings().await });
+        let unsure = self.spawn(|orchard| async move {
+            orchard.look_at_unsure_sendings().await;
+            orchard.link_sent().await;
+        });
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {
             self.spawn(|orchard| async move {
                 // First, so that the branch that is read next has the commit that this names.
-                orchard.ask_pull_requests(&project.id, None).await;
+                orchard
+                    .ask_pull_requests(&project.id, None, Wants::InTurn)
+                    .await;
                 orchard.ask_upstream(&project, Wants::InTurn).await;
                 orchard.look_for_merges(&project).await;
             })
@@ -451,7 +456,7 @@ impl Orchard {
 
     /// Writes down what the base branch has. If nobody can tell, that is written down too, and
     /// whoever waits for it goes on waiting.
-    async fn look_for_merges(&self, project: &ProjectView) {
+    pub(super) async fn look_for_merges(&self, project: &ProjectView) {
         let wanted = Instant::now();
         // One at a time, so an older look never overtakes a newer one.
         let turn = lock(&self.looked)

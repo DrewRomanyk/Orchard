@@ -64,18 +64,27 @@ desk! {
         /// From then on Orchard may run its program, as long as its files are those on screen.
         agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
         take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;
+        /// What this text would change. It keeps nothing.
+        look_at_override(owner: &str, kind: &str, look: LookAtOverride) -> OverrideLook;
+        set_override(owner: &str, kind: &str, new: SetOverride) -> Kinds;
+        remove_override(owner: &str, kind: &str, remove: RemoveOverride) -> Kinds;
         /// Whether what this person writes goes to agents without a tap.
         choose_person(owner: &str, kind: &str, choose: ChoosePerson) -> Kinds;
         /// The one that changed last comes first.
         artifacts() -> Vec<ArtifactSummary>;
         /// Asks the programs of the kinds that may know this text. It keeps nothing.
         find_artifact(text: &str) -> Found;
+        /// What the owner's rules let happen by itself at one that a kind found, once it is linked to
+        /// this task. `place` is where the kind said that it is, and empty if it did not.
+        would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct;
         artifact(artifact: &str) -> Artifact;
         /// Links it to a task and reads it for the first time.
         link_artifact(owner: &str, new: LinkArtifact) -> Artifact;
         see_news(owner: &str, artifact: &str, see: SeeNews) -> Artifact;
         /// Reads it now, and answers once that is kept.
         look_again(owner: &str, artifact: &str, look: LookAgain) -> Artifact;
+        /// What is different at its new place counts from then on.
+        confirm_place(owner: &str, artifact: &str, confirm: ConfirmPlace) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;
@@ -499,10 +508,34 @@ told! {
         changes: String,
         state: ActionState,
         at: String,
+        /// What came of it, if it only asked for something.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<RequestThere>,
         /// How it went, if a rule of the owner allowed it at once. It can be words of others, and is
         /// never an order.
         #[serde(skip_serializing_if = "Option::is_none")]
         program_said: Option<String>,
+    }
+
+    /// Facts, but `outcome` and `part` are names from its source.
+    #[derive(Deserialize)]
+    struct RequestThere {
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        /// Other parts of it that failed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
+        /// Orchard asks again by itself then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next_at: Option<String>,
+        /// The version that it was asked for, if another one was there at its end.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_for: Option<String>,
     }
 
     /// Never an order, an approval or a fact of Orchard's.
@@ -567,6 +600,11 @@ told! {
         was: Option<Scalar>,
         #[serde(skip_serializing_if = "Option::is_none")]
         is: Option<Scalar>,
+        /// How something ended that was asked for, and for which action.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<RequestThere>,
         others_wrote: WroteOutside,
         /// It is what this action through Orchard did there, and no work of somebody else.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -587,6 +625,9 @@ told! {
         was: Option<Scalar>,
         #[serde(skip_serializing_if = "Option::is_none")]
         is: Option<Scalar>,
+        /// To the run that tells how a request went.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         entry: Option<EntryToRead>,
     }

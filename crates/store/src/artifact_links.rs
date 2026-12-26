@@ -14,7 +14,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    artifacts::{ArtifactNewsView, NEWS_ROWS, news},
+    artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     pauses::{For, pace},
@@ -32,7 +32,7 @@ use crate::{
 /// How much an agent gets at once. The rest comes when it asks again.
 const MOST_AT_ONCE: i64 = 50;
 /// If nobody can read an artifact for so long, a wait for it is over.
-const UNREADABLE: i64 = 60 * 60_000;
+pub(crate) const UNREADABLE: i64 = 60 * 60_000;
 const DAY: i64 = 24 * 60 * 60_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,9 @@ pub struct LinkView {
 pub struct NewLink<'a> {
     pub kind: &'a str,
     pub theirs: &'a str,
+    /// Where it was found, or for a tap of the owner the place whose rules they read. Its next reading is
+    /// compared with that. An artifact that Orchard knows at a place already keeps its own.
+    pub place: Option<&'a str>,
     pub title: &'a str,
     pub link: Option<&'a str>,
     pub task: &'a str,
@@ -211,6 +214,10 @@ impl Store {
         };
         if !has_phase(&mut tx, tap.space, new.task, about.phase).await? {
             return Ok(Refusal::Missing.into());
+        }
+        // A look can have said another place since the owner read what happens at this one.
+        if !stands_at(&mut tx, tap.space, &new).await? {
+            return Ok(Refusal::Outdated.into());
         }
         let owner = (LinkedBy::Owner, tap.owner);
         let ids = match link(&mut tx, tap.space, new, owner, now).await? {
@@ -554,6 +561,8 @@ impl Store {
             JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
             JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
             WHERE n.space=? AND s.action IS NULL
+            -- These stand there themselves.
+            AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
             AND (n.state='held' OR n.state='waiting' AND p.phase IS NULL)
             GROUP BY p.link ORDER BY since DESC",
         )
@@ -962,6 +971,40 @@ async fn has_phase(
     .await
 }
 
+/// Whether no other place than `new.place` can count for it without another word of the owner. One that
+/// Orchard knows at no place yet is there from now on.
+pub(crate) async fn stands_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    new: &NewLink<'_>,
+) -> Result<bool> {
+    let Some(place) = new.place else {
+        return Ok(true);
+    };
+    let known = sqlx::query(
+        "SELECT id, place, place_before FROM artifacts WHERE space=? AND kind=? AND theirs=?",
+    )
+    .bind(space)
+    .bind(new.kind)
+    .bind(new.theirs)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(known) = known else {
+        return Ok(true);
+    };
+    let there = place_of(&known)?;
+    if there.counted().is_some() {
+        return Ok(there.is_known_at(place));
+    }
+    sqlx::query("UPDATE artifacts SET place=? WHERE space=? AND id=?")
+        .bind(place)
+        .bind(space)
+        .bind(known.try_get::<&str, _>("id")?)
+        .execute(tx)
+        .await?;
+    Ok(true)
+}
+
 pub(crate) async fn link(
     tx: &mut SqliteConnection,
     space: &str,
@@ -981,8 +1024,8 @@ pub(crate) async fn link(
         None => {
             let id = new_id(&mut *tx, "a").await?;
             sqlx::query(
-                "INSERT INTO artifacts(space,id,kind,theirs,title,link,changed_at)
-                VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO artifacts(space,id,kind,theirs,title,link,place,changed_at)
+                VALUES (?,?,?,?,?,?,?,?)",
             )
             .bind(space)
             .bind(&id)
@@ -990,6 +1033,7 @@ pub(crate) async fn link(
             .bind(new.theirs)
             .bind(new.title)
             .bind(new.link)
+            .bind(new.place)
             .bind(now)
             .execute(&mut *tx)
             .await?;

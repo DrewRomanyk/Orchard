@@ -42,7 +42,7 @@ function One({ given: g }: { given: Feedback }) {
         <span><Inert text={g.account} /></span>
         <When at={g.at} />
       </p>
-      <Said by={g.taskId ? "The worker reports" : "The Lead reports"}>
+      <Said lead={g.taskId ? undefined : "says"} by={g.taskId ? "The worker reports" : "The Lead reports"}>
         <p><b>Expected:</b> <Inert text={g.expected} /></p>
         <p><b>Saw:</b> <Inert text={g.observed} /></p>
         <p><b>It cost:</b> <Inert text={g.impact} /></p>

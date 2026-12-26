@@ -1,6 +1,6 @@
 // Changes something at GitHub. Each action looks first, and has GitHub compare what GitHub can compare.
 import { graphql, Refused, send } from "./github.mjs";
-import { look, mark, methods } from "./look.mjs";
+import { isMarked, look, marked, methods } from "./look.mjs";
 
 const NOW = `id number state isDraft headRefOid baseRefName isInMergeQueue isMergeQueueEnabled mergeStateStatus
   repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }`;
@@ -31,7 +31,7 @@ function no(why) {
 
 const actions = {
   async comment({ host, pr, path, text, operation }) {
-    const { id } = await write(host, "POST", `${path}/issues/${pr.number}/comments`, { body: mark(operation) + text });
+    const { id } = await write(host, "POST", `${path}/issues/${pr.number}/comments`, { body: marked(text, operation) });
     return { says: "The comment is there.", entry: `comment-${id}` };
   },
 
@@ -40,7 +40,7 @@ const actions = {
     const first = await send(host, "GET", `${path}/pulls/comments/${number}`);
     if (!first.pull_request_url.endsWith(`/pulls/${pr.number}`)) no("This comment belongs to another pull request.");
     // GitHub takes no answer to an answer, only one to the first comment.
-    const { id } = await write(host, "POST", `${path}/pulls/${pr.number}/comments/${first.in_reply_to_id ?? first.id}/replies`, { body: mark(operation) + text });
+    const { id } = await write(host, "POST", `${path}/pulls/${pr.number}/comments/${first.in_reply_to_id ?? first.id}/replies`, { body: marked(text, operation) });
     return { says: "The answer is there.", entry: `line-${id}` };
   },
 
@@ -60,7 +60,7 @@ const actions = {
     if (pr.state === "MERGED") return { says: `It was merged into ${base} already.`, version };
     if (pr.state === "CLOSED") no("It was closed.");
     if (pr.isDraft) no(WHY_NOT.DRAFT);
-    if (pr.isInMergeQueue) return { says: `It waits in line for ${base} already.`, version };
+    if (pr.isInMergeQueue) return { says: `It waits in line for ${base} already.`, version, asked: true };
     // GitHub would let an administrator merge past the rules without a word.
     if (WHY_NOT[pr.mergeStateStatus]) no(WHY_NOT[pr.mergeStateStatus]);
     if (pr.mergeStateStatus === "UNSTABLE") {
@@ -74,7 +74,7 @@ const actions = {
         "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }",
         { id: pr.id, head: version },
       );
-      return { says: `It is not merged yet. It waits in line for ${base}, at place ${enqueuePullRequest.mergeQueueEntry.position}.`, version };
+      return { says: `It is not merged yet. It waits in line for ${base}, at place ${enqueuePullRequest.mergeQueueEntry.position}.`, version, asked: true };
     }
     if (!methods(pr.repository).includes(method)) no(`The repository does not allow this way to merge, only: ${methods(pr.repository).join(", ")}.`);
     const { sha } = await write(host, "PUT", `${path}/pulls/${pr.number}/merge`, { sha: version, merge_method: method });
@@ -117,11 +117,11 @@ const TRACES = `${NOW}
 /** What shows that an action happened, or nothing. */
 const traces = {
   comment(pr, { operation }) {
-    const mine = pr.comments.nodes.find(({ viewerDidAuthor, body }) => viewerDidAuthor && body.startsWith(mark(operation)));
+    const mine = pr.comments.nodes.find(({ viewerDidAuthor, body }) => viewerDidAuthor && isMarked(body, operation));
     return mine && { says: "The comment is there.", entry: `comment-${mine.fullDatabaseId}` };
   },
   answer(pr, { operation }) {
-    const mine = pr.reviewThreads.nodes.flatMap(({ comments }) => comments.nodes).find(({ viewerDidAuthor, body }) => viewerDidAuthor && body.startsWith(mark(operation)));
+    const mine = pr.reviewThreads.nodes.flatMap(({ comments }) => comments.nodes).find(({ viewerDidAuthor, body }) => viewerDidAuthor && isMarked(body, operation));
     return mine && { says: "The answer is there.", entry: `line-${mine.fullDatabaseId}` };
   },
   ask_review(pr, { input: { who } }) {
@@ -131,7 +131,7 @@ const traces = {
   merge(pr, { input: { base } }) {
     if (pr.baseRefName !== base) return;
     if (pr.state === "MERGED") return { says: `It is merged into ${base}.`, version: pr.headRefOid };
-    return pr.isInMergeQueue && { says: `It waits in line for ${base}.`, version: pr.headRefOid };
+    return pr.isInMergeQueue && { says: `It waits in line for ${base}.`, version: pr.headRefOid, asked: true };
   },
   close: (pr) => pr.state === "CLOSED" && { says: "It is closed.", version: pr.headRefOid },
   make_ready: (pr) => pr.state === "OPEN" && !pr.isDraft && { says: "It is ready for review.", version: pr.headRefOid },

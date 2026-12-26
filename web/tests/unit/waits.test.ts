@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, starts, stepOf, type Known, type Waits } from "../../mock/waits.ts";
+import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, starts, stepOf, type Known, type Sent, type Waits } from "../../mock/waits.ts";
 import { counts, outside, ownerSays, type Outside } from "../../src/ui/points.ts";
 import type { Point, PointRead, StepKind } from "../../src/api/types.ts";
 
@@ -12,7 +12,7 @@ interface Cases {
   phases: string[];
   titles: Record<string, string>;
   said: { name: string; task: { approved: boolean; result: string | null; flag?: string; dropped?: boolean }; words: Said[]; reads: Partial<Record<Point, PointRead>> }[];
-  waiting: { name: string; step: string; waits: Listed[]; reads: Record<string, Partial<Record<Point, PointRead>>>; says: string | null }[];
+  waiting: { name: string; step: string; waits: Listed[]; reads: Record<string, Partial<Record<Point, PointRead>>>; sent?: Record<string, Sent>; says: string | null }[];
   circles: { name: string; waits: Record<string, Listed[]>; circle: boolean }[];
 }
 const cases = JSON.parse(readFileSync(new URL("../../../contracts/waits/cases.json", import.meta.url), "utf8")) as Cases;
@@ -52,10 +52,10 @@ test("the mock refuses a list with the words of the Host before it compares anyt
 });
 
 test("a step that waits says so in the Host's words", () => {
-  for (const { name, step, waits, reads: now, says } of cases.waiting) {
+  for (const { name, step, waits, reads: now, sent, says } of cases.waiting) {
     const at = step === "designing" ? 0 : step === "merging" ? MERGING : cases.phases.indexOf(step) + 1;
     const title = at === 0 ? "Designing" : at === MERGING ? "Merging" : step;
-    assert.equal(sentence(title, holding(waits.map(wait), at, (on, point) => now[on]![point]!), (id) => cases.titles[id]!), says ?? undefined, name);
+    assert.equal(sentence(title, holding(waits.map(wait), at, (on, point) => now[on]![point]!), (id) => cases.titles[id]!, ({ on }) => sent?.[on]), says ?? undefined, name);
   }
 });
 

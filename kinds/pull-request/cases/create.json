@@ -1,0 +1,285 @@
+{
+  "why": "A pull request opens once, in the repository that was asked for, and an answer that says too little stays open",
+  "steps": [
+    {
+      "ask": {
+        "question": "create",
+        "place": "github.com/cafe/shop",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls",
+          "sends": {
+            "title": "New menu",
+            "body": "With soup.",
+            "head": "orchard/new-menu",
+            "base": "main",
+            "draft": true
+          },
+          "status": 201,
+          "body": {
+            "number": 13,
+            "node_id": "PR_kwDOAAAB2s4AAAAN",
+            "title": "New menu",
+            "html_url": "https://github.com/cafe/shop/pull/13",
+            "draft": true,
+            "head": {
+              "sha": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c"
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "did": {
+            "says": "Pull request 13 is open as a draft.",
+            "made": {
+              "id": "github.com/PR_kwDOAAAB2s4AAAAN",
+              "title": "New menu",
+              "link": "https://github.com/cafe/shop/pull/13",
+              "place": "github.com/cafe/shop"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "git.cafe.example/kitchen/menu",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": false
+        },
+        "operation": "op-1"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://git.cafe.example/api/v3/repos/kitchen/menu/pulls",
+          "sends": {
+            "head": "orchard/new-menu",
+            "draft": false
+          },
+          "status": 201,
+          "body": {
+            "number": 4,
+            "node_id": "PR_kwAE",
+            "title": "New menu",
+            "html_url": "https://git.cafe.example/kitchen/menu/pull/4",
+            "draft": false,
+            "head": {
+              "sha": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c"
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "did": {
+            "says": "Pull request 4 is open.",
+            "made": {
+              "id": "git.cafe.example/PR_kwAE",
+              "title": "New menu",
+              "link": "https://git.cafe.example/kitchen/menu/pull/4",
+              "place": "git.cafe.example/kitchen/menu"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "github.com/cafe/shop",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls",
+          "sends": {
+            "title": "New menu",
+            "body": "With soup.",
+            "head": "orchard/new-menu",
+            "base": "main",
+            "draft": true
+          },
+          "status": 201,
+          "body": {
+            "number": 14,
+            "node_id": "PR_kwDOAAAB2s4AAAAO",
+            "title": "New menu",
+            "html_url": "https://github.com/cafe/shop/pull/14",
+            "draft": true,
+            "head": {
+              "sha": "0000000000000000000000000000000000000000"
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "unsure": "Pull request 14 is open, but with another commit."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "strange.example/cafe/shop",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "answers": [
+        {
+          "refused": "This program finds no sign-in for strange.example. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname strange.example --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "github.com/cafe",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "answers": [
+        {
+          "refused": "This is no repository on a GitHub."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "github.com/cafe/shop",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls",
+          "sends": {
+            "title": "New menu",
+            "body": "With soup.",
+            "head": "orchard/new-menu",
+            "base": "main",
+            "draft": true
+          },
+          "status": 422,
+          "body": {
+            "message": "Validation Failed",
+            "errors": [
+              {
+                "resource": "PullRequest",
+                "code": "custom",
+                "message": "A pull request already exists for cafe:orchard/new-menu."
+              }
+            ]
+          }
+        }
+      ],
+      "answers": [
+        {
+          "refused": "GitHub refused it: Validation Failed A pull request already exists for cafe:orchard/new-menu."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "github.com/cafe/shop",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls",
+          "sends": {
+            "title": "New menu",
+            "body": "With soup.",
+            "head": "orchard/new-menu",
+            "base": "main",
+            "draft": true
+          },
+          "status": 502,
+          "body": {
+            "message": "Bad Gateway"
+          }
+        }
+      ],
+      "answers": [
+        {
+          "unsure": "GitHub has a problem of its own (502)."
+        }
+      ]
+    }
+  ]
+}

@@ -16,7 +16,7 @@
 //! | Step | Does |
 //! |---|---|
 //! | `say TEXT` | Prints what an agent would say |
-//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. `"$last:n"` becomes the last `n`. |
+//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. `"$last:n"` becomes the last `n`, and `"$last:n@with_lead"` the last one that stands beside the text `with_lead`. |
 //! | `if WORD STEP`, `unless WORD STEP` | Does the step only if the last answer has this word as the name of something or as a text, or only if not |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `run PROGRAM ARGS` | Runs a program |
@@ -252,6 +252,21 @@ fn collect(name: &str, value: &Value, found: &mut Vec<Value>) {
     }
 }
 
+/// Only of what has this text itself, because the same name can mean something else elsewhere.
+fn collect_beside(name: &str, text: &str, value: &Value, found: &mut Vec<Value>) {
+    match value {
+        Value::Object(map) => {
+            if map.values().any(|value| value == text) {
+                found.extend(map.get(name).cloned());
+            }
+            map.values()
+                .for_each(|v| collect_beside(name, text, v, found));
+        }
+        Value::Array(list) => (list.iter()).for_each(|v| collect_beside(name, text, v, found)),
+        _ => {}
+    }
+}
+
 /// An empty list is nothing.
 fn has(value: &Value, word: &str) -> bool {
     match value {
@@ -276,7 +291,10 @@ fn fill_in(value: &mut Value, answer: &Value) {
                 collect("id", answer, &mut found);
                 *value = Value::Array(found);
             } else if let Some(name) = name.strip_prefix("last:") {
-                collect(name, answer, &mut found);
+                match name.split_once('@') {
+                    Some((name, beside)) => collect_beside(name, beside, answer, &mut found),
+                    None => collect(name, answer, &mut found),
+                }
                 *value = found.pop().unwrap_or_default();
             } else {
                 collect(name, answer, &mut found);
@@ -375,5 +393,19 @@ mod tests {
         let mut given = json!({ "answers": "$last:n", "first": "$n", "none": "$last:lead" });
         fill_in(&mut given, &answer);
         assert_eq!(given, json!({ "answers": 5, "first": 3, "none": null }));
+    }
+
+    #[test]
+    fn the_last_number_beside_a_text_is_no_number_of_something_else() {
+        // The owner wrote the second one while the first was being answered. Then there was news.
+        let answer = json!({
+            "conversation": [
+                { "n": 1, "state": "answered" }, { "n": 2, "state": "with_lead" }, { "n": 3 },
+            ],
+            "news": [{ "n": 40 }],
+        });
+        let mut given = json!({ "answers": "$last:n@with_lead", "none": "$last:n@waits" });
+        fill_in(&mut given, &answer);
+        assert_eq!(given, json!({ "answers": 2, "none": null }));
     }
 }

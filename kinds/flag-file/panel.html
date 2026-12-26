@@ -92,7 +92,7 @@ const orchard = (() => {
   return {
     /** Orchard then asks the owner. Nothing has happened before its answer says "did". */
     suggest: (action, input = {}, draft) => ask("orchard/suggest", { action, input, ...(draft && { draft }) }).then(
-      ({ state, says }) => note(says || { did: "It is done.", refused: "It was refused.", unsure: "Nobody knows whether it happened.", declined: "" }[state]),
+      ({ state, says }) => note(says || { did: "It is done.", asked: "It was asked for, and is not done yet.", refused: "It was refused.", unsure: "Nobody knows whether it happened.", declined: "" }[state]),
       ({ message }) => note(message),
     ),
     open: (url) => ask("ui/open-link", { url }).catch(({ message }) => note(message)),

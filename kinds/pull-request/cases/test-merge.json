@@ -75,6 +75,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -118,6 +119,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -126,6 +128,7 @@
               "state": "open",
               "draft": false,
               "checks": "failed",
+              "checks_ended_well": false,
               "not_passed": "build (test merge)",
               "merge": "ready_without_all_checks",
               "review": "approved",
@@ -133,6 +136,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -284,6 +288,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -327,6 +332,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -335,6 +341,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed",
+              "checks_ended_well": true,
               "not_passed": null,
               "merge": "ready",
               "review": "approved",
@@ -342,6 +349,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -493,6 +501,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -536,6 +545,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -544,6 +554,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "checks_ended_well": null,
               "not_passed": null,
               "merge": "ready",
               "review": "approved",
@@ -551,6 +562,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -695,6 +707,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -717,6 +730,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -725,6 +739,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "checks_ended_well": null,
               "not_passed": "one that GitHub does not show",
               "merge": "ready_without_all_checks",
               "review": "approved",
@@ -732,6 +747,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -864,6 +880,7 @@
                   }
                 },
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -886,6 +903,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -894,6 +912,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "checks_ended_well": null,
               "not_passed": null,
               "merge": null,
               "review": "approved",
@@ -901,6 +920,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": null,
               "behind": 0,

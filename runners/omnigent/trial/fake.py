@@ -1,8 +1,10 @@
 """A made-up Omnigent and a made-up computer with it and Codex, for the tests of the plugin."""
 import base64
+import contextlib
 import hashlib
 import json
 import os
+import queue
 import shutil
 import socket
 import subprocess
@@ -40,10 +42,14 @@ class Server(ThreadingHTTPServer):
         self.stops_after, self.on_stop, self.refuses = 0, None, None
         # Any answer that has this item takes so many seconds, or fails.
         self.slow, self.fails, self.wish = {}, set(), "Run: cargo fetch"
+        # What is on its way: from when on, and what it does.
+        self.coming = []
         # Instead of the usual ones.
         self.wishes, self.lists = None, None
         # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
         self.log = None
+        # How long the plugin waited for each log that hung or broke off, in seconds.
+        self.waited = queue.Queue()
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def end(self):
@@ -71,6 +77,16 @@ class Server(ThreadingHTTPServer):
         """Its room has ended, and with it everything in there."""
         self.gone.add(host)
         self.hosts.discard(host)
+
+    def later(self, act, seconds=1):
+        """Whoever asks for items after that time finds it done, and nobody before. A timer could be late itself."""
+        self.coming.append((time.monotonic() + seconds, act))
+
+    def arrive(self):
+        due = [one for one in self.coming if one[0] <= time.monotonic()]
+        for one in due:
+            self.coming.remove(one)
+            one[1]()
 
     def running(self):
         return sum(len(one["alive"]) for one in self.sessions.values() if one["host"] not in self.gone)
@@ -177,6 +193,7 @@ class Handler(BaseHTTPRequestHandler):
         elif way[2:] == ["side_chats"]:
             return self.tell(200, {"data": [{"id": id_} for id_, one in all_.sessions.items() if one["side_of"] == way[1]]})
         elif way[2:] == ["items"]:
+            all_.arrive()
             items = [one for one in session["items"] if "type" not in asked or of(one, "type") in asked["type"]]
             items = items if asked["order"] == ["asc"] else items[::-1]
             most, (after,) = int(asked["limit"][0]), asked.get("after", [None])
@@ -185,7 +202,9 @@ class Handler(BaseHTTPRequestHandler):
             if asked["order"] == ["asc"] and "type" not in asked and all_.log:
                 if all_.log == "fails":
                     return self.tell(500, {})
-                time.sleep(all_.log * int(asked["limit"][0]) if isinstance(all_.log, float) else 15 if all_.log == "hangs" else 0)
+                if all_.log == "hangs":
+                    return self.wait_until_they_go()
+                time.sleep(all_.log * int(asked["limit"][0]) if isinstance(all_.log, float) else 0)
             if after and after not in (of(one, "id") for one in items):
                 everything = session["items"] if asked["order"] == ["asc"] else session["items"][::-1]
                 at = next((at for at, one in enumerate(everything) if of(one, "id") == after), None)
@@ -206,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body[:-9])
                 self.wfile.flush()
-                return time.sleep(15)
+                return self.wait_until_they_go()
             return self.tell(200, said)
         elif way[2:] == ["events"] and json.loads(body)["type"] == "stop_session":
             if session["host"] not in all_.hosts:
@@ -228,6 +247,14 @@ class Handler(BaseHTTPRequestHandler):
             # A long history would not fit into one answer.
             assert asked == {"include_items": ["false"]}, asked
         return self.show(session)
+
+    def wait_until_they_go(self):
+        """Says nothing more. Whoever asked says nothing either, so what comes is that they gave up."""
+        began = time.monotonic()
+        self.connection.settimeout(15)
+        with contextlib.suppress(OSError):
+            self.connection.recv(1)
+        self.server.waited.put(time.monotonic() - began)
 
     def tell(self, status, said):
         body = said if isinstance(said, bytes) else json.dumps(said).encode()

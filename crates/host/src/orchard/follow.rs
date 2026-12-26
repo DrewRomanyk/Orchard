@@ -11,7 +11,11 @@ use std::{
 use orchard_store::{NewSending, ProjectView, SendingState, Stood};
 use tokio::time::timeout;
 
-use super::{Orchard, Reply, SPACE, lock, runner, sending::opened, upstream::pause};
+use super::{
+    Orchard, Reply, SPACE, lock, runner,
+    sending::opened,
+    upstream::{Wants, pause},
+};
 use crate::types::Id;
 
 /// How long a start waits for all of them.
@@ -43,14 +47,15 @@ enum Turn {
 impl Followed {
     /// What to do at `now` for somebody who came at `wanted`. Everybody who waited takes the first
     /// answer to a question that was asked after they came.
-    fn turn(&self, stood: Stood, wanted: Instant, now: Instant, please: bool) -> Turn {
+    fn turn(&self, stood: Stood, wanted: Instant, now: Instant, wants: Wants) -> Turn {
         if self.began >= wanted {
             return if self.silent { Turn::Stop } else { Turn::Rest };
         }
-        let mut pause = pause(self.failed, please);
-        if stood == Stood::Closed && !please {
-            pause = pause.max(CLOSED);
-        }
+        let pause = match (wants, stood) {
+            (Wants::Anew, _) => Duration::ZERO,
+            (Wants::InTurn, Stood::Closed) => pause(self.failed, false).max(CLOSED),
+            (wants, _) => pause(self.failed, wants == Wants::JustNow),
+        };
         if now.duration_since(self.began) < pause {
             Turn::Rest
         } else {
@@ -65,18 +70,64 @@ impl Orchard {
     pub(super) async fn ask_pull_requests_now(&self, project: &ProjectView, about: BTreeSet<Id>) {
         let project = project.id.clone();
         let ask = |orchard: Self| async move {
-            orchard.ask_pull_requests(&project, Some(&about)).await;
+            let about = Some(&about);
+            orchard
+                .ask_pull_requests(&project, about, Wants::JustNow)
+                .await;
         };
         let _ = timeout(PATIENCE, self.spawn(ask)).await;
     }
 
-    /// Asks about those of some tasks at once, or else about all whose turn it is.
-    pub(super) async fn ask_pull_requests(&self, project: &str, about: Option<&BTreeSet<Id>>) {
+    /// Something is different at these artifacts. If one of them is what Orchard sent for a task, it
+    /// can be merged now, and nobody waits for the look once a minute to hear of that.
+    pub(super) fn follow_soon(&self, artifacts: Vec<String>) {
+        self.spawn(|orchard| async move {
+            if let Err(refusal) = orchard.follow_now(&artifacts).await {
+                eprintln!(
+                    "Orchard could not see whether it is merged: {}",
+                    refusal.message
+                );
+            }
+        });
+    }
+
+    async fn follow_now(&self, artifacts: &[String]) -> Reply<()> {
+        let mut by_project: BTreeMap<String, BTreeSet<Id>> = BTreeMap::new();
+        for artifact in artifacts {
+            for (project, task) in self.store.sent_as(SPACE, artifact).await? {
+                by_project.entry(project).or_default().insert(task);
+            }
+        }
+        if by_project.is_empty() {
+            return Ok(());
+        }
+        for project in self.store.projects(SPACE).await? {
+            let Some(tasks) = by_project.get(&project.id) else {
+                continue;
+            };
+            let asked = self.ask_pull_requests(&project.id, Some(tasks), Wants::Anew);
+            if asked.await {
+                self.ask_upstream(&project, Wants::Anew).await;
+                self.look_for_merges(&project).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks about those of some tasks, or else about all whose turn it is. The answer is whether one of
+    /// them turned out to be merged.
+    pub(super) async fn ask_pull_requests(
+        &self,
+        project: &str,
+        about: Option<&BTreeSet<Id>>,
+        wants: Wants,
+    ) -> bool {
+        let mut merged = false;
         let wanted = Instant::now();
         let turn = self.reading(&format!("{project} pull requests"));
         let _turn = turn.lock().await;
         let Ok(all) = self.store.open_sendings(SPACE, project).await else {
-            return;
+            return merged;
         };
         // Nobody asks about the others any more, so why that failed says nothing now.
         lock(&self.followed).retain(|id, followed| {
@@ -91,11 +142,11 @@ impl Orchard {
             };
             let known = lock(&self.followed).get(&one.id).cloned();
             let now = Instant::now();
-            let turn = |known: &Followed| known.turn(stood, wanted, now, about.is_some());
+            let turn = |known: &Followed| known.turn(stood, wanted, now, wants);
             match known.as_ref().map_or(Turn::Ask, turn) {
                 Turn::Ask => {}
                 Turn::Rest => continue,
-                Turn::Stop => return,
+                Turn::Stop => return merged,
             }
             let answer = self.how_it_stands(&one.what, number).await;
             let silent = answer.is_err();
@@ -118,6 +169,13 @@ impl Orchard {
                 self.everything_changed();
             }
             if let Ok(state) = answer {
+                merged |= matches!(
+                    &state,
+                    SendingState::Opened {
+                        stood: Stood::Merged,
+                        ..
+                    }
+                );
                 match self.store.stands(SPACE, &one.id, &state).await {
                     Ok(()) => self.changed(),
                     Err(error) => {
@@ -128,9 +186,10 @@ impl Orchard {
             // The next one would only wait as long for the same silence. It has its turn when this
             // one pauses.
             if silent {
-                return;
+                return merged;
             }
         }
+        merged
     }
 
     /// Why nobody knows how some stand now, by the ID of the record.
@@ -157,7 +216,7 @@ impl Orchard {
 fn a_question_waits_its_turn() {
     let start = Instant::now();
     let after = |seconds| start + Duration::from_secs(seconds);
-    let turn = |failed, silent, stood, wanted, now, please| {
+    let turn = |failed, silent, stood, wanted, now, wants| {
         let known = Followed {
             project: "p1".into(),
             began: start,
@@ -165,7 +224,7 @@ fn a_question_waits_its_turn() {
             silent,
             problem: None,
         };
-        known.turn(stood, after(wanted), after(now), please)
+        known.turn(stood, after(wanted), after(now), wants)
     };
     // How long each rests before the look once a minute, and before a tap.
     for (failed, stood, by_itself, for_a_tap) in [
@@ -176,15 +235,25 @@ fn a_question_waits_its_turn() {
         (0, Stood::Closed, 600, 5),
         (1, Stood::Closed, 600, 5),
     ] {
-        for (please, rests) in [(false, by_itself), (true, for_a_tap)] {
-            let at = |now| turn(failed, false, stood, 1, now, please);
-            assert_eq!(at(rests.max(1)), Turn::Ask, "{failed} {stood:?} {please}");
+        for (wants, rests) in [
+            (Wants::InTurn, by_itself),
+            (Wants::JustNow, for_a_tap),
+            (Wants::Anew, 0),
+        ] {
+            let at = |now| turn(failed, false, stood, 1, now, wants);
+            assert_eq!(at(rests.max(1)), Turn::Ask, "{failed} {stood:?} {wants:?}");
             if rests > 0 {
-                assert_eq!(at(rests - 1), Turn::Rest, "{failed} {stood:?} {please}");
+                assert_eq!(at(rests - 1), Turn::Rest, "{failed} {stood:?} {wants:?}");
             }
         }
     }
     // It was asked while they waited, however long that took.
-    assert_eq!(turn(0, false, Stood::Open, 0, 40, true), Turn::Rest);
-    assert_eq!(turn(1, true, Stood::Open, 0, 40, true), Turn::Stop);
+    assert_eq!(
+        turn(0, false, Stood::Open, 0, 40, Wants::JustNow),
+        Turn::Rest
+    );
+    assert_eq!(
+        turn(1, true, Stood::Open, 0, 40, Wants::JustNow),
+        Turn::Stop
+    );
 }

@@ -3,20 +3,27 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use orchard_core::artifact::{
-    Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Reach, Standing, Test, Value, Values, Who,
-    check_choice, check_input, condition_says, says,
+use orchard_core::{
+    artifact::{
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
+        Value, Values, Who, condition_says, needs, says,
+    },
+    effective::{Again as OfCoreAgain, Place, Where},
+    request::in_the_way,
 };
 use orchard_store::{
-    self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
+    self as store, Allowed, ArtifactView, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
+    ToLook,
 };
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
     Orchard, Reply, SPACE,
-    acting::{Asked, operation, words},
+    acting::{Asked, can_happen, operation, words},
+    artifacts::LookAs,
     fault,
     kinds::{AllKinds, Known, number, scalar, value},
+    kinds_different::from_you,
     nothing_here,
     owner::{did, outdated, tap},
     runs::now,
@@ -24,19 +31,57 @@ use super::{
 };
 use crate::types::*;
 
+/// Whether the owner read everything that can happen by itself now. One that ended since is no reason to
+/// refuse, but another one is, and also the same one if it does something else now.
+pub(super) fn has_read(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> bool {
+    let shown = shown.unwrap_or_default();
+    (now.iter()).all(|now| {
+        let mut shown = shown.iter();
+        shown.any(|one| (&one.action, &one.shown) == (&now.action, &now.shown))
+    })
+}
+
+fn in_order(mut all: Vec<ActsThen>) -> Vec<ActsThen> {
+    all.sort_by(|a, b| (&a.title, &a.shown).cmp(&(&b.title, &b.shown)));
+    all.dedup();
+    all
+}
+
+/// For a tap that lets rules act. Whoever asks holds [`Orchard::owner_turn`] until the tap is saved.
+pub(super) fn read_all(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> Reply<()> {
+    match has_read(shown, now) {
+        true => Ok(()),
+        false => Err(outdated(
+            "Your rules let something else happen by itself now.",
+        )),
+    }
+}
+
 impl Orchard {
     pub(super) async fn show_rules(&self, project: &str) -> Reply<Rules> {
         let all = self.all_kinds().await?;
         let paused = self.project_view(project).await?.pause.now.is_some();
         let there = self.store.rules(SPACE, project).await?;
-        let rules = there.into_iter().map(|rule| shown(&all, rule, paused));
+        let artifacts = self.store.artifacts(SPACE).await?;
+        let mut everywhere: Vec<_> = all.known.iter().flat_map(Self::everywhere).collect();
+        everywhere.retain(|one| {
+            let mut of_project = there
+                .iter()
+                .filter(|rule| rule.task.is_none() && rule.artifact.is_none());
+            !of_project.any(|rule| rule.kind == one.kind_id && rule.action == one.action)
+        });
+        let rules = there.into_iter();
+        let rules = rules.map(|rule| shown(&all, &artifacts, rule, paused));
         Ok(Rules {
             rules: rules.collect(),
+            everywhere,
         })
     }
 
     pub(super) async fn keep_rule(&self, owner: &str, project: &str, new: SetRule) -> Reply<Rules> {
         let tap = tap(owner, &new.request_id);
+        // A tap that links something is a yes to the rules that its page named.
+        let _turn = self.owner_turn.lock().await;
         let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
         let place = match (&new.task_id, &new.artifact_id) {
             (None, None) => RulePlace::Project,
@@ -56,10 +101,28 @@ impl Orchard {
             true => Some(all.usable(&new.kind_id)?),
             false => all.named(&new.kind_id),
         };
-        if loosens && known.is_some_and(|known| known.digest != new.shown) {
-            return Err(outdated("The files of its kind have changed since."));
+        let there = match &new.artifact_id {
+            Some(id) => self.store.artifact(SPACE, id).await?,
+            None => None,
+        };
+        // One for a project or a task holds wherever the action is as it was on screen.
+        let action = known.and_then(|known| match &there {
+            Some(there) => known.action_at(&there.artifact, &new.action),
+            None => (known.action_shown(&new.action, &new.shown))
+                .or_else(|| known.action_everywhere(&new.action)),
+        });
+        let action = known.zip(action);
+        if loosens && let Some((known, action)) = &action {
+            if known.shown(action) != new.shown {
+                return Err(outdated("What this does has changed since."));
+            }
+            can_happen(action)?;
         }
-        let action = known.and_then(|known| Some((known, known.kind.action(&new.action)?)));
+        let fields = known.map(|known| match &there {
+            Some(there) => known.fields_at(&there.artifact),
+            None => known.fields_in(Place::Everywhere),
+        });
+        let fields = fields.unwrap_or_default();
         let choice = match new.who {
             None => None,
             Some(who) => Some(Choice {
@@ -75,29 +138,23 @@ impl Orchard {
                 },
                 input: BTreeMap::new(),
                 every_hours: new.every_hours.filter(|_| loosens),
+                ready: new.when.filter(|_| loosens),
+                again: new.again.filter(|_| loosens).map(|again| OfCoreAgain {
+                    tries: again.tries,
+                    minutes: again.minutes,
+                }),
             }),
         };
         let words = match (choice, action) {
-            (Some(mut choice), Some((known, action))) => {
+            (Some(mut choice), Some((_, action))) => {
                 if loosens {
-                    choice.input = limits(&choice, action, &new.input)?;
-                    // They come from the same files that the owner says yes to with this.
-                    for one in &action.always {
-                        if !choice.conditions.contains(one) {
-                            choice.conditions.push(one.clone());
-                        }
-                    }
-                    if let Err(why) = check_choice(&choice, &action.inputs, &known.kind.fields) {
-                        return refuse(why);
-                    }
+                    choice.input = limits(&new.input)?;
+                    choice = match action.choice(choice, &fields) {
+                        Ok(choice) => choice,
+                        Err(why) => return refuse(why),
+                    };
                 }
-                let says = says(
-                    &choice,
-                    reach,
-                    &action.title,
-                    &action.inputs,
-                    &known.kind.fields,
-                );
+                let says = action.rule(&choice, reach, &fields);
                 Some((choice, says))
             }
             (Some(_), None) if loosens => return Err(nothing_here("action")),
@@ -119,7 +176,7 @@ impl Orchard {
         did(self.store.set_rule(tap, project, rule, now()).await?)?;
         self.changed();
         if new.who == Some(WhoMay::ByItself) {
-            self.look_for_rules(new.kind_id, project);
+            self.look_for_rules(new.kind_id, Some(project)).await;
         }
         self.show_rules(project).await
     }
@@ -131,7 +188,25 @@ impl Orchard {
         end: EndRules,
     ) -> Reply<Rules> {
         let tap = tap(owner, &end.request_id);
-        did(self.store.end_rules(tap, project, now()).await?)?;
+        let _turn = self.owner_turn.lock().await;
+        let all = self.all_kinds().await?;
+        let words = |kind: &str, action: &str| {
+            let known = all.named(kind);
+            let there = known.and_then(|known| Some((known, known.action_everywhere(action)?)));
+            let title = there.as_ref().map_or(action, |(_, action)| &action.title);
+            let digest = there.as_ref().map(|(known, action)| known.shown(action));
+            let only_me = Choice {
+                who: Who::Owner,
+                conditions: vec![],
+                input: BTreeMap::new(),
+                every_hours: None,
+                ready: None,
+                again: None,
+            };
+            let says = says(&only_me, Reach::Project, title, &[], &[]);
+            (says, digest.unwrap_or_default())
+        };
+        did((self.store.end_rules(tap, project, &words, now())).await?)?;
         self.changed();
         self.show_rules(project).await
     }
@@ -140,13 +215,15 @@ impl Orchard {
     pub(super) async fn rules_at(
         &self,
         known: Option<&Arc<Known>>,
-        id: &str,
+        there: &store::ArtifactView,
     ) -> Reply<Vec<RuleHere>> {
         let Some(known) = known else {
             return Ok(vec![]);
         };
-        let of_kind = known.of_kind();
-        let here = self.store.rules_here(SPACE, id, &of_kind, now());
+        let of_kind = known.of_kind(there);
+        let titled = known.fields_at(there);
+        let actions = known.actions_at(there);
+        let here = self.store.rules_here(SPACE, &there.id, &of_kind, now());
         let mut all: Vec<RuleHere> = Vec::new();
         for one in here.await? {
             let store::RuleHere {
@@ -155,18 +232,39 @@ impl Orchard {
                 fields,
                 ..
             } = one;
-            let is_there =
-                |there: &RuleHere| there.project_id == rule.project && there.number == rule.number;
-            // One for the project counts once, also if the artifact is linked to two of its tasks.
+            // One counts once, also if the artifact is linked to two tasks.
+            let is_there = |there: &RuleHere| {
+                let same = (&there.action, there.number) == (&rule.action, rule.number);
+                same && (rule.number == 0 || there.project_id == rule.project)
+            };
             if rule.choice.who == Who::Owner || all.iter().any(is_there) {
                 continue;
             }
+            let action = actions.iter().find(|one| one.name == rule.action);
+            let later = action.and_then(|action| action.later.as_ref());
+            let part = later.and_then(|later| later.part.as_ref());
+            // What the first ask made of its own part does not matter for the next one.
+            let counts = |one: &&OfCore| {
+                let is_own = matches!(&one.of, Of::Part(name) if Some(name) == part);
+                !is_own || !standing.last.is_some_and(|last| last.same_version)
+            };
+            let waits_for = (rule.choice.conditions.iter())
+                .filter(|one| one.holds(&fields) != Some(true))
+                .filter(counts)
+                .map(|one| {
+                    let Needs { title, needs, is } = needs(one, &titled, &fields);
+                    NeededHere { title, needs, is }
+                });
+            let waits_for = waits_for.collect();
             let conditions = rule.choice.conditions.iter().map(|one| ConditionHere {
-                says: condition_says(one, &known.kind.fields),
+                says: condition_says(one, &titled),
                 holds: one.holds(&fields),
             });
+            let from = action.and_then(|one| from_you(*one.from.get("who")?));
             all.push(RuleHere {
+                from: from.filter(|_| rule.number == 0),
                 conditions: conditions.collect(),
+                waits_for,
                 rests: rests(&rule.choice, standing),
                 who: who(rule.choice.who),
                 project_id: rule.project,
@@ -178,33 +276,118 @@ impl Orchard {
         Ok(all)
     }
 
+    /// What the owner's rules let happen by itself for this task at one of these places. It only reads
+    /// what the owner chose, so nobody has to look at the artifact for it.
+    pub(super) async fn acts_then(
+        &self,
+        known: &Known,
+        places: Vec<Place<'_>>,
+        at: (&str, Option<&str>),
+    ) -> Reply<Vec<ActsThen>> {
+        let mut all = Vec::new();
+        for place in places {
+            let of_kind = known.of_kind_in(place);
+            let here = (self.store).by_itself_at(SPACE, at, (&known.kind.name, &of_kind));
+            for rule in here.await? {
+                let title = known.action_in(place, &rule.action).map(|one| one.title);
+                all.push(ActsThen {
+                    title: title.unwrap_or_default(),
+                    action: rule.action,
+                    shown: rule.digest,
+                });
+            }
+        }
+        Ok(in_order(all))
+    }
+
+    /// The same for one that a kind found, whether Orchard has it already or not, and the place that this
+    /// is about. `place` is where the kind said that it is, and counts only if Orchard knows none.
+    pub(super) async fn acts_once_linked(
+        &self,
+        known: &Known,
+        (theirs, place): (&str, Option<&str>),
+        task: &str,
+    ) -> Reply<(Vec<ActsThen>, Option<String>)> {
+        let mut there = self.store.artifacts(SPACE).await?.into_iter();
+        let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
+        let counted = there.as_ref().and_then(|one| one.place.counted());
+        let of = Where {
+            place: counted.or(place).map(Into::into),
+            before: None,
+        };
+        let id = there.as_ref().map(|one| &*one.id);
+        let then = self.acts_then(known, known.places(&of), (task, id)).await?;
+        Ok((then, of.place))
+    }
+
+    /// The same at a place where the artifact is now, once the owner says that this is right. For every
+    /// task that it belongs to, because the yes is for all of them.
+    pub(super) async fn acts_once_there(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+        place: &str,
+    ) -> Reply<Vec<ActsThen>> {
+        let mut all = Vec::new();
+        for link in there.links.iter().filter(|link| link.confirmed) {
+            let at = (&*link.task, Some(&*there.id));
+            all.extend(self.acts_then(known, vec![Place::At(place)], at).await?);
+        }
+        Ok(in_order(all))
+    }
+
     /// What a new rule waits for can be there already, and the last look may be from before.
-    fn look_for_rules(&self, kind: String, project: &str) {
-        let project = project.to_owned();
+    /// Without a project everything of the kind may be different, so Orchard looks at all of it.
+    ///
+    /// Which ones that are is known before the owner hears back: whatever comes later is looked at with
+    /// what counts then, and a second look would cost a part of somebody's limit for nothing.
+    pub(super) async fn look_for_rules(&self, kind: String, project: Option<&str>) {
+        let project = project.map(str::to_owned);
+        let there = self.store.to_look(SPACE, now()).await;
         self.spawn(|orchard| async move {
-            if let Err(refusal) = orchard.look_for_rules_of(&kind, &project).await {
+            fault::point("looks for rules");
+            let looked = match there {
+                Ok(mut there) => {
+                    there.retain(|one| one.kind == kind);
+                    orchard
+                        .look_for_rules_of(&kind, project.as_deref(), there)
+                        .await
+                }
+                Err(error) => Err(error.into()),
+            };
+            if let Err(refusal) = looked {
                 eprintln!("Nobody looked for what may act: {}", refusal.message);
             }
         });
     }
 
-    async fn look_for_rules_of(&self, kind: &str, project: &str) -> Reply<()> {
+    async fn look_for_rules_of(
+        &self,
+        kind: &str,
+        project: Option<&str>,
+        there: Vec<ToLook>,
+    ) -> Reply<()> {
         let all = self.all_kinds().await?;
         let Some(known) = all.named(kind).filter(|known| known.may_run()) else {
             return Ok(());
         };
-        let of_kind = known.of_kind();
-        let mut due = self.store.to_look(SPACE, now()).await?;
-        due.retain(|one| one.kind == kind);
+        let Some(project) = project else {
+            self.look_and_act(known, &there, LookAs::Different).await;
+            return Ok(());
+        };
         let mut covered = vec![];
-        for one in due {
+        for one in there {
+            let Some(there) = self.store.artifact(SPACE, &one.id).await? else {
+                continue;
+            };
+            let of_kind = known.of_kind(&there.artifact);
             let here = self.store.rules_here(SPACE, &one.id, &of_kind, now());
             let mut here = here.await?.into_iter().map(|here| here.rule);
             if here.any(|rule| rule.project == project && rule.choice.who == Who::ByItself) {
                 covered.push(one);
             }
         }
-        self.look_and_act(known, &covered).await;
+        self.look_and_act(known, &covered, LookAs::Different).await;
         Ok(())
     }
 
@@ -235,16 +418,31 @@ impl Orchard {
             return Ok(());
         };
         let all = self.all_kinds().await?;
-        let kind = there.artifact.kind;
-        let Some(known) = all.named(&kind).filter(|known| known.may_run()) else {
+        let Some(known) = all
+            .named(&there.artifact.kind)
+            .filter(|known| known.may_run())
+        else {
             return Ok(());
         };
-        let of_kind = known.of_kind();
+        let of_kind = known.of_kind(&there.artifact);
         let here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
         for one in here {
             let choice = &one.rule.choice;
-            let may = choice.allows(Asker::Orchard, &Values::new(), &one.fields, one.standing);
-            if may.is_err() {
+            let act = of_kind.acts.get(&one.rule.action);
+            let later = act.and_then(|act| act.later.as_ref());
+            let part = later.and_then(|one| one.later.part.as_deref());
+            let none = Values::new();
+            let may = choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part);
+            let action = known.action_at(&there.artifact, &one.rule.action);
+            let impossible = action.as_ref().and_then(|it| it.impossible(&one.fields));
+            if may.is_err() || impossible.is_some() {
+                let no = may.as_ref().err();
+                if let Some(why) = in_the_way(choice, no, impossible, &one.fields)
+                    && one.next_try.is_some()
+                    && (self.store.next_try_waits(SPACE, &one, id, why, now())).await?
+                {
+                    self.changed();
+                }
                 continue;
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
@@ -273,7 +471,10 @@ impl Orchard {
         let Some(task) = draft.task.as_deref() else {
             return Ok(());
         };
-        let of_kind = known.of_kind();
+        let Some(there) = self.store.artifact(SPACE, &draft.artifact).await? else {
+            return Ok(());
+        };
+        let of_kind = known.of_kind(&there.artifact);
         let here = self
             .store
             .rules_here(SPACE, &draft.artifact, &of_kind, now());
@@ -315,19 +516,26 @@ impl Orchard {
         look: i64,
         turn: OwnedMutexGuard<()>,
     ) -> Reply<()> {
-        let Some(action) = known.kind.action(what.action) else {
-            return Ok(());
-        };
         let there = self.store.artifact(SPACE, what.artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let action = known.action_at(&there, what.action);
+        let Some(action) = action.filter(|action| known.impossible(&there, action).is_none())
+        else {
+            return Ok(());
+        };
+        let of_kind = known.of_kind(&there);
         let nameable = self.nameable(what.artifact).await?;
         let operation = operation();
-        let said = |input: &Values| {
-            check_input(&action.inputs, input)?;
-            nameable.check(action, input)?;
-            Ok(words(action, input, there.acts_as.clone()))
+        let by_agent = what.draft.is_some();
+        let said = |given: &Values, version: &str| {
+            if by_agent && let Some(same) = known.same_as(&there, (&action, given)) {
+                return Err(format!("This does the same as “{same}”."));
+            }
+            let input = action.sent(given, version)?;
+            nameable.check(&action, given)?;
+            let words = words(&action, &input, there.acts_as.clone());
+            Ok((input, words))
         };
-        let of_kind = known.of_kind();
         let wanted = ByRule {
             what,
             look,
@@ -344,8 +552,11 @@ impl Orchard {
             id,
             theirs: there.theirs,
             version,
-            action: what.action.into(),
+            runs: action.runs.clone(),
+            did_it: action.did_it,
+            only_asks: action.only_asks(),
             input,
+            settings: of_kind.settings,
             operation,
         };
         self.carry_out(known, asked, what.artifact, turn).await;
@@ -353,7 +564,7 @@ impl Orchard {
     }
 }
 
-fn who(who: Who) -> WhoMay {
+pub(super) fn who(who: Who) -> WhoMay {
     match who {
         Who::Owner => WhoMay::Owner,
         Who::Lead => WhoMay::Lead,
@@ -362,23 +573,38 @@ fn who(who: Who) -> WhoMay {
     }
 }
 
-const FILES_CHANGED: &str = "The files of its kind have changed. Save it again to say yes to them.";
+const CHANGED: &str = "The files of its kind, or what you changed about it, have changed. Save it again to say yes to \
+                       that.";
+const UNPLACED: &str = "Nobody knows for sure where this is, and at some places you changed this action. So only you can \
+                        do it until that is known.";
 const PAUSED: &str = "The project is paused.";
 
 /// Why a rule does nothing here now, although all of its conditions may hold.
 fn rests(choice: &Choice, standing: Standing) -> Option<String> {
     let by_itself = choice.who == Who::ByItself;
     let hours = choice.every_hours.unwrap_or(0);
-    let why = if standing.rests {
-        FILES_CHANGED
+    let why = if standing.unplaced {
+        UNPLACED
+    } else if standing.rests {
+        CHANGED
     } else if standing.paused {
         PAUSED
     } else if !standing.confirmed {
-        "An agent linked this. Confirm the link first."
+        "You did not confirm this link yet. Do that first."
     } else if standing.in_a_row >= IN_A_ROW {
         return Some(format!(
             "It happened {IN_A_ROW} times in a row. It goes on once you did something here."
         ));
+    } else if standing.at_work {
+        "What it would ask for is at work already."
+    } else if by_itself && standing.is_next_try() {
+        match standing.last.and_then(|last| last.next_in) {
+            None => "It failed, and Orchard does not try again by itself for this version.",
+            Some(0) => return None,
+            Some(_) => "It failed. The next try comes after a pause.",
+        }
+    } else if standing.last.is_some_and(|last| last.same_version) {
+        "It was asked for already."
     } else if by_itself && standing.acted_on_version {
         "It was done or tried for this version already."
     } else if standing
@@ -394,14 +620,32 @@ fn rests(choice: &Choice, standing: Standing) -> Option<String> {
     Some(why.into())
 }
 
-fn shown(all: &AllKinds, rule: RuleView, paused: bool) -> ActionRule {
+fn shown(
+    all: &AllKinds,
+    artifacts: &[store::ArtifactView],
+    rule: RuleView,
+    paused: bool,
+) -> ActionRule {
     let known = all.named(&rule.kind);
-    let action = known.and_then(|known| known.kind.action(&rule.action));
+    let there = |id: &String| artifacts.iter().find(|one| one.id == *id);
+    let there = rule.artifact.as_ref().and_then(there);
+    let as_it_was = known.and_then(|known| match there {
+        Some(there) => {
+            let now = known.action_at(there, &rule.action);
+            now.filter(|now| known.shown(now) == rule.digest)
+        }
+        None => known.action_shown(&rule.action, &rule.digest),
+    });
+    let holds = as_it_was.is_some();
+    let action = as_it_was.or_else(|| match (known?, there) {
+        (known, Some(there)) => known.action_at(there, &rule.action),
+        (known, None) => known.action_everywhere(&rule.action),
+    });
     let choice = &rule.choice;
     let is_owner = choice.who == Who::Owner;
     let rests = match known {
         None => Some("Its kind is not there."),
-        Some(known) if known.digest != rule.digest || !known.may_run() => Some(FILES_CHANGED),
+        Some(known) if !holds || !known.may_run() => Some(CHANGED),
         Some(_) if paused => Some(PAUSED),
         Some(_) => None,
     };
@@ -433,13 +677,18 @@ fn shown(all: &AllKinds, rule: RuleView, paused: bool) -> ActionRule {
         })
     };
     ActionRule {
-        title: action.map_or_else(|| rule.action.clone(), |action| action.title.clone()),
+        title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         who: who(choice.who),
         conditions: (choice.conditions.iter())
             .map(super::kinds::condition)
             .collect(),
         input: choice.input.iter().filter_map(limit).collect(),
         every_hours: choice.every_hours,
+        when: choice.ready.clone(),
+        again: choice.again.map(|again| Again {
+            tries: again.tries,
+            minutes: again.minutes,
+        }),
         rests: rests.filter(|_| !is_owner).map(Into::into),
         kind_id: rule.kind,
         action: rule.action,
@@ -474,18 +723,13 @@ fn condition(given: &Condition) -> Reply<OfCore> {
         }
     };
     Ok(OfCore {
-        field: given.field.clone(),
+        of: Of::at(&given.field),
         test,
     })
 }
 
-/// What each input may be. One that the owner did not limit is open, so the agent writes it. By itself
-/// nobody writes anything, and the core refuses that.
-fn limits(
-    choice: &Choice,
-    action: &orchard_packs::KindAction,
-    given: &[InputLimit],
-) -> Reply<BTreeMap<String, Limit>> {
+/// What each input may be, as far as the owner limited it.
+fn limits(given: &[InputLimit]) -> Reply<BTreeMap<String, Limit>> {
     let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
     let mut all = BTreeMap::new();
     for one in given {
@@ -505,11 +749,6 @@ fn limits(
         };
         if all.insert(one.name.clone(), limit).is_some() {
             return refuse(format!("{} is there twice.", one.name));
-        }
-    }
-    if choice.who != Who::ByItself {
-        for input in &action.inputs {
-            all.entry(input.name.clone()).or_insert(Limit::Open);
         }
     }
     Ok(all)

@@ -1,0 +1,88 @@
+import { readdirSync, utimesSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./orchard.ts";
+
+/** The demo has a repository of "Acme", where only a bot merges. Each look lets the job of the bot go on. */
+test.use({ demo: true });
+
+/** Orchard opens what was added: beside the task, or on a phone as a page of its own. */
+async function add(page: Page, link: string) {
+  const main = page.getByRole("main");
+  const field = page.getByLabel("Paste a link or a path");
+  if (!await field.isVisible()) await main.getByText("Add an artifact").click();
+  await field.fill(link);
+  await page.getByRole("button", { name: "Look what it is" }).click();
+  // The owner's rules count as soon as it is there, so this stands before the tap.
+  await expect(page.getByText("Merge with the bot and Run CI can then happen by themselves, by your rules, also right away.")).toBeVisible();
+  await page.getByRole("button", { name: "Add it to this task" }).click();
+}
+
+/** Opens the task, and gives what the tests do there. */
+async function atTheTask(page: Page, start: () => Promise<{ url: string; dir: string; link: () => Promise<string> }>) {
+  // Without the proxy, because a panel comes only from the Host's own port.
+  const { url, dir, link } = await start();
+  await page.goto(await link());
+  const main = page.getByRole("main");
+  await expect(main).toBeVisible();
+  await page.goto(`${url}#/projects`);
+  await main.getByRole("link", { name: "Tide" }).click();
+  await main.getByRole("link", { name: "Show hours in long durations" }).click();
+  await expect(main.getByText("long-times").first()).toBeVisible();
+  const task = page.url();
+  const lookUntil = async (text: RegExp) => {
+    await expect(async () => {
+      await main.getByRole("button", { name: "Look again" }).click();
+      await expect(main.getByText(text).first()).toBeVisible({ timeout: 500 });
+    }).toPass();
+  };
+  return { main, task, dir, lookUntil };
+}
+
+test("the owner adds what a bot has to merge, and reads why it failed and what comes next", async ({ page, start }) => {
+  const { main, task, lookUntil } = await atTheTask(page, start);
+  await add(page, "https://github.com/acme/site/pull/41");
+  await expect(main.getByRole("heading", { name: "Show the timer on the first page" })).toBeVisible();
+  await lookUntil(/It looks like a fault of the machines/);
+  await expect(main.getByText(/Orchard asks again/).first()).toBeVisible();
+
+  await page.goto(task);
+  await add(page, "https://github.com/acme/site/pull/42");
+  await expect(main.getByRole("heading", { name: "Let visitors choose a sound" })).toBeVisible();
+  await lookUntil(/Another try would fail as well/);
+  await expect(main.getByText(/Orchard asks again/)).toHaveCount(0);
+});
+
+test("a job that is missing is asked for first, and then the bot merges at the first try", async ({ page, start }) => {
+  const { main, lookUntil } = await atTheTask(page, start);
+  await add(page, "https://github.com/acme/site/pull/43");
+  await expect(main.getByRole("heading", { name: "Ring in every open window" })).toBeVisible();
+  const happened = main.getByRole("listitem");
+  await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);
+  await expect(happened.filter({ hasText: /Merge with the bot was asked for/ })).toHaveCount(0);
+  await lookUntil(/Merge with the bot was asked for, and it happened/);
+  await expect(happened.filter({ hasText: /Run CI was asked for, and it happened/ })).toHaveCount(1);
+  await expect(happened.filter({ hasText: /^Merge with the bot was asked for/ })).toHaveCount(1);
+  await expect(page.frameLocator("iframe[data-shown]").getByText("Merged into main")).toBeVisible();
+});
+
+test("a reviewer who only commented is waited for by name, until they approve", async ({ page, start }) => {
+  const { main, dir, lookUntil } = await atTheTask(page, start);
+  await add(page, "https://github.com/acme/site/pull/44");
+  await expect(main.getByRole("heading", { name: "Write the time in the name of the window" })).toBeVisible();
+  // GitHub would merge it, and Jo is on no list of GitHub's any more.
+  const jo = page.frameLocator("iframe[data-shown]").getByRole("listitem").filter({ hasText: "jo" });
+  await expect(jo).toContainText("commented. Was asked and did not approve what it is now");
+  await expect(main.getByText(/“Asked for a review and did not approve what it is now” is at most 0 \(now: 1\)/)).toBeVisible();
+  await expect(main.getByText(/Can it be merged” is “yes”/).first()).toBeVisible();
+  await main.getByRole("button", { name: "Look again" }).click();
+  await expect(main.getByText(/Merge with the bot was asked for/)).toHaveCount(0);
+
+  // A minute later. The demo counts from the time of this file.
+  const demo = readdirSync(dir).find((name) => name.startsWith("orchard-demo-"))!;
+  const earlier = new Date(Date.now() - 60_000);
+  utimesSync(join(dir, demo, "reviewers-count"), earlier, earlier);
+  await lookUntil(/Merge with the bot was asked for, and it happened/);
+  await expect(jo).toHaveText(/^jo\s*approved$/);
+  await expect(page.frameLocator("iframe[data-shown]").getByText("Merged into main")).toBeVisible();
+});

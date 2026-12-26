@@ -1,0 +1,300 @@
+//! At a company nobody merges but a bot. The demo has such a repository, with the real program for
+//! pull requests and a stand-in for GitHub. The owner only adds the pull requests to a task.
+
+mod program;
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread::sleep,
+    time::{Duration, Instant, SystemTime},
+};
+
+use program::Orchard;
+use serde_json::{Value, json};
+
+const TASK: &str = "Show hours in long durations";
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_else(|| panic!("no text: {value}"))
+}
+
+fn until<T>(what: &str, mut is: impl FnMut() -> Result<T, Value>) -> T {
+    let began = Instant::now();
+    loop {
+        match is() {
+            Ok(done) => return done,
+            Err(now) => assert!(began.elapsed().as_secs() < 60, "not {what}: {now}"),
+        }
+        sleep(Duration::from_millis(100));
+    }
+}
+
+struct Acme {
+    host: Orchard,
+    task: String,
+}
+
+impl Acme {
+    fn demo() -> Self {
+        let host = Orchard::demo();
+        // The kinds are there once the demo linked its own pull request.
+        let task = until("a full demo", || {
+            let projects = host.get("/api/projects");
+            let Some(id) = projects[0]["id"].as_str() else {
+                return Err(projects);
+            };
+            let tasks = host.get(&format!("/api/projects/{id}/tasks"));
+            let mut all = tasks.as_array().unwrap().iter();
+            let task = all.find(|task| task["title"] == TASK);
+            let id = task.map(|task| text(&task["id"]).to_owned());
+            let linked = |id: &String| host.task(id)["artifacts"].as_array().unwrap().len() == 2;
+            id.filter(linked).ok_or(tasks)
+        });
+        Self { host, task }
+    }
+
+    /// What can happen by itself at what was found, as the page says it before the link.
+    fn would(&self, one: &Value) -> Value {
+        let (task, theirs) = (&self.task, text(&one["theirs"]));
+        let mut of = format!("task={task}&kind=orchard%2Fpull-request&theirs={theirs}");
+        if let Some(place) = one["place"].as_str() {
+            of += &format!("&place={place}");
+        }
+        self.host.get(&format!("/api/artifacts/would?{of}"))
+    }
+
+    /// Pastes the link and adds what it is to the task, as on the page.
+    fn add(&self, number: u32) -> String {
+        let link = format!("https://github.com/acme/site/pull/{number}");
+        let found = self.host.get(&format!("/api/artifacts/find?text={link}"));
+        let one = &found["found"][0];
+        let link = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": self.task,
+            "role": "For the site of Acme", "wants": [],
+            "place": one["place"], "byItself": self.would(one)["byItself"]});
+        let artifact = self.host.tap("/api/artifacts", &link);
+        format!("/api/artifacts/{}", text(&artifact["id"]))
+    }
+
+    /// Looks until its newest request is like this. Each look lets the bot's job go on.
+    fn look_until(&self, at: &str, what: &str, is: impl Fn(&Value) -> bool) -> Value {
+        until(what, || {
+            let now = self.host.get(at);
+            let mut merges = now["actions"].as_array().unwrap().iter();
+            let newest = merges.find(|one| one["action"] == "merge");
+            if is(newest.map_or(&Value::Null, |one| &one["request"])) {
+                return Ok(now);
+            }
+            self.host.tap(&format!("{at}/look"), &json!({}));
+            Err(now)
+        })
+    }
+
+    /// What lies in the folder of the demo, beside its project.
+    fn file(&self, name: &str) -> PathBuf {
+        let repo = self.host.get("/api/projects")[0]["repo"].clone();
+        Path::new(text(&repo)).with_file_name(name)
+    }
+
+    fn lines(&self, number: u32) -> Vec<Value> {
+        let said = fs::read(self.file("bot.json")).unwrap();
+        let mut said: Value = serde_json::from_slice(&said).unwrap();
+        let comments = said[number.to_string()]["comments"].take();
+        serde_json::from_value(comments).unwrap()
+    }
+
+    /// What was written there for the bots, without the mark of Orchard.
+    fn orders(&self, number: u32) -> Vec<String> {
+        let lines = self.lines(number).into_iter();
+        let first = |line: Value| text(&line["body"]).lines().next().unwrap().to_owned();
+        lines.map(first).collect()
+    }
+
+    fn pause_over(&self) {
+        use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+        let database = self.file("data").join("private/orchard.db");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let options = SqliteConnectOptions::new().filename(database);
+            let mut database = options.connect().await.unwrap();
+            let change = "UPDATE action_requests SET next_at=unixepoch()*1000+1000 WHERE next_at IS NOT NULL";
+            let done = sqlx::query(change).execute(&mut database).await.unwrap();
+            assert_eq!(done.rows_affected(), 1);
+        });
+    }
+}
+
+#[test]
+fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_failure() {
+    let acme = Acme::demo();
+    // The link says where it is, so the page names what the owner let happen there, and nothing of others.
+    let titles = |one: &Value| -> Vec<String> {
+        let all = acme.would(one)["byItself"].take();
+        let all = all.as_array().unwrap().iter();
+        all.map(|one| text(&one["title"]).to_owned()).collect()
+    };
+    let find = |link: &str| {
+        let of = format!("/api/artifacts/find?text=https://github.com/{link}");
+        acme.host.get(&of)["found"][0].clone()
+    };
+    let mut found = find("acme/site/pull/41");
+    let both = ["Merge with the bot", "Run CI"];
+    assert_eq!(found["place"], "github.com/acme/site");
+    assert_eq!(titles(&found), both);
+    let unread = json!({"kindId": found["kindId"], "theirs": found["theirs"], "taskId": acme.task,
+        "place": found["place"], "role": "For the site of Acme", "wants": []});
+    let (code, why) = acme.host.refused("/api/artifacts", &unread);
+    let no = "Your rules let something else happen by itself now. Look at it again.";
+    assert_eq!((code, &*why), (409, no));
+    // One of the demo itself, and a new one at the same place. Nothing of Acme can happen there.
+    let timer = find("tide/timer/pull/12");
+    assert!(timer["artifactId"].is_string(), "{timer}");
+    assert_eq!(titles(&timer), [""; 0]);
+    let new = json!({"theirs": "github.com/new", "place": timer["place"]});
+    assert_eq!(titles(&new), [""; 0]);
+    // Without a place it can be at any of them.
+    found.as_object_mut().unwrap().remove("place");
+    assert_eq!(titles(&found), both);
+    let (flaky, real) = (acme.add(41), acme.add(42));
+
+    // Only the machines failed. Nobody is asked, and Orchard says when it asks again.
+    let failed = |request: &Value| request["state"] == "failed";
+    let now = acme.look_until(&flaky, "a job that ran out of time", failed);
+    let first = &now["actions"][0];
+    assert_eq!(first["title"], "Merge with the bot");
+    let request = &first["request"];
+    assert_eq!(
+        (&first["state"], &request["why"], &request["outcome"]),
+        (&json!("asked"), &json!("flaky"), &json!("timed_out"))
+    );
+    assert!(request["nextAt"].is_string(), "{request}");
+    acme.pause_over();
+    let happened = |request: &Value| request["state"] == "happened";
+    let now = acme.look_until(&flaky, "merged", happened);
+    let tries = now["actions"][0]["request"]["tries"].as_array().unwrap();
+    assert_eq!((tries.len(), acme.lines(41).len()), (2, 2), "{now}");
+    let line = acme.lines(41)[0]["body"].clone();
+    assert!(text(&line).starts_with("/merge\n"), "{line}");
+
+    // The content failed. It is not tried again, and the task has the news with the link.
+    let now = acme.look_until(&real, "a job that failed", failed);
+    let request = &now["actions"][0]["request"];
+    assert_eq!(
+        (&request["why"], &request["stopped"], &request["nextAt"]),
+        (&json!("real"), &json!("real"), &Value::Null)
+    );
+    assert_eq!(acme.lines(42).len(), 1);
+    let task = acme.host.task(&acme.task);
+    let news = |title: &str| {
+        let mut all = task["artifacts"].as_array().unwrap().iter();
+        let one = all.find(|one| one["artifact"]["title"] == title).unwrap();
+        let mut all = one["waiting"].as_array().unwrap().iter();
+        all.find(|one| one["event"] == "request.failed").cloned()
+    };
+    assert_eq!(news("Show the timer on the first page"), None);
+    let news = news("Let visitors choose a sound").unwrap_or_else(|| panic!("{task}"));
+    let link = text(&news["request"]["link"]);
+    assert!(
+        link.starts_with("https://github.com/acme/site/pull/42/checks"),
+        "{news}"
+    );
+    assert!(acme.host.stop().success());
+}
+
+fn done(now: &Value, action: &str) -> Vec<Value> {
+    let all = now["actions"].as_array().unwrap().iter();
+    all.filter(|one| one["action"] == action).cloned().collect()
+}
+
+fn rule<'a>(now: &'a Value, action: &str) -> &'a Value {
+    let mut all = now["rules"].as_array().unwrap().iter();
+    all.find(|one| one["action"] == action)
+        .unwrap_or(&Value::Null)
+}
+
+fn waits_for(now: &Value) -> Vec<&str> {
+    let all = rule(now, "merge")["waitsFor"].as_array().unwrap();
+    all.iter().map(|one| text(&one["title"])).collect()
+}
+
+/// The owner adds all four, so that none counts on another.
+#[test]
+fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_for() {
+    let acme = Acme::demo();
+    let missing = acme.add(43);
+
+    // Orchard asks for the job at once, and for the merge only once the job passed.
+    let now = until("a job that was asked for", || {
+        let now = acme.host.get(&missing);
+        let all = done(&now, "run_ci");
+        // Orchard keeps it before the program writes the line.
+        let asked = all.iter().filter(|one| one["state"] != "running").count() == 1;
+        if asked { Ok(now) } else { Err(now) }
+    });
+    assert_eq!(acme.orders(43), ["/ci run"]);
+    assert_eq!(done(&now, "merge"), Vec::<Value>::new());
+    assert_eq!(
+        waits_for(&now),
+        ["All checks ended, and none failed", "Can it be merged"]
+    );
+    let [reviewed, real, flaky] = [44, 42, 41].map(|number| acme.add(number));
+    let happened = |request: &Value| request["state"] == "happened";
+    let now = acme.look_until(&missing, "merged after its job", happened);
+    assert_eq!(acme.orders(43), ["/ci run", "/merge"]);
+    let [ci, merge] = ["run_ci", "merge"].map(|action| done(&now, action));
+    let tries = |all: &[Value]| all[0]["request"]["tries"].as_array().unwrap().len();
+    assert_eq!((ci.len(), tries(&ci)), (1, 1), "{now}");
+    assert_eq!(ci[0]["request"]["state"], "happened", "{now}");
+    assert_eq!((merge.len(), tries(&merge)), (1, 1), "{now}");
+
+    // GitHub would merge this one. Only the reviewer who commented is still waited for.
+    let now = until("a rule for all reviewers", || {
+        let now = acme.host.get(&reviewed);
+        let only = "Asked for a review and did not approve what it is now";
+        if waits_for(&now) == [only] {
+            return Ok(now);
+        }
+        Err(now)
+    });
+    let field = |name: &str| {
+        let mut all = now["fields"].as_array().unwrap().iter();
+        all.find(|one| one["name"] == name).unwrap()["value"].clone()
+    };
+    assert_eq!(field("merge"), "ready", "{now}");
+    assert_eq!(field("reviews_awaited"), 0, "{now}");
+    let said = text(&rule(&now, "merge")["says"]);
+    assert!(said.contains(" for this one as soon as "), "{said}");
+    acme.host.tap(&format!("{reviewed}/look"), &json!({}));
+    assert_eq!(acme.orders(44), Vec::<String>::new());
+
+    // A minute later. The time of the demo's file is when both began to count.
+    let count = fs::File::options()
+        .append(true)
+        .open(acme.file("reviewers-count"));
+    let earlier = SystemTime::now() - Duration::from_secs(60);
+    count.unwrap().set_modified(earlier).unwrap();
+    let now = acme.look_until(&reviewed, "merged once both approved", happened);
+    assert_eq!(acme.orders(44), ["/merge"]);
+    assert_eq!(done(&now, "merge").len(), 1, "{now}");
+
+    // The other two go their own ways beside these, and nobody starts a job there.
+    let failed = |request: &Value| request["state"] == "failed";
+    acme.look_until(&flaky, "a job that ran out of time", failed);
+    acme.look_until(&real, "a job that failed", failed);
+    for number in [41, 42] {
+        assert_eq!(acme.orders(number), ["/merge"]);
+    }
+
+    // Only there. Elsewhere nobody can see it, because no other repository has that bot.
+    let all = acme.host.get("/api/artifacts");
+    let mut all = all.as_array().unwrap().iter();
+    let timer = "https://github.com/tide/timer/pull/12";
+    let timer = all.find(|one| one["link"] == timer).unwrap();
+    let elsewhere = format!("/api/artifacts/{}", text(&timer["id"]));
+    for (at, is_there) in [(&missing, true), (&elsewhere, false)] {
+        let now = acme.host.get(at);
+        let mut can = now["can"].as_array().unwrap().iter();
+        assert_eq!(can.any(|one| one["name"] == "run_ci"), is_there, "{now}");
+    }
+    assert!(acme.host.stop().success());
+}

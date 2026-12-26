@@ -1,0 +1,19 @@
+[
+  {
+    "atOnce": [
+      {
+        "taskId": "t-1",
+        "title": "New menu"
+      }
+    ],
+    "changes": [
+      "“Change how many people get it” is called “Turn it up”."
+    ],
+    "problems": [
+      {
+        "at": "Line 4, defaults, actions, set_percent",
+        "why": "The kind has no action `set_percent`"
+      }
+    ]
+  }
+]

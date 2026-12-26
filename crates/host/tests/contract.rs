@@ -80,6 +80,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("OlderChecks", vec![json(&older_checks())]);
     add("RunningCheck", vec![json(&running_check())]);
     let unread = Upstream {
+        opens: None,
         read_at: None,
         problem: None,
         problem_since: None,
@@ -380,11 +381,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("WouldBring", vec![json(&would_bring())]);
     let fine = PullRequest {
         title_problem: None,
+        text_does: None,
         programs_unsure: None,
         merged_unsure: None,
         conflicts: None,
         instead: None,
         stays: None,
+        create: None,
+        draft: None,
         ..pull_request()
     };
     add(
@@ -420,6 +424,9 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         yes_at: None,
         why: None,
         copied_from: None,
+        over: None,
+        place: None,
+        parts: None,
         ..kind()
     };
     let updated = kinds().attached.remove(0);
@@ -438,6 +445,9 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         summary: new_one.clone(),
         panel: None,
         began_again_at: None,
+        place: None,
+        place_before: None,
+        by_itself: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -462,10 +472,12 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         is: None,
         entry: None,
         action_id: None,
+        request: None,
         ..artifact_news()
     };
     let link = ArtifactLink {
         phase_id: None,
+        by_itself: None,
         ..artifact_link()
     };
     let wait = PhaseWait {
@@ -486,11 +498,14 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         says: None,
         made: None,
         again_of: None,
+        request: None,
+        same_as: None,
         ..artifact_action(ActionState::Asks)
     };
     let actions = all(ActionState::ALL, |state| json(&artifact_action(state)));
     let found_new = FoundArtifact {
         link: None,
+        place: None,
         artifact_id: None,
         ..found_artifact()
     };
@@ -498,13 +513,17 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         task_id: None,
         artifact_id: None,
         every_hours: None,
+        when: None,
+        again: None,
         rests: None,
         ..action_rule()
     };
     vec![
         ("Kinds", vec![json(&kinds())]),
         ("Kind", vec![json(&updated), json(&new_kind)]),
+        ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
+        ("WouldAct", vec![json(&would_act())]),
         (
             "FoundArtifact",
             vec![json(&found_artifact()), json(&found_new)],
@@ -579,21 +598,37 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "AcceptBy",
+    "ActsThen",
+    "Again",
     "Answered",
+    "AskedNews",
+    "AskedOnce",
+    "AskedOutside",
     "ChosenPerson",
     "Condition",
     "ConditionHere",
+    "FixedInput",
     "InputLimit",
     "InputValue",
     "KindAction",
+    "KindChoice",
     "KindEntry",
     "KindEvent",
     "KindField",
     "KindFinds",
     "KindInput",
+    "KindLater",
+    "KindOverride",
+    "KindParts",
+    "KindPlace",
+    "KindSetting",
     "KindUse",
+    "NeededHere",
+    "OverrideProblem",
     "PanelAt",
+    "RuleEverywhere",
     "RuleHere",
+    "TaskAtOnce",
     "WaitsOn",
     "Wanted",
     "Became",
@@ -615,6 +650,7 @@ const PARTS: &[&str] = &[
     "HelpOption",
     "LeadOffer",
     "LeadShown",
+    "Becomes",
     "NotPassed",
     "ReadAt",
     "Reviewed",
@@ -781,6 +817,10 @@ fn the_host_reads_what_the_client_sends() {
             "BringKind" => reads::<BringKind>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
+            "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),
+            "SetOverride" => reads::<SetOverride>(name, &body, required),
+            "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
+            "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),

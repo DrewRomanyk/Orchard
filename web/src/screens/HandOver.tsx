@@ -8,7 +8,7 @@ import { Inert, Said } from "../text/Text.tsx";
 import { Act, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDemo, useDraft, useRead } from "../ui/use.ts";
+import { useChange, useDemo, useDraft, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
@@ -113,7 +113,7 @@ function Wish({ thread, talk, project, lead, said, accounts }: {
       {since.length > 0 && (
         <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
           <p>The Lead wrote meanwhile. The rest stands on <a className={LINK} href={href(["projects", project.id, "lead"])}>its page</a>.</p>
-          {since.map((one) => <Said key={one.n} by={`The Lead, with ${accountName(accounts, one.by)}`}><p><Inert text={one.text} /></p></Said>)}
+          {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><p><Inert text={one.text} /></p></Said>)}
         </section>
       )}
       <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
@@ -167,7 +167,7 @@ function NoLead({ project, accounts }: { project: Project; accounts: Account[] |
       {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do. It starts only when you tap. You can change that on <a className={LINK} href={href(["projects", project.id])}>the project’s page</a>.</p>}
       <Act look="go" change={change} shown={shown} off={account ? notReady(account) : "Choose an account first."} {...askingFirst(account)} onAct={(was) => {
         const by = was.accounts.find(({ id }) => id === chosen);
-        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now. Nothing has started.", next: () => focusOn(WISH) });
+        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now. Nothing has started.", focus: WISH });
       }}>Make it the Lead</Act>
     </section>
   );

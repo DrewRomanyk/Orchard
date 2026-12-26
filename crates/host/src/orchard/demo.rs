@@ -14,7 +14,7 @@ use std::{
 use tokio::{sync::oneshot, time::sleep};
 
 use super::{
-    Orchard, Reply,
+    Orchard, Reply, SPACE,
     accounts::{LIMITED_STAND_IN, STAND_IN},
 };
 use crate::{data, desk::OwnerDesk, secret, types::*};
@@ -39,11 +39,16 @@ macro_rules! kind {
 
 const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
-const PULL_REQUEST: &[(&str, &str)] =
-    kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "panel.html");
+const PULL_REQUEST: &[(&str, &str)] = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
 /// The one of a task in Tide.
 const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
-const GITHUB: &[(&str, &str)] = files!("github": "github.mjs");
+const GITHUB: &[(&str, &str)] = files!("github": "github.mjs" "bot.mjs");
+/// What is different at "Acme", a made-up company.
+const ACME: &str = include_str!("../../demo/overrides/acme.json");
+/// Where two people were asked for a review, and one of them only commented. So the demo's owner waits
+/// for both there, and the stand-in for GitHub reads from this file that it is so.
+const REVIEWED: &str = "https://github.com/acme/site/pull/44";
+const REVIEWERS_COUNT: &str = "reviewers-count";
 /// What Orchard itself asks goes to the same one.
 const GH: &[(&str, &str)] = files!("github": "gh" "gh.mjs");
 const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
@@ -267,6 +272,19 @@ impl Orchard {
             (demo.flag(), "Turns it on for people"),
         ];
         let owner = owner.to_owned();
+        let count = (owner.clone(), demo.folder().join(REVIEWERS_COUNT));
+        self.spawn(|orchard| async move {
+            let mut closing = orchard.closing.subscribe();
+            let (owner, count) = count;
+            let visitor = Visitor { orchard, owner };
+            let counted = tokio::select! {
+                counted = visitor.let_all_reviewers_count(&count) => counted,
+                _ = closing.wait_for(|closing| *closing) => return,
+            };
+            if let Err(refusal) = counted {
+                eprintln!("No rule waits for the reviewers: {}", refusal.message);
+            }
+        });
         let (tell, filled) = oneshot::channel();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
@@ -417,9 +435,19 @@ impl Visitor {
         for kind in OwnerDesk::kinds(desk).await?.attached {
             let agree = AgreeToKind {
                 request_id: Self::tap(),
-                shown: kind.shown,
+                shown: kind.shown.clone(),
+                over: None,
             };
             desk.agree_to_kind(owner, &kind.id, agree).await?;
+            if kind.id == "orchard/pull-request" {
+                let acme = SetOverride {
+                    request_id: Self::tap(),
+                    text: ACME.into(),
+                    after: 0,
+                    files: kind.shown,
+                };
+                desk.set_override(owner, &kind.id, acme).await?;
+            }
         }
         for (text, role) in things {
             let known = desk.find_artifact(text).await?;
@@ -427,10 +455,16 @@ impl Visitor {
                 let why = known.problems.join(" ");
                 return Err(Refusal::new(Problem::Failed, why));
             };
+            let task_id = &task.summary.id;
+            let place = one.place.as_deref().unwrap_or_default();
+            let then = desk.would_act(task_id, &one.kind_id, &one.theirs, place);
+            let then = then.await?;
             let link = LinkArtifact {
+                by_itself: Some(then.by_itself),
                 request_id: Self::tap(),
                 kind_id: one.kind_id,
                 theirs: one.theirs,
+                place: one.place,
                 task_id: task.summary.id.clone(),
                 role: (*role).into(),
                 wants: vec![],
@@ -439,6 +473,52 @@ impl Visitor {
             desk.link_artifact(owner, link).await?;
         }
         self.let_a_flag_go_on(&task.summary.project_id).await
+    }
+
+    /// As soon as somebody added this one, because an exception needs the artifact. Nothing merges it
+    /// before that, because its tests end only once the file is there.
+    async fn let_all_reviewers_count(&self, count: &Path) -> Reply<()> {
+        let (desk, owner) = (&self.orchard, &*self.owner);
+        let artifact = loop {
+            // Only a reading says where it is, and what is different there.
+            let all = desk.store.artifacts(SPACE).await?;
+            let mut read = all.iter().filter(|one| one.reading > 0);
+            if let Some(one) = read.find(|one| one.link.as_deref() == Some(REVIEWED)) {
+                break desk.artifact(&one.id).await?;
+            }
+            sleep(Duration::from_millis(500)).await;
+        };
+        let merge = artifact.can.iter().find(|one| one.name == "merge");
+        let link = artifact.summary.links.first();
+        let (Some(merge), Some(link)) = (merge, link) else {
+            return Err(Refusal::new(Problem::Failed, "Nobody can merge it."));
+        };
+        let rule = SetRule {
+            request_id: Self::tap(),
+            kind_id: artifact.summary.kind_id.clone(),
+            action: merge.name.clone(),
+            task_id: None,
+            artifact_id: Some(artifact.summary.id.clone()),
+            who: Some(WhoMay::ByItself),
+            conditions: vec![],
+            input: vec![],
+            every_hours: None,
+            when: Some("all_agreed".into()),
+            again: Some(Again {
+                tries: 3,
+                minutes: 1,
+            }),
+            shown: merge.shown.clone(),
+            number: 0,
+        };
+        let project = desk.task(&link.task_id).await?.summary.project_id;
+        desk.set_rule(owner, &project, rule).await?;
+        fs::write(count, "").map_err(|error| Refusal::new(Problem::Failed, error.to_string()))?;
+        let look = LookAgain {
+            request_id: Self::tap(),
+        };
+        desk.look_again(owner, &artifact.summary.id, look).await?;
+        Ok(())
     }
 
     /// The flag is off, so the owner sees this rule at work once they switch it on.
@@ -465,6 +545,8 @@ impl Visitor {
             action: steps.name.clone(),
             task_id: None,
             artifact_id: None,
+            when: None,
+            again: None,
             who: Some(WhoMay::ByItself),
             conditions: steps.suggests.clone(),
             input: vec![
@@ -480,7 +562,7 @@ impl Visitor {
                 },
             ],
             every_hours: Some(24),
-            shown: kind.shown.clone(),
+            shown: steps.shown.clone(),
             number: 0,
         };
         desk.set_rule(owner, project, rule).await?;
@@ -638,6 +720,11 @@ mod tests {
         assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
+        let kind = loaded
+            .ready
+            .iter()
+            .find(|kind| kind.name == "orchard/pull-request");
+        orchard_packs::read_override(kind.unwrap(), ACME).unwrap();
 
         let [pull, flag] = demo.kinds();
         let node = &["node", "main.mjs"];
@@ -658,6 +745,77 @@ mod tests {
         let after = ask(&pull, node, &look)["reading"]["fields"].clone();
         let now = [&after["approvals"], &after["open_conversations"]];
         assert_eq!(now, [&json!(1), &json!(0)], "{after}");
+
+        // At "Acme" a bot merges, and its job says how that went: once only the machines failed, once
+        // the content did.
+        for (number, ends) in [(41, &["timed_out", ""][..]), (42, &["failure"])] {
+            let link = format!("https://github.com/acme/site/pull/{number}");
+            let id = ask(&pull, node, &json!({ "question": "find", "text": link }))["found"]["id"]
+                .clone();
+            let look = |follow: Value| {
+                let look =
+                    json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow }] });
+                ask(&pull, node, &look)["reading"].clone()
+            };
+            let before = look(json!([]));
+            assert_eq!(before["place"], "github.com/acme/site", "{before}");
+            assert_eq!(before["fields"]["checks_ended_well"], true, "{before}");
+            let part = json!([{ "name": "acme/merge", "version": before["version"], "own": true }]);
+            for (nth, ended) in ends.iter().enumerate() {
+                let merge = json!({
+                    "question": "act", "action": "comment", "operation": format!("try-{nth}"),
+                    "artifact": { "id": id, "version": before["version"] },
+                    "input": { "text": "/merge" },
+                });
+                let did = ask(&pull, node, &merge);
+                assert_eq!(did["did"]["says"], "The comment is there.", "{did}");
+                let runs = look(part.clone());
+                assert_eq!(runs["parts"][0]["state"], "running", "{runs}");
+                let now = look(part.clone());
+                if ended.is_empty() {
+                    assert_eq!(now["parts"][0]["state"], "passed", "{now}");
+                    assert_eq!(now["fields"]["state"], "merged", "{now}");
+                } else {
+                    assert_eq!(now["parts"][0]["outcome"], *ended, "{now}");
+                    // The job is no check of the content, or GitHub's "unstable" would end every try.
+                    assert_eq!(now["fields"]["merge"], "ready", "{now}");
+                }
+            }
+        }
+
+        // At the third a job is missing until somebody asks for it. At the fourth somebody only commented,
+        // and approves a while after the demo's owner chose to wait for both.
+        let look = |number: u32| {
+            let link = format!("https://github.com/acme/site/pull/{number}");
+            let find = json!({ "question": "find", "text": link });
+            let id = ask(&pull, node, &find)["found"]["id"].clone();
+            let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+            (id, ask(&pull, node, &look)["reading"].clone())
+        };
+        let (id, missing) = look(43);
+        let now = |reading: &Value| {
+            let fields = &reading["fields"];
+            ["checks", "merge", "asked_without_approval"].map(|name| fields[name].clone())
+        };
+        let left = |n: i32| json!(n);
+        assert_eq!(
+            now(&missing),
+            [json!("waiting"), json!("not_allowed_yet"), left(0)]
+        );
+        let start = json!({
+            "question": "act", "action": "comment", "operation": "ci",
+            "artifact": { "id": id, "version": missing["version"] },
+            "input": { "text": "/ci run" },
+        });
+        ask(&pull, node, &start);
+        assert_eq!(now(&look(43).1)[0], "waiting");
+        assert_eq!(now(&look(43).1), [json!("passed"), json!("ready"), left(0)]);
+        assert_eq!(now(&look(44).1)[0], "waiting");
+        let count = fs::File::create(demo.folder().join(REVIEWERS_COUNT)).unwrap();
+        assert_eq!(now(&look(44).1), [json!("passed"), json!("ready"), left(1)]);
+        let earlier = std::time::SystemTime::now() - Duration::from_secs(60);
+        count.set_modified(earlier).unwrap();
+        assert_eq!(now(&look(44).1)[2], left(0));
 
         let python = &["python3", "-B", "main.py"];
         let find = json!({ "question": "find", "text": demo.flag() });

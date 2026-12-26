@@ -23,12 +23,24 @@ export function OneLine({ text, className }: { text: string; className?: string 
   return <span title={plain(text)} className={cn("min-w-0 [&_.inert]:block [&_.inert]:truncate [&_.inert]:text-left", className)}><Inert text={text} /></span>;
 }
 
-/** Words of a worker or the Lead. The frame and its label are Orchard's, so nothing inside can pass for either. */
-export function Said({ by, children }: { by: string; children: ReactNode }) {
+/** The Lead's face. While it `asks` the owner for a decision its eyes are open, and one leaf is a ripe fruit. The label beside it says who it is. */
+function LeadFace({ asks }: { asks: boolean }) {
+  const eyes = asks ? "M29 59a5.5 6 0 0 1 11 0v8a5.5 6 0 0 1-11 0ZM59 59a5.5 6 0 0 1 11 0v8a5.5 6 0 0 1-11 0Z" : "M33 60h4a6 4 0 0 1 0 8h-4a6 4 0 0 1 0-8ZM63 60h4a6 4 0 0 1 0 8h-4a6 4 0 0 1 0-8Z";
+  return (
+    <svg viewBox="0 0 100 100" aria-hidden="true" data-lead={asks ? "asks" : "says"} className="size-7 shrink-0">
+      <path fillRule="evenodd" d={`M35 34h30a27 27 0 0 1 27 27v4a27 27 0 0 1-27 27H35A27 27 0 0 1 8 65v-4A27 27 0 0 1 35 34Z${eyes}`} className="fill-[light-dark(#10593d,#dbfae4)]" />
+      <path d="M46 28Q17 30 16 7Q43 4 46 28Z" className="fill-[light-dark(#40a26b,#55c987)]" />
+      {asks ? <circle cx="67" cy="16" r="13" className="fill-[light-dark(#b85f0c,#ffbb6e)]" /> : <path d="M53 28Q51 3 79 4Q79 27 53 28Z" className="fill-[light-dark(#40a26b,#55c987)]" />}
+    </svg>
+  );
+}
+
+/** Words of a worker or the Lead. The frame, its label and the Lead's face are Orchard's, so nothing inside can pass for them. */
+export function Said({ by, lead, children }: { by: string; lead?: "says" | "asks" | undefined; children: ReactNode }) {
   const id = useId();
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 border-l-3 border-input py-0.5 pl-3.5 [&_ul]:pl-4.5" role="group" aria-labelledby={id}>
-      <p className="text-sm font-semibold text-muted-foreground" id={id}>{by}</p>
+      <p className="flex items-center gap-2 text-sm font-semibold text-muted-foreground" id={id}>{lead && <LeadFace asks={lead === "asks"} />}<span className="min-w-0">{by}</span></p>
       {children}
     </div>
   );

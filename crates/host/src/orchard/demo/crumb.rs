@@ -63,6 +63,7 @@ impl Visitor {
             host: HOST.into(),
             repository: REPOSITORY.into(),
             branch: "main".into(),
+            opens: None,
         };
         let place = SetUpstream {
             request_id: Self::tap(),

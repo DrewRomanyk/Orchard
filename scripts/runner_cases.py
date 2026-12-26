@@ -28,7 +28,10 @@ class Bench:
     """What stands behind one runner, in a folder of its own."""
 
     account = None
+    # How long something may take, in seconds.
     patience = 5
+    # The same for one call that says nothing. Without a limit it is waited for, however slow the computer is.
+    silence = property(lambda self: self.patience)
     # Its agents run only in a room that Orchard builds, so they end with it.
     lives_in_a_room = False
     # Its runner can always say whether a person wrote to the agent. Otherwise it may say unknown.
@@ -187,23 +190,24 @@ class World:
         """The runner stands still in the middle of this call, and newer ones overtake it."""
         self.bench.freeze()
         _, self.slow = self.send(call, **(self.demands if call == "prepare" else {}))
-        end = time.monotonic() + self.bench.patience
+        end = time.monotonic() + self.bench.silence
         while not self.bench.is_frozen():
-            self.case.assertLess(time.monotonic(), end, f"{call} has no effect to stop at")
+            is_over = self.slow.ended() or time.monotonic() > end
+            self.case.assertFalse(is_over and not self.bench.is_frozen(), f"{call} has no effect to stop at")
             time.sleep(0.01)
 
     def until_it_waits(self, call):
         """Or until it has ended, because a broken one may not wait at all."""
         since = time.monotonic()
         while not call.ended() and not self.bench.is_waiting(since):
-            late = time.monotonic() > since + self.bench.patience
+            late = time.monotonic() > since + self.bench.silence
             self.case.assertFalse(late, "The runner does not answer, and it does not wait")
             time.sleep(0.01)
 
     def let_go(self):
         """The slow call goes on. What it says may be old, but it may not be false."""
         self.bench.thaw()
-        answer = read(self.slow.answer(self.bench.patience))
+        answer = read(self.slow.answer(self.bench.silence))
         ANSWER.validate(answer)
         return self.is_true(answer) if answer["call"] == "stop" else answer
 
@@ -212,7 +216,7 @@ class World:
         return self.hear(*self.send(call, run, **fields), sent)
 
     def hear(self, request, process, sent):
-        line = process.answer(self.bench.patience)
+        line = process.answer(self.bench.silence)
         answer = read(line)
         self.talk.exchange(request, answer, sent)
         return answer
@@ -232,7 +236,7 @@ class World:
     def room(self, confirmed=None):
         """Asks as Orchard does before the owner confirms the account, and before each start."""
         request, process = self.send("room", run=False, account=self.demands["account"])
-        answer = read(process.answer(self.bench.patience))
+        answer = read(process.answer(self.bench.silence))
         self.case.assertTrue(ANSWER.is_valid(answer), f"This is no room: {answer}")
         self.talk.exchange(request, answer)
         self.case.assertEqual(answer["is"], "room")

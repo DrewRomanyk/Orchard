@@ -4,6 +4,7 @@
 # ///
 import importlib
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -392,6 +393,31 @@ class ContractTests(unittest.TestCase):
             }),
         })
 
+    def test_what_a_panel_hears_of_the_actions(self):
+        schema = load("artifact", "panel.schema.json")
+        heard = Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/actions"})
+        text = (CONTRACTS / "artifact/README.md").read_text(encoding="utf-8")
+        example = json.loads(text.split("\nThe artifact:\n\n```json\n")[1].split("```")[0])
+        heard.validate(example["actions"])
+        # Who may trigger one is nothing for a panel.
+        for no in [{"merge": {"input": {}, "who": "owner"}}, {"merge": {"input": {"a": {}}}}, {"merge": {}}]:
+            self.assertFalse(heard.is_valid(no))
+
+    def test_what_is_different_for_an_owner(self):
+        """Whether a text fits its kind only Orchard can say, and crates/packs reads the same list."""
+        override = validator("artifact", "override.schema.json")
+        for name in ["acme", "ticket"]:
+            with self.subTest(override=name):
+                override.validate(load("artifact", f"overrides/{name}.json"))
+        override.validate(json.loads((ROOT / "crates/host/demo/overrides/acme.json").read_text(encoding="utf-8")))
+        kind = json.loads((ROOT / "journeys/ticket/kind.json").read_text(encoding="utf-8"))
+        validator("artifact", "kind.schema.json").validate(kind)
+        whole = {"format": 1, "kind": "orchard/pull-request", "defaults": {"actions": {"close": {"hide": True}}}}
+        for case in load("artifact", "overrides/refused.json"):
+            with self.subTest(why=case["why"]):
+                changed = {**whole, **case["change"]}
+                self.assertEqual(override.is_valid(changed), case.get("onlyOrchard", False))
+
     def test_extensions(self):
         extension = validator("extension", "extension.schema.json")
         report = validator("extension", "report.schema.json")
@@ -709,12 +735,14 @@ class ContractTests(unittest.TestCase):
             talk.exchange(request, answer)
 
     def play(self, pairs):
-        """Runs one case with one version of the fake runner each, a few at the same time."""
+        """Runs one case with one version of the fake runner each, a few at the same time. All but one answer some
+        time, and only the answer says something about them. A limit would say how slow the computer is."""
         fake = runner_cases.load(FAKE)
 
         def one(pair):
             program, case = pair
-            bench = type("Changed", (fake,), {"program": program, "patience": 3})
+            silence = 3 if "Hangs" in program else math.inf
+            bench = type("Changed", (fake,), {"program": program, "patience": 3, "silence": silence})
             result = unittest.TestResult()
             type("Case", (RunnerCases,), {"bench": bench})(f"test_{case}").run(result)
             return *pair, result
@@ -731,8 +759,8 @@ class ContractTests(unittest.TestCase):
         for (_, name), case, result in self.play([(["broken.py", n], c) for n, c in pairs]):
             with self.subTest(broken=name, case=case):
                 self.assertEqual((bool(result.failures), result.errors, result.skipped), (True, [], []))
-                slow = any("does not answer" in why for _, why in result.failures)
-                self.assertEqual(slow, name == "Hangs", "A slow computer proves nothing")
+                is_silent = any("does not answer" in why for _, why in result.failures)
+                self.assertEqual(is_silent, name == "Hangs", "Only silence shows that one hangs, and nothing else")
 
     def test_an_honest_runner_with_a_limit_or_a_room_passes(self):
         cases = [c.removeprefix("test_") for c in unittest.TestLoader().getTestCaseNames(RunnerCases)]

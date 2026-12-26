@@ -1,0 +1,864 @@
+{
+  "why": "Every run of a followed check counts, the newest first, and a job that only reports about a merge does not say that the content is unfit",
+  "steps": [
+    {
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+            "follow": [
+              { "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true },
+              { "name": "cafe/e2e", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+              { "name": "cafe/merge", "version": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f", "own": true }
+            ]
+          }
+        ]
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "UNSTABLE",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "context": "build",
+                        "state": "SUCCESS",
+                        "isRequired": true,
+                        "targetUrl": "https://ci.example/build",
+                        "description": null,
+                        "createdAt": "2026-12-02T08:00:00Z"
+                      },
+                      {
+                        "context": "cafe/merge",
+                        "state": "FAILURE",
+                        "isRequired": false,
+                        "targetUrl": "https://ci.example/cafe/merge",
+                        "description": null,
+                        "createdAt": "2026-12-02T08:00:00Z"
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/statuses?per_page=100&page=1",
+          "status": 200,
+          "body": [
+            { "id": 9, "context": "cafe/merge", "state": "pending", "created_at": "2026-12-03T08:00:00Z", "target_url": null },
+            { "id": 8, "context": "cafe/merge", "state": "failure", "created_at": "2026-12-02T09:00:00Z", "target_url": "https://ci.example/merge/8" },
+            { "id": 7, "context": "cafe/merge", "state": "pending", "created_at": "2026-12-02T08:00:00Z", "target_url": null },
+            { "id": 6, "context": "build", "state": "success", "created_at": "2026-12-02T08:00:00Z", "target_url": null }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/check-runs?check_name=cafe%2Fmerge&filter=all&per_page=100&page=1",
+          "status": 200,
+          "body": { "total_count": 0, "check_runs": [] }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/check-runs?check_name=cafe%2Fe2e&filter=all&per_page=100&page=1",
+          "status": 200,
+          "body": {
+            "total_count": 4,
+            "check_runs": [
+              {
+                "id": 24,
+                "name": "cafe/e2e",
+                "status": "queued",
+                "conclusion": null,
+                "started_at": null,
+                "details_url": "https://ci.example/runs/24",
+                "html_url": "https://github.com/cafe/shop/runs/24"
+              },
+              {
+                "id": 21,
+                "name": "cafe/e2e",
+                "status": "completed",
+                "conclusion": "timed_out",
+                "started_at": "2026-12-02T08:00:00Z",
+                "details_url": "https://ci.example/runs/21",
+                "html_url": "https://github.com/cafe/shop/runs/21"
+              },
+              {
+                "id": 22,
+                "name": "cafe/e2e",
+                "status": "in_progress",
+                "conclusion": null,
+                "started_at": "2026-12-03T08:00:00Z",
+                "details_url": "https://ci.example/runs/22",
+                "html_url": "https://github.com/cafe/shop/runs/22"
+              },
+              {
+                "id": 23,
+                "name": "cafe/e2e",
+                "status": "completed",
+                "conclusion": "success",
+                "started_at": "2026-12-01T08:00:00Z",
+                "details_url": "https://ci.example/runs/23",
+                "html_url": "https://github.com/cafe/shop/runs/23"
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f/statuses?per_page=100&page=1",
+          "status": 200,
+          "body": [
+            { "id": 3, "context": "cafe/merge", "state": "success", "created_at": "2026-12-01T08:00:00Z", "target_url": "javascript:alert(1)" },
+            { "id": 2, "context": "cafe/merge", "state": "error", "created_at": "2026-12-01T08:00:00Z", "target_url": null }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f/check-runs?check_name=cafe%2Fmerge&filter=all&per_page=100&page=1",
+          "status": 200,
+          "body": { "total_count": 0, "check_runs": [] }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "place": "github.com/cafe/shop",
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "passed",
+              "checks_ended_well": true,
+              "not_passed": null,
+              "merge": "ready",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "checks": [
+                {
+                  "name": "cafe/merge",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "required": false,
+                  "says": "failure",
+                  "link": "https://ci.example/cafe/merge",
+                  "started": "2026-12-02T08:00:00Z",
+                  "finished": null
+                },
+                {
+                  "name": "build",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "passed",
+                  "required": true,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-02T08:00:00Z",
+                  "finished": null
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": { "checks": { "failed": 1, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
+            },
+            "parts": [
+              { "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "run": "status-9", "state": "running" },
+              {
+                "name": "cafe/merge",
+                "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "run": "status-8",
+                "state": "failed",
+                "outcome": "failure",
+                "link": "https://ci.example/merge/8"
+              },
+              {
+                "name": "cafe/e2e",
+                "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "run": "check-24",
+                "state": "running",
+                "link": "https://ci.example/runs/24"
+              },
+              {
+                "name": "cafe/e2e",
+                "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "run": "check-22",
+                "state": "running",
+                "link": "https://ci.example/runs/22"
+              },
+              {
+                "name": "cafe/e2e",
+                "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "run": "check-21",
+                "state": "failed",
+                "outcome": "timed_out",
+                "link": "https://ci.example/runs/21"
+              },
+              {
+                "name": "cafe/e2e",
+                "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "run": "check-23",
+                "state": "passed",
+                "link": "https://ci.example/runs/23"
+              },
+              { "name": "cafe/merge", "version": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f", "run": "status-3", "state": "passed" },
+              { "name": "cafe/merge", "version": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f", "run": "status-2", "state": "failed", "outcome": "error" }
+            ]
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
+        ]
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "UNSTABLE",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "context": "build",
+                        "state": "SUCCESS",
+                        "isRequired": true,
+                        "targetUrl": "https://ci.example/build",
+                        "description": null,
+                        "createdAt": "2026-12-02T08:00:00Z"
+                      },
+                      {
+                        "context": "lint",
+                        "state": "FAILURE",
+                        "isRequired": false,
+                        "targetUrl": "https://ci.example/lint",
+                        "description": null,
+                        "createdAt": "2026-12-02T08:00:00Z"
+                      },
+                      {
+                        "context": "cafe/merge",
+                        "state": "FAILURE",
+                        "isRequired": false,
+                        "targetUrl": "https://ci.example/cafe/merge",
+                        "description": null,
+                        "createdAt": "2026-12-02T08:00:00Z"
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/statuses?per_page=100&page=1",
+          "status": 200,
+          "body": []
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/check-runs?check_name=cafe%2Fmerge&filter=all&per_page=100&page=1",
+          "status": 200,
+          "body": { "total_count": 0, "check_runs": [] }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "place": "github.com/cafe/shop",
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "failed",
+              "checks_ended_well": false,
+              "not_passed": "lint",
+              "merge": "ready_without_all_checks",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "checks": [
+                {
+                  "name": "lint",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "required": false,
+                  "says": "failure",
+                  "link": "https://ci.example/lint",
+                  "started": "2026-12-02T08:00:00Z",
+                  "finished": null
+                },
+                {
+                  "name": "cafe/merge",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "required": false,
+                  "says": "failure",
+                  "link": "https://ci.example/cafe/merge",
+                  "started": "2026-12-02T08:00:00Z",
+                  "finished": null
+                },
+                {
+                  "name": "build",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "passed",
+                  "required": true,
+                  "says": "success",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-02T08:00:00Z",
+                  "finished": null
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": { "checks": { "failed": 2, "missing": 0, "running": 0, "skipped": 0, "passed": 1 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
+            },
+            "parts": []
+          }
+        }
+      ],
+      "events": ["checks_failed"]
+    },
+    {
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
+        ]
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BLOCKED",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "context": "cafe/merge",
+                        "state": "FAILURE",
+                        "isRequired": true,
+                        "targetUrl": "https://ci.example/cafe/merge",
+                        "description": null,
+                        "createdAt": "2026-12-02T08:00:00Z"
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/statuses?per_page=100&page=1",
+          "status": 200,
+          "body": []
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/check-runs?check_name=cafe%2Fmerge&filter=all&per_page=100&page=1",
+          "status": 200,
+          "body": { "total_count": 0, "check_runs": [] }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "place": "github.com/cafe/shop",
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "failed",
+              "checks_ended_well": false,
+              "not_passed": "cafe/merge",
+              "merge": "not_allowed_yet",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "checks": [
+                {
+                  "name": "cafe/merge",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "required": true,
+                  "says": "failure",
+                  "link": "https://ci.example/cafe/merge",
+                  "started": "2026-12-02T08:00:00Z",
+                  "finished": null
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": { "checks": { "failed": 1, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
+            },
+            "parts": []
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
+        ]
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": null,
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/statuses?per_page=100&page=1",
+          "status": 502,
+          "body": { "message": "Server error" }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "place": "github.com/cafe/shop",
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "checks": "none",
+              "checks_ended_well": false,
+              "not_passed": null,
+              "merge": "ready",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "checks": [],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
+            }
+          }
+        }
+      ],
+      "events": ["ready_to_merge"]
+    }
+  ]
+}

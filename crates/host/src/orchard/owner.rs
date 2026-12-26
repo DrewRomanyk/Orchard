@@ -103,6 +103,35 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
         ),
+        No::AlreadyAsked(at) => {
+            let words = format!(
+                "This was asked for already, at {}. Wait for what comes of it.",
+                show::moment(at)
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
+        No::AtWork(link) => {
+            let link = link.map_or_else(String::new, |link| format!(" It is at {link}."));
+            let words = format!(
+                "What this would ask for is at work already, and nobody asked for that here. Wait \
+                 until it has ended.{link}"
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
+        No::PartsUnknown => (
+            Problem::Blocked,
+            "Nobody can tell now what is at work there, so the outcome could be the one of an \
+             earlier run. Look again, and try it then.",
+        ),
+        No::BeingSent => (
+            Problem::Blocked,
+            "A later commit is on its way to this pull request. Wait until it is there.",
+        ),
+        No::AskedFor => (
+            Problem::Blocked,
+            "Something was asked for at this pull request that changes it as a whole, such as its \
+             merge. Wait for what comes of it, or say there how it went.",
+        ),
         No::DoneMeanwhile => return outdated("This was done meanwhile."),
         No::PhaseDone => (
             Problem::Blocked,
@@ -405,7 +434,18 @@ impl Orchard {
         around.chosen = self.store.chosen_before(SPACE, task).await?;
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
-        self.with_artifacts(show::task(&view, &around)).await
+        let mut shown = show::task(&view, &around);
+        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
+            && sent.state == SendingState::Half
+        {
+            let becomes =
+                self.counts_for(&view, &one.what, one.named.as_ref(), one.artifact.as_ref());
+            sent.becomes = becomes.await?.map(|becomes| crate::types::Becomes {
+                opens: one.what.opens.is_some(),
+                ..becomes
+            });
+        }
+        self.with_artifacts(shown).await
     }
 
     fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {
@@ -590,6 +630,28 @@ impl OwnerDesk for Orchard {
         self.take_back_files(owner, kind, back).await
     }
 
+    async fn look_at_override(
+        &self,
+        _: &str,
+        kind: &str,
+        look: LookAtOverride,
+    ) -> Reply<OverrideLook> {
+        self.would_change(kind, look.text.as_deref()).await
+    }
+
+    async fn set_override(&self, owner: &str, kind: &str, new: SetOverride) -> Reply<Kinds> {
+        self.change_kind(owner, kind, new).await
+    }
+
+    async fn remove_override(
+        &self,
+        owner: &str,
+        kind: &str,
+        remove: RemoveOverride,
+    ) -> Reply<Kinds> {
+        self.change_nothing(owner, kind, remove).await
+    }
+
     async fn choose_person(&self, owner: &str, kind: &str, new: ChoosePerson) -> Reply<Kinds> {
         self.choose(owner, kind, new).await
     }
@@ -600,6 +662,21 @@ impl OwnerDesk for Orchard {
 
     async fn find_artifact(&self, text: &str) -> Reply<Found> {
         self.find(&self.all_kinds().await?, text).await
+    }
+
+    async fn would_act(
+        &self,
+        task: &str,
+        kind: &str,
+        theirs: &str,
+        place: &str,
+    ) -> Reply<WouldAct> {
+        let place = Some(place).filter(|place| !place.is_empty());
+        self.task_view(task).await?;
+        let all = self.all_kinds().await?;
+        let known = all.usable(kind)?;
+        let (by_itself, _) = self.acts_once_linked(known, (theirs, place), task).await?;
+        Ok(WouldAct { by_itself })
     }
 
     async fn artifact(&self, artifact: &str) -> Reply<Artifact> {
@@ -622,6 +699,15 @@ impl OwnerDesk for Orchard {
         self.look_now(&all, artifact).await?;
         self.rules_soon(artifact);
         self.show_artifact(&all, artifact).await
+    }
+
+    async fn confirm_place(
+        &self,
+        owner: &str,
+        artifact: &str,
+        confirm: ConfirmPlace,
+    ) -> Reply<Artifact> {
+        self.is_there(owner, artifact, confirm).await
     }
 
     async fn act(&self, owner: &str, artifact: &str, new: ActOnArtifact) -> Reply<ArtifactAction> {
@@ -1077,12 +1163,14 @@ impl OwnerDesk for Orchard {
             host: at.host.trim().to_lowercase(),
             repository: at.repository.trim().into(),
             branch: at.branch.trim().into(),
+            opens: at.opens,
         };
         let (new, was) = (set.upstream.map(stored), set.was.map(stored));
         if let Some(new) = &new
             && !self.store.was_made(tap).await?
         {
             self.project_view(project).await?;
+            self.can_open(new).await?;
             // This can take long, so no other tap waits for it.
             let read = self.read_upstream(project, new).await;
             read.map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))?;
@@ -1818,25 +1906,10 @@ impl OwnerDesk for Orchard {
     /// Nothing about it is stored before the check has ended. If Orchard ends first, the check
     /// starts over, so the owner sees it running again.
     async fn stop_check(&self, _: &str, phase: &str, stop: StopCheck) -> Reply<Task> {
-        let (view, position) = self.phase_in_task(phase).await?;
-        let full = &view.phases[position];
-        let same_save = full.save.as_ref().is_some_and(|s| s.commit == stop.commit);
-        let mut now = full.checks.iter();
-        let now = now.find(|now| now.name == stop.name && now.attempt == stop.attempt);
-        let Some(now) = now.filter(|_| same_save) else {
-            return Err(outdated(
-                "This check runs for another save or a newer try now.",
-            ));
-        };
-        let waits = [store::CheckState::Waiting, store::CheckState::Running].contains(&now.state);
-        // One that has ended is what the owner wanted, also when the tap comes twice. Another task
-        // can run another command under this name, and that one is not on this screen.
-        if waits && !(now.counts && self.stop_running(&view.summary.project, &stop)) {
-            return Err(outdated(
-                "This check does not run at this moment. Look at it again.",
-            ));
+        if !self.stops(phase, &stop).await? && !self.stops(phase, &stop).await? {
+            return Err(outdated("This check does not run at this moment."));
         }
-        self.full_task(&view.summary.id).await
+        self.full_task(&self.task_of(phase).await?).await
     }
 
     async fn answer(&self, owner: &str, request: &str, answer: Answer) -> Reply<Task> {

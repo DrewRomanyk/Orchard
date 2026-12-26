@@ -44,7 +44,10 @@ impl Desk {
         for (name, value) in more.as_object().unwrap() {
             rule[name] = value.clone();
         }
-        let same = |one: &&Value| one.get("artifactId") == rule.get("artifactId");
+        let same = |one: &&Value| {
+            ["artifactId", "taskId"].map(|of| one.get(of))
+                == ["artifactId", "taskId"].map(|of| rule.get(of))
+        };
         let mut there = there["rules"].as_array().unwrap().iter();
         if let Some(one) = there.find(same) {
             rule["number"] = one["number"].clone();
@@ -308,6 +311,169 @@ fn a_new_rule_and_each_look_of_an_agent_count_at_once() {
     let read = json!({"artifact": artifact["id"], "look": true});
     call(&desk.outside.place, run, "read_artifact", &read).unwrap();
     desk.until_acted(&artifact, 2);
+}
+
+/// The page says what the owner's rules let happen by itself there, and the tap is a yes to that only.
+#[test]
+fn a_link_is_a_yes_to_the_rules_that_its_page_named_and_to_no_other() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let desk = Desk::open(outside, Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    let file = desk.outside.file("new-menu");
+    let other_task = host.add_task(&desk.project, "Old menu");
+    let would = |task: &str| would_act(host, &desk.outside, "new-menu", task);
+    let does = json!([{"action": "set_percent", "title": "Change how many people get it",
+        "shown": shown(host)["shown"]}]);
+
+    // A rule for an agent lets nothing happen by itself, and an exception is only for its task.
+    let nothing = json!([]);
+    assert_eq!(would(task), nothing);
+    desk.let_act("worker", if_passed(50));
+    assert_eq!(would(task), nothing);
+    desk.let_act("by_itself", if_passed(50));
+    let waits = json!({"taskId": other_task, "number": 0});
+    host.tap(&desk.at(""), &desk.rule("owner", waits));
+    assert_eq!((would(task), would(&other_task)), (does.clone(), nothing));
+
+    // It acts there once the pause is over, so the page says it also now.
+    let project = format!("/api/projects/{}", desk.project);
+    host.tap(&format!("{project}/pause"), &json!({"newest": 0}));
+    assert_eq!(would(task), does);
+    let on = json!({"pause": host.get("/api/projects")[0]["paused"]["number"], "starts": []});
+    host.tap(&format!("{project}/go-on"), &on);
+
+    // The page only reads it. Nobody has to look at the thing for it.
+    assert_eq!(desk.outside.asked(), [""; 0]);
+    assert_eq!(host.get("/api/artifacts"), json!([]));
+
+    // The rule began after the page said that nothing happens, or did something else then.
+    let mut new = to_link(&desk.outside, "new-menu", task);
+    let no = "Your rules let something else happen by itself now. Look at it again.";
+    let mut another = does.clone();
+    another[0]["shown"] = "another".into();
+    for read in [Value::Null, json!([]), another] {
+        new["byItself"] = read;
+        let (code, why) = host.refused("/api/artifacts", &new);
+        assert_eq!((code, &*why), (409, no));
+    }
+    assert_eq!(host.get("/api/artifacts"), json!([]));
+
+    // At the other task nothing would happen. So it needs no yes there.
+    let there = host.tap(
+        "/api/artifacts",
+        &to_link(&desk.outside, "new-menu", &other_task),
+    );
+    desk.passes(&there);
+    assert_eq!(desk.acts(), 0);
+
+    // An agent linked it to the first one. That is the same tap, and it says the same.
+    let run = host.start_phase(task, "Implement");
+    let run = phase(&run, "Implement");
+    let link = json!({"names": file, "role": "The switch of the menu"});
+    call(&desk.outside.place, run, "link_artifact", &link).unwrap();
+    let link = || {
+        let there = host.get(&at(&there, ""));
+        let mut links = there["links"].as_array().unwrap().iter();
+        links.find(|one| one["taskId"] == *task).unwrap().clone()
+    };
+    let before = link();
+    assert_eq!(
+        (&before["confirmed"], &before["byItself"]),
+        (&json!(false), &does)
+    );
+    let path = format!("/api/links/{}", text(&before["id"]));
+    let mut yes = json!({"number": before["number"], "role": before["role"], "wants": []});
+    let (code, why) = host.refused(&path, &yes);
+    assert_eq!((code, &*why), (409, no));
+    assert_eq!(
+        (link()["confirmed"].clone(), desk.acts()),
+        (json!(false), 0)
+    );
+    yes["byItself"] = before["byItself"].clone();
+    yes["requestId"] = new_id().into();
+    host.tap(&path, &yes);
+    let now = desk.until_acted(&there, 1);
+    assert_eq!(now["actions"][0]["state"], "did", "{now}");
+    let confirmed = link();
+    assert_eq!(confirmed.get("byItself"), None, "{confirmed}");
+
+    // The same tap once more is no other one. And what the link is can change without any yes to rules.
+    host.tap(&path, &yes);
+    let role = json!({"number": confirmed["number"], "role": "Another role", "wants": []});
+    host.tap(&path, &role);
+}
+
+/// One less than the page named is no reason to ask again.
+#[test]
+fn a_rule_that_ended_since_the_page_named_it_holds_no_link_back() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    desk.let_act("by_itself", if_passed(50));
+    let mut new = to_link(&desk.outside, "new-menu", &desk.task);
+    new["byItself"] = would_act(&desk.host, &desk.outside, "new-menu", &desk.task);
+    assert_eq!(new["byItself"].as_array().unwrap().len(), 1);
+    desk.let_act("owner", json!({}));
+    let artifact = desk.host.tap("/api/artifacts", &new);
+    desk.passes(&artifact);
+    assert_eq!(desk.acts(), 0);
+}
+
+/// Orchard compares and then keeps the link. No rule can begin between the two.
+#[test]
+fn a_rule_waits_for_the_link_that_is_being_made() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "link compared");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let rule = desk.rule("by_itself", if_passed(50));
+    let mut new = to_link(&desk.outside, "new-menu", &desk.task);
+    new["requestId"] = new_id().into();
+    hold.on();
+    std::thread::scope(|scope| {
+        let linked = scope.spawn(|| host.tap("/api/artifacts", &new));
+        hold.until_there();
+        let saved = scope.spawn(|| host.tap(&desk.at(""), &rule));
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let waits = !saved.is_finished();
+        hold.go_on();
+        linked.join().unwrap();
+        saved.join().unwrap();
+        assert!(waits, "the rule was saved in between");
+    });
+    // The same tap once more is no other one, whatever began since.
+    host.tap("/api/artifacts", &new);
+}
+
+/// A page only reads this, however busy the database is.
+#[test]
+fn nobody_who_writes_holds_back_what_the_page_says_of_the_rules() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let desk = Desk::open(outside, Orchard::start);
+    let (host, place) = (&desk.host, &desk.outside.place);
+    desk.let_act("by_itself", if_passed(50));
+    let run = host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let new = json!({"names": desk.outside.file("new-menu"), "role": "The switch of the menu"});
+    let linked = call(place, run, "link_artifact", &new).unwrap();
+    let path = format!("/api/artifacts/{}", text(&linked["artifact"]));
+    let writes = std::time::Duration::from_secs(4);
+    let (begun, begins) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || place.write_for(writes, &begun));
+        begins.recv().unwrap();
+        let there = host.get(&path);
+        let would = would_act(host, &desk.outside, "new-menu", &desk.task);
+        assert!(
+            !writer.is_finished(),
+            "a read waited for the one who writes"
+        );
+        assert_eq!(there["links"][0]["byItself"], would, "{there}");
+        assert_eq!(would.as_array().unwrap().len(), 1);
+    });
 }
 
 /// The look before an action takes a while, and everything can end meanwhile.
