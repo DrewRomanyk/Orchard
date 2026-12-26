@@ -139,6 +139,7 @@
       "state": "open",
       "with": "owner",
       "version": 1,
+      "generation": 1,
       "wordings": 1,
       "blocking": true,
       "attempts": [],

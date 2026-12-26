@@ -204,7 +204,7 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     orchard.stop();
 }
 
-/// Data from before number 51 does not say whom a run worked for. That counts again after every update,
+/// Data from before number 52 does not say whom a run worked for. That counts again after every update,
 /// also after one that was undone. So an answer to such a run is kept, and the owner continues it.
 #[test]
 fn after_going_back_and_updating_again_an_open_question_waits_for_the_owner() {

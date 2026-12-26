@@ -184,6 +184,7 @@
       "state": "answered",
       "with": "lead",
       "version": 1,
+      "generation": 1,
       "wordings": 1,
       "blocking": true,
       "attempts": [],

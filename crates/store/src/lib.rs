@@ -177,7 +177,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 51;
+pub const VERSION: i64 = 52;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
