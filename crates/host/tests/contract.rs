@@ -42,10 +42,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ],
     );
     let leads = all(LeadStatus::ALL, |status| project(Some(lead(status))));
-    let unsaid = Project {
-        starts_from: None,
-        ..project(None)
-    };
     add(
         "Folders",
         vec![
@@ -61,7 +57,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add(
         "Project",
-        [vec![project(None), unsaid], leads]
+        [vec![project(None)], leads]
             .concat()
             .iter()
             .map(json)
@@ -267,6 +263,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     running.push(thread_runs_now());
     add("RunsNow", running.iter().map(json).collect());
     add("StartsThen", pausing().starts.iter().map(json).collect());
+    add("GoesOnThen", pausing().goes_on.iter().map(json).collect());
     add(
         "Proposal",
         all(ProposalState::ALL, |state| json(&proposal(state))),

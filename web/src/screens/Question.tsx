@@ -14,9 +14,10 @@ import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
 import { AgentWords } from "./AgentLine.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { accountsChanged, BRANCHES_CHANGED, branchesOf, chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { accountsChanged, BRANCHES_CHANGED, branchesOf, chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
+import { Unread } from "./OlderChecks.tsx";
 import { Through } from "./Plugins.tsx";
 import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -216,8 +217,8 @@ function Form({ request: r, phase, view, replaces, cancel }: {
   const { run } = phase;
   const account = view.accounts?.find((a) => a.id === run?.accountId);
   const receives = worker(phase).working || !run;
-  // Nobody knows whether a pause holds it before the project is there.
-  const loaded = view.accounts !== undefined && (view.project !== undefined || view.projectUnread);
+  // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
+  const loaded = view.accounts !== undefined && view.project !== undefined;
   const next = goesOn(r.generation, phase, account, loaded);
   const shown = useShown({
     question: wording(r), receiver: worker(phase), outdates, plan: view.task.plan.version, newest: view.task.design.latest.number, without: phase.startsWithout?.says,
@@ -277,9 +278,10 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       <OldWords words={words} set={set} />
       {/* It stays while the owner writes in it, also if other options took their choice away. */}
       {none ? text("Your answer in your own words", 2) : (words.choice !== undefined || words.old !== undefined || words.text !== "") && text("Add a note (optional)", 1)}
+      {next === "loads" && view.projectUnread && <Unread />}
       <Decide next={<Follows view={view} />}>
         {replaces && <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>}
-        {next === "loads" && <Act look="go" change={change} shown={shown} off="Off until its account has loaded." onAct={() => undefined}>Answer and continue</Act>}
+        {next === "loads" && <Act look="go" change={change} shown={shown} off={view.projectUnread ? NO_BRANCHES : "Off until its account has loaded."} onAct={() => undefined}>Answer and continue</Act>}
         <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan, newest, without, account, pause, from }) => {
           const note = words.text.trim();
           const wasAsked = own && was.original ? was.original : was;
@@ -288,7 +290,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
             version: was.version, publication: was.publication, ...(wasAsked === was ? {} : { wording: 1 }), ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
             ...receiver, ...(outdates ? { outdates: outdates.id } : {}),
-            ...(next === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }),
+            ...(next === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }),
           }, {
             say: (now) => {
               if (receiver.working) return "Answer sent to the worker.";

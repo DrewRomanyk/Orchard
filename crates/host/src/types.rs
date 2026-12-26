@@ -268,6 +268,9 @@ sent! {
         base: String,
         checks: Vec<CheckCommand>,
         open_tasks: i64,
+        /// Changes with the base branch and with the branch outside. Only to be sent back with a tap that
+        /// lets work start later.
+        starts_from: String,
         ;
         /// Where its work goes outside of this computer. Absent means nowhere.
         upstream: Upstream,
@@ -291,9 +294,6 @@ sent! {
         /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
         /// if none runs.
         running_check: RunningCheck,
-        /// Changes with the base branch and with the branch outside. Only to be sent back with a tap that
-        /// lets work start later. The Host always says it.
-        starts_from: String,
     }
 
     /// Only the owner's own taps start anything in a paused project. Everything that would ask them
@@ -316,6 +316,9 @@ sent! {
         /// What starts right after the project goes on, because it was approved to start by itself
         /// and got ready meanwhile. Empty if the project is not paused.
         starts: Vec<StartsThen>,
+        /// What goes on right after that without an approval, because the news came that its agent waited
+        /// for, and work may start by itself on its account. Empty if the project is not paused.
+        goes_on: Vec<GoesOnThen>,
     }
 
     /// What archiving the project would be about now. All of it goes back with the tap.
@@ -382,6 +385,17 @@ sent! {
         at: String,
         ;
         /// Why it does not start at once.
+        detail: String,
+    }
+
+    struct GoesOnThen {
+        task_id: Id,
+        title: String,
+        phase_id: Id,
+        name: String,
+        account_id: Id,
+        ;
+        /// Why it does not go on at once.
         detail: String,
     }
 
@@ -2824,8 +2838,8 @@ received! {
         asks: Option<Asks>,
         /// It becomes `Project.agent`, unless there is one by then.
         keep: Option<bool>,
-        /// `Project.startsFrom` on screen. Compared if it is there.
-        starts_from: Option<String>,
+        /// `Project.startsFrom` on screen.
+        starts_from: String,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
@@ -2849,7 +2863,7 @@ received! {
         plan: i64,
         asks: Option<Asks>,
         /// As in `ByItself`.
-        starts_from: Option<String>,
+        starts_from: String,
     }
 
     /// Nothing of this starts by itself any more.
@@ -3222,7 +3236,7 @@ received! {
         pause: Option<i64>,
         pace: Option<i64>,
         /// As in `ByItself`.
-        starts_from: Option<String>,
+        starts_from: String,
     }
 
     struct Take { request_id: RequestId, version: i64, }
@@ -3276,6 +3290,8 @@ received! {
         /// Both from `Proposal`. If one is another one now, the tap is outdated.
         base: String,
         flags: Vec<AwaitedFlag>,
+        /// `Project.startsFrom` on screen.
+        starts_from: String,
         /// Each line that starts by itself. The others ask the owner first.
         starts: Vec<LineStart>,
     }

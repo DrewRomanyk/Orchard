@@ -29,6 +29,8 @@ export type AcceptProposal = {
   /** Both from `Proposal`. If one is another one now, the tap is outdated. */
   base: string,
   flags: Array<AwaitedFlag>,
+  /** `Project.startsFrom` on screen. */
+  startsFrom: string,
   /** Each line that starts by itself. The others ask the owner first. */
   starts: Array<LineStart>,
 };
@@ -836,8 +838,8 @@ export type ByItself = {
   asks?: Asks,
   /** It becomes `Project.agent`, unless there is one by then. */
   keep?: boolean,
-  /** `Project.startsFrom` on screen. Compared if it is there. */
-  startsFrom?: string,
+  /** `Project.startsFrom` on screen. */
+  startsFrom: string,
 };
 
 export type CameFrom = {
@@ -1079,7 +1081,7 @@ export type Continues = {
   pause?: number,
   pace?: number,
   /** As in `ByItself`. */
-  startsFrom?: string,
+  startsFrom: string,
 };
 
 export type Corrected = {
@@ -1410,6 +1412,16 @@ export type GoesOn = {
   says: string,
   /** As in `StartsItself`. */
   stuck?: string,
+};
+
+export type GoesOnThen = {
+  taskId: string,
+  title: string,
+  phaseId: string,
+  name: string,
+  accountId: string,
+  /** Why it does not go on at once. */
+  detail?: string,
 };
 
 /**
@@ -2529,6 +2541,11 @@ export type Pausing = {
    * and got ready meanwhile. Empty if the project is not paused.
    */
   starts: Array<StartsThen>,
+  /**
+   * What goes on right after that without an approval, because the news came that its agent waited
+   * for, and work may start by itself on its account. Empty if the project is not paused.
+   */
+  goesOn: Array<GoesOnThen>,
 };
 
 export type Phase = {
@@ -2845,6 +2862,11 @@ export type Project = {
   base: string,
   checks: Array<CheckCommand>,
   openTasks: number,
+  /**
+   * Changes with the base branch and with the branch outside. Only to be sent back with a tap that
+   * lets work start later.
+   */
+  startsFrom: string,
   /** Where its work goes outside of this computer. Absent means nowhere. */
   upstream?: Upstream,
   /** Absent if the owner did not say how. */
@@ -2875,11 +2897,6 @@ export type Project = {
    * if none runs.
    */
   runningCheck?: RunningCheck,
-  /**
-   * Changes with the base branch and with the branch outside. Only to be sent back with a tap that
-   * lets work start later. The Host always says it.
-   */
-  startsFrom?: string,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
@@ -3949,7 +3966,7 @@ export type StartByItself = {
   plan: number,
   asks?: Asks,
   /** As in `ByItself`. */
-  startsFrom?: string,
+  startsFrom: string,
 };
 
 /**
@@ -4932,7 +4949,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
-  Pausing: { running: "RunsNow", starts: "StartsThen" },
+  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },

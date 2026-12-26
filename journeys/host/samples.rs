@@ -622,7 +622,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
 pub fn project(lead: Option<Lead>) -> Project {
     Project {
         id: s("pr-1"),
-        starts_from: Some(r#"["main",["github.com","tide/timer","main"]]"#.into()),
+        starts_from: r#"["main",["github.com","tide/timer","main"]]"#.into(),
         name: s("Orchard"),
         priority: ranked(PriorityFrom::Own),
         repo: s("/code/orchard"),
@@ -697,6 +697,14 @@ pub fn pausing() -> Pausing {
         at: s(AT),
         detail: detail.map(s),
     };
+    let goes_on = |detail: Option<&str>| GoesOnThen {
+        task_id: s("t-2"),
+        title: s("Alarms on the watch"),
+        phase_id: s("p-2"),
+        name: s("Build"),
+        account_id: s("codex"),
+        detail: detail.map(s),
+    };
     Pausing {
         newest: 2,
         running: vec![runs_now(Some("t-1")), runs_now(None)],
@@ -704,6 +712,7 @@ pub fn pausing() -> Pausing {
             start(None),
             start(Some("Codex has reached its limit for now.")),
         ],
+        goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
     }
 }
 
@@ -1753,7 +1762,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "resultId": "r", "commit": "c",
             "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n",
             "continues": {"accountId": "a", "asks": {"model": "m"}, "signedIn": "m1", "plan": 1,
-                "newest": 2, "without": "w", "pause": 2, "pace": 1},
+                "newest": 2, "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"},
             "sends": {"sends": pull_request().sends, "instead": {"id": "s", "tries": 1}, "title": "t",
                 "text": "x", "draft": true, "wish": "w1"}}),
         ),
@@ -1804,7 +1813,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
-            "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}]}),
+            "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}]}),
         ),
         (
             "LineStart",

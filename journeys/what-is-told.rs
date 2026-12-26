@@ -1637,8 +1637,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         Value::String(text) if text == "not_set" => vec![json!("left")],
         Value::String(text) if text == "high" => vec![json!("low"), Value::Null],
         // Without the draft the owner does it on their own, and the draft goes on waiting. Without the
-        // unsure one they do not try it again, and are told that nobody knows. A page can leave out
-        // where the work starts.
+        // unsure one they do not try it again, and are told that nobody knows. Without where the work
+        // starts the tap is not even read.
         Value::String(text) if ["proposal", "againOf", "startsFrom"].contains(&field) => {
             vec![json!(format!("{text}0"))]
         }
@@ -2826,9 +2826,8 @@ finish
     let path = format!("{project}/lead/stop");
     taps.tap("POST /api/projects/:id/lead/stop", &path, &stop);
     // Together with a yes that the phase goes on, each part of that is what was on screen too.
-    let (path, body) = answer_and_go_on(&task);
-    let mut continues = paused_too(body["continues"].clone());
-    continues["startsFrom"] = orchard.starts_from(&task);
+    let (path, body) = answer_and_go_on(&orchard, &task);
+    let continues = paused_too(body["continues"].clone());
     for wrong in wrong("continues", Some(&continues)) {
         let mut old = body.clone();
         old["continues"] = wrong;
@@ -2906,6 +2905,9 @@ finish
     place.script("implement", QUICK);
     tap_who_accepts(&mut taps, &place);
     tap_a_pull_request(&mut taps, &place, &project, &upstream);
+    // Without a change there would be nothing to send.
+    let edits = format!("write all-of-it.txt All\n{QUICK}");
+    place.script("all-of-it.implement", &edits);
     accept_and_send_another(taps.orchard, &project);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
@@ -3252,6 +3254,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         };
         json!({
             "proposal": list["number"], "base": list["base"], "flags": list["flags"],
+            "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
             "starts": Vec::from_iter(account.map(start)),
         })
     };

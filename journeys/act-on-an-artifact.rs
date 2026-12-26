@@ -295,7 +295,18 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let came = "What it waited for has happened: “Somebody turned it off” at “new-menu”.";
     assert_eq!(over["ended"], came, "{over}");
     assert!(over["needsTap"].is_string(), "{over}");
+
+    // In a paused project the page names it as soon as the end of the pause lets it go on.
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 0 }));
+    let then = || host.get(&format!("{project}/pause"));
+    assert_eq!(then()["goesOn"], json!([]), "that needs a tap");
     host.allow_spending();
+    assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());
+    let run = |task: &Value| phase(task, "Implement")["run"]["generation"].clone();
+    assert_eq!(run(&host.task(&task)), 1);
+    let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
+    host.tap(&format!("{project}/go-on"), &on);
     let done = until("went on", || {
         let now = host.task(&task);
         (phase(&now, "Implement")["result"].is_object()).then_some(now)

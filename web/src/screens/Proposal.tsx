@@ -15,7 +15,7 @@ import { accountName, count, list as both, stillTemplate } from "../ui/words.ts"
 import { Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { Unspent, whyNotItself } from "./ByItself.tsx";
-import { accountsChanged, chosenAccount, terms } from "./facts.ts";
+import { accountsChanged, BRANCHES_CHANGED, chosenAccount, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { NotAccepted } from "./Plugins.tsx";
@@ -273,10 +273,10 @@ function Decide({ list, project, accounts, starter, unread, change }: {
     return line.starts && accountId !== null ? [{ line, accountId, phases: line.starts.phases }] : [];
   });
   const used = [...Map.groupBy(lines, ({ accountId }) => accountId)];
-  const shown = useShown(accounts && { list: { number, tasks, checks }, base, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })) }, {
+  const shown = useShown(accounts && { list: { number, tasks, checks }, from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })) }, {
     // In the same list a title or a point that it waits for can change, or where the pack of a workflow comes from.
     list: (was, now) => (was.number === now.number ? "something about a task of this list" : "the list, because the Lead sent a new one"),
-    base: (was, now) => `the base branch of the project, from ${was} to ${now}`,
+    from: (was, now) => (was.base === now.base ? BRANCHES_CHANGED : `the base branch of the project, from ${was.base} to ${now.base}`),
     flags: "the flag of a task that this list waits for",
     accounts: (was, now) => both(used.flatMap(([id]) => accountsChanged(was, now, id) ?? [])) || undefined,
   });
@@ -329,7 +329,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
       )}
       <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
         void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
-          proposal: was.list.number, base: was.base, flags: was.flags,
+          proposal: was.list.number, ...was.from, flags: was.flags,
           starts: lines.flatMap(({ line, accountId }) => {
             const on = was.accounts.find((a) => a.id === accountId);
             return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];

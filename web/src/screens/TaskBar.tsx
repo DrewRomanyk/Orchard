@@ -98,7 +98,7 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
       ...running.map((one): Item => ({ key: `stop ${one.id}`, name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
       noted && { key: "note", name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
       phase?.status === "result" && phase.result && !phase.result.decision && { key: "tested", name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },
-      publication && !edit && canStart(task) && !task.startsItself?.holds && { key: "itself", name: "Let phases start by themselves…", title: "Let phases start by themselves", draw: () => <Arrange task={task} project={view.project} accounts={view.accounts} /> },
+      publication && !edit && canStart(task) && !task.startsItself?.holds && { key: "itself", name: "Let phases start by themselves…", title: "Let phases start by themselves", draw: () => <Arrange view={view} /> },
     ],
     [
       goes && { key: "waits", name: task.plan.waits.length ? "Change what it waits for…" : "Let it wait for another task…", title: "What it waits for", wide: true, draw: () => <ChangeWaits task={task} /> },

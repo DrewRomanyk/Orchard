@@ -5,6 +5,7 @@
     "repo": "/Users/drew/programming/orchard",
     "git": "/Users/drew/programming/orchard/.git",
     "base": "next",
+    "startsFrom": "[\"next\",null]",
     "openTasks": 7,
     "checks": [
       {
@@ -55,6 +56,7 @@
     "repo": "/Users/drew/programming/orchard-pack",
     "git": "/Users/drew/programming/orchard/.git",
     "base": "main",
+    "startsFrom": "[\"main\",null]",
     "openTasks": 1,
     "checks": [
       {

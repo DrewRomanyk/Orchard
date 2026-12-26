@@ -69,7 +69,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   };
   const begins = starts && !later;
   const button = (
-    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, chosen, accounts, choosing)} onAct={(was) => {
+    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, project, chosen, accounts, choosing)} onAct={(was) => {
       if (!begins) return approve(was);
       const itself = starting(was, chosen, choosing);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });

@@ -1312,6 +1312,7 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
                 let open = open.iter().find(|list| list["state"] == "open").unwrap();
                 let accept = json!({
                     "proposal": open["number"], "base": open["base"], "flags": [], "starts": [],
+                    "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
                 });
                 orchard.tap(&at("/proposals/accept"), &accept);
             }

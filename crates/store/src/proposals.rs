@@ -22,7 +22,7 @@ use crate::{
     initiatives::Found,
     leads::may_act,
     pauses::PauseShown,
-    projects::{kind_name, kind_named},
+    projects::{kind_name, kind_named, starts_from},
     tasks::{NewPhase, NewTask, insert, publish},
     threads::{became, begins, was_given},
     values::{from_json, json, point_name, point_named, step_name, step_named},
@@ -215,6 +215,8 @@ pub struct Accept<'a> {
     pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
     /// See [`ProposalView::base`].
     pub base: &'a str,
+    /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
+    pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
     pub flags: &'a BTreeMap<String, Option<String>>,
 }
@@ -392,16 +394,13 @@ impl Store {
             asks,
             accounts,
             base,
+            starts_from: from,
             flags,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
-        // Without a choice it is stored as it always was, so that the tap can come again.
-        let what = match asks.is_empty() {
-            true => what,
-            false => json(&(what, asks)),
-        };
+        let what = json(&(what, asks, from));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
@@ -410,7 +409,8 @@ impl Store {
             Ok(shown) => shown,
             Err(refusal) => return Ok(Ok(refusal.into())),
         };
-        if (&*shown.base, &shown.flags) != (base, flags)
+        let from_now = starts_from(&mut tx, space, &shown.project).await?;
+        if (&*shown.base, from_now.as_deref(), &shown.flags) != (base, Some(from), flags)
             || !are_as_shown(&mut tx, space, accounts).await?
         {
             return Ok(Ok(Refusal::Outdated.into()));
@@ -494,7 +494,7 @@ impl Store {
                 asks: asks.get(&*line.key).unwrap_or(&Asks::NOTHING),
                 pause: PauseShown::default(),
                 keep: false,
-                starts_from: None,
+                starts_from: from,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));

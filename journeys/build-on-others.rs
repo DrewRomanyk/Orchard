@@ -331,7 +331,7 @@ fn an_answer_goes_on_without_a_merge_only_if_the_page_said_so() {
     // Nothing is merged yet, and the page has nothing to say about it.
     let shown = orchard.task(&bells);
     assert_eq!(phase(&shown, "Implement")["startsWithout"], Value::Null);
-    let (path, body) = answer_and_go_on(&shown);
+    let (path, body) = answer_and_go_on(&orchard, &shown);
     orchard.tap(&path, &body);
     // Orchard looks for merges once a minute, and at its start.
     orchard.stop();
@@ -351,7 +351,7 @@ fn an_answer_goes_on_without_a_merge_only_if_the_page_said_so() {
     let shown = orchard.task(&chimes);
     let says = &phase(&shown, "Implement")["startsWithout"]["says"];
     assert!(says.is_string(), "{shown:#}");
-    let (path, body) = answer_and_go_on(&shown);
+    let (path, body) = answer_and_go_on(&orchard, &shown);
     orchard.tap(&path, &body);
     let shown = orchard.until_status(&chimes, "Implement", "result");
     assert_eq!(phase(&shown, "Implement")["run"]["generation"], 2);
@@ -3029,6 +3029,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
         json!({
             "accountId": STAND_IN, "phases": seen_phases(&shown, names),
             "before": before(&shown), "signedIn": STAND_IN,
+            "startsFrom": orchard.starts_from(&shown),
         })
     };
     let approve = |task: &str, names: &[&str]| {
@@ -3108,6 +3109,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     let body = json!({
         "accountId": STAND_IN, "phases": seen_phases(&shown, &["Implement"]), "publication": 1,
         "newest": 1, "plan": 0, "before": before(&shown), "signedIn": STAND_IN,
+        "startsFrom": orchard.starts_from(&shown),
     });
     let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
     let number = &shown["startsItself"]["number"];
@@ -3174,7 +3176,10 @@ fn a_paused_project_starts_nothing_over_a_restart() {
     let both = |section| [&chimes, &doors].map(|id| pair(id, section)).into();
     assert_eq!(sections(&orchard), both("needs_you"));
     let shown = orchard.get(&pause);
-    assert_eq!(shown, json!({ "newest": 0, "running": [], "starts": [] }));
+    assert_eq!(
+        shown,
+        json!({ "newest": 0, "running": [], "starts": [], "goesOn": [] })
+    );
     let paused = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"].clone();
     assert_eq!(paused["by"], orchard.get("/api/session")["owner"]);
     assert!(paused["at"].is_string());
@@ -3595,12 +3600,19 @@ fn what_a_tap_refuses_does_not_start_by_itself() {
                 too, as soon as it can.";
     assert_eq!(orchard.tap(&path, &body)["startsItself"]["says"], says);
 
-    // A budget that is gone again. The same tap still shows what it did.
+    // A budget that is gone again ends the yes. The same tap only shows that, and brings nothing back.
     budget("not_set", "no_limit");
+    let ended = "It does not start by itself any more, because you took back what its account may \
+                 spend.";
+    let shown = orchard.tap(&path, &body);
+    assert_eq!(shown["startsItself"]["says"], ended);
+    // A new one waits until the owner decides about the money, and says so.
+    let (path, body) = by_itself(&orchard, &shown, STAND_IN, &["Verify", "Review"]);
     let shown = orchard.tap(&path, &body);
     let but = "But first decide what Stand-in may spend. Until then nothing starts.";
     assert_eq!(shown["startsItself"]["says"], format!("{says} {but}"));
     budget("no_limit", "not_set");
+    assert_eq!(orchard.task(&task)["startsItself"]["says"], says);
 
     place.sql("UPDATE tasks SET snapshot='{\"workflow\": 1}'");
     orchard.accept(&task, "Implement", true);
@@ -3650,7 +3662,7 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     let mut with_the_design = approval(&orchard.task(&task));
     with_the_design["startsItself"] = json!({
         "accountId": "claude", "phases": body["phases"], "before": body["before"],
-        "signedIn": body["signedIn"],
+        "signedIn": body["signedIn"], "startsFrom": body["startsFrom"],
     });
     let approve = format!("/api/tasks/{task}/approve");
     let (_, why) = orchard.refused(&approve, &with_the_design);

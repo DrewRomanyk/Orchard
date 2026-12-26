@@ -317,7 +317,7 @@ impl Orchard {
             asks,
             pause: store::PauseShown::default(),
             keep: false,
-            starts_from: None,
+            starts_from: "",
         })
     }
 }

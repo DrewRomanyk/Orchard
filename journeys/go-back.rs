@@ -223,7 +223,7 @@ fn after_going_back_and_updating_again_an_open_question_waits_for_the_owner() {
         "call take_messages {}\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
     );
     let answered = |orchard: &Orchard| {
-        let (path, body) = answer_and_go_on(&orchard.task(&task));
+        let (path, body) = answer_and_go_on(orchard, &orchard.task(&task));
         orchard.tap(&path, &body);
         let ended = |phase: &Value| phase["goesOn"]["holds"] == false;
         let shown = orchard.until(&task, PART, ended);
@@ -346,6 +346,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         let shown = format!("the data in {}:\n  {older}", data.display());
         assert!(said.contains(&shown), "{said}");
         assert!(said.contains("counts again"), "{said}");
+        assert!(said.contains("each such task asks you once more"), "{said}");
         assert!(said.contains("Nothing was changed."), "{said}");
         is_as_before();
     }
