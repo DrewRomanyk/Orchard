@@ -629,7 +629,7 @@ export class Host {
     const loads: Promise<boolean>[] = [];
     for (const [path, entry] of this.#entries) {
       if (isLook(path) && entry.users > 0 && (entry.loading || entry.loaded !== NOTHING)) continue;
-      if (isLine(path) && entry.loaded.value !== undefined) continue;
+      if (isLine(path) && (entry.loading || entry.loaded.value !== undefined)) continue;
       if (discard && !isLog(path)) entry.round++;
       if (entry.users > 0 && asksOutside(path)) {
         // The Host is there, however long GitHub takes. So nothing waits for this.

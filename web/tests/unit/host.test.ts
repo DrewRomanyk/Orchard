@@ -255,6 +255,45 @@ test("every event loads again, and many at once do not pile up", async () => {
   assert.deepEqual(host.peek(THING).value, { n: 9 });
 });
 
+test("what one line of a log holds is loaded once, also if something changes while it is on its way", async () => {
+  const { wire, host } = await open();
+  const line = "/api/threads/h2/log/1" as Read<{ got: string }>;
+  const asked = () => wire.calls.filter(({ path }) => path === line);
+  wire.held.add(`GET ${line}`);
+  host.watch(line);
+  host.watch(THING);
+  await settle();
+  const others = wire.reads().length;
+  wire.streams[0]!.send('id: 1\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(wire.reads().length, others + 1, "everything else is loaded again");
+  asked()[0]!.answer(200, { got: "whole" });
+  await settle();
+  assert.deepEqual(host.peek(line), { value: { got: "whole" } });
+  wire.streams[0]!.send('id: 2\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(asked().length, 1);
+});
+
+test("what one line of a log holds is asked for again if its answer was lost or refused", async () => {
+  const { wire, host } = await open();
+  const line = "/api/threads/h2/log/1" as Read<{ got: string }>;
+  const asked = () => wire.calls.filter(({ path }) => path === line);
+  wire.held.add(`GET ${line}`);
+  host.watch(line);
+  await settle();
+  wire.streams[0]!.drop();
+  await settle();
+  assert.equal(asked().length, 2);
+  asked()[1]!.answer(500, { error: "busy", message: "Not now." });
+  await settle();
+  wire.streams[1]!.send('id: 1\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  asked()[2]!.answer(200, { got: "whole" });
+  await settle();
+  assert.deepEqual(host.peek(line), { value: { got: "whole" } });
+});
+
 test("it reconnects with the last cursor and loads everything", async () => {
   const { wire, host } = await open();
   host.watch(THING);
