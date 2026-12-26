@@ -1093,7 +1093,6 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
         generation: lead.generation,
         working: true,
         newest: first,
-        ..nothing
     };
     assert!(hand(&short, shown).await?.is_none(), "it is at work");
 

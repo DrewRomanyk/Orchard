@@ -1701,8 +1701,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Continues",
-            json!({"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
-            "without": "w", "pause": 2, "pace": 1}),
+            json!({"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2, "without": "It is merged, but not here.",
+            "pause": 2, "pace": 1}),
         ),
         (
             "Note",

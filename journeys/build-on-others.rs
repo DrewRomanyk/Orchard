@@ -330,7 +330,10 @@ fn an_answer_goes_on_without_a_merge_only_if_the_page_said_so() {
     assert_eq!(phase(&shown, "Implement")["startsWithout"], Value::Null);
     let (path, body) = answer_and_go_on(&shown);
     orchard.tap(&path, &body);
+    // Orchard looks for merges once a minute, and at its start.
+    orchard.stop();
     place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let orchard = Orchard::start(&place);
     let implement = |task: &str| phase(&orchard.task(task), "Implement").clone();
     until("it says what is missing", || {
         let now = implement(&bells);
@@ -3458,7 +3461,10 @@ fn the_list_before_going_on_says_what_cannot_start_and_why() {
     let pause = format!("/api/projects/{project}/pause");
     orchard.tap(&pause, &json!({ "newest": 0 }));
     ask();
-    let (path, body) = by_itself(&orchard, &orchard.task(&task), "codex", &["Verify"]);
+    let shown = orchard.task(&task);
+    let (path, mut body) = by_itself(&orchard, &shown, "codex", &["Verify"]);
+    body["pause"] = json!(1);
+    body["pace"] = shown["pace"].clone();
     orchard.tap(&path, &body);
     orchard.accept(&task, "Implement", true);
     let first = || orchard.get(&pause)["starts"][0].clone();

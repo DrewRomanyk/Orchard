@@ -422,7 +422,7 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
     Ok(())
 }
 
-/// Nobody recorded whom the run worked for that asked, as in every run from before number 47. If the way
+/// Nobody recorded whom the run worked for that asked, as in every run from before number 51. If the way
 /// there names somebody now, that can be another payer. So the answer counts, and nothing goes on.
 #[tokio::test]
 async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> {
