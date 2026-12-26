@@ -314,7 +314,7 @@ const writes = (artifacts: Artifacts, text: string) => {
 };
 
 test("the page stays where the owner answered, and the question that follows is in sight", async ({ page, orchard }) => {
-  orchard.mock.artifacts.all.get("art-pull")!.seen = 5;
+  Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
   const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
   const top = async () => (await page.locator("#artifact").boundingBox())!.y;
@@ -347,8 +347,6 @@ const edge = (page: Page) => page.getByRole("status").filter({ has: page.getByRo
 
 test("a question that was there before is not named again", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
-  // The mock forgets what waits once the page has seen it.
-  Object.defineProperty(orchard.mock.artifacts.all.get("art-pull")!, "seen", { get: () => 3, set: () => {} });
   await orchard.open(PULL);
   await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
   await page.getByRole("button", { name: "Write a comment…" }).click();
@@ -362,7 +360,7 @@ test("a question that was there before is not named again", async ({ page, orcha
 test("a line that goes by itself keeps its place for a finger on its way, and stays short", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   const pull = artifacts.all.get("art-pull")!;
-  pull.seen = 5;
+  Object.assign(pull, { seen: 5, over: 5 });
   artifacts.ends = { state: "refused", says: "It is long. ".repeat(40) };
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
   await orchard.open(PULL);
@@ -396,7 +394,7 @@ test("a line that goes by itself keeps its place for a finger on its way, and st
 });
 
 test("what comes in a part of the page that is out of sight is named, with a way there", async ({ page, orchard }) => {
-  orchard.mock.artifacts.all.get("art-pull")!.seen = 5;
+  Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
   const comment = page.getByRole("button", { name: "Write a comment…" });
   await comment.scrollIntoViewIfNeeded();
