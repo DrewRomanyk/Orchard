@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, standing, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -224,11 +224,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await orchard.open("tasks/t-late");
     const main = page.getByRole("main");
-    const state = main.getByText("Build: result ready").first();
+    const state = standing(page).getByText("Result ready");
     await expect(state).toBeVisible();
     // The sign is a disc whose edge has the color of the words beside it, and the number is the same disc.
     const amber = await state.evaluate((it) => getComputedStyle(it).color);
-    const sign = main.locator("header svg.text-needs");
+    const sign = standing(page).locator("svg.text-needs");
     await expect(sign).toHaveCSS("color", amber);
     const fill = await sign.locator("circle").evaluate((it) => getComputedStyle(it).fill);
     const drawn = await sign.innerHTML();
