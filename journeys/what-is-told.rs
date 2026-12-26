@@ -1682,14 +1682,15 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "id": "s99", "tries": tries }),
             ]
         }
+        // Without all of it the tap only approves or only answers, which starts nothing.
         Value::Object(shown) if shown.contains_key("signedIn") => {
-            let mut wrong = vec![Value::Null];
+            let mut wrong = vec![];
             for (name, value) in shown {
                 for another in self::wrong(name, Some(value)) {
                     let mut other = right.clone();
                     other[name] = another;
-                    // Each part of it is needed.
-                    if !other[name].is_null() {
+                    // The other parts are needed, so the tap could not even be read.
+                    if name == "signedIn" || !other[name].is_null() {
                         wrong.push(other);
                     }
                 }

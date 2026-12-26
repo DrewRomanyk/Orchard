@@ -52,6 +52,7 @@ const approveAgain = (o: Orchard, id: string) => {
   Object.assign(task.design.publication!, { number: 2, revision: task.design.latest.number });
 };
 const pick = (name: RegExp) => async (page: Page) => page.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name }).check();
+const choose = (page: Page) => page.getByRole("radio", { name: /For 30 days/ }).check();
 const passing = (o: Orchard) => o.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
 /** Around the buttons that decide. A result can also be tried, which says for itself what changed. */
 const deciding = (page: Page) => page.locator(".act", { has: page.getByRole("button", { name: /^(Accept commit|Send back)/ }) });
@@ -159,10 +160,10 @@ const CASES: Record<string, Case> = {
     says: /questions/, sends: { revision: 4, publication: 1, closes: [{ id: "req-other", version: 1 }] },
   },
   answer: {
-    at: "tasks/t-aside", ready: pick(/For 30 days/), button: "Answer and continue",
+    at: "tasks/t-aside", ready: choose, button: "Answer and continue",
     // The same option IDs, so only the version tells the wordings apart.
     change: (o) => Object.assign(o.mock.request("req-keep")[0], { version: 3, ask: "Delete the kept edits now?" }),
-    says: /question/, then: { ready: pick(/For 30 days/) }, sends: { version: 3, responseId: "keep-2b" },
+    says: /question/, then: { ready: choose }, sends: { version: 3, responseId: "keep-2b" },
   },
   "ask the Lead": {
     at: "tasks/t-council", button: "Ask the Lead",
@@ -796,6 +797,7 @@ test("words written for one wording wait as an old draft for the next", async ({
 
 test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
   const [phase, task] = orchard.mock.phase("t-aside-build");
+  phase.run!.signedIn = orchard.mock.world.accounts.find(({ id }) => id === phase.run!.accountId)!.signedIn = "somebody-7";
   let free = () => undefined as void;
   const late = new Promise<void>((resolve) => { free = resolve; });
   await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
@@ -813,8 +815,7 @@ test("an answer lets work go on only once the page shows who pays", async ({ pag
   await expect(page.getByRole("article")).toContainText("Build goes on with");
   await goOn.click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  const { accountId, signedIn } = phase.run!;
-  expect(orchard.sent()[0]!.body.continues).toMatchObject({ accountId, signedIn, plan: task.plan.version, newest: task.design.latest.number });
+  expect(orchard.sent()[0]!.body.continues).toMatchObject({ accountId: phase.run!.accountId, signedIn: "somebody-7", plan: task.plan.version, newest: task.design.latest.number });
 });
 
 test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
@@ -1524,10 +1525,9 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await expect(tap).toHaveAttribute("aria-disabled", "false");
   await audit(page);
   await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
-  // That nobody can tell who is signed in to it stands with the account. It changes nothing about who pays.
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
   await expect(approve).toContainText("Codex, on your ChatGPT plan.");
-  await expect(approve).not.toContainText(whoever);
+  await expect(approve.getByText(whoever)).toHaveCount(1);
 
   // Another window took something back meanwhile.
   task.startsBefore = { number: 4, holds: false };
@@ -1549,7 +1549,6 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
   await tap.click();
   await expect(page.getByText(`${first!.name} starts by itself with Codex.`).first()).toBeAttached();
-  await expect(page.getByRole("main")).toContainText(whoever);
   expect(orchard.sent()).toHaveLength(2);
   expect(orchard.sent()[1]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", phases: [{ phaseId: first!.id, generation: 0 }, { phaseId: second!.id, generation: 0 }], before: { number: 4, holds: false }, keep: true } });
   // The project keeps the agent, so nobody is asked again.
