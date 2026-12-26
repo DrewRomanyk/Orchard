@@ -448,25 +448,7 @@ async fn a_dropped_task_and_work_that_the_lead_accepted_stay_with_the_owner() ->
 /// A kind can call an action of its own as the right to open something is called here.
 #[tokio::test]
 async fn an_action_with_the_same_name_keeps_its_own_rules() -> Result<()> {
-    separate_rules(Office::open(Who::ByItself).await?).await
-}
-
-#[tokio::test]
-async fn a_build_with_messages_but_the_old_index_also_keeps_the_rules_apart() -> Result<()> {
-    let mut office = Office::open(Who::ByItself).await?;
-    sqlx::raw_sql(
-        "DROP INDEX one_action_rule;
-        CREATE UNIQUE INDEX one_action_rule ON action_rules
-        (space, project, kind, action, coalesce(task, ''), coalesce(artifact, '')) WHERE ended_at IS NULL;
-        PRAGMA user_version = 46;",
-    )
-    .execute(&office.desk.raw)
-    .await?;
-    office.desk.restart().await?;
-    separate_rules(office).await
-}
-
-async fn separate_rules(office: Office) -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
     let (project, store) = (&office.desk.project, &office.desk.store);
     let choice = Choice {
         who: Who::ByItself,

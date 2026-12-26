@@ -587,10 +587,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             }
         }
     }
-    // One development build had messages (46) but still used the index from before 45.
-    let old_rule = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='one_action_rule'
-        AND sql NOT LIKE '%binds%')";
-    if version < CREATING || sqlx::query_scalar(old_rule).fetch_one(&mut *tx).await? {
+    if version < CREATING {
         // An action of a kind can have the name of the right to open something.
         tx.execute("DROP INDEX IF EXISTS one_action_rule").await?;
     }
