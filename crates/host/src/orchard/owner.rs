@@ -251,6 +251,18 @@ pub(super) fn pause_shown(pause: Option<i64>, pace: Option<i64>) -> PauseShown {
     }
 }
 
+fn starts_shown(shown: &StartsShown) -> store::StartsShown {
+    store::StartsShown {
+        number: shown.number,
+        holds: shown.holds,
+    }
+}
+
+fn workers(shown: &[SeenWorker]) -> Vec<(String, i64)> {
+    let shown = shown.iter();
+    shown.map(|w| (w.phase_id.clone(), w.generation)).collect()
+}
+
 fn messages(shown: &[Id]) -> Reply<Vec<i64>> {
     let why = "The page named a message that Orchard does not know.";
     show::deliveries(shown).ok_or_else(|| Refusal::new(Problem::Invalid, why))
@@ -445,13 +457,6 @@ impl Orchard {
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
         show::project(view, &asked, &prepared, unseen, running)
-    }
-
-    /// The owner wants this one for the next work in the project too.
-    async fn keep_agent(&self, task: &str, account: Id, asks: store::Asks) -> Reply<()> {
-        let project = self.task_view(task).await?.summary.project;
-        let agent = store::Agent { account, asks };
-        Ok(self.store.keep_agent(SPACE, &project, &agent).await?)
     }
 
     async fn full_project(&self, project: &str) -> Reply<Project> {
@@ -1635,14 +1640,19 @@ impl OwnerDesk for Orchard {
         }
         let _turn = self.owner_turn.lock().await;
         let closes = seen(approval.closes);
-        let stops = approval.stops.into_iter();
-        let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
-        let starts = match &approval.starts_itself {
+        let stops = workers(&approval.stops);
+        let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
+        let starts = match starts {
             Some(starts) => {
-                let (account, phases) = (&starts.account_id, &starts.phase_ids);
-                let (before, who) = (&starts.before, &starts.signed_in);
-                let starts = self.by_itself(tap, account, phases, before, who, &asks);
-                Some(starts.await?)
+                let (account, who) = (&starts.account_id, &starts.signed_in);
+                let by_itself = ByItself {
+                    phases: &phases,
+                    before: starts_shown(&starts.before),
+                    pause: pause_shown(starts.pause, starts.pace),
+                    keep: starts.keep == Some(true),
+                    ..self.by_itself(tap, account, who, &asks).await?
+                };
+                Some(by_itself)
             }
             None => None,
         };
@@ -1661,22 +1671,24 @@ impl OwnerDesk for Orchard {
         let done = done.map(|published| published.fenced);
         self.end_cut_off(done, "approve recorded", Why::NewDesign)
             .await?;
-        if let Some(starts) = approval.starts_itself.filter(|one| one.keep == Some(true)) {
-            self.keep_agent(task, starts.account_id, asks).await?;
-        }
         self.changed();
         self.full_task(task).await
     }
 
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
         let tap = tap(owner, &new.request_id);
-        let (account, phases) = (&new.account_id, &new.phase_ids);
+        let (account, phases) = (&new.account_id, workers(&new.phases));
         let asks = asks::asked(new.asks.as_ref());
         self.can_ask_later(tap, account, &asks).await?;
         let _turn = self.owner_turn.lock().await;
-        let starts = self.by_itself(tap, account, phases, &new.before, &new.signed_in, &asks);
+        let starts = self.by_itself(tap, account, &new.signed_in, &asks);
         let shown = StartsByItself {
-            starts: starts.await?,
+            starts: ByItself {
+                phases: &phases,
+                before: starts_shown(&new.before),
+                pause: pause_shown(new.pause, new.pace),
+                ..starts.await?
+            },
             publication: new.publication,
             newest: new.newest,
             plan: new.plan,
@@ -1731,13 +1743,21 @@ impl OwnerDesk for Orchard {
         };
         let waiting = messages(&start.waiting)?;
         let (base, earlier) = (&start.base_commit, &start.earlier);
-        let done = (self.store).start(tap, phase, base, earlier, &waiting, order);
-        if let Did::Now(handed) = did(done.await?)? {
+        let store = &self.store;
+        let done = match start.keep {
+            Some(true) => {
+                store
+                    .start_and_keep(tap, phase, base, earlier, &waiting, order)
+                    .await
+            }
+            _ => {
+                store
+                    .start(tap, phase, base, earlier, &waiting, order)
+                    .await
+            }
+        };
+        if let Did::Now(handed) = did(done?)? {
             self.launch(handed.worker, account.id, start.signed_in);
-        }
-        if start.keep == Some(true) {
-            self.keep_agent(&task, start.account_id, asks).await?;
-            self.changed();
         }
         self.full_task(&task).await
     }
@@ -1959,10 +1979,16 @@ impl OwnerDesk for Orchard {
         let done = match &answer.continues {
             None => self.store.answer(tap, choice, receiver).await?,
             Some(on) => {
+                if !self.store.was_made(tap).await? {
+                    self.same_person(&on.account_id, &on.signed_in)?;
+                }
                 let goes_on = store::GoesOn {
                     account: &on.account_id,
                     asks: &asks::asked(on.asks.as_ref()),
                     plan: on.plan,
+                    newest: on.newest,
+                    pause: pause_shown(on.pause, on.pace),
+                    without: on.without.as_deref(),
                 };
                 (self.store.answer_and_go_on(tap, choice, receiver, goes_on)).await?
             }

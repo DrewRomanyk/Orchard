@@ -450,6 +450,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
         ("beforehand", "answers", "TEXT"),
+        ("beforehand", "without", "TEXT"),
         ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
         ("runs", "signed_in", "TEXT"),
         ("projects", "agent_account", "TEXT"),

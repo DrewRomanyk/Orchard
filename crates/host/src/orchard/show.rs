@@ -837,6 +837,7 @@ pub fn run(run: &store::RunView) -> Run {
     Run {
         generation: run.generation,
         account_id: run.account.clone(),
+        signed_in: run.signed_in.clone(),
         started_at: run.started_at.clone(),
         own_logins: run.own_logins,
         last_sign: None,
@@ -1107,6 +1108,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         id: request.id.clone(),
         task_id: request.task.clone(),
         phase_id: request.phase.clone(),
+        generation: request.generation,
         state: match request.state {
             State::Open => HelpState::Open,
             State::Interpreted | State::Decided => HelpState::Answered,

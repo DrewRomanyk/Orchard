@@ -18,9 +18,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Asks, Choice, Ending, GoesOn, GoesOnView, Impossible, LeadSaid, LeadShown, LeadStarted, List,
-    NO_RESET, NewWait, Order, Plan, Planned, Progress, Proposed, Receiver, Refusal, Report, Rest,
-    Role, Saving, Says, Speaker, StartsShown, Store, Taken, TalkShown, TalkState, Tapped,
-    TaskSummary, Undoes, WaitView, Word, Worker,
+    NO_RESET, NewWait, Order, PauseShown, Plan, Planned, Progress, Proposed, Receiver, Refusal,
+    Report, Rest, Role, Saving, Says, Speaker, StartsShown, Store, Taken, TalkShown, TalkState,
+    Tapped, TaskSummary, Undoes, WaitView, Word, Worker,
 };
 use serde_json::Value;
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
@@ -322,6 +322,9 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             account,
             asks,
             plan,
+            newest: 1,
+            pause: PauseShown::default(),
+            without: None,
         };
         let high = Asks {
             model: None,
@@ -332,6 +335,14 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             on("other", &Asks::NOTHING, 0),
             on("codex", &high, 0),
             on("codex", &Asks::NOTHING, 7),
+            GoesOn {
+                newest: 2,
+                ..on("codex", &Asks::NOTHING, 0)
+            },
+            GoesOn {
+                pause: PauseShown { number: 1, pace: 0 },
+                ..on("codex", &Asks::NOTHING, 0)
+            },
         ] {
             let late = store
                 .answer_and_go_on(tap(), choice, receiver, wrong)
@@ -437,6 +448,9 @@ async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> 
         account: "codex",
         asks: &Asks::NOTHING,
         plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
     };
     done(store.answer_and_go_on(tap(), choice, receiver, on).await?);
     let who = Some("another gateway");
@@ -998,7 +1012,8 @@ async fn data_of_number_46_keeps_what_was_approved() -> Result<()> {
     assert_eq!(desk.start_approved().await?.len(), 1);
     let before = "DROP TRIGGER projects_agent; ALTER TABLE projects DROP COLUMN agent_account;
         ALTER TABLE projects DROP COLUMN agent_model; ALTER TABLE projects DROP COLUMN agent_effort;
-        ALTER TABLE beforehand DROP COLUMN answers; ALTER TABLE runs DROP COLUMN signed_in;
+        ALTER TABLE beforehand DROP COLUMN answers;
+        ALTER TABLE beforehand DROP COLUMN without; ALTER TABLE runs DROP COLUMN signed_in;
         ALTER TABLE beforehand_phases DROP COLUMN follows; PRAGMA user_version = 46;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     desk.restart().await?;

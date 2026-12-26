@@ -40,12 +40,13 @@ fn approve_and_start(orchard: &Orchard, task: &Value) -> (String, Value) {
     let mut body = approval(task);
     let phases = task["phaseDetails"].as_array().unwrap().iter();
     let phases: Vec<_> = (phases.filter(|phase| phase["status"] != "done"))
-        .map(|phase| &phase["id"])
+        .map(|phase| text(&phase["name"]))
         .collect();
     let before = task.get("startsBefore").cloned();
     body["requestId"] = new_id().into();
     body["startsItself"] = json!({
-        "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN), "phaseIds": phases,
+        "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "phases": seen_phases(task, &phases),
         "before": before.unwrap_or_else(|| json!({ "number": 0, "holds": false })), "keep": true,
     });
     (format!("/api/tasks/{}/approve", id(task)), body)
@@ -54,14 +55,12 @@ fn approve_and_start(orchard: &Orchard, task: &Value) -> (String, Value) {
 /// The same tap from a page that shows this pause.
 fn in_the_pause(number: &Value, (path, mut body): (String, Value)) -> (String, Value) {
     for part in ["startsItself", "continues"] {
-        if body.get(part).is_some() && NEW {
+        if body.get(part).is_some() {
             body[part]["pause"] = number.clone();
         }
     }
     (path, body)
 }
-
-const NEW: bool = false;
 
 fn id(task: &Value) -> &str {
     text(&task["id"])
@@ -210,6 +209,9 @@ fn an_answer_lets_the_same_phase_go_on_once() {
     for (part, wrong) in [
         ("accountId", json!("codex")),
         ("plan", json!(7)),
+        ("newest", json!(7)),
+        ("signedIn", json!("somebody else")),
+        ("pause", json!(1)),
         ("asks", json!({ "effort": "high" })),
     ] {
         let mut old = body.clone();

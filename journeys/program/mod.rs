@@ -992,10 +992,26 @@ finish
 /// “Answer and continue”, with the first option.
 pub fn answer_and_go_on(task: &Value) -> (String, Value) {
     let (path, mut body) = answer(task, open_question(task));
-    let run = &phase(task, "Implement")["run"];
+    let asks = phase(task, "Implement");
     body["requestId"] = new_id().into();
-    body["continues"] = json!({ "accountId": run["accountId"], "plan": task["plan"]["version"] });
+    body["continues"] = json!({
+        "accountId": asks["run"]["accountId"], "signedIn": STAND_IN,
+        "plan": task["plan"]["version"], "newest": task["design"]["latest"]["number"],
+    });
+    if let Some(without) = asks.get("startsWithout") {
+        body["continues"]["without"] = without["says"].clone();
+    }
     (path, body)
+}
+
+/// These phases with their newest generation, as a yes to more than one start sends them.
+pub fn seen_phases(task: &Value, names: &[&str]) -> Vec<Value> {
+    let seen = |name: &&str| {
+        let phase = phase(task, name);
+        let generation = phase["run"]["generation"].as_i64().unwrap_or(0);
+        json!({ "phaseId": phase["id"], "generation": generation })
+    };
+    names.iter().map(seen).collect()
 }
 
 /// Who gets the owner's words now, for a note or an answer.

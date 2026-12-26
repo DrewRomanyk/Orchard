@@ -2159,6 +2159,7 @@ END;
 -- only the other ends are stored. `at` is a time of the one clock.
 --
 -- One with `answers` came with the answer to that request. It lets only the phase go on that asked.
+-- `without` is what the page said then about merges that the next worker does not start with.
 CREATE TABLE IF NOT EXISTS beforehand (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -2175,6 +2176,7 @@ CREATE TABLE IF NOT EXISTS beforehand (
     asked_model TEXT,
     asked_effort TEXT,
     answers TEXT,
+    without TEXT,
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
 ) STRICT;

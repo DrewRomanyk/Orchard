@@ -1606,12 +1606,11 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
         "wish" | "no" => json!("c99"),
-        "phaseIds" => json!("p99"),
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
-        "stops" => json!({ "phaseId": "p99", "generation": 1 }),
+        "stops" | "phases" => json!({ "phaseId": "p99", "generation": 1 }),
         "starts" => json!({ "phaseId": "p99", "approval": 1 }),
         "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
@@ -1619,7 +1618,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
-        "continues" => json!({ "accountId": STAND_IN, "plan": 99 }),
+        "continues" => json!({ "accountId": STAND_IN, "plan": 99, "newest": 99 }),
         "instead" => json!({ "id": "s99", "tries": 1 }),
         _ => json!(1),
     };
@@ -1682,7 +1681,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "id": "s99", "tries": tries }),
             ]
         }
-        Value::Object(shown) if shown.contains_key("phaseIds") => {
+        Value::Object(shown) if shown.contains_key("signedIn") => {
             let mut wrong = vec![Value::Null];
             for (name, value) in shown {
                 for another in self::wrong(name, Some(value)) {
@@ -2469,6 +2468,11 @@ finish
         &path,
         &json!({ "was": try_it }),
     );
+    let agent = json!({ "accountId": STAND_IN });
+    let path = format!("{project}/agent");
+    orchard.tap(&path, &json!({ "agent": agent }));
+    let was = json!({ "was": agent });
+    taps.tap("POST /api/projects/:id/agent", &path, &was);
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -2498,19 +2502,17 @@ finish
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
-    let task = taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let mut approve = approval(&task);
     // A later phase, so nothing starts yet.
-    let shown = approval(&task);
-    let starts = json!({
-        "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
-        "before": { "number": 0, "holds": false }, "signedIn": STAND_IN,
-        "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
-    });
-    let path = format!("/api/tasks/{id}/start-by-itself");
-    let task = taps.tap("POST /api/tasks/:id/start-by-itself", &path, &starts);
-    let ask = json!({ "number": task["startsItself"]["number"] });
-    let path = format!("/api/tasks/{id}/ask-first");
-    taps.tap("POST /api/tasks/:id/ask-first", &path, &ask);
+    let later = |task: &Value| {
+        let before = task.get("startsBefore").cloned();
+        json!({
+            "accountId": STAND_IN, "phases": seen_phases(task, &["Verify"]), "signedIn": STAND_IN,
+            "before": before.unwrap_or_else(|| json!({ "number": 0, "holds": false })),
+        })
+    };
+    approve["startsItself"] = later(&task);
+    taps.tap("POST /api/tasks/:id/approve", &path, &approve);
     let path = format!("{project}/settings");
     taps.tap("POST /api/projects/:id/settings", &path, &settings);
     let path = format!("/api/tasks/{id}/checks");
@@ -2537,6 +2539,20 @@ finish
         assert_eq!(orchard.get("/api/projects")[0]["paused"]["goesOn"], goes_on);
     }
 
+    // A later phase, so nothing starts yet.
+    let task = orchard.task(&id);
+    let shown = approval(&task);
+    let mut starts = later(&task);
+    for part in ["publication", "newest", "plan"] {
+        starts[part] = shown[part].clone();
+    }
+    let path = format!("/api/tasks/{id}/start-by-itself");
+    let route = "POST /api/tasks/:id/start-by-itself";
+    let task = taps.tap(route, &path, &paused_too(starts));
+    let ask = json!({ "number": task["startsItself"]["number"] });
+    let path = format!("/api/tasks/{id}/ask-first");
+    taps.tap("POST /api/tasks/:id/ask-first", &path, &ask);
+
     let (path, body) = start(&orchard.task(&id), BUILD);
     taps.tap("POST /api/phases/:id/start", &path, &paused_too(body));
     let task = orchard.until_status(&id, BUILD, "asks");
@@ -2561,6 +2577,16 @@ finish
     let stop = json!({ "generation": 1 });
     let path = format!("{project}/lead/stop");
     taps.tap("POST /api/projects/:id/lead/stop", &path, &stop);
+    // Together with a yes that the phase goes on, each part of that is what was on screen too.
+    let (path, body) = answer_and_go_on(&task);
+    let continues = paused_too(body["continues"].clone());
+    for wrong in wrong("continues", Some(&continues)) {
+        let mut old = body.clone();
+        old["continues"] = wrong;
+        if !old["continues"].is_null() {
+            assert_eq!(orchard.refused(&path, &old).0, 409, "{old}");
+        }
+    }
     let (path, body) = answer(&task, open_question(&task));
     let task = taps.tap("POST /api/requests/:id/answer", &path, &body);
 

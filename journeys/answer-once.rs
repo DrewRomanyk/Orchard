@@ -19,9 +19,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
-    CheckView, Choice, Decide, Ending, Finds, Finished, GoesOn, Handed, LeadShown, LeadStarted, LeadStatus,
-    LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask,
-    Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
+    CheckView, Choice, Decide, Ending, Finds, Finished, GoesOn, Handed, LeadShown, LeadStarted,
+    LeadStatus, LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject,
+    NewTask, Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
     ProjectCheck, Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role,
     RunView, Saving, SetAside, Shown, Steered, Store, TalkShown, Tap, Tapped, TaskView, Undoes,
     Verdict, Wording, Worker, Wrote, Yes,
@@ -2278,6 +2278,9 @@ async fn an_older_answer_lets_no_newer_run_go_on() -> Result<()> {
         account: "codex",
         asks: &orchard_store::Asks::NOTHING,
         plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
     };
     let other = choice(&question, Some(1), "");
     let late = team.one.answer_and_go_on(tap(), other, last, on).await?;

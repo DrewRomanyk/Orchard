@@ -3020,13 +3020,9 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     waits_for(&orchard, &chimes, &alarms);
     let by_itself = |task: &str, names: &[&str]| {
         let shown = orchard.task(task);
-        let phases: Vec<_> = names
-            .iter()
-            .map(|name| &phase(&shown, name)["id"])
-            .collect();
         json!({
-            "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown),
-            "signedIn": STAND_IN,
+            "accountId": STAND_IN, "phases": seen_phases(&shown, names),
+            "before": before(&shown), "signedIn": STAND_IN,
         })
     };
     let approve = |task: &str, names: &[&str]| {
@@ -3104,7 +3100,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     std::fs::rename(place.repo(), &away).unwrap();
     let shown = orchard.task(&doors);
     let body = json!({
-        "accountId": STAND_IN, "phaseIds": [phase(&shown, "Implement")["id"]], "publication": 1,
+        "accountId": STAND_IN, "phases": seen_phases(&shown, &["Implement"]), "publication": 1,
         "newest": 1, "plan": 0, "before": before(&shown), "signedIn": STAND_IN,
     });
     let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
@@ -3289,9 +3285,9 @@ fn before(task: &Value) -> Value {
 /// What a tap sends that lets phases start by themselves on `account`.
 fn by_itself(orchard: &Orchard, task: &Value, account: &str, names: &[&str]) -> (String, Value) {
     let approval = approval(task);
-    let phases: Vec<_> = names.iter().map(|name| &phase(task, name)["id"]).collect();
     let mut body = json!({
-        "accountId": account, "phaseIds": phases, "requestId": new_id(), "before": before(task),
+        "accountId": account, "phases": seen_phases(task, names), "requestId": new_id(),
+        "before": before(task),
         "signedIn": orchard.signed_in(account),
     });
     for part in ["publication", "newest", "plan"] {
@@ -3664,7 +3660,7 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     assert!(why.starts_with("Another person is signed in"), "{why}");
     let mut with_the_design = approval(&orchard.task(&task));
     with_the_design["startsItself"] = json!({
-        "accountId": "claude", "phaseIds": body["phaseIds"], "before": body["before"],
+        "accountId": "claude", "phases": body["phases"], "before": body["before"],
         "signedIn": body["signedIn"],
     });
     let approve = format!("/api/tasks/{task}/approve");

@@ -1317,8 +1317,7 @@ fn plan(pays: Pays) -> Option<Plan> {
 fn pays(pays: Pays) -> String {
     let who = match pays {
         Pays::ClaudePlan => {
-            "your Claude plan, within its limits. It never starts by itself, and each run needs \
-             your own tap."
+            "your Claude plan, within its limits. It runs only what you start, approve or answer."
         }
         Pays::ChatgptPlan => "your ChatGPT plan, within its limits.",
         Pays::GooglePlan => "your Google plan, within its limits.",

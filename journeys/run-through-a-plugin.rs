@@ -413,7 +413,7 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(phase(&done, "Implement")["status"], "result");
     // The owner approves that the next phase starts there too, for what they confirmed about it.
     let mut ask = json!({
-        "accountId": shop.account, "phaseIds": [phase(&done, "Verify")["id"]], "publication": 1,
+        "accountId": shop.account, "phases": seen_phases(&done, &["Verify"]), "publication": 1,
         "newest": 1, "plan": done["plan"]["version"], "before": { "number": 0, "holds": false },
         "signedIn": "somebody else",
     });
@@ -464,9 +464,9 @@ fn what_the_page_says_about_a_claude_plan_is_what_happens() {
     let project = shop.host.add_project(&shop.place);
     let task = shop.host.add_task(&project, "Quiet hours");
     let shown = shop.host.task(&task);
-    let ids = ["Implement", "Verify"].map(|name| phase(&shown, name)["id"].clone());
     let mut starts = json!({
-        "accountId": shop.account, "phaseIds": ids, "publication": 1, "newest": 1,
+        "accountId": shop.account, "publication": 1, "newest": 1,
+        "phases": seen_phases(&shown, &["Implement", "Verify"]),
         "plan": shown["plan"]["version"], "before": { "number": 0, "holds": false },
     });
     shop.host.choose(&mut starts, &shop.account);
