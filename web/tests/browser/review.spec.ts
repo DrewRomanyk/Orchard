@@ -56,6 +56,39 @@ test("pasting a project link looks it up automatically, selects an eligible revi
   expect(review!.checks.length).toBeGreaterThan(0);
 });
 
+test("only a whole link of this repository is looked up without a tap, once, and the owner goes on typing", async ({ page, orchard }) => {
+  place(orchard);
+  const looks: string[] = [];
+  page.on("request", (request) => { const { pathname, searchParams } = new URL(request.url()); if (pathname.endsWith("/pull-request") && searchParams.has("link")) looks.push(searchParams.get("link")!); });
+  await orchard.open("projects/prj-orchard/review");
+  const field = page.getByLabel("Pull request link");
+  for (const no of ["https://github.com/other/repo/pull/12", "https://github.com.evil.example/tide/timer/pull/12", `${LINK}/files`, "https://github.com/tide/timer/pull/"]) {
+    await field.fill(no);
+    await page.waitForTimeout(450);
+  }
+  expect(looks).toEqual([]);
+  await field.fill("");
+  await field.pressSequentially(LINK, { delay: 20 });
+  await expect(page.getByRole("heading", { name: "Pull request #12" })).toBeVisible();
+  expect(looks).toEqual([LINK]);
+  await expect(field).toBeFocused();
+  await page.keyboard.type("3");
+  await expect(field).toHaveValue(`${LINK}3`);
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the reviewer that the button names never becomes another one by itself", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await expect(start(page)).toHaveText("Review #12 with Codex");
+  Object.assign(mock.world.accounts.find(({ name }) => name === "Codex")!, { available: false, why: "Codex is not signed in." });
+  mock.changed();
+  await expect(start(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(start(page)).toHaveText("Review #12 with Codex");
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("the owner can pick a tracked pull request for this repository without pasting a link", async ({ page, orchard }) => {
   place(orchard);
   orchard.mock.artifacts.fill();
@@ -325,7 +358,8 @@ test("from a fork nothing is preselected, the owner toggles comments with Includ
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const { task, tell } = await accepted(page, orchard);
   const before = orchard.sent().length;
-  await expect(tell).toContainText("From a fork by sam.");
+  await expect(tell).toContainText("A model wrote these after reading what sam wrote. It comes from a fork, so nothing is chosen for you.");
+  for (const box of await tell.getByRole("checkbox", { name: "Include" }).all()) await expect(box).not.toBeChecked();
   const field = tell.getByLabel("Comment for GitHub");
   const short = task.review!.version.slice(0, 7);
   const last = "A model wrote this review with Orchard. I read it before I sent it.";
@@ -339,8 +373,13 @@ test("from a fork nothing is preselected, the owner toggles comments with Includ
   await expect(second.getByLabel("Code context")).toContainText('while [ "$elapsed" -lt "$deadline" ]; do');
   const include = second.getByRole("checkbox", { name: "Include" });
   await expect(include).not.toBeChecked();
+  // What they add says the words that they read. Only the place, which stands above the code, is a link in it.
+  const read = (await second.locator("p").allInnerTexts()).join(" ").split(/\s+/).filter(Boolean);
+  const empty = await field.inputValue();
   await include.check();
   await expect(include).toBeChecked();
+  const added = (await field.inputValue()).replace(empty.slice(0, -last.length), "").replace(last, "").trim();
+  expect(added.slice(added.indexOf("\n\n")).replace(/[*`]/g, "").split(/\s+/).filter(Boolean)).toEqual(read);
   await expect(field).toHaveValue(new RegExp(`scripts/schedule\\.sh#L4\\)\\n\\nThe schedule fires[^]+${last}$`));
 
   // Unchecking removes that part cleanly.
@@ -359,6 +398,9 @@ test("from a fork nothing is preselected, the owner toggles comments with Includ
   // An empty field stays empty.
   await field.fill("");
   await expect(field).toHaveValue("");
+  await field.fill("Mine.");
+  await page.reload();
+  await expect(field).toHaveValue("Mine.");
   expect(orchard.sent()).toHaveLength(before);
 });
 

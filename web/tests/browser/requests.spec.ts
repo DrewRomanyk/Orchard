@@ -3,14 +3,10 @@ import { audit, expect, test } from "./orchard.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
 const question = (page: Page) => page.getByRole("dialog");
-const happened = (page: Page) => page.locator("section", { has: page.locator("#happened") });
-
-/** Open the Permissions dialog for a named action from the … menu. */
-async function openPermissions(page: Page, action: string) {
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Permissions" }).click();
-  await page.getByRole("menuitem", { name: action, exact: true }).click();
-}
+const merge = (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Merge with the bot", exact: true }) });
+const happened = (page: Page) => page.locator("details", { has: page.locator("#happened") });
+const openActions = (page: Page) => page.getByText(/^All actions & permissions/).click();
+const openHappened = (page: Page) => page.locator("#happened").click();
 
 /** A made-up company merges by a comment, and a check of its own tells how it went. */
 const ACME = {
@@ -23,23 +19,25 @@ test.beforeEach(({ orchard }) => {
   orchard.mock.artifacts.change(["kinds", "orchard/pull-request", "override"], { text: JSON.stringify(ACME), after: 0, files: "files-of-pull-request" } as never);
 });
 
-test("a merge by a comment shows Waiting for the bot as status and event until confirmed", async ({ page, orchard }) => {
+test("a merge by a comment was only asked for, until its own check says how it went", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Merge with the bot", exact: true }).click();
+  await openActions(page);
+  await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
   const ask = question(page);
   await ask.getByText("Details").click();
   await expect(ask).toContainText("Tracked via “acme/merge”.");
   await audit(page);
   await ask.getByRole("button", { name: "Merge with the bot" }).click();
   await expect(ask).toBeHidden();
-  await expect(page.getByRole("status").filter({ hasText: "Waiting for Merge with the bot." })).toBeVisible();
-  await expect(happened(page)).toContainText("Merge with the bot · was asked for, and nobody answered yet");
+  await expect(page.getByRole("status").filter({ hasText: "Waiting for “Merge with the bot” to happen." })).toBeVisible();
+  await openHappened(page);
+  await expect(happened(page)).toContainText("Merge with the bot was asked for, and nobody answered yet by you");
   await expect(happened(page)).toContainText("Waiting for acme/merge");
   await audit(page);
 
   // A second one has to wait for the end of the first.
-  await page.getByRole("button", { name: "Merge with the bot", exact: true }).click();
+  await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
   await expect(ask).toContainText("Already in progress.");
   await expect(ask.getByRole("button", { name: "Merge with the bot" })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
@@ -51,10 +49,12 @@ test("a merge by a comment shows Waiting for the bot as status and event until c
   await expect(happened(page)).toContainText("Asked on 9f31c2e, applied to aaaaaaa.");
 });
 
-test("each attempt stands in a disclosure with its own link, and after the last one a tap retries", async ({ page, orchard }) => {
+test("each try stands there with its own link, and after the last one a tap asks again", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(PULL);
-  await openPermissions(page, "Merge with the bot");
+  await openActions(page);
+  await openHappened(page);
+  await merge(page).getByRole("button", { name: /Let somebody else/ }).click();
   const choose = question(page);
   await choose.getByRole("radio", { name: /^By itself/ }).check();
   await choose.getByRole("radio", { name: /^As soon as it can/ }).check();
@@ -65,17 +65,16 @@ test("each attempt stands in a disclosure with its own link, and after the last 
   await choose.getByRole("button", { name: "Let this happen" }).click();
   await expect(choose).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ body: { when: "as_soon_as_possible", conditions: [], again: { tries: 2, minutes: 5 } } });
-
-  const rules = page.getByRole("list", { name: "Active rules" });
-  await rules.getByText("Rule details").click();
-  await expect(rules).toContainText("“All checks ended, and none failed” is “yes” (now: no)");
+  await expect(merge(page).getByRole("list", { name: "What it waits for" })).toContainText("“All checks ended, and none failed” is “yes” (now: no)");
 
   artifacts.happens("art-pull", "checks_passed", { checks: "passed", checks_ended_well: true, merge: "ready" });
-  await expect(page.getByRole("status").filter({ hasText: "Waiting for Merge with the bot." })).toBeVisible();
+  await expect(merge(page).getByRole("status")).toContainText("It was asked for, and nobody answered yet");
   artifacts.answers("art-pull", { state: "failed", why: "flaky", outcome: "timed_out", link: "https://ci.example.com/1", nextAt: new Date(Date.now() + 300_000).toISOString() });
   await expect(happened(page)).toContainText("“acme/merge” ran out of time. It looks like a fault of the machines.");
   await expect(happened(page)).toContainText("Next retry");
+  await expect(merge(page).getByRole("status")).toContainText("The next try comes");
   artifacts.asksAgain("art-pull");
+  await expect(merge(page).getByRole("status")).toContainText("as try 2");
   artifacts.answers("art-pull", { state: "failed", why: "unknown", outcome: "failure", link: "https://ci.example.com/2", stopped: "last_try" });
 
   const needs = page.getByRole("region", { name: "Merge with the bot failed" });
@@ -91,10 +90,12 @@ test("each attempt stands in a disclosure with its own link, and after the last 
   await expect(needs).toBeHidden();
 });
 
-test("nobody answered: the owner says how it went, or retries and reads what that can do", async ({ page, orchard }) => {
+test("nobody answered: the owner says how it went, or asks again and reads what that can do", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Merge with the bot", exact: true }).click();
+  await openActions(page);
+  await openHappened(page);
+  await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
   await question(page).getByRole("button", { name: "Merge with the bot" }).click();
   await expect(question(page)).toBeHidden();
   artifacts.answers("art-pull", { state: "no_answer", why: "silent" });
@@ -112,7 +113,8 @@ test("nobody answered: the owner says how it went, or retries and reads what tha
 
 test("the owner takes a ready-made choice, and sees whom it still waits for", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  await openPermissions(page, "Merge with the bot");
+  await openActions(page);
+  await merge(page).getByRole("button", { name: /Let somebody else/ }).click();
   const choose = question(page);
   await expect(choose.getByRole("group", { name: "When?" })).toBeHidden();
   await choose.getByRole("radio", { name: /^By itself/ }).check();
@@ -128,11 +130,9 @@ test("the owner takes a ready-made choice, and sees whom it still waits for", as
   await expect(choose).toBeHidden();
   const text = JSON.parse(orchard.mock.artifacts.kind("orchard/pull-request").override!.text) as { defaults: { actions: { merge: { who: object } } } };
   expect(text.defaults.actions.merge.who).toEqual({ may: "by_itself", when: "all_agreed", again: { tries: 3, minutes: 5 } });
-  const rules = page.getByRole("list", { name: "Active rules" });
-  await rules.getByText("Rule details").click();
-  await expect(rules).toContainText("“Asked for a review and did not approve what it is now” is at most 0 (now: 1)");
+  await expect(merge(page).getByRole("list", { name: "What it waits for" })).toContainText("“Asked for a review and did not approve what it is now” is at most 0 (now: 1)");
   // Whoever opens it again finds the same choice.
-  await rules.getByRole("button", { name: "Edit" }).click();
+  await merge(page).getByRole("button", { name: /Change this/ }).click();
   await expect(choose.getByRole("radio", { name: /^When all reviewers agreed/ })).toBeChecked();
 });
 

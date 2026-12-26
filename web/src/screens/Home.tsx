@@ -12,6 +12,7 @@ import { useWork, type Work } from "../frame/Sidebar.tsx";
 import type { State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
+import { updateWords } from "../ui/kinds.ts";
 import { Act, Place, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
 import { useClock } from "../ui/settings.ts";
@@ -171,7 +172,7 @@ const COVERS = "font-semibold text-foreground no-underline outline-none after:ab
 interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode }
 
 const KIND: Partial<Record<InboxItem["kind"], string>> = {
-  question: "Question", result: "Result", approve_design: "Design", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", wish: "Pull request", action: "To send", news: "News",
+  question: "Question", result: "Result", approve_design: "Design", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", wish: "Pull request", action: "To send", news: "Updates",
 };
 
 function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting, tasks: TaskSummary[] | undefined): Says {
@@ -180,8 +181,9 @@ function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting,
     const phase = task?.phases.find((one) => one.id === item.phaseId)?.name;
     const name = phase === undefined ? "the next phase" : phase;
     // Until its task is here, the Host's own line stands there.
-    const title = <Inert text={task?.title ?? (item.kind === "question" ? item.detail : item.title)} />;
-    const about = item.kind === "question" || item.kind === "action" || item.kind === "news" ? <Inert text={item.title} />
+    const title = <Inert text={task?.title ?? (item.kind === "question" ? item.detail : item.kind === "news" ? updateWords(item.title) : item.title)} />;
+    const about = item.kind === "question" || item.kind === "action" ? <Inert text={item.title} />
+      : item.kind === "news" ? <Inert text={updateWords(item.title)} />
       : item.kind === "result" ? <Inert text={item.detail} />
       : item.kind === "approve_design" ? "Read it and approve it"
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>

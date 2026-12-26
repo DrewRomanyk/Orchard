@@ -19,7 +19,7 @@ import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, tooOpen, type InThePause, type Terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { projectPullLink } from "./pullRequestView.ts";
+import { projectPullLink, prState } from "./pullRequestView.ts";
 
 const FOUND = "found";
 const Name = ({ of }: { of: string }) => <code><OneName text={of} /></code>;
@@ -44,7 +44,7 @@ function Page({ project, link }: { project: Project; link: string | undefined })
         <Title name="Review a pull request" className="font-sans text-xl font-bold tracking-normal">Review a pull request</Title>
       </div>
       {project.upstream ? (
-        <Asked key={link} project={project} link={link} />
+        <Asked project={project} link={link} />
       ) : (
         <p className="text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={href(["projects", project.id, "settings"])}>project settings</a> first.</p>
       )}
@@ -65,7 +65,7 @@ function Asked({ project, link }: { project: Project; link: string | undefined }
   return (
     <>
       <Which project={project} link={link} />
-      {link !== undefined && <Look project={project} link={link} looked={looked} look={look} again={again} />}
+      {link !== undefined && <Look key={link} project={project} link={link} looked={looked} look={look} again={again} />}
     </>
   );
 }
@@ -80,19 +80,22 @@ function Which({ project, link }: { project: Project; link: string | undefined }
   const pickable = (artifacts ?? []).filter((one) =>
     one.kindId === "orchard/pull-request" && one.link !== undefined
     && projectPullLink(one.link, upstream.host, upstream.repository) !== undefined
-    && one.link !== link);
+    && one.link !== link && !["merged", "closed"].includes(prState(one) ?? ""));
 
+  const at = (wanted: string) => href(["projects", project.id, "review"], { link: wanted });
   const open = (wanted: string) => {
     write(undefined);
-    go(href(["projects", project.id, "review"], { link: wanted }));
+    go(at(wanted));
     focusOn(FOUND);
   };
 
+  // Nobody tapped, so the focus stays in the field, where the owner may still be typing.
+  const matched = written === undefined || settled !== written ? undefined : projectPullLink(settled, upstream.host, upstream.repository);
   useEffect(() => {
-    if (written === undefined) return;
-    const matched = projectPullLink(settled, upstream.host, upstream.repository);
-    if (matched && matched !== link) open(matched);
-  }, [settled, written, link, upstream.host, upstream.repository]);
+    if (matched === undefined) return;
+    write(undefined);
+    if (matched !== link) go(at(matched), { replace: link !== undefined });
+  }, [matched]);
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
@@ -169,7 +172,10 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
   // Nobody knows whether it arrived, whatever GitHub says since. Only the very same can be sent again: another one would be a second review.
   const lost = sent && (unsure || repeats && change.busy) ? sent : undefined;
   const eligible = value && accounts?.find((a) => tooOpen(a, value.whose) === undefined && notReady(a) === undefined && a.budget !== "spent");
-  const selected = chosen ?? eligible?.id;
+  // The first one that fits stands there. It never becomes another one by itself, because the button names it.
+  const [first, setFirst] = useState<string>();
+  if (first === undefined && eligible) setFirst(eligible.id);
+  const selected = chosen ?? first;
   // Up here, so that what the owner read is still known after a refusal in between.
   const shown = useShown<Tapped>(value && accounts && { look: value.look, read: readOf(value), pause: pauseFor(project), accounts: accounts.map(terms) }, {
     look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, selected ?? ""),

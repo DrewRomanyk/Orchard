@@ -121,7 +121,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           {warnings.map((one) => <li key={one}><b><Inert text={one} /></b></li>)}
         </ul>
       )}
-      {!action.canBeUndone && <p className="text-sm font-semibold">This cannot be undone.</p>}
+      {(action.seenByOthers || !action.canBeUndone) && <p className="text-sm">{action.seenByOthers && "Others see it. "}{!action.canBeUndone && <b className="font-semibold">It cannot be undone.</b>}</p>}
       <Facts rows={[
         ...(afterwards !== undefined ? [["Effect", <Inert key="a" text={afterwards} />] as [string, ReactNode]] : []),
         ...(artifact.actsAs ? [["As", <Inert key="b" text={artifact.actsAs} />] as [string, ReactNode]] : []),
@@ -130,7 +130,6 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
       <More title="Details">{() => (
         <ul className="grid list-none gap-1 text-sm text-muted-foreground">
           <li>Target: <Inert text={artifact.title} />{artifact.version && <> <code>{versionSaid(artifact.version)}</code></>}</li>
-          <li>{action.seenByOthers ? "Visible to others." : "Only visible to you."}</li>
           {action.later && <li>{action.later.part !== undefined ? <>Tracked via “<Inert text={action.later.part} />”.</> : "Orchard checks back for the outcome."}</li>}
           {action.standsInFor && <li>Replaces “<Inert text={action.standsInFor} />”.</li>}
           {action.risk && <li><Inert text={action.risk} /></li>}
@@ -167,7 +166,7 @@ export function useEarly(itself: boolean): string | undefined {
   return early ? "Read it first." : undefined;
 }
 
-const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The extension" : by === "agent" ? "The worker" : "Someone");
+const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The artifact type" : by === "agent" ? "The worker" : "Someone");
 
 function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) {
   const change = useChange();
@@ -205,9 +204,10 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
 
 const SameAs = ({ draft }: { draft: ArtifactAction }) => (draft.sameAs === undefined ? null : <p className="note"><b>{whoProposed(draft)} wrote words that trigger “<Inert text={draft.sameAs} />”.</b></p>);
 
-/** Whether this draft is a plain comment/reply that can be edited inline and sent in one tap. */
-function inlineTextField(action: KindAction | undefined, draft: ArtifactAction): { textField: KindInput; entryField?: KindInput } | undefined {
-  if (!action || action.input.length === 0 || action.input.length > 2) return undefined;
+/** Whether this draft is only words that can be edited here and sent in one tap. What needs a warning, or does more than the card can show, gets the whole question. */
+function inlineTextField(action: KindAction | undefined, draft: ArtifactAction, artifact: Artifact): { textField: KindInput; entryField?: KindInput } | undefined {
+  if (!action || !action.canBeUndone || action.later || action.unsure || action.unprotected || action.standsInFor || action.fixed.length > 0 || notSo(action, artifact).length > 0) return undefined;
+  if ( action.input.length === 0 || action.input.length > 2) return undefined;
   const textFields = action.input.filter((one) => one.type.endsWith("text") && !one.entries.length);
   const entryFields = action.input.filter((one) => one.entries.length > 0);
   if (textFields.length !== 1 || textFields.length + entryFields.length !== action.input.length) return undefined;
@@ -216,13 +216,13 @@ function inlineTextField(action: KindAction | undefined, draft: ArtifactAction):
   return { textField: textFields[0]!, ...(entryField && { entryField }) };
 }
 
-/** Proposed reply or action from an agent. Replies can be edited inline and sent once. */
-export function Draft({ draft, artifact, kind, action, ask, tell }: {
-  draft: ArtifactAction; artifact: Artifact; kind: Kind | undefined; action: KindAction | undefined; ask: (question: Question) => void; tell: (came: string) => void;
+/** What somebody prepared and may not do themselves. It waits for the owner, so it is amber. A reply can be edited and sent right here. */
+export function Draft({ draft, artifact, kind, action, ask, tell, primary = true }: {
+  draft: ArtifactAction; artifact: Artifact; kind: Kind | undefined; action: KindAction | undefined; ask: (question: Question) => void; tell: (came: string) => void; primary?: boolean;
 }) {
-  const inline = kind && inlineTextField(action, draft);
+  const inline = kind && inlineTextField(action, draft, artifact);
   if (inline && action && kind) {
-    return <InlineDraft draft={draft} artifact={artifact} kind={kind} action={action} textField={inline.textField} entryField={inline.entryField} tell={tell} />;
+    return <InlineDraft draft={draft} artifact={artifact} kind={kind} action={action} textField={inline.textField} entryField={inline.entryField} tell={tell} primary={primary} />;
   }
   const [text, ...rest] = [...draft.input].sort((a, b) => Number(typeof b.value === "string") * String(b.value).length - Number(typeof a.value === "string") * String(a.value).length);
   const long = text && typeof text.value === "string" && action?.input.find((one) => one.name === text.name && !one.entries.length)?.type.endsWith("text") ? text : undefined;
@@ -237,7 +237,7 @@ export function Draft({ draft, artifact, kind, action, ask, tell }: {
       {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
       <SameAs draft={draft} />
       <div className="flex flex-wrap items-start gap-2.5">
-        {action && <Button onClick={() => ask({ action, input: draft.input, from: draft })}>Review and send…</Button>}
+        {action && <Button variant={primary ? "default" : "outline"} onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
         <Dismiss draft={draft} />
       </div>
     </section>
@@ -245,8 +245,8 @@ export function Draft({ draft, artifact, kind, action, ask, tell }: {
 }
 
 /** Inline editable reply card: edit the proposed words and tap Send reply once. */
-function InlineDraft({ draft, artifact, kind, action, textField, entryField, tell }: {
-  draft: ArtifactAction; artifact: Artifact; kind: Kind; action: KindAction; textField: KindInput; entryField?: KindInput | undefined; tell: (came: string) => void;
+function InlineDraft({ draft, artifact, kind, action, textField, entryField, tell, primary }: {
+  draft: ArtifactAction; artifact: Artifact; kind: Kind; action: KindAction; textField: KindInput; entryField?: KindInput | undefined; tell: (came: string) => void; primary: boolean;
 }) {
   const key = keyOf(artifact, { action, input: draft.input, from: draft });
   const [kept, keep] = useDraft<InputValue[]>(key);
@@ -271,7 +271,7 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
         </h3>
         <p className="text-sm text-muted-foreground">
           {draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} />
-          {artifact.actsAs && <> · as <Inert text={artifact.actsAs} /></>}
+          {artifact.actsAs && <> · goes out as <Inert text={artifact.actsAs} /></>}{action.seenByOthers && " · others see it"}
         </p>
       </div>
       {about && (
@@ -289,11 +289,11 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
         {(ids) => <Textarea {...ids} rows={3} value={textValue} readOnly={change.busy} onChange={(e) => setText(e.target.value)} />}
       </Field>
       <div className="flex flex-wrap items-start gap-2.5">
-        <Act change={change} shown={shown} off={off} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
+        <Act change={change} shown={shown} off={off} look={primary ? "go" : "plain"} sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
             action: action.name, input: sent, version: was.version, reading, shown: was.files, proposal: draft.id,
           }, {
-            say: became, sent: key,
+            say: became, sent: key, focus: "artifact",
             done: (ended) => { tell(became(ended)); },
           })}>{isReply ? "Send reply" : <Inert text={action.title} />}</Act>
         <Dismiss draft={draft} />

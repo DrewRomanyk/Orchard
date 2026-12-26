@@ -146,7 +146,7 @@ function Findings({ found, phase, commit }: { found: Finding[]; phase: Phase; co
   const changes = useRead(needsDiff ? paths.read.changes(phase.id, commit) : undefined).value;
   return (
     <section aria-label="Review findings" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
-      <h5 className="font-semibold">Findings ({found.length})</h5>
+      <h5 className="font-semibold">What the reviewer found ({found.length})</h5>
       <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2.5">
         {found.map((finding, i) => (
           <li key={i}><FindingCard finding={finding} changes={changes} /></li>

@@ -1,25 +1,58 @@
 import { useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Again, Artifact, Condition, InputLimit, InputValue, Kind, KindAction, KindChoice, KindField, RuleHere, Rules, SetRule, WhoMay } from "../api/types.ts";
+import type { Again, Artifact, AskedOutside, Condition, InputLimit, InputValue, Kind, KindAction, KindChoice, KindField, RuleHere, Rules, SetRule, WhoMay } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
+import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { AGAIN, alsoOrders, conditionSaid, counting, holds, partOf, ruleSaid, scopeWord, starts, valueSaid, whereWord, whoIn, whoWord, withWho, type Choosing, type Scope } from "../ui/kinds.ts";
-import { Act, Wait } from "../ui/parts.tsx";
+import { AGAIN, alsoOrders, conditionSaid, counting, holds, partOf, ruleSaid, scopeWord, standing, starts, valueSaid, whereWord, whoIn, whoWord, withWho, type Choosing, type Scope } from "../ui/kinds.ts";
+import { Act, Wait, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { requestSaid } from "../ui/asked.ts";
 import { LookThenYes } from "./Different.tsx";
 import { OneInput, valueOf } from "./KindInputs.tsx";
 
 interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId: string; taskId: string | undefined }
 
+/** Who may trigger one action, and what it waits for now. One line for the usual case, that only the owner may. */
+export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere | undefined; choose: () => void }) {
+  const conditions = here ? standing(here) : [];
+  // The request of this version that the rule goes on with, if there is one.
+  const asked = about.artifact.actions.find(({ action, request, version }) => action === about.action.name && request && request.tries.length > 0 && version === about.artifact.version)?.request;
+  if (!here || here.who === "owner") {
+    return <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">Only you. <button type="button" className="link min-h-6 touch:min-h-touch" aria-label={`Let somebody else: ${plain(about.action.title)}`} onClick={choose}>Let somebody else</button></p>;
+  }
+  return (
+    <div className="grid justify-items-start gap-1.5 border-l-3 border-primary pl-3 text-sm">
+      <p><Inert text={[here.says, alsoOrders(about.action, here.who)].filter(Boolean).join(" ")} /></p>
+      {here.rests ? <p className="text-muted-foreground">It rests: <Inert text={here.rests} /></p>
+        : conditions.length > 0 && (
+          <ul aria-label="What it waits for" className="flex list-none flex-wrap gap-x-3 gap-y-0.5">
+            {conditions.map(({ says, holds: does, now }) => <li key={says} className={does ? "text-muted-foreground" : "font-semibold"}><Sign holds={does} /> <Inert text={says} />{now !== undefined && <span className="font-normal"> (now: <Inert text={now} />)</span>}<span className="sr-only">{does ? ", so it is" : does === undefined ? ", not known" : ", not yet"}</span></li>)}
+          </ul>
+        )}
+      {!here.rests && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{asked ? <Going of={asked} /> : conditions.every(({ holds: does }) => does) ? "All of it is so." : "It acts as soon as that is so."}</p>}
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <StopHere here={here} {...about} />
+        <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>
+      </div>
+    </div>
+  );
+}
+
+/** Where a request stands, for whoever only looks at its rule. */
+function Going({ of: { tries, nextAt, ...request } }: { of: AskedOutside }) {
+  return <>It {requestSaid(request)}, <When at={request.since ?? tries.at(-1)!.at} />{tries.length > 1 && <>, as try {tries.length}</>}.{nextAt !== undefined && <> The next try comes <When at={nextAt} />.</>}</>;
+}
+
 const Sign = ({ holds: does }: { holds: boolean | undefined }) => <span aria-hidden="true">{does ? "✓" : does === undefined ? "?" : "○"}</span>;
 
 /** Stopping is an exception for this one: only the owner. It always works, and takes nothing from the others. */
-export function StopHere({ here, artifact, kind, action, projectId, taskId }: About & { here: RuleHere }) {
+function StopHere({ here, artifact, kind, action, projectId, taskId }: About & { here: RuleHere }) {
   const change = useChange();
   const rules = useRead(paths.read.rules(projectId)).value?.rules;
   const now = rules && counting(rules, { action: action.name, kindId: kind.id, artifactId: artifact.id, taskId });

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Becomes, DeclineWish, FinishPullRequest, LeavePullRequest, LeftBranch, LetRuleCount, Project, PullRequest, PutWishAway, SaidNo, Sends, SendPullRequest, SentPullRequest, Task, Wish, WishBy, WishToSend } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -18,6 +17,8 @@ import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { actsMore, actsThen, checkWord, count, list, short, withoutOf } from "../ui/words.ts";
 import { Rows, type Opens } from "./Artifacts.tsx";
 import { delivered } from "./Drop.tsx";
+import { prState } from "./pullRequestView.ts";
+import { PrBadge } from "./PullState.tsx";
 import { Files } from "./Files.tsx";
 
 const HEAD = "pull-request";
@@ -125,7 +126,15 @@ function No({ task, no: { id, at, rule, says } }: { task: Task; no: SaidNo }) {
 /** Whose words stand in the form, so that nobody takes them for Orchard’s. */
 function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy }: { task: Task; wish: WishToSend; own: () => void; busy: boolean }) {
   const words = ["title", "text"].filter((name) => gave.includes(name));
-  if (by === "rule") return problem ? <p className="note"><b>Project rule waiting for you:</b> <Inert text={problem} /></p> : null;
+  const decline = task.wish?.id === id && <Decline task={task} wish={id} />;
+  if (by === "rule") {
+    return (
+      <div className="note grid justify-items-start gap-2" role="group" aria-label="Requested pull request">
+        <p><b>{problem ? "Project rule waiting for you:" : "Your rule would open a pull request."}</b> {problem && <Inert text={problem} />}</p>
+        {decline}
+      </div>
+    );
+  }
   return (
     <div className="note grid justify-items-start gap-2" role="group" aria-label="Requested pull request">
       <p>
@@ -137,7 +146,7 @@ function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy }: { tas
       {problem && <p className="text-sm"><b>Project rule waiting for you:</b> <Inert text={problem} /></p>}
       <div className="flex flex-wrap items-center gap-2">
         {gave.length > 0 && <Button variant="outline" size="sm" aria-disabled={busy} onClick={() => { if (!busy) own(); }}>Use Orchard’s wording</Button>}
-        {task.wish?.id === id && <Decline task={task} wish={id} />}
+        {decline}
       </div>
     </div>
   );
@@ -207,9 +216,12 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   });
   const leave = () => { look(undefined); focusOn(HEAD); };
   if (value) return <Proposed task={task} of={value} shown={shown} leave={leave} canCancel={sent !== undefined} />;
-  if (!refusal) return <p className="text-sm text-muted-foreground" role="status" aria-busy="true">Checking GitHub…</p>;
+  // The form has it otherwise. Whatever GitHub says, the owner can read it and say no.
+  const wish = task.wish?.state === "asks" ? <Asked task={task} wish={task.wish} /> : null;
+  if (!refusal) return <>{wish}<p className="text-sm text-muted-foreground" role="status" aria-busy="true">Checking GitHub…</p></>;
   return (
     <>
+      {wish}
       <p className="note"><Inert text={refusal.message} /></p>
       <div className="btns">
         <Button variant="outline" aria-disabled={asking} onClick={() => { if (!asking) again(); }}>Try again</Button>
@@ -277,11 +289,10 @@ function Proposed({ task, of, shown, leave, canCancel }: { task: Task; of: PullR
         {onto ? <>Onto <b className="font-semibold text-foreground">#{onto}</b> in </> : null}
         <Name of={sends.repository} />
         {sends.host !== "github.com" && <> on <Inert text={sends.host} /></>}
-        {" · "}
-        <span className={sends.public ? "font-semibold text-foreground" : undefined}>{visibilityOf(sends)}</span>
-        {" · "}
-        <Inert text={sends.author} />
+        {" · "}{visibilityOf(sends)}{" · "}<Inert text={sends.author} />
       </p>
+      {sends.public && <p className="note"><b>Everybody can read this,</b> with your name and address.</p>}
+      {sends.internal && !sends.public && <p className="note"><b>Everybody in the company that owns it can read this.</b></p>}
       {instead && task.pullRequest?.state === "half" && <p className="note">Replaces the incomplete pull request.</p>}
       <Branches all={leaves} now />
       {wish && <Theirs task={task} wish={wish} own={takeOwn} busy={change.busy} />}
@@ -330,6 +341,7 @@ function Proposed({ task, of, shown, leave, canCancel }: { task: Task; of: PullR
       <Conflicts of={of} />
       <AutoRules of={becomes} />
       {of.create?.unsure && <p className="note"><b><Inert text={of.create.unsure} /></b></p>}
+      {customOpen && of.create && <p className="text-sm"><b><Inert text={of.create.title} />:</b> <Inert text={of.create.says} /> <span className="text-muted-foreground">({fromWord(customOpen, place)})</span></p>}
 
       <div className="flex flex-wrap items-start gap-2.5 pt-1">
         <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem ? "Change the title first." : seen(title) !== title && "Remove invisible characters from the title first."} late="Still contacting GitHub…" onAct={(was) =>
@@ -338,6 +350,7 @@ function Proposed({ task, of, shown, leave, canCancel }: { task: Task; of: PullR
           })}><span>{actionLabel}</span></Act>
         {canCancel && <Button variant="outline" onClick={leave}>Cancel</Button>}
       </div>
+      <p className="text-sm text-muted-foreground">Goes out as you on GitHub, where it can start programs with the repository’s secrets. {of.create?.risk ? <Inert text={of.create.risk} /> : "Mails about it cannot be taken back."}</p>
 
       <More title={`Details · ${count(fileCount, "file")}`}>{() => (
         <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
@@ -346,7 +359,7 @@ function Proposed({ task, of, shown, leave, canCancel }: { task: Task; of: PullR
             [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
             ...(sends.joined ? [["Merged base", <><Name of={sends.base} /> at <code>{short(sends.joined)}</code></>] as [string, ReactNode]] : []),
             ["Credit", <Inert text={sends.credit} />],
-            ...(customOpen && of.create ? [["Opened via", <><Inert text={of.create.title} /> — <Inert text={of.create.says} /> <span className="text-sm text-muted-foreground">({fromWord(customOpen, place)})</span></>] as [string, ReactNode]] : []),
+            ["Opened by", becomes?.opens ? <Inert text={becomes.title} /> : "GitHub’s program gh"],
           ]} />
           <Files changes={changes} closed />
         </div>
@@ -393,13 +406,6 @@ export function Unseen({ title, text, clear }: { title: string; text: string; cl
   );
 }
 
-const STATE_BADGE: Record<"draft" | "open" | "merged" | "closed", { label: string; className: string }> = {
-  draft: { label: "Draft", className: "bg-muted text-muted-foreground" },
-  open: { label: "Open", className: "bg-working-soft text-working" },
-  merged: { label: "Merged", className: "bg-done-soft text-done" },
-  closed: { label: "Closed", className: "bg-destructive-soft text-destructive" },
-};
-
 function Sent({ task, project, sent, result, may, looking, look }: Looking & { task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
@@ -413,8 +419,9 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
   const into = project && project.base !== sent.base ? "the project’s base branch" : <Name of={sent.base} />;
   const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
   const link = address ? <a className="font-semibold text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : <span className="font-semibold">{named}</span>;
-  const badgeKey = sent.stands === "merged" ? "merged" : sent.stands === "closed" ? "closed" : sent.draft ? "draft" : "open";
-  const badge = STATE_BADGE[badgeKey];
+  // What stands there now is the artifact's. Without one, a draft is what was sent, and somebody can have made it ready since.
+  const linked = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
+  const state = sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
 
   return (
     <>
@@ -422,7 +429,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {sent.state === "half" && <p><b>Did not finish.</b>{sent.onto && <> Commit for {link}.</>}{sent.letBe && " Dismissed."}</p>}
       {sent.state === "opened" && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", badge.className)}>{badge.label}</span>
+          {state && <PrBadge state={state} />}
           {link}
           <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} />{sent.allowedBy && " · by rule"}</span>
         </div>
@@ -431,14 +438,19 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {merged ? <p className="text-sm font-medium text-done">{own ? "Merged into " : "Earlier work merged into "}{into}.</p>
         : sent.state === "opened" && (
           <p className="text-sm text-muted-foreground empty:hidden">
-            {against ? <>Marked not merged in {into} — see below.</>
-              : sent.stands === "merged" ? <>Merged on GitHub — waiting for <Name of={sent.base} /> to update.</>
+            {against ? <>Marked as not merged in {into}{own && ", see below"}.</>
+              : sent.stands === "merged" ? <>GitHub says so, but Orchard has not found this work in <Name of={sent.base} /> yet.{own && " If it is in, say so below."}</>
               : sent.stands === "closed" ? "Closed without merging."
               : may && own && sent.changed ? "Updated on GitHub — merge with a merge commit so Orchard detects it." : null}
           </p>
         )}
       {(!merged || !own) && sent.state !== "sending" && <Since task={task} sent={sent} result={result} />}
-      {sent.wish && <Decline task={task} wish={sent.wish} />}
+      {sent.wish && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Decline task={task} wish={sent.wish} />
+          <p className="text-sm text-muted-foreground">Stops it before it is open. Its branch can stay on GitHub.</p>
+        </div>
+      )}
       <Branches all={sent.left} now={false} />
       {next && project && (
         <div className="pt-1">
@@ -488,7 +500,7 @@ function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; resu
   if (task.stage === "dropped") {
     return <p className="text-sm text-muted-foreground">Task dropped. {half ? "Nothing further will be sent." : sent.stands === "open" && "Close it on GitHub if it should not be merged."}</p>;
   }
-  if (result === undefined) return <p className="text-sm text-muted-foreground">Work continues — this pull request holds the earlier result.</p>;
+  if (result === undefined) return <p className="text-sm text-muted-foreground">Work continues. {half ? "What is accepted next can be sent then." : "This pull request holds the earlier result."}</p>;
   if (result !== sent.resultId) return <p className="text-sm text-muted-foreground">Newer result accepted.{half ? " This attempt will not continue."
     : sent.stands === "open" && sent.changed ? " Close this pull request on GitHub before opening a new one." : ""}</p>;
   return null;

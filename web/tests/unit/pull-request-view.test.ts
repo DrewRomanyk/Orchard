@@ -79,15 +79,15 @@ test("prState and prNextStep separate optional check failures, reviewer waits, a
 
   const draft = prArtifact({ state: "open", draft: true, base: "main" });
   assert.equal(prState(draft), "draft");
-  assert.equal(prNextStep(draft, undefined), "Draft — mark ready for review when done.");
+  assert.equal(prNextStep(draft, undefined), "Not ready for review yet.");
 
   const merged = prArtifact({ state: "merged", base: "next" });
   assert.equal(prState(merged), "merged");
-  assert.equal(prNextStep(merged, undefined), "Merged into next.");
+  assert.equal(prNextStep(merged, undefined), "Into next.");
 
   const closed = prArtifact({ state: "closed" });
   assert.equal(prState(closed), "closed");
-  assert.equal(prNextStep(closed, undefined), "Closed without merging.");
+  assert.equal(prNextStep(closed, undefined), "Not merged.");
 
   const mixed = prArtifact(
     { state: "open", draft: false, checks: "failed", review: "approved", asked_without_approval: 1, open_conversations: 0, merge: "ready_without_all_checks", base: "main" },
@@ -108,7 +108,21 @@ test("prState and prNextStep separate optional check failures, reviewer waits, a
     undefined,
     [{ id: "a1", artifactId: "p1", artifact: "PR", action: "merge", title: "Merge with the bot", input: [], changes: "", protects: "", version: "v1", state: "asked", by: "owner", at: "2026-12-26T00:00:00Z", seenByOthers: true, canBeUndone: false, request: { state: "running", also: [], tries: [{ actionId: "a1", at: "2026-12-26T00:00:00Z", state: "running" }] } }],
   );
-  assert.equal(prNextStep(waitingBot, undefined), "Waiting for Merge with the bot.");
+  assert.equal(prNextStep(waitingBot, undefined), "Waiting for “Merge with the bot” to happen.");
+});
+
+test("the line of a pull request never says more than what was read", () => {
+  const says = (fields: Parameters<typeof prArtifact>[0], data?: object) => { const one = prArtifact({ state: "open", draft: false, base: "main", ...fields }, data); return prNextStep(one, parsePrData(one.data)); };
+  // A check that is missing does not run, and a list that is not whole is not counted.
+  assert.equal(says({}, { checks: [{ name: "CI", state: "missing", required: true }] }), "1 required check did not start.");
+  assert.equal(says({ checks: "failed" }, { checks: [{ name: "CI", state: "failed", required: true }], cut: ["checks"] }), "A check failed.");
+  // Not every check passed, and nobody read which.
+  assert.equal(says({ merge: "ready_without_all_checks" }), undefined);
+  assert.equal(says({ merge: "not_allowed_yet" }), undefined);
+  assert.equal(says({ merge: "ready" }), "Ready to merge into main.");
+  assert.equal(parsePrData("null"), undefined);
+  assert.equal(parsePrData("[]"), undefined);
+  assert.deepEqual(parsePrData('{"checks":[null,{"name":1}],"unapproved":[2,"jo"],"queue":null}'), { checks: [], reviews: [], awaited: [], unapproved: ["jo"], cut: [] });
 });
 
 test("flagSummary shows live share and delta when known, and omits unknown state", () => {
@@ -236,7 +250,7 @@ test("screens 13, 14, and 15 render calmly with real mock data and zero broken v
   assert.match(prFormText, /Open pull request/);
   assert.match(prFormText, /tide\/timer · Private · Drew/);
   assert.match(prFormHtml, /value="next"/);
-  assert.doesNotMatch(prFormText, /No file conflicts|With this tap it leaves your computer|Mails about it cannot be taken back/);
+  assert.doesNotMatch(prFormText, /No file conflicts|With this tap it leaves your computer|Everybody can read this/);
   assert.doesNotMatch(prFormHtml, /undefined|NaN|\[object/);
 
   // Screen 15: ArtifactView (PR & Flag)
@@ -260,6 +274,5 @@ test("screens 13, 14, and 15 render calmly with real mock data and zero broken v
     [paths.read.artifact("art-flag"), paths.read.kinds],
     { ...baseAnswers, [paths.read.artifact("art-flag")]: flagArt });
   assert.match(textOf(flagHtml), /15% live · up from 5%/);
-  assert.doesNotMatch(textOf(flagHtml), /How it is now/);
   assert.doesNotMatch(flagHtml, /undefined|NaN|\[object/);
 });

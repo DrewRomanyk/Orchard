@@ -109,6 +109,9 @@ function Prepared({ task, phase, result, review, draft }: { task: Task; phase: P
   );
 }
 
+/** The Host begins each finding with its weight and place, which stand above the code already. */
+const withoutPlace = (read: string) => (read.includes("\n\n") ? read.slice(read.indexOf("\n\n") + 2) : read);
+
 function removePart(text: string, part: string): string {
   const wrapped = `\n\n${text}\n\n`;
   const target = `\n\n${part}\n\n`;
@@ -137,11 +140,9 @@ function Text({ of, result, changes, review, draft }: { of: ReviewText; result: 
   const hidden = seen(text) !== text;
   return (
     <>
-      {theirs && (
-        <p className="note">
-          <b>From a fork by {review.author === undefined ? "a deleted account" : <Inert text={review.author} />}.</b> Choose the comments you stand behind before copying.
-        </p>
-      )}
+      <p className="text-sm text-muted-foreground">
+        A model wrote these after reading what {review.author === undefined ? "somebody else" : <Inert text={review.author} />} wrote.{theirs && <> <b className="font-semibold text-foreground">It comes from a fork, so nothing is chosen for you.</b></>}
+      </p>
       {comments.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3" aria-label="Review comments">
           {comments.map((item) => {
@@ -152,7 +153,7 @@ function Text({ of, result, changes, review, draft }: { of: ReviewText; result: 
             if (item.kind === "finding") {
               return (
                 <li key={item.index}>
-                  <FindingCard finding={item.finding} changes={changes} action={include} body={<Doc text={item.part.read} top={5} />} />
+                  <FindingCard finding={item.finding} changes={changes} action={include} body={<Doc text={withoutPlace(item.part.read)} top={5} />} />
                 </li>
               );
             }

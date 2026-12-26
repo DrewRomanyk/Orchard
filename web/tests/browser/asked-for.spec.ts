@@ -73,6 +73,14 @@ test("the owner says no, and reads why one waits or is out of date", async ({ pa
   mock.asks(task, {}, { by: "rule", problem: "No check ran on it." });
   await expect(card(page)).toContainText("Project rule waiting for you: No check ran on it.");
   await expect(card(page).getByRole("button", { name: "Use Orchard’s wording" })).toHaveCount(0);
+  // They can say no to their own rule too, also while GitHub does not answer.
+  await expect(asked(page).getByRole("button", { name: "Decline" })).toBeVisible();
+  mock.wouldSend = "GitHub did not answer.";
+  await page.reload();
+  await expect(card(page)).toContainText("GitHub did not answer.");
+  await expect(asked(page).getByRole("button", { name: "Decline" })).toBeVisible();
+  mock.wouldSend = {};
+  await page.reload();
   mock.asks(task, WORDS, { by: "lead", state: "old", problem: "Somebody worked on it since." });
   await expect(asked(page)).toContainText("The Lead requested a pull request.");
   await expect(asked(page)).toContainText("Out of date. Somebody worked on it since.");
@@ -129,6 +137,7 @@ test("the owner stops one that a rule is just sending", async ({ page, orchard }
   await expect(card(page).getByRole("button", { name: "Decline" })).toHaveCount(0);
   Object.assign(task.pullRequest!, { allowedBy: "Orchard opens a pull request by itself.", wish: "wish-9" });
   mock.changed([task.id], [task.projectId]);
+  await expect(card(page)).toContainText("Stops it before it is open. Its branch can stay on GitHub.");
   await audit(page);
   await card(page).getByRole("button", { name: "Decline" }).click();
   await expect(card(page)).toContainText("You said no to it, so Orchard did not open it. The branch was sent to tide/timer, and no pull request for next has this commit.");
