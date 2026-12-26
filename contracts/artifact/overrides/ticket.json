@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "kind": "example/ticket",
+  "defaults": {
+    "settings": { "column_in_review": "Code Review", "column_done": "Shipped" },
+    "actions": {
+      "hand_to_review": { "title": "Hand to review", "does": "move", "with": { "to": "in_review" }, "who": { "may": "worker" } },
+      "delete": { "hide": true }
+    }
+  },
+  "places": {
+    "tickets.acme.example/SHOP": {
+      "settings": { "column_in_review": "QA" },
+      "fields": { "state": { "valueTitles": { "in_review": "with QA" } } }
+    }
+  }
+}

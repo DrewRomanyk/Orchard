@@ -90,9 +90,10 @@ words! {
     /// - `outdated`: it was not answered in time. `why` says what changed.
     /// - `running`: the kind's program was asked. Nobody can take that back.
     /// - `did`, `refused`: what the program said.
+    /// - `asked`: the program did its part, and what was asked for comes later or not at all.
     /// - `unsure`: nobody knows whether it happened. The owner has to settle it.
     /// - `did_not`: it was unsure, and there is proof that it did not happen.
-    enum ActionState { Asks, Declined, Outdated, Running, Did, Refused, Unsure, DidNot, }
+    enum ActionState { Asks, Declined, Outdated, Running, Asked, Did, Refused, Unsure, DidNot, }
     /// Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result.
     enum ActionBy { Owner, Agent, Lead, Kind, Rule, }
     /// Who may trigger an action without asking the owner. An agent that may not leaves a draft.
@@ -297,6 +298,8 @@ sent! {
         more: bool,
         /// The newest 100, the newest one first.
         news: Vec<ArtifactNews>,
+        /// What can be done here. For this artifact it counts instead of `Kind.actions`.
+        can: Vec<KindAction>,
         /// The newest 50, the newest one first.
         actions: Vec<ArtifactAction>,
         /// What counts for it now, for each action where the owner did not keep the choice.
@@ -419,7 +422,7 @@ sent! {
         id: Id,
         artifact_id: Id,
         artifact: String,
-        /// Its name in `Kind.actions`.
+        /// Its name in `Artifact.can`.
         action: String,
         title: String,
         input: Vec<InputValue>,

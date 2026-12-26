@@ -10,9 +10,10 @@ use std::{
 };
 
 use orchard_core::artifact::{
-    Condition, Entry, Event, Field, How, Input, Look, OWN_EVENTS, Reading, Signed, Test, Titled,
-    Type, VERSION, Value, ValueTitles, Values, When, check_input,
+    Condition, Entry, Event, Field, How, Input, Look, OWN_EVENTS, Of, Reading, Signed, Test,
+    Titled, Type, VERSION, Value, ValueTitles, Values, When, check_input,
 };
+pub use orchard_core::effective::Action as KindAction;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
@@ -129,27 +130,6 @@ pub struct KindEvent {
     pub event: Event,
     pub says: String,
     pub suggests: How,
-}
-
-#[derive(Clone, Debug)]
-pub struct KindAction {
-    pub name: String,
-    pub title: String,
-    pub says: String,
-    pub inputs: Vec<Input>,
-    pub changes: String,
-    pub protects: String,
-    pub risk: Option<String>,
-    pub did_it: bool,
-    pub seen_by_others: bool,
-    pub can_be_undone: bool,
-    pub suggests: Vec<Condition>,
-    /// They stand in every rule, whatever the owner chooses.
-    pub always: Vec<Condition>,
-    /// If one of them is known not to hold, the action cannot work. They allow nothing.
-    pub possible_if: Vec<Condition>,
-    /// The fields that it changes itself.
-    pub sets: Vec<String>,
 }
 
 pub fn load_kinds(folders: &[PathBuf]) -> Loaded<Kind> {
@@ -1362,7 +1342,7 @@ fn conditions(
             }
         };
         Ok(Condition {
-            field: one.field,
+            of: Of::Field(one.field),
             test,
         })
     };
