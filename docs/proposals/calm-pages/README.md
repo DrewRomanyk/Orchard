@@ -34,7 +34,7 @@
 - Only the signs of the tools have colors of their own.
 - Back and forward: only in the installed app.
 
-- **Sending the words makes the task.** No second yes: the Lead says which steps it takes, and "Design it first" changes that. The right to start still comes from the project.
+- **Sending the words makes no task yet.** The Lead answers with a list of new tasks and the steps of each, and one yes accepts it ([003](../../decisions/003-dispatch.md)).
 - **Only what goes outside has a Save:** a changed command such as `/ci go`. It is off until something changed, and saving sends nothing.
 - **Archive has no question, but Undo.** Delete wants the name typed, and never touches the repository.
 - A new workflow or check holds for new tasks. Work that has begun keeps its steps.

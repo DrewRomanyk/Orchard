@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, test, type Orchard } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
@@ -13,7 +13,7 @@ const died = (orchard: Orchard, id: string) => {
 
 test("the owner begins a thread, sees who pays, and reads the answer", async ({ page, orchard }) => {
   await orchard.open();
-  await (await sidebar(page)).getByRole("link", { name: "New thread" }).click();
+  await (await newThings(page)).getByRole("menuitem", { name: "Thread" }).click();
   await expect(page.locator("h1")).toHaveText("New thread");
   const send = page.getByRole("button", { name: "Send and start" });
   await expect(send).toHaveAttribute("aria-disabled", "true");
@@ -309,8 +309,6 @@ test("the first thread has no account before it, so the owner chooses one", asyn
   orchard.mock.world.threads.length = 0;
   await orchard.open("threads");
   await expect(page.getByText("None yet.")).toBeVisible();
-  await expect((await sidebar(page)).getByRole("link", { name: "All threads" })).toHaveCount(0);
-  await closeDrawer(page);
   await page.getByRole("main").getByRole("link", { name: "New thread" }).click();
   await page.getByLabel("What do you want to think over?").fill("One");
   await expect(page.getByText("Choose an account first.")).toBeVisible();

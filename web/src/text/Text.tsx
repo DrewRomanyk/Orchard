@@ -30,7 +30,7 @@ function LeadFace({ asks }: { asks: boolean }) {
     <svg viewBox="0 0 100 100" aria-hidden="true" data-lead={asks ? "asks" : "says"} className="size-7 shrink-0">
       <path fillRule="evenodd" d={`M35 34h30a27 27 0 0 1 27 27v4a27 27 0 0 1-27 27H35A27 27 0 0 1 8 65v-4A27 27 0 0 1 35 34Z${eyes}`} className="fill-[light-dark(#10593d,#dbfae4)]" />
       <path d="M46 28Q17 30 16 7Q43 4 46 28Z" className="fill-[light-dark(#40a26b,#55c987)]" />
-      {asks ? <circle cx="67" cy="16" r="13" className="fill-[light-dark(#b85f0c,#ffbb6e)]" /> : <path d="M53 28Q51 3 79 4Q79 27 53 28Z" className="fill-[light-dark(#40a26b,#55c987)]" />}
+      {asks ? <circle cx="67" cy="16" r="13" className="fill-needs-fill" /> : <path d="M53 28Q51 3 79 4Q79 27 53 28Z" className="fill-[light-dark(#40a26b,#55c987)]" />}
     </svg>
   );
 }

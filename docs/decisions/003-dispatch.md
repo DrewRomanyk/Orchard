@@ -102,7 +102,9 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
 ### The owner writes to the project Lead
 
-That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The page shows that account, and the tap carries it.
+That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The tap carries that account. A new task is such a message too, and the Lead answers it with a list of new tasks.
+
+**Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
 
 - **The right to start belongs to the tap, never to the message.** If the Lead is at work, the message waits. If that run fails, the message stays and starts nothing, whatever happens later, and the page says that it waits for a tap.
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.

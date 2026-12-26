@@ -57,7 +57,7 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const accounts = useAccounts().value;
   const artifact = params.get("artifact");
   // Without room beside the task it is a page of its own, at the same address.
-  if (!useWide(BESIDE) && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
+  if (!useBeside(params) && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (
@@ -67,8 +67,8 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   );
 }
 
-/** There is room for something beside the task. */
-const BESIDE = "(min-width: 67.5rem)";
+/** Whether there is room for something beside the task. A panel of the frame takes it. */
+const useBeside = (params: URLSearchParams) => useWide("(min-width: 67.5rem)") && !params.has("panel");
 
 /** The phase to open when the address names none: the first one that has not finished. */
 function likely(task: Task): Phase | undefined {
@@ -91,7 +91,7 @@ const named = (value: string | null) => (value !== null && Object.hasOwn(SHOWS, 
 function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
-  const wide = useWide(BESIDE);
+  const wide = useBeside(params);
   const phase = task.phaseDetails.find((p) => p.id === params.get("phase")) ?? likely(task);
   const second = named(params.get("beside"));
   // Without room beside the task, what stood there is a tab like the others.
@@ -168,7 +168,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   return (
     <div className={`grid min-h-dvh bg-background ${aside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="task grid min-w-0 font-sans grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 sm:px-6">
-        <Head task={task} project={project} accounts={accounts} />
+        <Head task={task} accounts={accounts} />
         <Phases task={task} chosen={phase?.id} choose={(id) => go(address({ phase: id, question: undefined, correct: undefined, of: undefined }), { replace: true })} />
         <Tabs value={tab ?? OVERVIEW} onValueChange={(next: Show | typeof OVERVIEW) => {
           if (next === OVERVIEW) return back(address({ ...moved, show: undefined }));

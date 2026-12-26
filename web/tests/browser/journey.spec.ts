@@ -255,7 +255,7 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
 
 test("a title or a design that is too long says so before the tap", async ({ page, orchard }) => {
   const long = (what: string, has: number, most: number) => `${what} has ${has} characters. At most ${most} are possible.`;
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   await page.getByRole("radio", { name: /Build and review/ }).check();
   const title = page.getByLabel("Title");
   const create = page.getByRole("button", { name: "Create task" });
@@ -640,7 +640,7 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
 });
 
 test("the outcome stays the same in a design that was edited, until the owner writes there", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   const design = page.getByLabel("Design", { exact: true });
   const outcome = page.getByLabel("Outcome");
   const edit = async (from: string, to: string) => design.fill((await design.inputValue()).replace(from, to));
@@ -669,7 +669,7 @@ test("the outcome stays the same in a design that was edited, until the owner wr
 });
 
 test("write a task from a workflow, then approve its first design", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Choose a workflow." })).toBeVisible();
   await page.getByLabel("Title").fill("Count what a run costs");
@@ -696,7 +696,7 @@ test("an account runs without a limit only when you say so", async ({ page, orch
 });
 
 const SCREENS = {
-  "lists and forms": ["", "work", "work?state=needs", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "accounts", "packs", "packs?open=example-tools-incidents/look-back+example-tools-incidents/skills/write-timeline", "nowhere"],
+  "lists and forms": ["", "work", "work?state=needs", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "projects/prj-orchard/write", "accounts", "packs", "packs?open=example-tools-incidents/look-back+example-tools-incidents/skills/write-timeline", "nowhere"],
   tasks: ["t-aside", "t-late", "t-drafts", "t-logs", "t-names", "t-pays"].map((t) => `tasks/${t}`),
   "more tasks": ["t-guide", "t-council", "t-index?phase=t-index-build&question=req-sort"].map((t) => `tasks/${t}`),
   "tabs of a task": [...["design", "changes", "checks", "log"].map((s) => `tasks/t-late?show=${s}`), "tasks/t-replay?show=design"],

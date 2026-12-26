@@ -7,7 +7,7 @@ export const isField = (one: Element | null): one is HTMLElement =>
   one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);
 
 /** What lies on top of the page and has the keyboard. One that is closing does not count any more. */
-const onTop = (): Element | undefined => [...document.querySelectorAll("[role=dialog][data-open], [role=menu][data-open]")].at(-1);
+export const onTop = (): Element | undefined => [...document.querySelectorAll("[role=dialog][data-open], [role=menu][data-open]")].at(-1);
 
 /** Whether the owner writes in another field by now than the one they were in. Nobody can see what they do in a panel's frame, so that counts too. */
 export const writesElsewhere = (from?: Element | null): boolean => {
@@ -30,6 +30,9 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
 
 /** Where the focus goes once nothing lies above the page and the place that had it is gone: to what came meanwhile, or to the title. */
 export const instead = (): HTMLElement | null => came() ?? title();
+
+/** Where the focus goes from something above the page that led to another page. That page can have taken it for a place of its own. */
+export const landed = (): HTMLElement | false | null => (document.activeElement?.closest("#main") ? false : instead());
 
 const title = () => document.querySelector<HTMLElement>("#main h1");
 

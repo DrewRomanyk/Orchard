@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { audit, expect, test } from "./orchard.ts";
+import { audit, expect, sidebar, test } from "./orchard.ts";
 
 const face = (said: Locator) => said.locator("[data-lead]");
 
@@ -25,10 +25,10 @@ test("the Lead's face stands beside its words, and its eyes are open only while 
 
 test("Orchard's sign keeps its colors with every theme, and each picture of it loads", async ({ page, orchard }) => {
   await orchard.open("settings");
-  const leaf = page.getByRole("link", { name: "Orchard", exact: true }).locator("svg path").first();
   const color = async () => {
-    if (test.info().project.name === "phone") await expect(leaf).toBeVisible();
-    return leaf.evaluate((one) => getComputedStyle(one).fill);
+    const fill = await (await sidebar(page)).getByRole("link", { name: "Orchard", exact: true }).locator("svg path").first().evaluate((one) => getComputedStyle(one).fill);
+    if (test.info().project.name === "phone") await page.keyboard.press("Escape");
+    return fill;
   };
   const before = await color();
   await page.getByRole("radio", { name: "Stone" }).check();

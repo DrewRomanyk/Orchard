@@ -1,25 +1,11 @@
 import type { ReactNode } from "react";
+import { cn } from "cn";
 import type { Thread } from "../api/types.ts";
+import { Talk } from "../components/icons.tsx";
 import type { State } from "./state.ts";
 
-// Drawn for Orchard on a field of 16 by 16. Filled and amber needs the owner. A ring does not. The shape
-// says the same as the color, and whoever uses one also writes the word.
-
-const MARK: Partial<Record<State | "complete", string>> = {
-  complete: "m5.2 8.2 2 2 3.7-4.1",
-  question: "M6 6.3a2 2 0 1 1 2.7 1.9c-.5.2-.7.5-.7 1M8 11.6v.1",
-  result: "M8 4.6v4.6M5.8 7.4 8 9.6l2.2-2.2M5.6 11.6h4.8",
-  approve_design: "M5.5 6h5M5.5 8.2h5M5.5 10.4h3",
-  stopped: "M8 4.3v4.5M8 11.4v.1",
-  unseen: "M8 4.3v4.5M8 11.4v.1",
-  branch: "M8 4.3v4.5M8 11.4v.1",
-  pull_request: "M8 4.3v4.5M8 11.4v.1",
-  wish: "M5 8.2h5.4M8.2 5.8l2.4 2.4-2.4 2.4",
-  action: "M5 8.2h5.4M8.2 5.8l2.4 2.4-2.4 2.4",
-  news: "M5 5.4h6v4.4H8.2L6.4 11.4V9.8H5z",
-  continue: "M6.5 5.8v4.4M9.5 5.8v4.4",
-  start: "M6.8 5.4 10.4 8l-3.6 2.6z",
-};
+// Drawn for Orchard on a field of 16 by 16. The filled amber one needs the owner, whatever for. A ring does not.
+// The shape says the same as the color, and whoever uses one also writes the word.
 
 const ring = (more: Record<string, string> = {}): ReactNode => <circle cx="8" cy="8" r="6" strokeWidth="1.6" {...more} />;
 
@@ -33,10 +19,10 @@ const RING: Partial<Record<State | "complete", [color: string, shape: ReactNode]
 
 /** `complete` is an initiative that asks whether it is. */
 export function Glyph({ state }: { state: State | "complete" }) {
-  const [color, shape] = RING[state] ?? ["text-needs-mark", (
+  const [color, shape] = RING[state] ?? ["text-needs", (
     <>
-      <circle cx="8" cy="8" r="7" fill="currentColor" stroke="none" />
-      <path d={MARK[state]} className="stroke-background" strokeWidth="1.7" />
+      <circle cx="8" cy="8" r="6.9" className="fill-needs-fill" strokeWidth="1" />
+      <path d="M8 4.3v4.5M8 11.4v.1" className="stroke-needs-foreground" strokeWidth="1.8" />
     </>
   )];
   return (
@@ -46,10 +32,20 @@ export function Glyph({ state }: { state: State | "complete" }) {
   );
 }
 
-/** Only what waits or is at work has a sign. The names of the others stay in line. */
+/** What something is at, in words beside its sign. */
+export const Sign = ({ state, children }: { state: State | "complete"; children: ReactNode }) => (
+  <span className={`flex gap-1.5 leading-5 font-semibold ${state in RING ? "" : "text-needs"}`}>
+    <span className="flex h-5 items-center"><Glyph state={state} /></span><span>{children}</span>
+  </span>
+);
+
+/** Only what waits or is at work has a sign of a state. */
 export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread, "status" | "waits"> }) {
-  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <span className="size-4 shrink-0" />;
+  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <Talk className="size-4 shrink-0 text-muted-foreground" />;
 }
+
+/** How many things need the owner. */
+export const NeedsNumber = ({ n, className }: { n: number; className?: string }) => <span className={cn("min-w-4.5 rounded-full border border-needs bg-needs-fill px-1 text-center text-xs leading-4 font-bold text-needs-foreground", className)}>{n}</span>;
 
 const LEAF = "M45 6C26 6 9 16 9 31C9 40 15 45 23 45C36 45 44 28 45 6Z";
 

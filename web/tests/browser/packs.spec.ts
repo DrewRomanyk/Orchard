@@ -82,7 +82,7 @@ test("a pack from a folder of the owner is never called Orchard's", async ({ pag
 });
 
 test("a new task says which pack a workflow is from", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   await expect(page.getByRole("radio", { name: /^Look back at an incident/ })).toHaveAccessibleName(/Pack: example-tools-incidents, not Orchard’s own$/);
   await expect(page.getByRole("radio", { name: /^Build and review/ })).toHaveAccessibleName(/Pack: engineering$/);
 });

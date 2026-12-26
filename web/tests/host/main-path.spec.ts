@@ -21,6 +21,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
   await page.goBack();
   await page.getByRole("main").getByRole("link", { name: "New task" }).click();
+  await page.getByRole("link", { name: "Write it myself" }).click();
 
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");

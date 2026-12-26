@@ -74,6 +74,8 @@ export function inWords(task: TaskSummary, state: State, about: InboxItem[]): st
 /** The phases that the inbox says need the owner. */
 export const needing = (about: InboxItem[]): Set<string | undefined> => new Set(about.filter((item) => item.section === "needs_you").map((item) => item.phaseId));
 
+export const phaseWordColor = ({ id }: { id: string }, needs: Set<string | undefined>): string => (needs.has(id) ? "text-needs" : "text-muted-foreground");
+
 /** The color of a phase's piece in a row of phases. Whoever uses it also writes the word. */
 export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
-  (needs.has(id) ? "bg-needs-mark" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");
+  (needs.has(id) ? "bg-needs" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");

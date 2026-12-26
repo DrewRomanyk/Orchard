@@ -88,7 +88,7 @@ export function DesignView({ task, project, projectUnread, accounts, revision, s
           <p className="text-lg font-semibold"><Inert text={design.title} /></p>
           <p className="text-sm text-muted-foreground">
             {approved ? <b className="font-semibold text-done">Approved r{shown}</b>
-              : <b className={`font-semibold ${isLatest ? "text-needs" : ""}`}>r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
+              : <b className="font-semibold">r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
             {approved ? <> by <Inert text={publication.by} />, <When at={publication.at} /></> : written && (
               // The owner made the task, so the revision is theirs. That does not say who wrote it.
               shown === 1 && task.draftedBy !== undefined
@@ -119,7 +119,7 @@ export function DesignView({ task, project, projectUnread, accounts, revision, s
         </p>
       )}
       {isLatest && !approved && edit && edit.protectedSections.length + edit.otherSections.length > 0 && (
-        <p className={edit.protectedSections.length ? "note needs" : "text-sm text-muted-foreground"}>
+        <p className={edit.protectedSections.length ? "note" : "text-sm text-muted-foreground"}>
           {edit.protectedSections.length > 0 && (
             <><b>{edit.protectedSections.length === 1 ? "A protected section" : "Protected sections"} changed: <Inert text={list(edit.protectedSections)} />.</b> Read the change closely. It alters what you agreed to. </>
           )}

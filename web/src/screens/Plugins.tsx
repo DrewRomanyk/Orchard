@@ -198,7 +198,7 @@ function Room({ room: { command, readable, servers, warnings } }: { room: Closed
           </ul>
         )],
       ]} />
-      {warnings.map((one) => <p key={one} className="max-w-none rounded-md border border-needs-mark px-3 py-2.5"><Inert text={one} /></p>)}
+      {warnings.map((one) => <p key={one} className="max-w-none rounded-md border border-input px-3 py-2.5"><Inert text={one} /></p>)}
     </section>
   );
 }
@@ -206,7 +206,7 @@ function Room({ room: { command, readable, servers, warnings } }: { room: Closed
 /** In full size, wherever the owner lets an agent of a plugin work. */
 export function FullAccess({ reach }: { reach: string }) {
   // Nothing works on an account whose yes the owner took back.
-  return reach !== "" && <p className="max-w-none rounded-md border border-needs-mark px-3 py-2.5 font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
+  return reach !== "" && <p className="max-w-none rounded-md border border-input px-3 py-2.5 font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
 }
 
 function Confirm({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }) {
