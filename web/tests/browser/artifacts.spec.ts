@@ -305,8 +305,9 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
 
 test("updates of an artifact that is called like its task do not say the name twice or say news", async ({ page, orchard }) => {
   await orchard.open("");
-  await expect(page.getByRole("link", { name: "Update from outside Show who pays before every start", exact: true })).toBeVisible();
-  await expect(page.getByText(/News/i)).toHaveCount(0);
+  const updates = page.getByRole("row").filter({ hasText: "Update from outside" });
+  await expect(updates.getByRole("link", { name: "Updates: Show who pays before every start", exact: true })).toBeVisible();
+  await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });
 
 test("words of others wait until the owner sends them on", async ({ page, orchard }) => {

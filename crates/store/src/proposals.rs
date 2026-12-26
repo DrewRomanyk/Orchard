@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     AccountKind, RoutePolicy,
     point::{Point, Reading},
+    priority::Priority,
     wait::{Other, Step, Wait, check},
 };
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ use crate::{
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
+    home::rank,
     initiatives::Found,
     leads::may_act,
     projects::{kind_name, kind_named},
@@ -47,6 +49,9 @@ pub struct Line {
     /// The thread that it comes from. A list from before there were threads names none.
     #[serde(default)]
     pub thread: Option<String>,
+    /// By its name. A list from before there were priorities says none.
+    #[serde(default)]
+    pub priority: Option<String>,
     pub waits: Vec<LineWait>,
     pub design: String,
     /// The tap approves the design too. Otherwise it stays a draft.
@@ -233,6 +238,7 @@ pub struct OpenList {
     /// See [`ProposalView::message`], by its number.
     pub message: Option<i64>,
     pub number: i64,
+    pub at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -554,8 +560,9 @@ impl Store {
 
     /// Each one that is open, oldest first.
     pub async fn open_proposals(&self, space: &str) -> Result<Vec<OpenList>> {
-        let open: Vec<(String, Option<i64>, i64)> = sqlx::query_as(
-            "SELECT project, message, max(number) AS newest FROM proposals WHERE space=?1
+        // SQLite takes the other columns from the row with the highest number.
+        let open: Vec<(String, Option<i64>, i64, String)> = sqlx::query_as(
+            "SELECT project, message, max(number) AS newest, at FROM proposals WHERE space=?1
             GROUP BY project, message
             HAVING newest NOT IN (SELECT number FROM proposal_decisions WHERE space=?1)
             ORDER BY newest",
@@ -563,11 +570,14 @@ impl Store {
         .bind(space)
         .fetch_all(&self.0)
         .await?;
-        let open = open.into_iter().map(|(project, message, number)| OpenList {
-            project,
-            message,
-            number,
-        });
+        let open = open
+            .into_iter()
+            .map(|(project, message, number, at)| OpenList {
+                project,
+                message,
+                number,
+                at,
+            });
         Ok(open.collect())
     }
 }
@@ -815,8 +825,12 @@ async fn create(
             .bind(&made.0)
             .bind(&shown.project)
             .bind(initiative)
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
+    }
+    let priority = line.priority.as_deref().and_then(Priority::named);
+    if priority.is_some() {
+        rank(tx, space, &made.0, &shown.project, priority).await?;
     }
     Ok(made)
 }

@@ -1,4 +1,4 @@
-import { expect, sidebar, test } from "./orchard.ts";
+import { expect, needsYou, sidebar, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 type Address = [address: string, heading: string, place: string | undefined];
@@ -56,16 +56,16 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/prj-orchard/settings", "Settings of Orchard", "Orchard"],
   ],
   "with a name for what needs you": [
-    ["#/needs-you", "8 things need you", "Needs you"],
+    ["#/needs-you", "Home", "Home"],
     ["#/projects/prj-orchard", "Orchard", "Orchard"],
     ["#/tasks/t-late", "Refuse late saves from a stopped worker", "Refuse late saves"],
     ["#/nowhere", "There is nothing at this address", undefined],
     ["#/tasks", "There is nothing at this address", undefined],
   ],
   "from before the page had a router": [
-    ["", "8 things need you", "Needs you"],
-    ["#/", "8 things need you", "Needs you"],
-    ["#/inbox", "8 things need you", "Needs you"],
+    ["", "Home", "Home"],
+    ["#/", "Home", "Home"],
+    ["#/inbox", "Home", "Home"],
     ["#projects", "Projects", "Settings"],
     ["#/projects/", "Projects", "Settings"],
     ["#/projects/new", "Add a project", undefined],
@@ -95,9 +95,9 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
 }
 
 test("back and forward go through a project, a task and what needs you", async ({ page, orchard }) => {
-  await orchard.open("needs-you");
+  await orchard.open("home");
   const title = page.getByRole("heading", { level: 1 });
-  const way: [address: string, heading: string][] = [["#/needs-you", "8 things need you"]];
+  const way: [address: string, heading: string][] = [["#/home", "Home"]];
   const step = async (address: string, heading: string) => {
     way.push([address, heading]);
     await expect(title).toHaveText(heading);
@@ -114,8 +114,8 @@ test("back and forward go through a project, a task and what needs you", async (
   await step("#/projects/prj-orchard", "Orchard");
   await page.getByRole("main").getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
   await step("#/tasks/t-late", "Refuse late saves from a stopped worker");
-  await (await sidebar(page)).getByRole("link", { name: "Needs you" }).click();
-  await step("#/needs-you", "8 things need you");
+  await (await sidebar(page)).getByRole("link", { name: /^Home/ }).click();
+  await step("#/home", "Home");
 
   for (const [address, heading] of way.slice(0, -1).reverse()) {
     await page.goBack();
@@ -153,7 +153,7 @@ test("a code opened later is gone from the address before the page is drawn for 
     new MutationObserver(() => seen.push(document.querySelector("h1")?.textContent ?? "")).observe(document.body, { subtree: true, childList: true });
   });
   await page.goto(`${orchard.url}#code=a-code-that-is-over`);
-  await expect(page.locator("h1")).toHaveText("8 things need you");
+  await needsYou(page, 8);
   expect(page.url()).toBe(orchard.url);
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).not.toContain("There is nothing at this address");
   await page.goBack();
@@ -203,7 +203,7 @@ test("opening another phase leaves the page where it is", async ({ page, orchard
 
 test("a query before the # changes nothing", async ({ page, orchard }) => {
   await page.goto(`${orchard.url}?show=log#code=${orchard.mock.code}`);
-  await expect(page.locator("h1")).toHaveText("8 things need you");
+  await needsYou(page, 8);
   expect(page.url()).toBe(orchard.url);
 
   const asked: string[] = [];
@@ -230,7 +230,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
 });
 
 for (const [where, address, heading] of [
-  ["a project", "#/projects/prj-orchard", "Orchard"], ["the accounts", "#/accounts", "Accounts"], ["a new sign-in link", undefined, "8 things need you"],
+  ["a project", "#/projects/prj-orchard", "Orchard"], ["the accounts", "#/accounts", "Accounts"], ["a new sign-in link", undefined, "Home"],
 ] as const) {
   test(`signing in again opens ${where} and not the task from before`, async ({ page, orchard }) => {
     await orchard.open("tasks/t-late");
@@ -264,7 +264,7 @@ for (const [where, address, heading] of [
 test("what is not there has a heading, a way back, and no form", async ({ page, orchard }) => {
   await orchard.open();
   const title = page.locator("h1");
-  const wayBack = page.getByRole("main").getByRole("link", { name: "Go to what needs you" });
+  const wayBack = page.getByRole("main").getByRole("link", { name: "Go to Home" });
   for (const [address, heading] of [
     ["#/projects/gone/new", "This project does not exist"], ["#/projects/gone", "This project does not exist"],
     ["#/tasks/gone", "This task does not exist"], ["#/gone", "There is nothing at this address"],
@@ -274,7 +274,7 @@ test("what is not there has a heading, a way back, and no form", async ({ page, 
     await expect(title).toBeFocused();
     await expect(page.getByRole("textbox")).toHaveCount(0);
     await wayBack.click();
-    await expect(title).toHaveText("8 things need you");
+    await expect(title).toHaveText("Home");
   }
   const asked: string[] = [];
   page.on("request", (request) => asked.push(request.url()));
@@ -282,7 +282,7 @@ test("what is not there has a heading, a way back, and no form", async ({ page, 
     await page.goto(orchard.url + address);
     await expect(title).toHaveText("There is nothing at this address");
     await wayBack.click();
-    await expect(title).toHaveText("8 things need you");
+    await expect(title).toHaveText("Home");
   }
   expect(asked.filter((url) => url.includes("xxx"))).toEqual([]);
 });

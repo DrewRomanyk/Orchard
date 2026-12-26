@@ -32,6 +32,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 |---|---|---|
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
+| `POST /api/projects/:id/priority` | `was` | `priority` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
@@ -107,12 +108,16 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/readers/:id/drafts` | `choice` | `allow` |
 | `POST /api/drafts/:id/opened` | | |
 | `POST /api/drafts/:id/throw-away` | | |
+| `POST /api/inbox/sorted` | | `sorted` |
+| `POST /api/inbox/looked-at` | | `questions`, and the Lead has to have answered each of them |
 | `POST /api/accounts/:id/ask` | | |
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |
+| `POST /api/initiatives/:id/priority` | `was` | `priority` |
 | `POST /api/tasks/:id/initiative` | `was` | `initiativeId` |
+| `POST /api/tasks/:id/priority` | `was` | `priority` |
 | `POST /api/tasks/:id/waits` | `version` | `flag` `waits` |
 | `POST /api/tasks/:id/points` | `resultId` `flag` `newest` | `point` `reached` `note` |
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |

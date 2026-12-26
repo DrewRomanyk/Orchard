@@ -47,6 +47,10 @@ name = "connected-tool"
 path = "../../journeys/connected-tool.rs"
 
 [[test]]
+name = "first-things-first"
+path = "../../journeys/first-things-first.rs"
+
+[[test]]
 name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
 

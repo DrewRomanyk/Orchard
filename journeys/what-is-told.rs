@@ -1633,6 +1633,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         Value::Bool(yes) => vec![json!(!yes)],
         // Leaving it out says that the page showed none.
         Value::String(text) if text == "not_set" => vec![json!("left")],
+        Value::String(text) if text == "high" => vec![json!("low"), Value::Null],
         // Without the draft the owner does it on their own, and the draft goes on waiting. Without the
         // unsure one they do not try it again, and are told that nobody knows.
         Value::String(text) if ["proposal", "againOf"].contains(&field) => {
@@ -2355,6 +2356,26 @@ fn end_work(taps: &mut Taps, project: &str, task: &str) {
     let back = taps.tap("POST /api/tasks/:id/take-up", &path, &up);
     assert_eq!(back["stage"], "open");
     assert_eq!(orchard.get(&it)["state"], "under_way");
+
+    for (route, path) in [
+        ("POST /api/projects/:id/priority", project.to_owned()),
+        ("POST /api/initiatives/:id/priority", it),
+        ("POST /api/tasks/:id/priority", format!("/api/tasks/{task}")),
+    ] {
+        let path = format!("{path}/priority");
+        orchard.tap(&path, &json!({ "priority": "high" }));
+        let said = taps.tap(
+            route,
+            &path,
+            &json!({ "was": "high", "priority": "urgent" }),
+        );
+        assert_eq!(said["priority"]["level"], "urgent", "{said:#}");
+    }
+    let sorted = json!({ "sorted": "oldest" });
+    let inbox = taps.tap("POST /api/inbox/sorted", "/api/inbox/sorted", &sorted);
+    assert_eq!(inbox["sorted"], "oldest");
+    let none = json!({ "questions": [] });
+    taps.tap("POST /api/inbox/looked-at", "/api/inbox/looked-at", &none);
 }
 
 /// The table in `docs/decisions/005-join.md` says what each tap is compared with. Here each of

@@ -3,9 +3,11 @@ import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
 import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
+import { useWalk } from "./frame/lines.ts";
 import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
 import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { TopBar, Where } from "./frame/TopBar.tsx";
+import { Walk } from "./frame/Walk.tsx";
 import { whereIs } from "./frame/where.ts";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
@@ -70,6 +72,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const room = useRoomForPanel();
   usePanelFocus(panel?.at, place, room);
   const frame = { work, here, onSearch: search };
+  const walk = useWalk() && <Walk />;
 
   return (
     <VoiceContext value={voice}>
@@ -87,9 +90,10 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           <Offline />
           <Old />
           <Demo />
+          {!panel && walk && <div className="sticky top-(--bar) z-2 flex justify-end border-b border-border bg-background px-4 py-1.5 font-sans">{walk}</div>}
           <main id="main" tabIndex={-1}>{children}</main>
         </div>
-        {panel && room && <SidePanel panel={panel} />}
+        {panel && room && <SidePanel panel={panel} walk={walk} />}
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <div className="warning"><Place id={FRAME} /></div>
@@ -103,7 +107,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
 
 /** Which row of the sidebar an address belongs to. */
 function placeOf([first = "", id, more]: string[]): Here {
-  if (["", "inbox", "needs-you"].includes(first)) return { page: "needs-you" };
+  if (["", "home", "inbox", "needs-you", "answers"].includes(first)) return { page: "home" };
   if (first === "tasks") return { page: "tasks", task: id };
   if (first === "initiatives") return { page: "initiatives", initiative: id };
   if (first === "threads") return id === undefined ? { page: "threads" } : id === "new" ? { page: "new-thread" } : { page: "thread", thread: id };

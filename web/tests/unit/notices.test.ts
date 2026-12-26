@@ -10,7 +10,7 @@ const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem =>
 });
 const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf({ items: [inInbox(requestId, more)], leads: [], proposals: [], drafts: [], asks: [], threads: [], kinds: [] }, [], [])[0]!;
 const initiative = (state: InitiativeSummary["state"], id = "i-1"): InitiativeSummary =>
-  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [] });
+  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [], priority: { level: "normal", from: "nobody" } });
 const result = (at: string) => item("", { kind: "result", title: "Build: Ring at night", detail: "Done", requestId: undefined as never, at });
 
 /** Shows notifications as a browser does: a second one with the same tag takes the place of the first. */
@@ -42,8 +42,8 @@ test("only what is the owner's to decide needs them, and an initiative that asks
   assert.deepEqual(needs.map(({ title, body, to }) => [title, body, to]), [
     ["Question · Bells", "Ring at night\nAsked: “Which q?”", "#/tasks/t-1?phase=p-1&question=q"],
     ["New tasks · Bells", "The Lead proposes a list of new tasks", "#/projects/pr-1/proposal?message=3"],
-    ["Draft of a task", "A connected tool wrote down a new task for you", "#/needs-you?kind=draft"],
-    ["Lead · Bells", "Your message waits until you start the Lead", "#/needs-you"],
+    ["Draft of a task", "A connected tool wrote down a new task for you", "#/home"],
+    ["Lead · Bells", "Your message waits until you start the Lead", "#/home"],
     ["Thread", "Your message waits until you start an agent", "#/threads/h-1"],
     ["Initiative · Bells", "Is it complete? Quiet nights", "#/initiatives/i-1"],
   ]);
