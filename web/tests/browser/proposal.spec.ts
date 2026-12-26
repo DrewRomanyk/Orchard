@@ -20,6 +20,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await needsYou(page, 9);
     await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("9");
     if (test.info().project.name === "phone") await page.keyboard.press("Escape");
+    // While the sidebar still closes, the page does not scroll to its end.
+    await expect(page.locator("[role=dialog]")).toHaveCount(0);
     const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").last();
     await expect(row).toContainText("“Write a month as CSV”“Name the kept edits in the export”“Export button”High priority");
     await audit(page);

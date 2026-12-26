@@ -202,7 +202,8 @@ fn data_of_number_44_arrives_with_priorities_that_work() {
     // The oldest thing that needs the owner goes to the end, and stays there after a restart.
     let before: Vec<_> = first(&inbox).into_iter().map(str::to_owned).collect();
     let items = inbox["items"].as_array().unwrap();
-    let id = &inbox["lines"][0]["id"];
+    let lines = inbox["lines"].as_array().unwrap();
+    let id = &lines.iter().find(|line| line["of"] == "item").unwrap()["id"];
     let item = items.iter().find(|item| item["id"] == *id).unwrap();
     let task = format!("tasks/{}", text(&item["taskId"]));
     assert!(before.len() > 1, "{before:?}");

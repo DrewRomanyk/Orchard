@@ -174,9 +174,9 @@ test("a result with all checks passed is accepted in its row, and any other one 
   its!.summary = `${"Late saves are refused. ".repeat(14)}Nobody tried a full disk.`;
   orchard.mock.changed();
   await expect(accept).toHaveCount(0);
+  // The same words are here again, and nothing could be tapped in between.
   its!.summary = summary;
   orchard.mock.changed();
-  await result.getByRole("button", { name: "I read what changed" }).click();
   await accept.click();
   await expect(result.getByRole("status")).toHaveText("Accepted");
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/phases/t-late-build/result", body: expect.objectContaining({ decision: "accept", commit: "a41f09c2be70" }) })]);
@@ -329,8 +329,8 @@ test("all that is left is fine with one tap, and what cannot be corrected says w
   await page.keyboard.press("c");
   await expect(page.getByLabel("What is right?")).toHaveCount(0);
   // The tap takes no answer that is not named here.
-  await expect(page.locator("h1")).toHaveText("Question 3?");
-  await expect(page.getByRole("region", { name: "Also answered" }).getByRole("listitem")).toHaveText(["Question 2?", /^[^?]+\?$/]);
+  await expect(page.locator("h1")).toHaveText("Question 2?");
+  await expect(page.getByRole("region", { name: "Also answered" }).getByRole("listitem")).toHaveText(["Question 3?", /^[^?]+\?$/]);
   await page.getByRole("button", { name: "Mark all 3 as fine" }).click();
   await expect(page.locator("h1")).toHaveText("That was all");
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/inbox/looked-at", body: expect.objectContaining({ questions: expect.arrayContaining(["req-sort", "req-b", "req-c"]) }) })]);
