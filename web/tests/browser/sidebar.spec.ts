@@ -30,9 +30,9 @@ test("what needs you is listed, and what is quiet is folded into one row that co
     "List every journey in one index, done",
   ]);
   const fold = project.getByRole("button", { name: /more|fewer/ });
-  await expect(fold).toHaveText("3 more");
+  await expect(fold).toHaveText("2 more");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
-  await expect(fold).toHaveAttribute("title", "1 working, 1 waiting, 1 done");
+  await expect(fold).toHaveAttribute("title", "1 working, 1 waiting");
 });
 
 test("a fold opens by keyboard and stays as it is while things change", async ({ page, orchard }) => {
@@ -40,12 +40,12 @@ test("a fold opens by keyboard and stays as it is while things change", async ({
   const nav = await sidebar(page);
   const fold = nav.locator("[data-fold=prj-orchard]");
   const task = nav.getByRole("link", { name: /, working$/ });
-  await expect(fold).toHaveText("3 more");
+  await expect(fold).toHaveText("2 more");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(task).toHaveCount(0);
   await fold.focus();
   await page.keyboard.press("Enter");
-  await expect(nav.getByRole("list", { name: "More tasks" }).getByRole("link", { name: /, (working|waiting|done)$/ })).toHaveCount(3);
+  await expect(nav.getByRole("list", { name: "More tasks" }).getByRole("link", { name: /, (working|waiting)$/ })).toHaveCount(2);
   await expect(fold).toHaveText("Show fewer");
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   orchard.mock.world.projects.find((p) => p.id === "prj-orchard")!.name = "Orchard two";
@@ -88,7 +88,7 @@ test("a task that is open moves with its state, and can be folded away", async (
   await expect(row).toHaveAccessibleName(/, working$/);
   await nav.getByRole("button", { name: "Show fewer" }).click();
   await expect(row).toHaveCount(0);
-  await expect(nav.getByRole("button", { name: "3 more" })).toHaveAttribute("aria-current", "true");
+  await expect(nav.getByRole("button", { name: "2 more" })).toHaveAttribute("aria-current", "true");
   orchard.mock.changed();
   await expect(row).toHaveCount(0);
   const { phaseDetails } = orchard.mock.task("t-pays");
@@ -99,12 +99,12 @@ test("a task that is open moves with its state, and can be folded away", async (
   await expect(row).toHaveAccessibleName(/, accepted, on its way$/);
   // It opened the fold again, and stands where its state belongs.
   const listed = nav.getByRole("list", { name: "More tasks" }).getByRole("link");
-  await expect(listed).toHaveCount(3);
+  await expect(listed).toHaveCount(2);
   await expect(listed.first()).toHaveAttribute("aria-current", "page");
   orchard.mock.merged("t-pays");
   await expect(row).toHaveAccessibleName(/, done$/);
   // What waits comes before what is done.
-  await expect(listed).toHaveCount(3);
+  await expect(listed).toHaveCount(2);
   await expect(listed.first()).toHaveAccessibleName(/, waiting$/);
 });
 
@@ -262,7 +262,7 @@ test("each initiative stands under its project with its tasks, and leaves the si
   const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
   // It stands there, and nothing opens at the project.
   await expect(its.getByRole("link", { name: /, done$/ })).toHaveAttribute("aria-current", "page");
-  await expect(nav.getByRole("button", { name: "3 more" })).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByRole("button", { name: "2 more" })).toHaveAttribute("aria-expanded", "false");
   await expect(nav.getByRole("list", { name: "More tasks" })).toHaveCount(0);
   await audit(page);
   await row.click();
@@ -339,7 +339,7 @@ test("no fold opens for a task whose initiative is not known yet", async ({ page
   for (const id of made.tasks) mock.task(id).initiativeId = made.id;
   await orchard.open("tasks/t-index");
   const nav = await sidebar(page);
-  const fold = nav.getByRole("button", { name: "4 more" });
+  const fold = nav.getByRole("button", { name: "3 more" });
   await expect(fold).toHaveAttribute("aria-current", "true");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   mock.world.initiatives.push(made);
