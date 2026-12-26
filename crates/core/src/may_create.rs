@@ -79,7 +79,12 @@ impl Right {
         let (said, now) = (&self.bound, work.now);
         let place = |one: &Bound| (one.host.clone(), one.repository.clone(), one.base.clone());
         let new: Vec<_> = (now.by_itself.iter())
-            .filter(|now| !said.by_itself.iter().any(|was| was.action == now.action && was.shown == now.shown))
+            .filter(|now| {
+                !said
+                    .by_itself
+                    .iter()
+                    .any(|was| was.action == now.action && was.shown == now.shown)
+            })
             .map(|one| format!("“{}”", one.title))
             .collect();
         Some(if work.lead_accepted {
@@ -221,7 +226,11 @@ mod tests {
     use super::*;
 
     fn action(title: &str) -> Then {
-        Then { action: title.to_lowercase(), shown: "before".into(), title: title.into() }
+        Then {
+            action: title.to_lowercase(),
+            shown: "before".into(),
+            title: title.into(),
+        }
     }
 
     fn bound() -> Bound {

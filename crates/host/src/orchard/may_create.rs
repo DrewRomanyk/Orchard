@@ -13,8 +13,8 @@ use orchard_core::{
 };
 use orchard_runner::{Account, Held, SignIn};
 use orchard_store::{
-    self as store, CreateRule, GH, NewWish, Old, ProjectView, RulesFor, SendingState, SendingView, Stops,
-    TaskView, ToCreate, WishState, WishView, Wished,
+    self as store, CreateRule, GH, NewWish, Old, ProjectView, RulesFor, SendingState, SendingView,
+    Stops, TaskView, ToCreate, WishState, WishView, Wished,
 };
 
 use super::{
@@ -136,7 +136,13 @@ fn text<'a>(input: &'a Values, name: &str) -> Option<&'a String> {
 }
 
 fn actions(all: &[ActsThen]) -> Vec<Then> {
-    all.iter().map(|one| Then { action: one.action.clone(), shown: one.shown.clone(), title: one.title.clone() }).collect()
+    all.iter()
+        .map(|one| Then {
+            action: one.action.clone(),
+            shown: one.shown.clone(),
+            title: one.title.clone(),
+        })
+        .collect()
 }
 
 fn bound_of(sends: &Sends, account: Option<Account>) -> Bound {
@@ -205,8 +211,15 @@ struct Opens {
 
 impl Opens {
     fn shown(&self) -> String {
-        let actions: Vec<_> = self.bound.by_itself.iter().map(|one| (&one.action, &one.shown)).collect();
-        crate::hash(&serde_json::json!([self.kind, self.digest, self.bound.account, actions]).to_string())
+        let actions: Vec<_> = self
+            .bound
+            .by_itself
+            .iter()
+            .map(|one| (&one.action, &one.shown))
+            .collect();
+        crate::hash(
+            &serde_json::json!([self.kind, self.digest, self.bound.account, actions]).to_string(),
+        )
     }
 
     /// Why the right of the owner is about something else, if it is.
@@ -506,7 +519,12 @@ impl Orchard {
     }
 
     /// How one is opened in this project now. It asks GitHub who can read it there, and who is signed in.
-    async fn opens_now(&self, project: &ProjectView, held: Option<&Held>, at: RulesFor<'_>) -> Reply<(Opens, tokio::sync::OwnedMutexGuard<()>)> {
+    async fn opens_now(
+        &self,
+        project: &ProjectView,
+        held: Option<&Held>,
+        at: RulesFor<'_>,
+    ) -> Reply<(Opens, tokio::sync::OwnedMutexGuard<()>)> {
         let to = named(project)?;
         let of_kind = |new: New| new.creates.map(|creates| (new.known, creates));
         let new = becomes(&self.all_kinds().await?, to)?.and_then(of_kind);
@@ -543,32 +561,40 @@ impl Orchard {
         // The remote reads can take a while. Only the final local read and the write share a turn.
         let turn = self.owner_turn.clone().lock_owned().await;
         let new = becomes(&self.all_kinds().await?, to)?.and_then(of_kind);
-        let Some((now, creates)) = new.filter(|(now, _)| now.digest == known.digest && now.kind.name == known.kind.name) else {
+        let Some((now, creates)) =
+            new.filter(|(now, _)| now.digest == known.digest && now.kind.name == known.kind.name)
+        else {
             return Err(outdated("How a pull request is opened there has changed."));
         };
         let by_itself = self.acts_then(&now, vec![Place::At(&there)], at).await?;
-        Ok((Opens {
-            kind: known.kind.name.clone(),
-            digest: now.shown(&creates),
-            bound: Bound {
-                host: to.host.clone(),
-                repository: to.repository.clone(),
-                base: to.branch.clone(),
-                public: said.public,
-                internal: said.internal,
-                author,
-                account: account.id,
-                signed_in: account.name,
-                by_itself: actions(&by_itself),
+        Ok((
+            Opens {
+                kind: known.kind.name.clone(),
+                digest: now.shown(&creates),
+                bound: Bound {
+                    host: to.host.clone(),
+                    repository: to.repository.clone(),
+                    base: to.branch.clone(),
+                    public: said.public,
+                    internal: said.internal,
+                    author,
+                    account: account.id,
+                    signed_in: account.name,
+                    by_itself: actions(&by_itself),
+                },
+                creates,
             },
-            creates,
-        }, turn))
+            turn,
+        ))
     }
 
     pub(super) async fn show_may_create(&self, project: &str) -> Reply<MayCreate> {
         let view = self.project_view(project).await?;
         let rule = self.store.create_rule(SPACE, project).await?;
-        let opens = self.opens_now(&view, None, RulesFor::Project(project)).await.map(|(opens, _)| opens);
+        let opens = self
+            .opens_now(&view, None, RulesFor::Project(project))
+            .await
+            .map(|(opens, _)| opens);
         let paused = view.pause.now.is_some();
         let now = rule.as_ref().map(|rule| {
             let rests = match &opens {
@@ -590,9 +616,19 @@ impl Orchard {
         let (choices, begins, shown, why) = match opens {
             Ok(opens) => {
                 let begins = begins_there(&opens.creates);
-                (choices(&opens.bound, &opens.creates), begins, opens.shown(), None)
+                (
+                    choices(&opens.bound, &opens.creates),
+                    begins,
+                    opens.shown(),
+                    None,
+                )
             }
-            Err(refusal) => (vec![], Begins::default(), String::new(), Some(refusal.message)),
+            Err(refusal) => (
+                vec![],
+                Begins::default(),
+                String::new(),
+                Some(refusal.message),
+            ),
         };
         let has_lead = view.lead.is_some();
         let choices = choices
@@ -647,7 +683,9 @@ impl Orchard {
         fault::point("create right ready");
         if !self.store.was_made(tap).await? {
             let view = self.project_view(project).await?;
-            let (opens, guard) = self.opens_now(&view, None, RulesFor::Project(project)).await?;
+            let (opens, guard) = self
+                .opens_now(&view, None, RulesFor::Project(project))
+                .await?;
             turn = Some(guard);
             if set.shown.as_ref() != Some(&opens.shown()) {
                 return Err(outdated("What this allows has changed since."));
@@ -829,12 +867,19 @@ impl Orchard {
     }
 
     /// The right is still about the same place, readers, author, account and what then happens by itself.
-    async fn still_allowed(&self, project: &str, task: &str, held: Option<&Held>) -> Reply<tokio::sync::OwnedMutexGuard<()>> {
+    async fn still_allowed(
+        &self,
+        project: &str,
+        task: &str,
+        held: Option<&Held>,
+    ) -> Reply<tokio::sync::OwnedMutexGuard<()>> {
         let project = self.project_view(project).await?;
         let Some(rule) = self.store.create_rule(SPACE, &project.id).await? else {
             return Err(blocked("You took back the right that sent it."));
         };
-        let (opens, turn) = self.opens_now(&project, held, RulesFor::Task(task, None)).await?;
+        let (opens, turn) = self
+            .opens_now(&project, held, RulesFor::Task(task, None))
+            .await?;
         let against = opens
             .differs_from(&rule)
             .or_else(|| rule.right.speaks_against(nothing_against(&opens.bound)));

@@ -22,10 +22,10 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
-    Ending, FoundSending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved, NewSending,
-    NewWish, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
-    UpstreamView, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    Ending, FoundSending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved,
+    NewSending, NewWish, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced,
+    Report, Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told,
+    Undoes, UpstreamView, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 

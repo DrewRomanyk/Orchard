@@ -17,8 +17,8 @@ use orchard_runner::{
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
-    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Stood, TaskView, There as Has,
-    UpstreamView, Worked, within,
+    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Stood, TaskView,
+    There as Has, UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -824,7 +824,12 @@ impl Orchard {
                     title: known.kind.title.clone(),
                     opens: creates.is_some(),
                     shown: creates.as_ref().map(|one| known.shown(one)),
-                    by_itself: (self.acts_then(known, vec![At::At(&place)], RulesFor::Task(task, None))).await?,
+                    by_itself: (self.acts_then(
+                        known,
+                        vec![At::At(&place)],
+                        RulesFor::Task(task, None),
+                    ))
+                    .await?,
                 })
             }
             (None, None) => None,
@@ -1008,7 +1013,9 @@ impl Orchard {
         let place = place_of_kinds(&what.host, &what.repository);
         let task = &*view.summary.id;
         let by_itself = match artifact {
-            None => (self.acts_then(known, vec![At::At(&place)], RulesFor::Task(task, None))).await?,
+            None => {
+                (self.acts_then(known, vec![At::At(&place)], RulesFor::Task(task, None))).await?
+            }
             Some(id) => {
                 let there = self.store.artifact(SPACE, id).await?;
                 let of = there.map(|there| there.artifact.place).unwrap_or_default();

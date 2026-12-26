@@ -332,7 +332,9 @@ impl Orchard {
             before: None,
         };
         let id = there.as_ref().map(|one| &*one.id);
-        let then = self.acts_then(known, known.places(&of), store::RulesFor::Task(task, id)).await?;
+        let then = self
+            .acts_then(known, known.places(&of), store::RulesFor::Task(task, id))
+            .await?;
         Ok((then, of.place))
     }
 

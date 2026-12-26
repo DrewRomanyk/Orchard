@@ -414,7 +414,15 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
                 author: bound.author,
                 account: bound.account,
                 signed_in: bound.signed_in,
-                by_itself: bound.actions.into_iter().map(|(action, shown, title)| Then { action, shown, title }).collect(),
+                by_itself: bound
+                    .actions
+                    .into_iter()
+                    .map(|(action, shown, title)| Then {
+                        action,
+                        shown,
+                        title,
+                    })
+                    .collect(),
             },
         },
         says: row.try_get("says")?,
@@ -909,7 +917,11 @@ impl Store {
                 author: bound.author.clone(),
                 account: bound.account.clone(),
                 signed_in: bound.signed_in.clone(),
-                actions: bound.by_itself.iter().map(|one| (one.action.clone(), one.shown.clone(), one.title.clone())).collect(),
+                actions: bound
+                    .by_itself
+                    .iter()
+                    .map(|one| (one.action.clone(), one.shown.clone(), one.title.clone()))
+                    .collect(),
             };
             let turn = tick(&mut tx).await?;
             sqlx::query(

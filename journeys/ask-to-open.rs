@@ -1384,3 +1384,29 @@ fn the_same_title_is_not_the_same_action_for_a_right_to_open() {
     waits(&orchard, &task, "Say thanks");
     nothing_left(&desk);
 }
+
+#[test]
+fn a_title_from_data_45_cannot_let_a_different_action_happen() {
+    let (desk, orchard, project) = begun(None);
+    merges_by_itself(&orchard, &project);
+    let right = allow(&orchard, &project, ("worker", true, false));
+    assert_eq!(right["now"]["rests"], Value::Null);
+    orchard.stop();
+    desk.place.rows("UPDATE action_rules SET binds=json_set(json_remove(binds, '$.actions'), '$.by_itself', json_array('Merge')) WHERE binds IS NOT NULL");
+    desk.place.rows("ALTER TABLE proposals DROP COLUMN message");
+    desk.place.rows("PRAGMA user_version = 45");
+    let orchard = Orchard::start(&desk.place);
+    let after = orchard.get(&may_create(&project));
+    assert_eq!(after["now"]["says"], right["now"]["says"]);
+    assert!(text(&after["now"]["rests"]).contains("Merge"), "{after}");
+    assert_eq!(
+        desk.place.number("PRAGMA user_version"),
+        Some(orchard_store::VERSION)
+    );
+    assert_eq!(
+        desk.place
+            .number("SELECT count(*) FROM pragma_table_info('proposals') WHERE name='message'"),
+        Some(1)
+    );
+    assert!(desk.place.data().join("private/before/data-45").exists());
+}

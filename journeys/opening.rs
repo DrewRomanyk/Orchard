@@ -271,12 +271,7 @@ pub fn take_off(orchard: &Orchard, link: &Value) {
 
 /// Data that an older program wrote. What was sent there is open as #7. Gives the task and its project.
 pub fn from_before(desk: &Desk, dump: &str) -> (&'static str, String) {
-    let private = desk.place.data().join("private");
-    fs::create_dir(&private).unwrap();
-    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
-    let folder = desk.place.path("").display().to_string();
-    let dump = dump.replace("{place}", folder.trim_end_matches('/'));
-    desk.place.new_database(&dump);
+    desk.place.new_database(dump);
     let one = |question: &str| desk.place.rows(question).remove(0);
     let repo = json!({"full_name": "tide/timer"});
     let there = json!([{"number": 7, "title": "Ring at eight", "body": "Mine", "draft": false,

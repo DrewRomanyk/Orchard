@@ -266,9 +266,15 @@ impl Place {
 
     /// The data of an older program, before Orchard starts here.
     pub fn new_database(&self, dump: &str) {
+        let private = self.data().join("private");
+        fs::create_dir(&private).unwrap();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = self.path("").display().to_string();
+        let dump = dump.replace("{place}", folder.trim_end_matches('/'));
+
         fs::write(self.data().join("private/orchard.db"), "").unwrap();
         self.in_database(async |database| {
-            sqlx::raw_sql(dump).execute(database).await.unwrap();
+            sqlx::raw_sql(&dump).execute(database).await.unwrap();
         });
     }
 

@@ -107,7 +107,7 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 - a file below `.github/workflows` changed, because the owner is told of those before the tap,
 - more people can read the repository than when the owner chose, or its base or author is another one,
 - another account is signed in there, or GitHub does not say which one,
-- something can now happen there by itself that the sentence did not name,
+- something can now happen there by itself that the sentence did not name, or an action with the same name does something else. The right keeps each action and its mark, as a tap does. A title alone from data 45 cannot allow an action,
 - how the kind opens one there has changed,
 - the title has one of the refused words, or anything else would refuse the tap,
 - the branch or a pull request is there and is not ours.

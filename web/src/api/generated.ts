@@ -443,10 +443,7 @@ export type ArtifactLink = {
   role: string,
   wants: Array<Wanted>,
   by: ActionBy,
-  /**
-   * The owner linked it or confirmed it, or it came of an action in this task. Rules count only
-   * then. `ChangeLink` confirms it.
-   */
+  /** The owner linked it or confirmed it. Rules count only then. `ChangeLink` confirms it. */
   confirmed: boolean,
   /** Goes up with each change. `ChangeLink` and `Unlink` send it back. */
   number: number,
@@ -457,6 +454,8 @@ export type ArtifactLink = {
    * is any. `ChangeLink` sends it back.
    */
   byItself?: Array<ActsThen>,
+  /** An action through Orchard made the artifact, and so it was linked. */
+  madeBy?: MadeBy,
 };
 
 export type ArtifactNews = {
@@ -942,6 +941,8 @@ export type Corrected = {
 };
 
 export type CreateChoice = {
+  /** The account, the kind and exactly what the actions in the sentence do. */
+  shown: string,
   who: WhoMay,
   draft: boolean,
   /** Title and text can be words of an agent that the owner did not read. */
@@ -1949,6 +1950,14 @@ export type LookAgain = {
 export type LookAtOverride = {
   requestId: string,
   text?: string,
+};
+
+export type MadeBy = {
+  artifactId: string,
+  /** How that artifact is called now. */
+  artifact: string,
+  /** How the action was called then. */
+  action: string,
 };
 
 /** Who may open a pull request of a project. The start is only the owner. */
@@ -3425,6 +3434,7 @@ export type SetLead = {
  * opens one again.
  */
 export type SetMayCreate = {
+  shown?: string,
   requestId: string,
   number: number,
   who?: WhoMay,
@@ -4439,7 +4449,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
-  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
   ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
