@@ -10,7 +10,7 @@ use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    board::{New, settle},
+    board::{New, settle, tick},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
@@ -631,10 +631,11 @@ impl Proposal {
         let rested_on = checks
             .iter()
             .map(|(name, state, run)| (name, state.name(), run));
+        let turn = tick(tx).await?;
         sqlx::query(
             "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
-                checks,reviews)
-            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?,
+                checks,turn,reviews)
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
                     WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
@@ -648,6 +649,7 @@ impl Proposal {
         .bind(decided.generation)
         .bind(decided.reason)
         .bind(json(&rested_on.collect::<Vec<_>>()))
+        .bind(turn)
         .bind(space)
         .bind(result)
         .execute(&mut *tx)

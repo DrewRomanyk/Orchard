@@ -26,6 +26,7 @@ pub enum Tool {
     LinkArtifact,
     WaitFor,
     ProposeAction,
+    CreateArtifact,
     Finish,
 }
 
@@ -63,7 +64,7 @@ macro_rules! contract {
 }
 
 impl Tool {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::GetBrief,
         Self::TakeMessages,
         Self::SaveProgress,
@@ -82,6 +83,7 @@ impl Tool {
         Self::LinkArtifact,
         Self::WaitFor,
         Self::ProposeAction,
+        Self::CreateArtifact,
         Self::Finish,
     ];
 
@@ -328,6 +330,21 @@ impl Tool {
                     continues.",
                 schema: contract!("worker-tools/propose_action.schema.json"),
             },
+            Self::CreateArtifact => About {
+                name: "create_artifact",
+                roles: BOTH,
+                description: "Ask for a pull request with the work of your task, if people are to read or \
+                    merge it outside. This opens nothing. Orchard keeps what you propose, and once the \
+                    whole task is accepted the owner sees it and sends it, changes it or declines it. \
+                    If a right of theirs covers it, Orchard opens it then. So a worker calls this \
+                    before finish_phase, and never waits for it. `input` takes `title`, `text` and \
+                    `draft`, each only if you want something else than Orchard's own. Write for whoever \
+                    reads it there: Orchard takes words apart that would call people or close issues. The \
+                    answer has `state`. The same again changes nothing and says how it stands now, and \
+                    another one takes its place. It ends if the work changes after it. Never ask again \
+                    after `declined`. Your run continues.",
+                schema: contract!("worker-tools/create_artifact.schema.json"),
+            },
             Self::WaitFor => About {
                 name: "wait_for",
                 roles: WORKER,
@@ -511,7 +528,8 @@ mod tests {
                 "read_artifact",
                 "link_artifact",
                 "wait_for",
-                "propose_action"
+                "propose_action",
+                "create_artifact"
             ]
         );
         assert_eq!(
@@ -531,6 +549,7 @@ mod tests {
                 "read_artifact",
                 "link_artifact",
                 "propose_action",
+                "create_artifact",
                 "finish"
             ]
         );

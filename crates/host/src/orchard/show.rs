@@ -477,6 +477,9 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
+        // Only who knows the kinds can tell whether it is out of date.
+        wish: None,
+        said_no: None,
         pull_request: view
             .sending
             .as_ref()
@@ -647,7 +650,9 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         base: what.base.clone(),
         branch: what.branch.clone(),
         commit: what.commit.clone(),
-        title: what.title.clone(),
+        title: super::sending::titled(what).clone(),
+        allowed_by: one.allowed.as_ref().map(|by| by.says.clone()),
+        wish: one.allowed.as_ref().and_then(|by| by.wish.clone()),
         sent_at: moment(what.at * 1000),
         let_be: one.let_be,
         left: left(&one.left),
@@ -1596,6 +1601,7 @@ pub fn inbox(
     all: &[store::TaskSummary],
     around: &Around,
     half_sent: &[(String, store::SendingView)],
+    wishes: &[store::WishView],
 ) -> Vec<InboxItem> {
     let tasks = all.iter().filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = (tasks.clone())
@@ -1631,6 +1637,21 @@ pub fn inbox(
             kind: InboxKind::PullRequest,
             detail: sent(one, None).problem.unwrap_or_default(),
             at: moment(one.what.at * 1000),
+            ..item(task)
+        });
+    }
+    for wish in wishes {
+        let task = tasks.clone().find(|task| task.id == wish.task);
+        let Some(task) = task.filter(|task| may_go_on(task)) else {
+            continue;
+        };
+        items.push(InboxItem {
+            id: wish.id.clone(),
+            section: Section::NeedsYou,
+            kind: InboxKind::Wish,
+            detail: wish.problem.clone(),
+            why: some(&wish.why),
+            at: moment(wish.at),
             ..item(task)
         });
     }

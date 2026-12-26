@@ -175,6 +175,8 @@ impl<'a> NewAction<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made<'a> {
     pub theirs: &'a str,
+    /// Where its kind said that it is.
+    pub place: Option<&'a str>,
     pub title: &'a str,
     pub link: Option<&'a str>,
 }
@@ -700,7 +702,8 @@ async fn count_anew(tx: &mut SqliteConnection, space: &str, artifact: &str) -> R
 }
 
 /// What came of an action belongs to the task that it was for, and otherwise to each task of the
-/// artifact.
+/// artifact. Whoever let the action happen read nothing of the rules that count for the new one, so the
+/// owner confirms the link first. One that they confirmed before stays so.
 async fn keep_made(
     tx: &mut SqliteConnection,
     space: &str,
@@ -731,7 +734,7 @@ async fn keep_made(
         let new = NewLink {
             kind: &kind,
             theirs: made.theirs,
-            place: None,
+            place: made.place,
             title: made.title,
             link: made.link,
             task,
@@ -741,7 +744,7 @@ async fn keep_made(
                 phase: None,
             },
         };
-        link(&mut *tx, space, new, (LinkedBy::Owner, action), now).await?;
+        link(&mut *tx, space, new, (LinkedBy::Owner, action, false), now).await?;
     }
     // Or a rule that makes one after the other would never come to its limit.
     sqlx::query_scalar(

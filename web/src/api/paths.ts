@@ -102,5 +102,6 @@ export const read = {
   would: (taskId: T.Id, { kindId, theirs, place }: Pick<T.FoundArtifact, "kindId" | "theirs" | "place">) => `${artifacts}/would?${new URLSearchParams({ task: taskId, kind: kindId, theirs, ...(place !== undefined && { place }) })}` as Read<T.WouldAct>,
   artifact: (id: T.Id) => artifact(id) as Read<T.Artifact>,
   /** Who may trigger which action in a project. */
+  mayCreate: (id: T.Id) => `${project(id)}/may-create` as Read<T.MayCreate>,
   rules: (id: T.Id) => `${project(id)}/rules` as Read<T.Rules>,
 };

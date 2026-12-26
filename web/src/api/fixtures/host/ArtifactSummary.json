@@ -29,6 +29,11 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "madeBy": {
+          "action": "Try it again",
+          "artifact": "Old menu",
+          "artifactId": "artifact-2"
+        },
         "number": 1,
         "phaseId": "p-1",
         "role": "The switch of the new menu",
@@ -80,6 +85,11 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "madeBy": {
+          "action": "Try it again",
+          "artifact": "Old menu",
+          "artifactId": "artifact-2"
+        },
         "number": 1,
         "phaseId": "p-1",
         "role": "The switch of the new menu",
@@ -131,6 +141,11 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "madeBy": {
+          "action": "Try it again",
+          "artifact": "Old menu",
+          "artifactId": "artifact-2"
+        },
         "number": 1,
         "phaseId": "p-1",
         "role": "The switch of the new menu",
@@ -182,6 +197,11 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "madeBy": {
+          "action": "Try it again",
+          "artifact": "Old menu",
+          "artifactId": "artifact-2"
+        },
         "number": 1,
         "phaseId": "p-1",
         "role": "The switch of the new menu",
@@ -230,6 +250,11 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "madeBy": {
+          "action": "Try it again",
+          "artifact": "Old menu",
+          "artifactId": "artifact-2"
+        },
         "number": 1,
         "phaseId": "p-1",
         "role": "The switch of the new menu",
