@@ -1974,6 +1974,8 @@ export type MayCreate = {
 };
 
 export type MayCreateNow = {
+  /** The mark kept with this right, for comparison with CreateChoice.shown. */
+  shown: string,
   number: number,
   who: WhoMay,
   draft: boolean,

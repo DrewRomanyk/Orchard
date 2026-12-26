@@ -2088,6 +2088,8 @@ sent! {
     }
 
     struct MayCreateNow {
+        /// The mark kept with this right, for comparison with CreateChoice.shown.
+        shown: String,
         number: i64,
         who: WhoMay,
         draft: bool,

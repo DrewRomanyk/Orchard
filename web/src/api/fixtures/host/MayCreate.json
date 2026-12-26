@@ -16,6 +16,7 @@
       "number": 2,
       "rests": "This project is paused.",
       "says": "If the worker of a task asks for it, Orchard opens its pull request.",
+      "shown": "mark",
       "who": "worker",
       "words": false
     },

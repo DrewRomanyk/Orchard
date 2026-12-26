@@ -209,17 +209,18 @@ struct Opens {
     bound: Bound,
 }
 
+fn mark(kind: &str, digest: &str, bound: &Bound) -> String {
+    let actions: Vec<_> = bound
+        .by_itself
+        .iter()
+        .map(|one| (&one.action, &one.shown))
+        .collect();
+    crate::hash(&serde_json::json!([kind, digest, bound.account, actions]).to_string())
+}
+
 impl Opens {
     fn shown(&self) -> String {
-        let actions: Vec<_> = self
-            .bound
-            .by_itself
-            .iter()
-            .map(|one| (&one.action, &one.shown))
-            .collect();
-        crate::hash(
-            &serde_json::json!([self.kind, self.digest, self.bound.account, actions]).to_string(),
-        )
+        mark(&self.kind, &self.digest, &self.bound)
     }
 
     /// Why the right of the owner is about something else, if it is.
@@ -603,6 +604,7 @@ impl Orchard {
                     .or_else(|| rule.right.speaks_against(nothing_against(&opens.bound))),
             };
             MayCreateNow {
+                shown: mark(&rule.kind, &rule.digest, &rule.right.bound),
                 number: rule.number,
                 who: who(rule.right.who),
                 draft: rule.right.draft,

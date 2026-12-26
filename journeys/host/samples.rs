@@ -2475,6 +2475,7 @@ pub fn may_create() -> MayCreate {
             says: s("If the worker of a task asks for it, Orchard opens its pull request."),
         }],
         now: Some(MayCreateNow {
+            shown: s("mark"),
             number: 2,
             who: WhoMay::Worker,
             draft: true,

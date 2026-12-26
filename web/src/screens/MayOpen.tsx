@@ -53,7 +53,7 @@ function Form({ project, may, saved: done }: { project: Project; may: MayCreate;
   const can = (part: "draft" | "words") => new Set(choices.filter((one) => one.who === next.who).map((one) => one[part])).size > 1;
   const differs = next.who !== saved.who || (wanted !== undefined && (wanted.draft !== saved.draft || wanted.words !== saved.words));
   // The right can be about something else than the page would say now. Then the same choice is a new yes.
-  const again = !differs && now?.rests !== undefined && wanted !== undefined && wanted.says !== now.says;
+  const again = !differs && now?.rests !== undefined && wanted !== undefined && (wanted.says !== now.says || wanted.shown !== now.shown);
   const save = (body: Omit<SetMayCreate, "requestId">, say: string) =>
     void change.send<MayCreate, SetMayCreate>(`${paths.project(project.id)}/may-create`, body, { say, shows: paths.read.mayCreate(project.id), sent: key, focus: "may-open", done: () => { choose(undefined); done(); } });
   return (

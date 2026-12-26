@@ -1183,7 +1183,7 @@ export class Mock {
       `${who[one]} without asking you, once you accepted the work of the task yourself and all checks passed. A phase that you left out does not stop it. It goes to ${upstream.host}/${upstream.repository} for ${upstream.branch}. It is private. The author is Drew <drew@example.com>, and the account drew at ${upstream.host} opens it. ${draft ? "It is a draft" : words ? "It is no draft, unless the agent wants one" : "It is no draft"}. ${words ? "Its title and text can be words of the agent that you did not read" : "Its title and text are Orchard’s own: the task, its phases and the checks"}.${by.byItself.length ? ` Once it is open, ${by.byItself.map(({ title }) => `“${title}”`).join(" and ")} can happen by ${by.byItself.length > 1 ? "themselves" : "itself"}, as you chose it.` : ""} Everything else waits for you.`;
     const all = (["lead", "worker", "by_itself"] as const).filter((one) => one !== "lead" || lead !== undefined);
     const choices = all.flatMap((one) => [true, false].flatMap((draft) => [false, true].map((words) => ({ who: one, draft, words, shown: JSON.stringify(by), says: says(one, draft, words) }))));
-    if (now && !choices.some((one) => one.says === now.says)) have.now = { ...now, rests: "It is different there since you allowed this." };
+    if (now && !choices.some((one) => one.says === now.says && one.shown === now.shown)) have.now = { ...now, rests: "It is different there since you allowed this." };
     return { ...have, choices };
   }
 

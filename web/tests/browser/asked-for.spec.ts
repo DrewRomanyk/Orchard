@@ -170,6 +170,20 @@ test("the owner allows it in a sentence that says all of it, and takes it back",
   await expect(allow).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/may-create", body: { number: 0, who: "worker", draft: true, words: true, says: expect.stringContaining("words of the agent that you did not read") } });
 
+  // The same sentence can name a different action. A new yes is possible and binds the new mark.
+  const before = orchard.sent().at(-1)!.body;
+  const becomes = mock.artifacts.becomes.bind(mock.artifacts);
+  mock.artifacts.becomes = (...args) => {
+    const one = becomes(...args);
+    return one && { ...one, shown: "changed" };
+  };
+  await page.reload();
+  await expect(part).toContainText("It opens nothing now.");
+  await expect(says).toHaveText(String(before.says));
+  await allow.click();
+  await expect(allow).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body.shown).not.toEqual(before.shown);
+
   // It goes somewhere else since, so the old yes opens nothing.
   mock.project("prj-orchard").upstream!.branch = "main";
   await page.reload();
@@ -181,7 +195,7 @@ test("the owner allows it in a sentence that says all of it, and takes it back",
   await part.getByRole("button", { name: "Only I open them" }).click();
   await expect(part).not.toContainText("You said so");
   await expect(part.getByRole("radio", { name: "Only you" })).toBeChecked();
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ number: 1 });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ number: 2 });
 });
 
 test("one that left without a tap says so, and what allowed it", async ({ page, orchard }) => {
