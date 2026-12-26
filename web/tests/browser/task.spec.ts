@@ -17,6 +17,37 @@ for (const [address, at, by] of [
   });
 }
 
+test("a tap in the menu goes to the row that was pressed, also if another one comes under the finger", async ({ page, orchard }) => {
+  let go = () => {};
+  const free = new Promise<void>((done) => (go = done));
+  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "More about this task" }).click();
+  const [pressed, late] = [page.getByRole("menuitem", { name: "Add an artifact…" }), page.getByRole("menuitem", { name: /initiative…$/ })];
+  await pressed.hover();
+  await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  await expect(late).toHaveCount(0);
+  const { x, y, width, height } = (await pressed.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  go();
+  await expect(late).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByRole("dialog")).toContainText("Paste a link or a path");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  // Whoever slides to another row and lets go there chose neither.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await pressed.hover();
+  await page.mouse.down();
+  await late.hover();
+  await page.mouse.up();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {
   orchard.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
   await orchard.open("tasks/t-late");

@@ -137,6 +137,17 @@ export async function asBefore(page: Page, path: string): Promise<{ asked: Promi
   return { asked, hear: () => page.unroute(path) };
 }
 
+/**
+ * Lets something change, and waits until the page read this again and drew what it read. For news that must change nothing on
+ * the page: without this, a look at the page right after it proves nothing.
+ */
+export async function reads(page: Page, path: string, change: () => void): Promise<void> {
+  const answered = page.waitForResponse((one) => new URL(one.url()).pathname === path);
+  change();
+  await (await answered).finished();
+  await page.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
+}
+
 /** One of the things that one can do with a page, in its "…". */
 export async function pick(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "More", exact: true }).click();

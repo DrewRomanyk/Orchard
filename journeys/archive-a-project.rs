@@ -961,7 +961,12 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
         .await?;
     assert_eq!(left, ["shared"]);
     // Nobody can say yes to its draft any more, and the agents of the other project never read it.
-    let kept = desk.store.actions_of("home", &ids.artifact).await?;
+    let kept = desk
+        .store
+        .artifact("home", &ids.artifact)
+        .await?
+        .unwrap()
+        .actions;
     let [one] = &*kept else { panic!("{kept:?}") };
     assert_eq!((&one.task, &one.why), (&None, &None));
     assert_eq!(one.state, ActionState::Outdated);
@@ -1140,7 +1145,12 @@ async fn nobody_looks_outside_for_an_archived_project() -> Result<()> {
     }];
     let keep = (desk.store).keep_proposals("home", &moment, &proposes, "files", 5);
     keep.await?;
-    let drafts = desk.store.actions_of("home", &ids.artifact).await?;
+    let drafts = desk
+        .store
+        .artifact("home", &ids.artifact)
+        .await?
+        .unwrap()
+        .actions;
     assert!(drafts.is_empty(), "{drafts:?}");
     // Another project still needs the same one, but what happens here is not told for that.
     let other = desk.elsewhere().await?;

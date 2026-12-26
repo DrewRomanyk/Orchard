@@ -1,4 +1,4 @@
-import { audit, dock, expect, more, step, test } from "./orchard.ts";
+import { audit, dock, expect, more, reads, step, test } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -324,9 +324,11 @@ test("what a start costs holds back no question to a Lead that is at work", asyn
   await card.getByText("Ask the Lead instead").click();
   const ask = card.getByRole("button", { name: "Ask the Lead", exact: true });
   await expect(ask).toHaveAttribute("aria-disabled", "false");
-  mock.world.accounts.find((one) => one.id === lead!.accountId)!.pays = "Your Claude plan, which has changed.";
   await expect(card).toContainText("It is at work now and gets this question too. Nothing else starts.");
-  await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/accounts")), Promise.resolve().then(() => mock.changed())]);
+  await reads(page, "/api/accounts", () => {
+    mock.world.accounts.find((one) => one.id === lead!.accountId)!.pays = "Your Claude plan, which has changed.";
+    mock.changed();
+  });
   await expect(ask).toHaveAttribute("aria-disabled", "false");
   await expect(card).not.toContainText("Changed while you were here");
 });
