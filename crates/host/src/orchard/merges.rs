@@ -248,6 +248,7 @@ impl Orchard {
         let unsure = self.spawn(|orchard| async move {
             orchard.look_at_unsure_sendings().await;
             orchard.link_sent().await;
+            orchard.create_by_rules().await;
         });
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {

@@ -1,0 +1,38 @@
+[
+  {
+    "choices": [
+      {
+        "draft": true,
+        "says": "If the worker of a task asks for it, Orchard opens its pull request.",
+        "shown": "mark",
+        "who": "worker",
+        "words": false
+      }
+    ],
+    "now": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Kim",
+      "draft": true,
+      "number": 2,
+      "rests": "This project is paused.",
+      "says": "If the worker of a task asks for it, Orchard opens its pull request.",
+      "shown": "mark",
+      "who": "worker",
+      "words": false
+    },
+    "number": 2,
+    "why": "Nobody opens anything there."
+  },
+  {
+    "choices": [
+      {
+        "draft": true,
+        "says": "If the worker of a task asks for it, Orchard opens its pull request.",
+        "shown": "mark",
+        "who": "worker",
+        "words": false
+      }
+    ],
+    "number": 2
+  }
+]
