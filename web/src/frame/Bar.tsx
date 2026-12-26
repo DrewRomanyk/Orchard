@@ -59,7 +59,7 @@ export function Decide({ next, above, children }: { next?: ReactNode; above?: Re
     <Into id={useContext(Dock)}>
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
         {above}
-        <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
+        <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
           {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
           {children}
         </div>
@@ -74,7 +74,7 @@ export function Ways<T extends string>({ of, value, onValue, children }: { of: R
     <div data-ways="" className="flex min-w-0 items-end gap-px @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
       {children}
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none")}><ChevronDown /></DropdownMenuTrigger>
+        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top">
           <DropdownMenuRadioGroup value={value} onValueChange={(next) => onValue(next as T)}>
             {(Object.entries(of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name}>{says}</DropdownMenuRadioItem>)}
