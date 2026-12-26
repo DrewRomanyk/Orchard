@@ -24,7 +24,7 @@ const CHECK_SIGN: Record<PrCheck["state"], { glyph: string; label: string; class
 export function ChecksList({ checks, open }: { checks: PrCheck[]; open: (url: string) => void }) {
   return (
     <section aria-label="Checks" className="grid grid-cols-[minmax(0,1fr)] border-b border-border px-4 py-2.5 last:border-b-0">
-      <h3 className="text-sm font-semibold">Checks</h3>
+      <p className="text-sm font-semibold">Checks</p>
       <ul className="grid list-none divide-y divide-border/60">
         {checks.map((check, i) => {
           const sign = CHECK_SIGN[check.state] ?? CHECK_SIGN.missing;
@@ -69,7 +69,7 @@ function reviewSign(review: PrReview, unapproved: string[]): { glyph: string; la
 export function ReviewersList({ data, open }: { data: PrData; open: (url: string) => void }) {
   return (
     <section aria-label="Reviewers" className="grid grid-cols-[minmax(0,1fr)] border-b border-border px-4 py-2.5 last:border-b-0">
-      <h3 className="text-sm font-semibold">Reviewers</h3>
+      <p className="text-sm font-semibold">Reviewers</p>
       <ul className="grid list-none divide-y divide-border/60">
         {data.reviews.map((review) => {
           const sign = reviewSign(review, data.unapproved);

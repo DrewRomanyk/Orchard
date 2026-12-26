@@ -72,8 +72,7 @@ test("what the owner wrote for an action that was refused is there for the next 
   const ask = question(page);
   await draft.getByLabel("Reply").fill("It took ten minutes to write this.");
   orchard.mock.artifacts.ends = { state: "refused", says: "It changed since." };
-  await ask.getByRole("button", { name: "Answer a comment on a line" }).click();
-  await expect(ask).toBeHidden();
+  await draft.getByRole("button", { name: "Send reply" }).click();
   await openHappened(page);
   const again = page.getByRole("button", { name: /^Try (it )?again…$/ });
   await again.click();
@@ -276,7 +275,7 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
 
   const again = page.getByRole("button", { name: "Look for an update there" });
   await again.click();
-  await expect(page.getByText("Nothing is different.")).toBeVisible();
+  await expect(page.locator("details").getByText("Nothing is different.")).toBeVisible();
   artifacts.folders.set(folder, { ...mine, version: "9.0.0", shown: "newer files", changed: ["main.py"] });
   await again.click();
   const update = page.getByRole("region", { name: "An update of Local flagd flag" });
@@ -329,7 +328,8 @@ test("the page stays where the owner answered, and the question that follows is 
   Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
   const draft = page.getByRole("region", { name: "The worker drafted a reply" });
-  const top = async () => (await page.locator("#artifact").boundingBox())!.y;
+  // What came is also a line further up, so the page is held by what stands between the two.
+  const top = async () => (await page.getByRole("region", { name: "Reviewers" }).boundingBox())!.y;
   await draft.scrollIntoViewIfNeeded();
   const before = await top();
   await draft.getByRole("button", { name: "Send reply" }).click();
@@ -435,6 +435,8 @@ test("what comes in a part of the page that is out of sight is named, with a way
 });
 
 test("a line that was shown stays when another comes, so nothing moves below it", async ({ page, orchard }) => {
+  // Low enough that the last line can stand at the upper edge.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
   await orchard.open(PULL);
   await openHappened(page);
   const happened = happenedBox(page);
@@ -1282,7 +1284,7 @@ test("what stands in for an action says what it really does, and the form keeps 
   const overrides = () => orchard.sent().filter(({ path }) => path.endsWith("/override"));
 
   // Somebody changes it in another window. What stood in this form is no yes to that.
-  const theirs = { ...mine, defaults: { actions: { merge, close: { hide: true }, ready: { title: "Show it" } } } };
+  const theirs = { ...mine, defaults: { actions: { merge, close: { hide: true }, make_ready: { title: "Show it" } } } };
   write(theirs, artifacts.kind("orchard/pull-request").override!.number);
   await expect(form.getByText("changed after you began here")).toBeVisible();
   await expect(form.getByRole("button", { name: "Save" })).toHaveCount(0);
@@ -1301,7 +1303,7 @@ test("what stands in for an action says what it really does, and the form keeps 
   await reset.getByRole("button", { name: "See what would change" }).click();
   await reset.getByRole("button", { name: "Confirm reset" }).click();
   await expect.poll(() => overrides().length).toBe(2);
-  expect(sent(-1)).toEqual({ ...theirs, defaults: { actions: { close: { hide: true }, ready: { title: "Show it" } } } });
+  expect(sent(-1)).toEqual({ ...theirs, defaults: { actions: { close: { hide: true }, make_ready: { title: "Show it" } } } });
 });
 
 test("a place says that somebody else may there, and can be made stricter than everywhere", async ({ page, orchard }) => {

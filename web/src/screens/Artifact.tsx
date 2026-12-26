@@ -170,7 +170,6 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1} ref={box}>
       <Place id="artifact" />
-      {page && <h2 className="sr-only">All about it</h2>}
 
       {/* The calm frame: head and one-line state first so the owner always knows what they are looking at. */}
       <section className="overflow-hidden rounded-lg border border-border bg-background" aria-label="Artifact overview">
@@ -271,6 +270,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         )}
       </section>
 
+      {page && <h2 className="sr-only">All about it</h2>}
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}

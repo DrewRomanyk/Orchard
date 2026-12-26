@@ -344,7 +344,7 @@ function ActionRow({ kind, action, onReset }: { kind: Kind; action: KindAction; 
     <li className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
       <div className="grid min-w-0 gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <PanelLink panel={actionPanelId(kind.id, action.name)} className="font-semibold text-foreground no-underline hover:underline">
+          <PanelLink panel={actionPanelId(kind.id, action.name)} className="inline-flex min-h-6 items-center font-semibold text-foreground no-underline hover:underline touch:min-h-touch">
             <Inert text={action.title} />
           </PanelLink>
           {changed && <ChangedMark />}
@@ -412,7 +412,7 @@ function ExtraActionRow({ kind, name, onReset }: { kind: Kind; name: string; onR
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
       <div className="flex flex-wrap items-center gap-2">
-        <PanelLink panel={actionPanelId(kind.id, name)} className="font-semibold text-foreground no-underline hover:underline"><Inert text={name} /></PanelLink>
+        <PanelLink panel={actionPanelId(kind.id, name)} className="inline-flex min-h-6 items-center font-semibold text-foreground no-underline hover:underline touch:min-h-touch"><Inert text={name} /></PanelLink>
         <ChangedMark label="Custom" />
       </div>
       <p className="text-sm text-muted-foreground">Customized for <Inert text={list(places)} /></p>
