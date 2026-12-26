@@ -1,0 +1,12 @@
+[
+  {
+    "accountId": "codex"
+  },
+  {
+    "accountId": "codex",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    }
+  }
+]

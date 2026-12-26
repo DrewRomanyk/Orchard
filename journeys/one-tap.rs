@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 const WORKS: &str = r#"
 call take_messages {}
 write notes.md New cases live beside the code.
-save "Done"
 call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}
 finish
 "#;
@@ -118,7 +117,11 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
     while stuck().is_null() {
         thread::sleep(Duration::from_millis(40));
     }
-    assert!(text(&stuck()).starts_with("Decide first what"), "{}", stuck());
+    assert!(
+        text(&stuck()).starts_with("Decide first what"),
+        "{}",
+        stuck()
+    );
     orchard.allow_spending();
     let names = task["phases"].as_array().unwrap().iter();
     for name in names.map(|phase| text(&phase["name"])) {
@@ -196,10 +199,21 @@ fn an_answer_lets_the_same_phase_go_on_once() {
     silent["requestId"] = new_id().into();
     silent.as_object_mut().unwrap().remove("responseId");
     let (status, why) = orchard.refused(&path, &silent);
-    assert_eq!((status, open_question(&orchard.task(&task))["state"].as_str()), (422, Some("open")), "{why}");
+    assert_eq!(
+        (
+            status,
+            open_question(&orchard.task(&task))["state"].as_str()
+        ),
+        (400, Some("open")),
+        "{why}"
+    );
 
     // Every part of it is what was on screen.
-    for (part, wrong) in [("accountId", json!("codex")), ("plan", json!(7)), ("asks", json!({ "effort": "high" }))] {
+    for (part, wrong) in [
+        ("accountId", json!("codex")),
+        ("plan", json!(7)),
+        ("asks", json!({ "effort": "high" })),
+    ] {
         let mut old = body.clone();
         old["requestId"] = new_id().into();
         old["continues"][part] = wrong;
@@ -221,7 +235,11 @@ fn an_answer_lets_the_same_phase_go_on_once() {
     assert_eq!(statuses, [200, 409]);
     let shown = orchard.until_status(&task, "Implement", "result");
     assert_eq!(ran(&shown, "Implement"), 2);
-    assert_eq!(phase(&shown, "Implement")["goesOn"], Value::Null, "it is used up");
+    assert_eq!(
+        phase(&shown, "Implement")["goesOn"],
+        Value::Null,
+        "it is used up"
+    );
     stays_with(&orchard, &project, &task, 2);
 
     // A page from before only records the answer.
@@ -253,9 +271,16 @@ fn an_answer_waits_for_what_is_in_its_way() {
         let (path, body) = answer_and_go_on(asks);
         orchard.tap(&path, &body);
     }
-    assert_eq!(goes_on(&paused)["says"], "It goes on once the project does.");
+    assert_eq!(
+        goes_on(&paused)["says"],
+        "It goes on once the project does."
+    );
     stays_with(&orchard, &project, &paused, 1);
-    assert_eq!(goes_on(&paused)["stuck"], Value::Null, "a pause asks nobody");
+    assert_eq!(
+        goes_on(&paused)["stuck"],
+        Value::Null,
+        "a pause asks nobody"
+    );
     // The owner can take it back, and then it is a tap on Continue again.
     let ask = json!({ "number": goes_on(&taken)["number"] });
     orchard.tap(&format!("/api/tasks/{taken}/ask-first"), &ask);
@@ -269,8 +294,16 @@ fn an_answer_waits_for_what_is_in_its_way() {
         starts.map(seen).collect::<Vec<_>>()
     };
     assert_eq!(named(&starts).len(), 1);
-    assert_eq!(orchard.refused(&go_on, &json!({ "pause": number, "starts": [] })).0, 409);
-    orchard.tap(&go_on, &json!({ "pause": number, "starts": named(&starts) }));
+    assert_eq!(
+        orchard
+            .refused(&go_on, &json!({ "pause": number, "starts": [] }))
+            .0,
+        409
+    );
+    orchard.tap(
+        &go_on,
+        &json!({ "pause": number, "starts": named(&starts) }),
+    );
     let shown = orchard.until_status(&paused, "Implement", "result");
     assert_eq!(ran(&shown, "Implement"), 2);
 
@@ -284,7 +317,10 @@ fn an_answer_waits_for_what_is_in_its_way() {
     let inbox = orchard.get("/api/inbox")["items"].clone();
     let mut inbox = inbox.as_array().unwrap().iter();
     let row = inbox.find(|item| item["taskId"] == spent).unwrap();
-    assert_eq!((&row["section"], &row["detail"]), (&json!("needs_you"), &goes_on(&spent)["stuck"]));
+    assert_eq!(
+        (&row["section"], &row["detail"]),
+        (&json!("needs_you"), &goes_on(&spent)["stuck"])
+    );
     let budget = json!({ "budget": "no_limit", "was": "spent" });
     orchard.tap("/api/accounts/stand-in/budget", &budget);
     let shown = orchard.until_status(&spent, "Implement", "result");

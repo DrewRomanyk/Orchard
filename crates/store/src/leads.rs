@@ -29,8 +29,8 @@ use crate::{
     values::{PhaseFacts, json},
     who_accepts::in_force,
     workers::{
-        Asks, Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active,
-        LOOKED, save_in, with_pause,
+        Asks, Handed, LOOKED, Order, Progress, Reach, Saving, Worker, follow, insert_worker,
+        is_active, save_in, with_pause,
     },
 };
 

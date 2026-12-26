@@ -8,9 +8,7 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{
-    Budget as Spending, RunFor, phase::Blocker, question::Refused,
-};
+use orchard_core::{Budget as Spending, RunFor, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,

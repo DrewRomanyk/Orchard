@@ -420,4 +420,3 @@ async fn a_restarted_host_finds_its_worker() -> Result<()> {
     }
     Ok(())
 }
-

@@ -1619,7 +1619,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "note": "n", "generation": 1, "working": false, "outdates": "r",
             "continues": {"accountId": "a", "asks": asks(), "plan": 1}}),
         ),
-        ("Continues", json!({"accountId": "a", "asks": asks(), "plan": 1})),
+        (
+            "Continues",
+            json!({"accountId": "a", "asks": asks(), "plan": 1}),
+        ),
         (
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,

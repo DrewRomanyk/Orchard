@@ -784,7 +784,11 @@ impl<'a> Look<'a> {
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
             stage: self.stage(known),
             starts: self.starts(known),
-            goes_on: known.answered.iter().flat_map(Beforehand::goes_on).collect(),
+            goes_on: known
+                .answered
+                .iter()
+                .flat_map(Beforehand::goes_on)
+                .collect(),
             starts_shown: (known.beforehand.as_ref())
                 .map_or_else(StartsShown::default, Beforehand::shown),
             held: known.held,

@@ -162,8 +162,7 @@ impl Orchard {
     async fn hand_to(&self, one: &ToStart, base: &str, order: Order<'_>) -> Reply<()> {
         let account = order.account.to_owned();
         let who = self.mark_of(&account);
-        let handed =
-            (self.store).start_approved(SPACE, &one.phase, base, order, who.as_deref());
+        let handed = (self.store).start_approved(SPACE, &one.phase, base, order, who.as_deref());
         let handed = match handed.await? {
             Ok(handed) => handed,
             // The owner paused the project since this was found, or Orchard still cleans up after the

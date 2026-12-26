@@ -18,7 +18,7 @@ use crate::{
     read::{LeadStatus, RunView, models, settled},
     talk::{Row as Line, Talk, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, view},
     values::{from_json, json, new_id, one_line},
-    workers::{Handed, Order, LOOKED, Worker},
+    workers::{Handed, LOOKED, Order, Worker},
 };
 
 /// How many characters of all threads together a Lead gets at once.
@@ -205,12 +205,7 @@ impl Store {
         let says = says.map(str::trim).filter(|says| !says.is_empty());
         let what = json(&(
             ("write-in-thread", thread, says, order.account, order.asks),
-            (
-                shown.generation,
-                shown.working,
-                LOOKED,
-                shown.newest,
-            ),
+            (shown.generation, shown.working, LOOKED, shown.newest),
         ));
         let space = tap.space;
         let mut tx = self.write().await?;

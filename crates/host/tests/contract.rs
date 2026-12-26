@@ -136,7 +136,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         account_id: s("codex"),
         asks,
     };
-    add("Agent", vec![json(&agent(None)), json(&agent(Some(asks())))]);
+    add(
+        "Agent",
+        vec![json(&agent(None)), json(&agent(Some(asks())))],
+    );
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
     add("Word", words().iter().map(json).collect());
