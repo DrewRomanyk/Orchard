@@ -4,10 +4,10 @@ import { Button } from "../components/button.tsx";
 import { ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
 import { ROWS } from "../components/row.tsx";
 import { Decide } from "../frame/Bar.tsx";
-import { Sign } from "../frame/Glyph.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
+import { useAsksThere } from "./AsksThere.tsx";
 import { delivered, inPull } from "./Drop.tsx";
 import { useMerge } from "./Merge.tsx";
 import { Merged } from "./Merged.tsx";
@@ -53,14 +53,12 @@ function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullReque
   const address = addressOf(sent);
   const state = standsOf(view.task, sent);
   const fields = one?.artifact.fields.filter(({ tone, value }) => tone !== undefined && value !== undefined).slice(0, MOST) ?? [];
-  const waits = one && one.artifact.asks + one.held.length > 0;
   return (
     <section aria-labelledby="there" className="grid grid-cols-[minmax(0,1fr)] rounded-lg border border-border [&_li:last-child>button]:rounded-b-lg">
       <div className="flex min-h-13 items-center gap-2.5 px-4 py-2">
         <Pull className="size-4 shrink-0" />
         <h2 id="there" className="min-w-0 flex-1 truncate text-base font-semibold"><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></h2>
         {state && <PrBadge state={state} />}
-        {waits && <Sign state="action">Needs you</Sign>}
         {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
         {one && <Button variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(one.artifact.id)}><ChevronRight /></Button>}
       </div>
@@ -75,11 +73,12 @@ function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullReque
 
 /**
  * How it goes on from there. What helps now is the filled button: a merge once nothing stands in its way, or more work where
- * something stands in red above. A merge that GitHub may take all the same is in the menu of the task until then.
+ * something stands in red above. Neither is, while something there waits for the owner's word. A merge that GitHub may take all the same is in the menu of the task until then.
  */
 function Ends({ task, project, sent, phase, view }: { task: Task; project: Project | undefined; sent: SentPullRequest; phase: Phase; view: TaskView }) {
   const [asking, ask] = useState(false);
   const merge = useMerge(task);
+  const waits = useAsksThere(task).there.length > 0;
   const merges = project !== undefined && merge?.ready === true;
   const wrong = merge?.wrong || task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact.fields.some(({ tone, value }) => tone === "bad" && value !== undefined);
   // What was accepted since goes there first, and that has the bar.
@@ -87,8 +86,8 @@ function Ends({ task, project, sent, phase, view }: { task: Task; project: Proje
   return (
     <>
       <Decide next={<Follows view={view} />}>
-        <Button variant={wrong && !merges ? "default" : "outline"} onClick={() => ask(true)}>Ask for changes</Button>
-        {merges && <Button onClick={merge.ask}>Merge…</Button>}
+        <Button variant={wrong && !merges && !waits ? "default" : "outline"} onClick={() => ask(true)}>Ask for changes</Button>
+        {merges && <Button variant={waits ? "outline" : "default"} onClick={merge.ask}>Merge…</Button>}
       </Decide>
       {merge?.question}
       <Window title={`Reopen ${phase.name}?`} open={asking} close={() => ask(false)}>{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</Window>

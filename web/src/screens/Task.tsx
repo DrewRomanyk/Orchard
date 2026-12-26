@@ -12,6 +12,7 @@ import { isLast, keyOf, placeIn, wayOf, type At, type Tab } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
 import { ArtifactPage, PhaseWaits } from "./Artifact.tsx";
 import { ArtifactsPart, BesideArtifact, type Opens } from "./Artifacts.tsx";
+import { AsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
@@ -164,6 +165,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <Place id="task" />
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} accounts={view.accounts} />
+              <AsksThere task={task} free={typeof at !== "string" || at === "reviewers"} artifacts={artifacts} />
               {above && task.design.edit && !dropped && (
                 <p className="note">{goesOnWithOlder(task)} <a href={place("design")}>Read it</a></p>
               )}

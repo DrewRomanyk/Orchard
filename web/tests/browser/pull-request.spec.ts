@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { audit, dock, expect, more, standing, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, sidebar, standing, step, test, type Orchard } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -824,4 +824,51 @@ test("where opening one is hidden the page says so, and where nobody knows the p
   part = card(page);
   await expect(part).toContainText(unsure);
   await audit(page);
+});
+
+test("whoever comes from the sidebar finds what waits to be sent there, and the one filled button leads to it", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  task.pullRequest = {
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, number: 7,
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
+  };
+  mock.linked(task);
+  const one = mock.artifacts.get(task.pullRequest.artifactId!);
+  mock.artifacts.fill();
+  const other = mock.artifacts.get("art-pull");
+  one.entries = structuredClone(other.entries);
+  const draft = structuredClone(other.actions.find(({ state }) => state === "asks")!);
+  one.actions = [{ ...draft, id: "act-reply", artifactId: one.id, artifact: one.title, taskId: task.id, version: one.version ?? draft.version }];
+  // What is wrong there would fill the button for more work.
+  one.fields = [...one.fields.filter(({ name }) => name !== "checks"), { name: "checks", title: "Checks", type: "choice", value: "failed", tone: "bad" }];
+  mock.artifacts.changed(one);
+  mock.changed([task.id], [task.projectId]);
+
+  await orchard.open("needs-you");
+  await (await sidebar(page)).getByRole("link", { name: new RegExp(task.title) }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
+  expect(page.url(), "the sidebar opens no artifact by itself").not.toContain("artifact=");
+  const waits = page.getByRole("main").getByRole("region", { name: draft.title });
+  await expect(waits).toContainText("Something to send");
+  await expect(waits).toContainText(draft.why!);
+  const read = waits.getByRole("button", { name: "Read and decide" });
+  await expect(read).toBeInViewport({ ratio: 1 });
+  const again = dock(page).getByRole("button", { name: "Ask for changes" });
+  await expect(again).toBeVisible();
+  const filled = /(^| )bg-primary/;
+  await expect(read).toHaveClass(filled);
+  await expect(again).not.toHaveClass(filled);
+  await audit(page);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/waits-${test.info().project.name}.png` });
+
+  await read.click();
+  const reply = page.getByRole("region", { name: "The worker drafted a reply" });
+  await expect(reply.getByLabel("Reply")).toHaveValue(/A long name now wraps/);
+  await reply.getByRole("button", { name: "Send reply" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  // Then nothing waits there, and what is wrong is next.
+  await orchard.open("tasks/t-index");
+  await expect(again).toHaveClass(filled);
+  await expect(waits).toHaveCount(0);
 });
