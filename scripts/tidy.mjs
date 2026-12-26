@@ -1,6 +1,6 @@
 // node scripts/tidy.mjs [--done | --all [--idle hours]]
 import { execFileSync } from "node:child_process";
-import { lstatSync, openSync, readdirSync, readlinkSync, realpathSync, rmSync, statfsSync } from "node:fs";
+import { lstatSync, openSync, readdirSync, readlinkSync, realpathSync, rmdirSync, rmSync, statfsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -77,6 +77,8 @@ function processes() {
   return root => commands.includes(root) || files.some(file => file === root || file.startsWith(root + "/"));
 }
 
+const markers = ["CACHEDIR.TAG", ".rustc_info.json"];
+const rustOutput = path => markers.some(marker => inspect(join(path, marker))?.isFile());
 const web = new Set(["web/.generated", "web/test-results", "web/.shots", "web/.components"]);
 const generated = new Set(["node_modules", "dist", "__pycache__"]);
 const privateFile = /^(?:\.env(?:\..*)?|.*\.db(?:-.*)?|.*\.sqlite.*|\.local|\.git)$/i;
@@ -131,11 +133,11 @@ function inventory(root) {
       if (tracked.has(file) || privateFile.test(name)) {
         keep.add("protected " + file);
       } else if (file === "target" || generated.has(name) || web.has(file)) {
-        if (file === "target" && !["CACHEDIR.TAG", ".rustc_info.json"].some(marker => inspect(join(path, marker))?.isFile())) {
+        if (file === "target" && !rustOutput(path)) {
           keep.add("unrecognized target");
           continue;
         }
-        const folder = { file, bytes: info.blocks * 512, ino: info.ino };
+        const folder = { file, bytes: info.blocks * 512, ino: info.ino, modified: info.mtimeMs };
         visit(file, folder);
         if (folder.keep) keep.add("protected " + folder.keep);
         else folders.push(folder);
@@ -199,11 +201,22 @@ function handle({ root, locked, bare }, main, busy) {
     if (!done && (!trees().some(t => t.root === root && !t.locked) || processes()(root))) throw Error("locked or now in use");
   }
   verify();
-  for (const { file, ino } of folders) {
+  for (const { file, ino, modified } of folders) {
     const path = join(root, file);
-    if (realpathSync(path) !== path || lstatSync(path).ino !== ino ||
+    const info = lstatSync(path);
+    if (realpathSync(path) !== path || info.ino !== ino || info.mtimeMs !== modified ||
         git(root, "ls-files", "-z", "--with-tree=HEAD", "--", ":(literal)" + file)) throw Error("changed output " + file);
-    rmSync(path, { recursive: true });
+    if (file !== "target") {
+      rmSync(path, { recursive: true });
+      continue;
+    }
+    // Keep the identifying files until last so an interrupted build cleanup can resume.
+    if (!rustOutput(path)) throw Error("unrecognized target");
+    for (const name of readdirSync(path)) {
+      if (!markers.includes(name)) rmSync(join(path, name), { recursive: true });
+    }
+    for (const name of markers) rmSync(join(path, name), { force: true });
+    rmdirSync(path);
   }
   let after = root;
   if (!done && !keep.size) {

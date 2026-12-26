@@ -193,10 +193,10 @@ for (const flags of [[], ["--changed"]]) test("disk thresholds for " + (flags[0]
       fs.statfsSync = () => ({ bavail: ${gb}, bsize: 2 ** 30 });
       cp.execFileSync = () => process.exit(42);
       syncBuiltinESMExports();
-      process.argv = ["node", "scripts/check.mjs", ...${JSON.stringify(flags)}];
-      await import(${JSON.stringify(new URL("check.mjs", import.meta.url).href)});
     `;
-    const r = spawnSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8" });
+    const preload = "data:text/javascript," + encodeURIComponent(source);
+    const check = fileURLToPath(new URL("check.mjs", import.meta.url));
+    const r = spawnSync(process.execPath, ["--import", preload, check, ...flags], { encoding: "utf8" });
     assert.equal(r.status, gb < 10 ? 73 : 42, r.stderr);
     assert.equal(r.stderr.split("\n").filter(Boolean).length, gb < 25 ? 1 : 0);
   }
