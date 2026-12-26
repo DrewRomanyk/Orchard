@@ -11,9 +11,6 @@ const lint = (...what) => ["cargo", "clippy", "--locked", "--workspace", "--all-
 const called = (target, module) => [target, module].filter(Boolean).join(" ");
 const testing = (which, module) => ["cargo", "test", "--locked", ...which, "--all-features", ...(module ? [module + "::"] : [])];
 
-/** As many programs of tests as one waits for at once. */
-const MOST = 3;
-
 /** The functions that stand around the lines which changed since `since`. */
 export function touched(root, since, file) {
   if (!existsSync(join(root, file))) return [];
@@ -41,11 +38,11 @@ export function nearest(root, packages, files, namesIn = () => []) {
   const text = file => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
   const libraries = new Set(), programs = new Set();
 
-  /** The files of tests that call one of these most often. Those of the Host only speak HTTP to it. */
+  /** The file of tests that calls these most often. More of them take minutes. Those of the Host only speak HTTP to it. */
   const callers = calls => packages.flatMap(one => one.targets).filter(one => one.kind[0] === "test")
     .flatMap(({ name, src_path }) => [...filesOf(root, src_path)].map(([file, module]) => ({ target: name, module, said: text(file) })))
     .filter(one => TEST.test(one.said)).map(one => ({ ...one, count: one.said.match(calls)?.length ?? 0 }))
-    .filter(one => one.count > 0).sort((a, b) => b.count - a.count).slice(0, MOST);
+    .filter(one => one.count > 0).sort((a, b) => b.count - a.count).slice(0, 1);
 
   for (file of files) {
     const parts = /^(crates|journeys)\/.*\.rs$/.test(file) ? partOf(root, packages, file) : [];

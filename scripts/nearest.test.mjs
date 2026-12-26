@@ -25,7 +25,7 @@ before(() => {
   write("journeys/desk.rs", "pub struct Desk;\n");
   write("journeys/all.rs", "mod desk;\n#[path = \"ask-once.rs\"]\nmod ask_once;\nmod quiet;\n");
   write("journeys/ask-once.rs", "#[tokio::test]\nasync fn asks() { read(); a.read(); }\n");
-  write("journeys/quiet.rs", "#[test]\nfn says_nothing() { spread(); }\n");
+  write("journeys/quiet.rs", "#[test]\nfn says_nothing() { spread(); read(); }\n");
   const target = (kind, name, path) => ({ kind: [kind], name, src_path: join(root, path) });
   packages = [{ name: "orchard-core", targets: [target("lib", "orchard_core", "crates/core/src/lib.rs"), target("test", "all", "journeys/all.rs")] }];
   git("init", "--quiet");
@@ -64,7 +64,7 @@ test("a file without tests gets the programs that call what changed in it", () =
   assert.deepEqual(names, ["read"]);
   const { steps } = nearest(root, packages, ["crates/core/src/host/brief.rs"], () => names);
   // `spread` is another word.
-  assert.equal(steps[1].name, "Tests: all ask_once, which calls read 2 times");
+  assert.deepEqual(steps.slice(1).map(one => one.name), ["Tests: all ask_once, which calls read 2 times"]);
   assert.equal(commands("crates/core/src/host/brief.rs", () => ["write"]).length, 1);
   assert.equal(commands("journeys/desk.rs").length, 1);
 });
