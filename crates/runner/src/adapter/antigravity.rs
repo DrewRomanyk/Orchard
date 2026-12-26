@@ -5,16 +5,17 @@ use std::{
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Reader, Stream, Trouble, WhatIsLeft, WhyNot, at, check, environment, folded,
-    installed, instructions_stay_inside, left, probe, ran, reached_out, spellings,
+    Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LogLine, Reader,
+    Stream, Trouble, WhatIsLeft, WhyNot, at, called, check, environment, folded, installed,
+    instructions_stay_inside, left, probe, reached_out, spellings,
     steers::{ANTIGRAVITY, CUSTOM, GEMINI},
-    text,
+    text, whole,
 };
 use crate::{
     error::{Result, refused},
     private::TOOL_LOG,
     run::Launch,
+    step::{Does, Edit, Step, StepState, Words},
     text::{one_line, plain},
 };
 
@@ -44,6 +45,14 @@ const READS: &[&str] = &[
     "list_dir",
     "find_by_name",
     "grep_search",
+];
+
+const WRITES: &[&str] = &[
+    "write_file",
+    "edit_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
 ];
 
 /// Its own list of steps. It reaches nothing, but it is no tool that Orchard knows, so the hook
@@ -508,8 +517,10 @@ fn harmless(custom: &Path, shown: &str) -> Result<()> {
 #[derive(Default)]
 struct AntigravityReader {
     ending: Option<Ending>,
-    saying: String,
+    words: Words,
     trouble: Trouble,
+    /// The last step of which it is known that it began.
+    began: Option<i64>,
 }
 
 impl Reader for AntigravityReader {
@@ -543,12 +554,11 @@ impl AntigravityReader {
         self.trouble.went_on();
         match at(step, "/step_type") {
             "agent_response" => {
-                self.saying.push_str(at(step, "/text_delta"));
-                if active || self.saying.trim().is_empty() {
-                    return Vec::new();
+                let mut lines = self.words.add(at(step, "/text_delta"));
+                if !active {
+                    lines.extend(self.words.end());
                 }
-                let said = std::mem::take(&mut self.saying);
-                vec![LogLine::new(LineKind::Said, said)]
+                lines
             }
             // Names the helpers only while it starts them.
             "subagent" if active => {
@@ -557,8 +567,14 @@ impl AntigravityReader {
             }
             "subagent" if step["state"] == "ERROR" => Vec::new(),
             "subagent" => reached_out("It ran a helper agent", &step["subagent_info"]),
-            _ if !active && !at(step, "/tool_name").is_empty() => tool(step),
-            _ => Vec::new(),
+            _ if at(step, "/tool_name").is_empty() => Vec::new(),
+            // It says so again and again while a tool works.
+            _ if active => {
+                let index = step["step_index"].as_i64();
+                let is_new = self.began.replace(index.unwrap_or(-1)) != index;
+                Vec::from_iter(began(step).filter(|_| is_new))
+            }
+            _ => tool(step),
         }
     }
 }
@@ -573,12 +589,7 @@ fn tool(step: &Value) -> Vec<LogLine> {
     }
     let line = match name {
         _ if own.is_some() || name == "run_command" => None,
-        _ if LOCAL.contains(&name) || READS.contains(&name) => None,
-        "write_file"
-        | "edit_file"
-        | "write_to_file"
-        | "replace_file_content"
-        | "multi_replace_file_content" => None,
+        _ if [LOCAL, READS, WRITES].concat().contains(&name) => None,
         // Everything else counts as reaching out, also what a later version adds.
         _ if error.is_empty() => Some(format!("It used {name}, which Orchard turns off")),
         _ => Some(format!("It tried {name} and was refused: {error}")),
@@ -586,29 +597,79 @@ fn tool(step: &Value) -> Vec<LogLine> {
     if let Some(what) = line {
         return reached_out(&what, input);
     }
-    if !error.is_empty() {
-        return vec![LogLine::new(LineKind::Problem, format!("{name}: {error}"))];
+    let mut line = known(step, StepState::Done);
+    if let Some(step) = line.step.as_mut().filter(|_| !error.is_empty()) {
+        (step.state, step.got) = (StepState::Failed, Some(error.into()));
     }
-    vec![match (own, name) {
-        (Some(tool), _) => LogLine::new(LineKind::Orchard, format!("orchard {tool}")),
-        (_, "run_command") => {
-            let output = at(step, "/tool_info/output");
-            ran(at(input, "/CommandLine"), code(output), output)
+    vec![line]
+}
+
+/// Only of the tools that it may have. The others say more once they are over.
+fn began(step: &Value) -> Option<LogLine> {
+    let name = at(step, "/tool_name");
+    let known_here = name.starts_with("mcp_orchard_")
+        || [READS, LOCAL, WRITES].concat().contains(&name)
+        || name == "run_command";
+    known_here.then(|| known(step, StepState::Running))
+}
+
+fn known(step: &Value, state: StepState) -> LogLine {
+    let name = at(step, "/tool_name");
+    let input = &step["tool_info"]["parameters"];
+    let output = at(step, "/tool_info/output");
+    let of = |does| Step {
+        given: whole(input),
+        got: whole(&output.into()),
+        ..Step::new(does, step["step_index"].to_string(), state)
+    };
+    if let Some(tool) = name.strip_prefix("mcp_orchard_") {
+        return called(of(Does::Call), "orchard", tool);
+    }
+    if name == "run_command" {
+        let code = code(output);
+        let state = match code {
+            None | Some(0) => state,
+            Some(_) => StepState::Failed,
+        };
+        let step = of(Does::Command);
+        return Step {
+            code,
+            state,
+            ..step
         }
-        _ if READS.contains(&name) => looked(name, input),
-        _ if LOCAL.contains(&name) => LogLine::new(LineKind::Ran, name),
-        _ => {
-            let path = match at(input, "/Path") {
-                "" => at(input, "/TargetFile"),
-                path => path,
-            };
-            LogLine::new(LineKind::Edited, path)
-        }
-    }]
+        .line(at(input, "/CommandLine"));
+    }
+    if READS.contains(&name) {
+        let does = match name {
+            "read_file" | "view_file" | "list_dir" => Does::Read,
+            _ => Does::Search,
+        };
+        let (text, path) = looked(name, input);
+        return LogLine {
+            path,
+            ..of(does).line(text)
+        };
+    }
+    if LOCAL.contains(&name) {
+        return of(Does::Other).line(name);
+    }
+    let path = match at(input, "/Path") {
+        "" => at(input, "/TargetFile"),
+        path => path,
+    };
+    let edits = vec![Edit {
+        path: path.into(),
+        ..Edit::default()
+    }];
+    Step {
+        edits,
+        ..of(Does::Edit)
+    }
+    .line(path)
 }
 
 /// The tool with everything it was given. A later version may have other words for a search.
-fn looked(name: &str, input: &Value) -> LogLine {
+fn looked(name: &str, input: &Value) -> (String, Option<String>) {
     let (mut what, mut path) = (vec![name.to_owned()], None);
     for (key, value) in input.as_object().into_iter().flatten() {
         let Some(given) = value.as_str().filter(|text| !text.is_empty()) else {
@@ -623,10 +684,7 @@ fn looked(name: &str, input: &Value) -> LogLine {
             false => what.push(given),
         }
     }
-    LogLine {
-        path,
-        ..LogLine::new(LineKind::Ran, what.join(" "))
-    }
+    (what.join(" "), path)
 }
 
 /// The code is only given in words, on a line of its own.

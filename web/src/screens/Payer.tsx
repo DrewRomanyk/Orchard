@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Account, Asks, Run } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
+import type { Payer } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Facts } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -9,7 +10,6 @@ import { focusOn } from "../ui/use.ts";
 import { AskAgain } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
-import type { Payer } from "./Talk.tsx";
 
 /** What the last run was asked for, so that the next one is asked for the same. */
 export type Before = Pick<Run, "accountId"> & { asks?: Asks | undefined };

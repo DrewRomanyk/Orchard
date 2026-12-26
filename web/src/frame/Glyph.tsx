@@ -45,9 +45,10 @@ export function Glyph({ state }: { state: State | "complete" }) {
   );
 }
 
-/** Only what waits or is at work has a sign. The names of the others stay in line. */
-export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread, "status" | "waits"> }) {
-  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <span className="size-4 shrink-0" />;
+/** What waits, what is at work, and a dot for a new answer. The names of the others stay in line. */
+export function ThreadGlyph({ thread: { waits, status, unread } }: { thread: Pick<Thread, "status" | "waits" | "unread"> }) {
+  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" />
+    : <span className="grid size-4 shrink-0 place-items-center">{unread && <span data-unread="" className="size-2 rounded-full bg-primary" />}</span>;
 }
 
 const LEAF = "M45 6C26 6 9 16 9 31C9 40 15 45 23 45C36 45 44 28 45 6Z";

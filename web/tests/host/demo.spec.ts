@@ -64,8 +64,8 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "Tide" }).click();
   await main.getByRole("link", { name: "Write to the Lead" }).click();
-  await page.getByLabel("Give the Lead work, or ask it something").fill("What is missing in Tide?");
-  await tap(page, "Send and start the Lead");
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("What is missing in Tide?");
+  await tap(page, "Send");
   await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
   await go("needs-you");
   await expect(heading(page)).toHaveText("6 things need you");
@@ -78,13 +78,16 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await open(page, start, "threads/new");
   const main = page.getByRole("main");
   await page.getByLabel("What do you want to think over?").fill("How do I begin?");
+  await tap(page, "Choose who answers");
   await page.getByRole("radio", { name: /^Stand-in/ }).check();
-  await tap(page, "Send and start");
+  await page.keyboard.press("Escape");
+  await tap(page, "Send");
   await expect(main.getByText("make a task of it")).toBeVisible();
-  await main.getByRole("link", { name: "Turn into a task" }).click();
+  await tap(page, "More about this thread");
+  await page.getByRole("menuitem", { name: "Turn into a task" }).click();
   await page.getByRole("radio", { name: /^Tide/ }).check();
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
-  await tap(page, "Hand it over and start the Lead");
+  await tap(page, "Send");
   await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
 });
 
@@ -144,7 +147,9 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   await main.getByRole("link", { name: "Review a pull request" }).click();
   await page.getByLabel("Link to the pull request").fill("https://github.com/tide/crumb/pull/7");
   await tap(page, "Look at it");
+  await tap(page, "Choose who answers");
   await page.getByRole("radio", { name: /^Stand-in/ }).check();
+  await page.keyboard.press("Escape");
   await tap(page, "Start the review of #7 with Stand-in");
   await expect(main.getByText("100 grams show as 4 oz and not as 3.5 oz")).toBeVisible();
 });

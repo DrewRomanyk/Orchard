@@ -58,7 +58,7 @@ function More({ all }: { all: ChangedName[] }) {
 
 const MOST = 600;
 
-function Patch({ text }: { text: string }) {
+export function Patch({ text }: { text: string }) {
   const [all, setAll] = useState(false);
   const lines = text.replace(/\n$/, "").split("\n");
   // File headers repeat the name above. They end where the first hunk starts.

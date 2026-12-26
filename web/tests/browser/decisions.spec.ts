@@ -65,18 +65,7 @@ const leadNeedsALook = (o: Orchard) => {
     status: "stopped", needsReview: true,
     run: { generation: 3, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
   });
-  o.mock.world.logs.set("lead prj-pack", [{ n: 1, at, kind: "ran", text: "gh pr list" }]);
 };
-const looked = async (page: Page) => {
-  const box = page.getByRole("checkbox", { name: "I looked at what the Lead did" });
-  if (await box.isDisabled()) {
-    const log = page.locator("details", { has: page.getByText("The log of its last run") });
-    if (await log.getAttribute("open") === null) await page.getByText("The log of its last run").click();
-    await log.getByRole("button", { name: "Go to the end" }).click();
-  }
-  await box.check();
-};
-
 const note = (text: string) => ({ id: "m-new", kind: "note" as const, text, at: "2026-12-21T09:00:00Z" });
 
 test("a start says why nobody knows where it begins", async ({ page, orchard }) => {
@@ -183,14 +172,6 @@ const CASES: Record<string, Case> = {
   "ask the Lead": {
     at: "tasks/t-council", button: "Ask the Lead",
     change: (o) => (o.mock.project("prj-pack").lead!.accountId = "acc-codex"), says: /Claude Code.*Codex/, sends: { version: 1, accountId: "acc-codex", generation: 0, reviewed: false },
-  },
-  "ask a Lead whose last run needs a look": {
-    at: "tasks/t-council", before: (o) => leadNeedsALook(o), ready: looked, button: "Ask the Lead",
-    change: (o) => {
-      const lead = o.mock.project("prj-pack").lead!;
-      Object.assign(lead.run!, { generation: 4, startedAt: "2026-12-21T09:30:00Z" });
-    },
-    says: /last run of the Lead/, then: { ready: looked }, sends: { version: 1, accountId: "acc-claude", generation: 4, reviewed: true },
   },
   "take over": {
     at: "tasks/t-names", button: "Answer it myself",
@@ -428,32 +409,17 @@ for (const how of ["mouse", "keyboard"] as const) {
   });
 }
 
-test("a Lead whose last run needs a look is asked only after the owner says they looked", async ({ page, orchard }) => {
+test("a question for a Lead whose last run did not end well says how it ended, and asks for no more than the tap", async ({ page, orchard }) => {
   leadNeedsALook(orchard);
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
-  const ask = card.getByRole("button", { name: "Ask the Lead" });
-  await expect(ask).toHaveAttribute("aria-disabled", "true");
-  await expect(card).toContainText("First confirm that you looked at the Lead’s log.");
-  await expect(card.getByText("gh pr list")).toHaveCount(0);
-  await card.getByText("The log of its last run").click();
-  await expect(card.getByText("gh pr list")).toBeVisible();
+  await expect(card).toContainText("Its last run was stopped. You stopped it.");
+  await expect(card.getByRole("link", { name: "What it did" })).toHaveAttribute("href", "#/projects/prj-pack/lead");
+  await expect(card.getByRole("checkbox")).toHaveCount(0);
   await audit(page);
-  await looked(page);
-  await ask.click();
+  await card.getByRole("button", { name: "Ask the Lead" }).click();
   await expect(card).toContainText("The Lead is looking at it.");
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/requests/req-cost/ask-lead", body: { version: 1, accountId: "acc-claude", generation: 3, reviewed: true } });
-
-  // Taking the question back in the middle leaves another run to look at.
-  await card.getByRole("button", { name: "Answer it myself" }).click();
-  await expect(card.getByRole("checkbox", { name: "I looked at what the Lead did" })).not.toBeChecked();
-});
-
-test("a Lead that needs no look asks for no confirmation", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-council");
-  const card = page.getByRole("article", { name: /Is a change to a public contract/ });
-  await expect(card.getByRole("button", { name: "Ask the Lead" })).toHaveAttribute("aria-disabled", "false");
-  await expect(card.getByRole("checkbox")).toHaveCount(0);
 });
 
 test("a check that ends does not stop the owner from continuing", async ({ page, orchard }) => {

@@ -1169,9 +1169,54 @@ pub fn feedback(given: store::FeedbackView, around: &Around) -> Option<Feedback>
     })
 }
 
+/// `more` says that this is without its long texts.
+pub fn step(json: &str, more: bool) -> Option<AgentStep> {
+    use orchard_runner::{Does, Step, StepState};
+    let step: Step = serde_json::from_str(json).ok()?;
+    let state = |state| match state {
+        StepState::Running => AgentStepState::Running,
+        StepState::Done => AgentStepState::Done,
+        StepState::Failed => AgentStepState::Failed,
+    };
+    let edits = step.edits.into_iter().map(|edit| AgentEdit {
+        path: edit.path,
+        was: edit.was,
+        now: edit.now,
+    });
+    let plan = step.plan.into_iter().map(|todo| AgentTodo {
+        text: todo.text,
+        state: todo.state.map(state),
+    });
+    Some(AgentStep {
+        id: step.id,
+        does: match step.does {
+            Does::Command => AgentDoes::Command,
+            Does::Read => AgentDoes::Read,
+            Does::Edit => AgentDoes::Edit,
+            Does::Search => AgentDoes::Search,
+            Does::Call => AgentDoes::Call,
+            Does::Plan => AgentDoes::Plan,
+            Does::Helper => AgentDoes::Helper,
+            Does::Thought => AgentDoes::Thought,
+            Does::Other => AgentDoes::Other,
+        },
+        state: state(step.state),
+        within: step.within,
+        background: step.background.then_some(true),
+        code: step.code,
+        given: step.given,
+        got: step.got,
+        edits: Some(edits.collect()).filter(|edits: &Vec<_>| !edits.is_empty()),
+        plan: Some(plan.collect()).filter(|plan: &Vec<_>| !plan.is_empty()),
+        cut: step.cut.then_some(true),
+        more: more.then_some(true),
+    })
+}
+
 pub fn log_line(line: store::LogLine) -> LogLine {
     LogLine {
         n: line.n,
+        run: line.generation,
         at: line.at,
         kind: match line.kind {
             store::LogKind::Said => LogKind::Said,
@@ -1182,6 +1227,8 @@ pub fn log_line(line: store::LogLine) -> LogLine {
             store::LogKind::Problem => LogKind::Problem,
         },
         text: line.text,
+        goes_on: line.goes_on.then_some(true),
+        step: line.step.and_then(|json| step(&json, line.more)),
     }
 }
 

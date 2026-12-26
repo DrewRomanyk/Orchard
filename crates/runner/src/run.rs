@@ -29,6 +29,7 @@ use crate::{
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
     guard::agent_ended,
     room::{Fits, Room},
+    step::short,
     text::plain,
 };
 
@@ -532,6 +533,20 @@ struct Log {
     signed: Option<Instant>,
 }
 
+/// How much of a long text fits in one line, in bytes. It ends between two words, because Orchard
+/// hides a token that a line repeats only if all of it is there.
+fn piece(text: &str) -> usize {
+    match text.char_indices().nth(LONGEST_TEXT) {
+        Some((most, _)) => (text[..most].rfind(char::is_whitespace)).map_or(most, |last| {
+            text[last..]
+                .chars()
+                .next()
+                .map_or(most, |c| last + c.len_utf8())
+        }),
+        None => text.len(),
+    }
+}
+
 impl Log {
     fn new(reader: Box<dyn Reader>, events: Sender<Event>, folder: PathBuf) -> Self {
         Self {
@@ -564,7 +579,8 @@ impl Log {
     fn take(&mut self, lines: Vec<LogLine>) {
         for line in lines {
             if !line.always {
-                self.write(line.kind, &line.shown(&self.folder));
+                let text = line.shown(&self.folder);
+                self.put(LogLine { text, ..line });
             } else {
                 let text = plain(line.text.as_bytes(), LONGEST_TEXT);
                 match self.room.take(&text, true) {
@@ -580,12 +596,46 @@ impl Log {
     }
 
     fn write(&mut self, kind: LineKind, text: &str) {
-        let text = plain(text.trim_end().as_bytes(), LONGEST_TEXT);
-        if text.is_empty() {
+        self.put(LogLine::new(kind, text));
+    }
+
+    /// A long text goes on in the next line. That of a step is cut, because the step has all of it.
+    fn put(&mut self, mut line: LogLine) {
+        if let Some(step) = &mut line.step {
+            step.tidy(|path| short(path, &self.folder));
+            let size = step.size();
+            if !self.room.takes_step(size) {
+                step.emptied();
+            }
+            line.text = plain(line.text.trim_end().as_bytes(), LONGEST_TEXT);
+            return self.fit(line);
+        }
+        // Where words go on, a line break at the end of a piece belongs to them.
+        let text = match line.kind {
+            LineKind::Said => plain(line.text.as_bytes(), usize::MAX - 1),
+            _ => plain(line.text.trim_end().as_bytes(), usize::MAX - 1),
+        };
+        if text.trim().is_empty() && !line.goes_on {
             return;
         }
-        match self.room.take(&text, false) {
-            Fits::Yes => self.send(Event::Line(LogLine::new(kind, text))),
+        let mut rest = &*text;
+        while !rest.is_empty() {
+            let (piece, more) = rest.split_at(piece(rest));
+            self.fit(LogLine {
+                text: piece.into(),
+                goes_on: line.goes_on || more.len() + piece.len() < text.len(),
+                ..line.clone()
+            });
+            rest = more;
+        }
+    }
+
+    fn fit(&mut self, line: LogLine) {
+        if line.text.is_empty() {
+            return;
+        }
+        match self.room.take(&line.text, false) {
+            Fits::Yes => self.send(Event::Line(line)),
             Fits::Last(said) => self.send(Event::Line(said)),
             Fits::No => {}
         }

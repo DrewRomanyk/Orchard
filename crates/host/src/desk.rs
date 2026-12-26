@@ -108,6 +108,8 @@ desk! {
         news(part: LogPart) -> Vec<NewsLine>;
         design_revision(task: &str, revision: i64) -> DesignRevision;
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
+        /// The step of the line with this number, with all its texts.
+        phase_step(phase: &str, n: i64) -> AgentStep;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
@@ -118,6 +120,7 @@ desk! {
         /// What would be sent. This asks the project's place, and changes nothing there.
         pull_request(task: &str) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
+        lead_step(project: &str, n: i64) -> AgentStep;
         lead_notes(project: &str) -> Changes;
         lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;
         /// The newest list of new tasks, or nothing.
@@ -148,6 +151,7 @@ desk! {
         thread_talk(thread: &str, part: LogPart) -> Vec<ThreadMessage>;
         /// Of all its runs.
         thread_log(thread: &str, part: LogPart) -> Vec<LogLine>;
+        thread_step(thread: &str, n: i64) -> AgentStep;
         /// What connected tools wrote down for the owner, the oldest first.
         drafts() -> Vec<Draft>;
         /// Commands the owner tried since Orchard started, newest first.

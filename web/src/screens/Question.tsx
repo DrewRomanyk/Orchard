@@ -5,19 +5,19 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
+import { ranAs } from "../talk/Composer.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
-import { useConfirmed, useShown } from "../ui/shown.ts";
+import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
-import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
+import { accountName, askedWord, count, howItEnded, requestWord } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
-import { leadChanged, theLead } from "./LeadRun.tsx";
+import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { LookedAt, lookFirst, ranAs } from "./Talk.tsx";
 import type { TaskView } from "./Task.tsx";
 import { cn } from "cn";
 
@@ -288,17 +288,14 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     question: questionChanged,
     // If it is at work, asking starts nothing, so what a start costs changes nothing here. Another account is another reader.
     lead: (was, now) => (!starts && was.id === now.id ? undefined : leadChanged(was, now)),
-    needsReview: "whether you have to look at the Lead’s log",
+    // How it ended stands here.
+    needsReview: () => undefined,
     working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
     run: "the last run of the Lead",
     // One at work gets it, whatever is paused.
     pause: (was, now) => (starts ? pauseChanged(was, now) : undefined),
   });
-  const [reviewed, setReviewed] = useConfirmed(shown);
-  const off =
-    account && notReady(account) ? notReady(account)
-    : lead.needsReview && !reviewed ? lookFirst({ is: "Lead" })
-    : undefined;
+  const off = account && notReady(account);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
       <p className="text-muted-foreground">
@@ -313,7 +310,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {lead.needsReview && <LookedAt to={theLead(view.task.projectId, lead)} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
+      {lead.needsReview && run && <p>Its last run {howItEnded(run)}{run.detail && <>. <Inert text={run.detail} /></>} <a className="text-primary" href={href(["projects", view.task.projectId, "lead"])}>What it did</a></p>}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
@@ -321,7 +318,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
-          working: was.working, waiting: was.waiting.map((m) => m.id), reviewed, ...was.pause,
+          working: was.working, waiting: was.waiting.map((m) => m.id), reviewed: was.needsReview, ...was.pause,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
         })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}</Act>

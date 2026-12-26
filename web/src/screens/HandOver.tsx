@@ -4,6 +4,10 @@ import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Lead, LeadMessage, Project, SetLead, Thread, ThreadMessage } from "../api/types.ts";
 import { Choice, Choices } from "../components/choice.tsx";
+import { Composer, type Told } from "../talk/Composer.tsx";
+import { atBeginning } from "../talk/history.ts";
+import { isWaiting } from "../talk/steps.ts";
+import { Words } from "../talk/Steps.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -12,11 +16,10 @@ import { useChange, useDemo, useDraft, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
-import { theLead, ToLead } from "./LeadRun.tsx";
+import { theLead, toLead } from "./LeadRun.tsx";
+import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { Write, type Told } from "./Talk.tsx";
-import { atBeginning } from "./talkHistory.ts";
 
 // Where the owner hands a thread to the Lead of a project, which then proposes tasks. See docs/decisions/017-threads.md.
 
@@ -109,16 +112,18 @@ function Wish({ thread, talk, project, lead, said, accounts }: {
   const newest = written.told?.thread?.newest ?? last.n;
   const theirs = () => go(href(["projects", project.id, "lead"]));
   return (
-    <Write to={theLead(project.id, lead)} talk={said} apart={project.id} written={written} change={change} id={WISH} label="What do you want from the Lead?" done={theirs}>
+    <>
       {since.length > 0 && (
         <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
           <p>The Lead wrote meanwhile. The rest stands on <a className={LINK} href={href(["projects", project.id, "lead"])}>its page</a>.</p>
-          {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><p><Inert text={one.text} /></p></Said>)}
+          {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><Words text={one.text} /></Said>)}
         </section>
       )}
       <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
-      <ToLead project={project.id} paused={project.paused} lead={lead} talk={said} written={written} focus={WISH} change={change} thread={{ id: thread.id, newest: last.n, says: HANDED }} next={theirs} />
-    </Write>
+      {said.some(isWaiting) && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className={LINK} href={href(["projects", project.id, "lead"])}>its page</a>.</p>}
+      <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" done={theirs} next={theirs}
+        {...toLead(project.paused, lead, accounts?.find((one) => one.id === lead.accountId))} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project.id} lead={lead} />} />
+    </>
   );
 }
 
@@ -173,8 +178,8 @@ function NoLead({ project, accounts }: { project: Project; accounts: Account[] |
   );
 }
 
-/** On the page of a thread: which tasks came from it, where the owner handed it, and the way to make something of it. */
-export function Became({ thread: { id, became, handedTo, newest } }: { thread: Thread }) {
+/** On the page of a thread: which tasks came from it, and where the owner handed it. */
+export function Became({ thread: { became, handedTo, newest } }: { thread: Thread }) {
   const projects = useRead(handedTo.length ? paths.read.projects : undefined).value;
   return (
     <>
@@ -183,7 +188,6 @@ export function Became({ thread: { id, became, handedTo, newest } }: { thread: T
         const project = projects?.find((one) => one.id === to.projectId);
         return <p key={to.projectId} className="text-muted-foreground">Handed to <a className={LINK} href={href(["projects", to.projectId, "lead"])}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</a> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
       })}
-      <p><a className={LINK} href={href(["threads", id, "task"])}>{became.length || handedTo.length ? "Turn it into another task" : "Turn into a task"}</a></p>
     </>
   );
 }

@@ -1748,11 +1748,61 @@ pub fn lead_feedback() -> Feedback {
 }
 
 pub fn log_line(kind: LogKind) -> LogLine {
+    let ran = kind == LogKind::Ran;
     LogLine {
         n: 1,
+        run: 1,
         at: s(AT),
         kind,
         text: s("cargo test"),
+        goes_on: (kind == LogKind::Said).then_some(true),
+        step: ran.then(a_step),
+    }
+}
+
+pub fn a_step() -> AgentStep {
+    agent_step(AgentDoes::Command, AgentStepState::Done)
+}
+
+pub fn agent_step(does: AgentDoes, state: AgentStepState) -> AgentStep {
+    let of = |known: AgentDoes| (does == known).then_some(());
+    AgentStep {
+        id: s("tool-1"),
+        does,
+        state,
+        within: of(AgentDoes::Read).map(|()| s("tool-0")),
+        background: of(AgentDoes::Helper).map(|()| true),
+        code: of(AgentDoes::Command).map(|()| 0),
+        given: of(AgentDoes::Command).map(|()| s("cargo test")),
+        got: of(AgentDoes::Command).map(|()| s("test result: ok")),
+        edits: of(AgentDoes::Edit).map(|()| {
+            vec![
+                AgentEdit {
+                    path: s("src/lib.rs"),
+                    was: Some(s("one")),
+                    now: Some(s("two")),
+                },
+                AgentEdit {
+                    path: s("src/new.rs"),
+                    was: None,
+                    now: None,
+                },
+            ]
+        }),
+        plan: of(AgentDoes::Plan).map(|()| {
+            vec![
+                AgentTodo {
+                    text: s("Read the code"),
+                    state: Some(state),
+                },
+                AgentTodo {
+                    text: s("Change it"),
+                    state: None,
+                },
+            ]
+        }),
+        cut: of(AgentDoes::Other).map(|()| true),
+        more: of(AgentDoes::Call).map(|()| true),
     }
 }
 

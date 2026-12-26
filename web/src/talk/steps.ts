@@ -1,0 +1,174 @@
+import type { AgentEdit, AgentStep, LogLine, Run } from "../api/types.ts";
+
+// Turns the lines of a log and the messages of a talk into the rows of a conversation. It knows no tool: the Host's
+// runner did that. Only a plugin's lines have no step, so what they are is read from their kind here.
+
+/** The part of a message that a row needs. */
+export interface Spoken { n: number; from: string; by: string; at: string; text: string; state?: string }
+
+/** One thing in a run: words, a step, or a line of Orchard's own. */
+export type Did = { key: string; run: number; at: string; until: string } & (
+  | { kind: "said" | "note" | "problem"; text: string }
+  | { kind: "step"; text: string; step: AgentStep; /** The lines whose long texts have an address of their own. */ whole: number[] });
+export type StepDid = Extract<Did, { kind: "step" }>;
+
+export type Row<M extends Spoken> =
+  | { kind: "owner"; key: string; message: M }
+  /** An agent begins to speak or to work. `by` is the ID of its account, if anything says that. */
+  | { kind: "who"; key: string; run: number | undefined; by: string | undefined; at: string }
+  | { kind: "answer"; key: string; message: M }
+  | { kind: "said"; key: string; text: string }
+  | { kind: "work"; key: string; run: number; all: Did[]; live: boolean }
+  | { kind: "ended"; key: string };
+
+const CALL = /^orchard (\w+)(?:: ([\s\S]*))?$/;
+
+/** What a line without a step says all the same. Older logs and plugins have only such lines. */
+function stepIn({ kind, text }: LogLine): Omit<AgentStep, "id"> | undefined {
+  if (kind === "ran") return { does: "command", state: "done" };
+  if (kind === "edited") return { does: "edit", state: "done", edits: text.split(", ").map((path): AgentEdit => ({ path })) };
+  const [, tool, given] = kind === "orchard" ? CALL.exec(text) ?? [] : [];
+  return tool === undefined ? undefined : { does: "call", state: "done", ...(given !== undefined && { given }) };
+}
+
+/** What the log holds, one entry for each step however many lines it has, and what the closed room printed apart. */
+export function read(lines: LogLine[]): { all: Did[]; room: LogLine[] } {
+  const all: Did[] = [];
+  const room: LogLine[] = [];
+  const steps = new Map<string, StepDid>();
+  const words = new Map<string, Extract<Did, { text: string }>>();
+  for (const line of lines) {
+    if (line.kind === "room") { room.push(line); continue; }
+    const base = { key: `${line.n}`, run: line.run, at: line.at, until: line.at };
+    const id = line.step?.id ? `${line.run} ${line.step.id}` : undefined;
+    const known = id === undefined ? undefined : steps.get(id);
+    if (line.step && known) {
+      known.step = { ...known.step, ...line.step };
+      known.until = line.at;
+      if (line.text) known.text = line.text;
+      if (line.step.more) known.whole.push(line.n);
+      continue;
+    }
+    const step = line.step ?? stepIn(line);
+    if (step) {
+      const text = line.step ? line.text : line.text.replace(/^(orchard \w+): [\s\S]*$/, "$1");
+      const did: StepDid = { ...base, kind: "step", text, step: { id: `${line.n}`, ...step }, whole: step.more ? [line.n] : [] };
+      if (id !== undefined) steps.set(id, did);
+      all.push(did);
+      continue;
+    }
+    const kind = line.kind === "said" ? "said" : line.kind === "problem" ? "problem" : "note";
+    const before = words.get(`${line.run} ${kind}`);
+    if (line.goesOn && before) {
+      before.text += line.text;
+      before.until = line.at;
+      continue;
+    }
+    const did = { ...base, kind, text: line.text } as const;
+    words.set(`${line.run} ${kind}`, did);
+    all.push(did);
+  }
+  return { all, room };
+}
+
+/** Helpers and background commands that run now. */
+export const beside = (all: Did[], run: number | undefined): StepDid[] =>
+  all.filter((did): did is StepDid => did.run === run && did.kind === "step" && did.step.state === "running" && (did.step.does === "helper" || did.step.background === true));
+
+/** What a helper did stands within it. If nothing else is known of that helper, it stands with the rest. */
+export function within(all: Did[]): { top: Did[]; of: (did: Did) => Did[] } {
+  const parents = new Set(all.flatMap((did) => (did.kind === "step" ? [did.step.id] : [])));
+  const inside = new Map<string, Did[]>();
+  const top = all.filter((did) => {
+    const parent = did.kind === "step" ? did.step.within : undefined;
+    if (parent === undefined || !parents.has(parent)) return true;
+    inside.set(parent, [...inside.get(parent) ?? [], did]);
+    return false;
+  });
+  return { top, of: (did) => (did.kind === "step" ? inside.get(did.step.id) ?? [] : []) };
+}
+
+export interface Tally { commands: number; files: number; other: number; failed: number }
+
+export function tally(all: Did[]): Tally {
+  const files = new Set<string>();
+  const sum = { commands: 0, other: 0, failed: 0 };
+  for (const did of all) {
+    if (did.kind !== "step") continue;
+    if (did.step.does === "command") sum.commands++;
+    else if (did.step.does === "edit") for (const { path } of did.step.edits ?? []) files.add(path);
+    else if (did.step.does !== "thought") sum.other++;
+    if (did.step.state === "failed") sum.failed++;
+  }
+  return { ...sum, files: files.size };
+}
+
+/** Waits in line: no agent has read it. */
+export const isWaiting = ({ from, state }: Spoken) => from === "owner" && state === "waits";
+
+/**
+ * The rows of a conversation, oldest first. In a run that is over, everything it did up to the next words of the owner is
+ * one line, and below that its answers. Without an answer its last words stay in sight. While it works, its words
+ * come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
+ */
+export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean): Row<M>[] {
+  const out: Row<M>[] = [];
+  const messages = talk.filter((one) => !isWaiting(one));
+  let next = 0;
+  // Everything between two messages of the owner that belongs to one run.
+  let part: { run: number | undefined; events: (Did | { kind: "answer"; message: M })[] } | undefined;
+  const close = () => {
+    const now = part;
+    part = undefined;
+    if (!now?.events.length) return;
+    const [first] = now.events;
+    const answers = now.events.flatMap((one) => (one.kind === "answer" ? [one.message] : []));
+    const works = live && now.run === run?.generation;
+    const by = answers[0]?.by ?? (now.run === run?.generation ? run?.accountId : undefined);
+    const key = first!.kind === "answer" ? `a${first!.message.n}` : first!.key;
+    out.push({ kind: "who", key: `who ${key}`, run: now.run, by, at: first!.kind === "answer" ? first!.message.at : first!.at });
+    if (works) {
+      let work: Extract<Row<M>, { kind: "work" }> | undefined;
+      for (const one of now.events) {
+        if (one.kind === "answer") out.push({ kind: "answer", key: `a${one.message.n}`, message: one.message });
+        else if (one.kind === "said") out.push({ kind: "said", key: one.key, text: one.text });
+        else if (work) { work.all.push(one); continue; }
+        else { out.push(work = { kind: "work", key: `work ${one.key}`, run: one.run, all: [one], live: false }); continue; }
+        work = undefined;
+      }
+      return;
+    }
+    const did = now.events.filter((one) => one.kind !== "answer");
+    // Its last words are the answer where nothing else is.
+    const last = answers.length ? undefined : did.findLast((one) => one.kind === "said");
+    const rest = did.filter((one) => one !== last);
+    if (rest.length) out.push({ kind: "work", key: `work ${rest[0]!.key}`, run: rest[0]!.run, all: rest, live: false });
+    if (last) out.push({ kind: "said", key: last.key, text: last.text });
+    for (const message of answers) out.push({ kind: "answer", key: `a${message.n}`, message });
+  };
+  const say = (message: M) => {
+    if (message.from === "owner") {
+      close();
+      out.push({ kind: "owner", key: `m${message.n}`, message });
+    } else (part ??= { run: undefined, events: [] }).events.push({ kind: "answer", message });
+  };
+  for (const did of all) {
+    for (; next < messages.length && messages[next]!.at <= did.at; next++) say(messages[next]!);
+    if (part && part.run !== undefined && part.run !== did.run) close();
+    part ??= { run: did.run, events: [] };
+    part.run ??= did.run;
+    part.events.push(did);
+  }
+  for (; next < messages.length; next++) say(messages[next]!);
+  close();
+  const last = out.at(-1);
+  if (live && last?.kind === "work" && last.run === run?.generation) last.live = true;
+  if (!live && run && (run.ending ?? "finished") !== "finished" && run.ending !== "asked") out.push({ kind: "ended", key: `ended ${run.generation}` });
+  return out;
+}
+
+/** From when on both the talk and the log are here. What is older has a gap in one of them, so it waits for more. */
+export function reaches(talk: { at: string }[], allTalk: boolean, lines: LogLine[], allLines: boolean): string | undefined {
+  const ends = [allTalk ? undefined : talk[0]?.at, allLines ? undefined : lines[0]?.at].filter((at) => at !== undefined);
+  return ends.length ? ends.sort().at(-1) : undefined;
+}

@@ -13,7 +13,6 @@ import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
 const STATUS: Record<Lead["status"], string> = {
@@ -74,7 +73,6 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
           <p className="quiet">A question it is looking at then comes to you.</p>
         </>
       )}
-      <More title="The Lead’s log">{() => <Log path={paths.read.leadLog(project.id)} run={run} />}</More>
       <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>
     </>
   );

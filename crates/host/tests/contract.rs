@@ -372,6 +372,20 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("Feedback", vec![json(&feedback()), json(&lead_feedback())]);
     add("LogLine", all(LogKind::ALL, |kind| json(&log_line(kind))));
+    let does = all(AgentDoes::ALL, |does| {
+        agent_step(does, AgentStepState::Done)
+    });
+    let states = all(AgentStepState::ALL, |state| {
+        agent_step(AgentDoes::Plan, state)
+    });
+    let steps = [does, states].concat();
+    add("AgentStep", steps.iter().map(json).collect());
+    let parts = |of: fn(&AgentStep) -> Vec<Value>| steps.iter().flat_map(of).collect();
+    let edits =
+        |step: &AgentStep| -> Vec<Value> { step.edits.iter().flatten().map(json).collect() };
+    add("AgentEdit", parts(edits));
+    let todos = |step: &AgentStep| -> Vec<Value> { step.plan.iter().flatten().map(json).collect() };
+    add("AgentTodo", parts(todos));
     add(
         "FileChange",
         vec![json(&file(None)), json(&file(Some(s("+x"))))],

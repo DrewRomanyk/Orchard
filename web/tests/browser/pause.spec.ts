@@ -259,16 +259,14 @@ test("a page from before a pause starts nothing until its owner read about the p
   expect(orchard.sent()[0]!.body).toMatchObject({ pause: 1, pace: 5 });
 });
 
-test("the owner starts the Lead of a paused project only after reading that it is paused", async ({ page, orchard }) => {
+test("the owner still writes to the Lead of a paused project, and the tap says that it knew of the pause", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-pack/lead");
-  await page.getByLabel("Give the Lead work, or ask it something").fill("Is the review skill too long?");
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is the review skill too long?");
   mock.pause("prj-pack");
-  await expect(page.getByText("The project is paused. Only the Lead starts with this tap.")).toBeVisible();
-  await expect(changed(page)).toContainText("that the project is paused now");
+  await expect(page.getByText(/project is paused/i)).toBeVisible();
   await audit(page);
-  await page.getByRole("button", { name: "I read what changed" }).click();
-  await page.getByRole("button", { name: "Send and start the Lead" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { pause: 1, working: false } });
   expect(mock.project("prj-pack").lead!.status).toBe("working");
 });

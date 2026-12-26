@@ -209,6 +209,12 @@ words! {
     /// `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
     /// helps to find a fault, so it is no problem by itself.
     enum LogKind { Said, Ran, Edited, Orchard, Room, Problem, }
+    /// - `call`: a tool of an MCP server, also Orchard's own.
+    /// - `helper`: another agent that this one started.
+    /// - `thought`: what it wrote down for itself.
+    /// - `other`: Orchard does not know this tool. `given` and `got` are all there is.
+    enum AgentDoes { Command, Read, Edit, Search, Call, Plan, Helper, Thought, Other, }
+    enum AgentStepState { Running, Done, Failed, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
     enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
@@ -1905,7 +1911,50 @@ sent! {
         other_name: String,
     }
 
-    struct LogLine { n: i64, at: String, kind: LogKind, text: String, }
+    struct LogLine {
+        n: i64,
+        /// The number of the run that it belongs to.
+        run: i64,
+        at: String,
+        kind: LogKind,
+        text: String,
+        ;
+        /// It goes on where the line of kind `said` before it ended, with nothing between them.
+        goes_on: bool,
+        step: AgentStep,
+    }
+
+    /// What an agent's tool did, in the same words for every tool. Several lines of a run can be about
+    /// one step. The last one says how it stands, and what it leaves out holds as an earlier one said
+    /// it.
+    struct AgentStep {
+        id: String,
+        does: AgentDoes,
+        state: AgentStepState,
+        ;
+        /// The step of the helper that did it.
+        within: String,
+        /// The agent goes on meanwhile.
+        background: bool,
+        /// What a command ended with.
+        code: i64,
+        /// All that the tool was given, as it came.
+        given: String,
+        /// All that came back, as it came.
+        got: String,
+        edits: Vec<AgentEdit>,
+        plan: Vec<AgentTodo>,
+        /// Some of it was too much to keep.
+        cut: bool,
+        /// Some of it is too long for a list. The line's own address has it.
+        more: bool,
+    }
+
+    /// Without `was` and `now` the tool only named the file.
+    struct AgentEdit { path: String, ; was: String, now: String, }
+
+    /// Without a `state` it has not begun.
+    struct AgentTodo { text: String, ; state: AgentStepState, }
 
     /// Says itself what it compares, so files can never be shown under another commit's name.
     struct Changes {

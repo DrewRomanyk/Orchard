@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, opened, readWorkerLog, test, type Orchard } from "./orchard.ts";
+import { audit, expect, opened, readWorkerLog, test, toEnd, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -402,20 +402,19 @@ test("the log of a run that is still being closed does not count as read", async
   Object.assign(phase, { needsReview: true });
   phase.run!.closing = true;
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("button", { name: "Open its log" }).click();
-  await page.getByRole("button", { name: "Go to the end" }).click();
-  await expect(page.getByText("It ended, and its last lines can still come.")).toBeInViewport();
-  delete phase.run!.closing;
-  await page.goto(`${orchard.url}#/tasks/t-drafts?show=overview`);
-  orchard.mock.changed(["t-drafts"]);
-  await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeDisabled();
   await readWorkerLog(page);
-  await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeEnabled();
+  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did" });
+  await expect(looked).toBeDisabled();
+  delete phase.run!.closing;
+  orchard.mock.changed(["t-drafts"]);
+  await expect(looked).toBeDisabled();
+  await readWorkerLog(page);
+  await expect(looked).toBeEnabled();
 });
 
 test("what the program in a closed room printed is folded away, and open at once when the run failed", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const [phase, task] = mock.phase("t-drafts-build");
+  const [phase] = mock.phase("t-drafts-build");
   const lines = mock.world.logs.get(phase.id)!;
   const last = lines.at(-1)!;
   lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
@@ -423,18 +422,15 @@ test("what the program in a closed room printed is folded away, and open at once
   await orchard.open("tasks/t-drafts");
   await page.getByRole("button", { name: "Open its log" }).click();
   const title = page.getByText("What the program in the closed room printed (1 line)");
-  const line = page.getByRole("listitem").filter({ hasText: "Connected as orchard-c8b79fe7" });
+  const line = page.getByText("Connected as orchard-c8b79fe7");
   await expect(title).toBeVisible();
   await expect(line).toBeHidden();
   await expect(page.getByText("The worker ended.", { exact: true })).toBeVisible();
   await title.click();
-  await expect(line).toContainText("Room");
-  await expect(line).not.toContainText("Problem");
+  await expect(line).toBeVisible();
   await audit(page);
-  await title.click();
-  await expect(line).toBeHidden();
   phase.run!.ending = "failed";
-  mock.changed([task.id]);
+  await page.reload();
   await expect(line).toBeVisible();
 });
 
@@ -443,8 +439,8 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   const { mock } = orchard;
   const [phase] = mock.phase("t-drafts-build");
   const { at } = mock.world.logs.get(phase.id)![0]!;
-  const room = Array.from({ length: many }, (_, i) => ({ n: i + 2, at, kind: "room" as const, text: `Connected ${i + 1}.` }));
-  mock.world.logs.set(phase.id, [{ n: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
+  const room = Array.from({ length: many }, (_, i) => ({ n: i + 2, run: 1, at, kind: "room" as const, text: `Connected ${i + 1}.` }));
+  mock.world.logs.set(phase.id, [{ n: 1, run: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
   const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
@@ -452,14 +448,11 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   await page.getByRole("button", { name: "Open its log" }).click();
   const log = opened(page);
   await expect(log.getByText("It lost some lines.")).toBeInViewport();
-  await expect(log.getByRole("button", { name: /earlier lines?$/ })).toHaveCount(0);
+  await toEnd(page);
   await expect(looked).toBeEnabled();
-  await log.getByText(`What the program in the closed room printed (${many} lines)`).click();
-  await expect(log.getByRole("listitem")).toHaveCount(301);
-  if (many > 300) {
-    await log.getByRole("button", { name: "Show 900 earlier lines of the room" }).click();
-    await expect(log.getByRole("listitem")).toHaveCount(1201);
-  }
+  await log.getByText(/^What the program in the closed room printed/).click();
+  await expect(log.getByText(`Connected ${many}.`)).toBeAttached();
+  await expect(log.getByText("Connected 1.", { exact: false }).first()).toBeAttached();
 });
 
 test("a run says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {

@@ -550,6 +550,11 @@ pub struct LogLine {
     pub at: String,
     pub kind: LogKind,
     pub text: String,
+    /// See [`crate::NewLine`].
+    pub goes_on: bool,
+    pub step: Option<String>,
+    /// [`Store::whole_step`] has more than `step`.
+    pub more: bool,
 }
 
 /// What a Host that restarted has to look into before anything else.
@@ -917,9 +922,20 @@ impl Store {
         after: i64,
         limit: i64,
     ) -> Result<Vec<LogLine>> {
-        let rows: Vec<(i64, i64, String, String, String, bool)> = sqlx::query_as(
-            "SELECT n,generation,at,kind,text,from_room FROM log_lines
-            WHERE space=? AND phase=? AND n>? ORDER BY n LIMIT ?",
+        type Row = (
+            i64,
+            i64,
+            String,
+            String,
+            String,
+            bool,
+            bool,
+            Option<String>,
+            bool,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT n,generation,at,kind,text,from_room,goes_on,step,whole IS NOT NULL
+            FROM log_lines WHERE space=? AND phase=? AND n>? ORDER BY n LIMIT ?",
         )
         .bind(space)
         .bind(phase)
@@ -929,17 +945,35 @@ impl Store {
         .await?;
         let rows = rows.into_iter();
         Ok(rows
-            .map(|(n, generation, at, kind, text, from_room)| LogLine {
-                n,
-                generation,
-                at,
-                kind: match from_room {
-                    true => LogKind::Room,
-                    false => LogKind::named(&kind).unwrap_or(LogKind::Problem),
+            .map(
+                |(n, generation, at, kind, text, from_room, goes_on, step, more)| LogLine {
+                    n,
+                    generation,
+                    at,
+                    kind: match from_room {
+                        true => LogKind::Room,
+                        false => LogKind::named(&kind).unwrap_or(LogKind::Problem),
+                    },
+                    text,
+                    goes_on,
+                    step,
+                    more,
                 },
-                text,
-            })
+            )
             .collect())
+    }
+
+    /// What the agent's tool did in one line of the log, with its long texts.
+    pub async fn whole_step(&self, space: &str, phase: &str, n: i64) -> Result<Option<String>> {
+        let found: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT coalesce(whole,step) FROM log_lines WHERE space=? AND phase=? AND n=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(n)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(found.flatten())
     }
 
     /// Everything a restarted Host has to settle in this space. It starts no worker by itself.

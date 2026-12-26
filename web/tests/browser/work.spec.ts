@@ -456,7 +456,7 @@ test("a message that waits for the Lead needs the owner, whose tap starts it for
   await audit(page);
   // A second one arrives, so the tap would send more than the owner read.
   mock.leftForLead("prj-pack", "And who uses it?");
-  const button = row.getByRole("button", { name: "Start the Lead" });
+  const button = row.getByRole("button", { name: "Send it now" });
   await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
   await expect(row).toContainText("The last of 2 that wait: “And who uses it?”");
   await row.getByRole("button", { name: "I read what changed" }).click();
@@ -471,11 +471,7 @@ test("a message that waits for the Lead needs the owner, whose tap starts it for
   Object.assign(lead.run!, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You stopped it." });
   for (const one of mock.world.leadTalk.get("prj-pack")!) one.state = "waits";
   mock.changed([], ["prj-pack"]);
-  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
-  await row.getByText("The log of its last run").click();
-  await expect(row).toContainText("Started for your message.");
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).scrollIntoViewIfNeeded();
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
+  await expect(row).toContainText("Its last run was stopped. You stopped it.");
   await button.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ generation: 1, reviewed: true });
@@ -496,7 +492,7 @@ test("the row of a Lead waits for the project, says how the last run ended and w
   Object.assign(lead, { status: "idle", run: { ...run, endedAt: at, ending: "failed", detail: "It broke." } });
   mock.changed([], ["prj-pack"]);
   const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  const button = row.getByRole("button", { name: "Start the Lead" });
+  const button = row.getByRole("button", { name: "Send it now" });
   await expect(button).toHaveAccessibleDescription("Off until everything has loaded.");
   await expect(row).not.toContainText("The Lead is at work");
   await hear();
@@ -504,7 +500,7 @@ test("the row of a Lead waits for the project, says how the last run ended and w
   await expect(button).toHaveAccessibleDescription("");
   await expect(row.getByRole("group", { name: "What changed" })).toHaveCount(0);
   // It is not the first start.
-  await expect(row).toContainText(/The Lead’s last run failed at \d\d:\d\d\. It broke\./);
+  await expect(row).toContainText("Its last run failed. It broke.");
   await audit(page);
   // Nothing can start while nobody is signed in there, and the Host says why.
   const claude = mock.world.accounts.find((one) => one.id === "acc-claude")!;
@@ -532,15 +528,13 @@ test("starting the Lead is refused if another window was first, and a lost answe
   await orchard.open("needs-you");
   await asked;
   const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  const button = row.getByRole("button", { name: "Start the Lead" });
+  const button = row.getByRole("button", { name: "Send it now" });
   await expect(button).toHaveAccessibleDescription("");
   // Another window started it, it ended without an answer, and this page has not heard of it yet.
   const at = new Date().toISOString();
   lead.run = { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await expect(row).toContainText("The Lead’s last run finished at");
   // The tap does not arrive, and then only its answer does not.
   mock.up = false;
   await button.click();
@@ -568,7 +562,7 @@ test("an answer that is lost only after the row has gone leaves the focus on the
     await route.abort();
   });
   await orchard.open("needs-you");
-  await page.getByRole("row").filter({ hasText: "Your message to the Lead" }).getByRole("button", { name: "Start the Lead" }).click();
+  await page.getByRole("row").filter({ hasText: "Your message to the Lead" }).getByRole("button", { name: "Send it now" }).click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   await expect(heading).toBeFocused();
 });
