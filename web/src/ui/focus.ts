@@ -39,12 +39,16 @@ const title = () => document.querySelector<HTMLElement>("#main h1");
 /** What came while something lay above the page. If nobody can see it by now, the title says where the owner is. */
 export const came = (): HTMLElement | null => (missed && !missed.checkVisibility() ? title() : missed ?? null);
 
+/** Rows that went away by themselves with the focus, and whose list finds it a new place in a moment. */
+export const placing = new Set<object>();
+
 /** Belongs into everything that lies above the page. What had the focus before can be gone when it closes, and nothing would have it then. */
 export function LeavesFocus(): null {
   useEffect(() => () => void setTimeout(() => {
     // Also not before one that is still closing has gone, because it decides itself where the focus goes.
     if (document.querySelector("[role=dialog], [role=menu]")) return;
-    if (document.activeElement === document.body) instead()?.focus({ preventScroll: true });
+    // Safari runs this a fifth of a second late. The row that got the focus back can have gone by then.
+    if (document.activeElement === document.body && !placing.size) instead()?.focus({ preventScroll: true });
     missed = undefined;
   }), []);
   return null;

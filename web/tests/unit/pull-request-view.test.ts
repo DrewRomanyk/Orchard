@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ViteDevServer } from "vite";
+import { Host } from "../../src/api/host.ts";
+import * as paths from "../../src/api/paths.ts";
+import type { Artifact, Changes, PhaseResult } from "../../src/api/types.ts";
+import { Mock } from "../../mock/server.ts";
+import { diffSnippet, flagSummary, parsePrData, prNextStep, prState, projectPullLink, reviewCommentParts } from "../../src/screens/pullRequestView.ts";
+import { pageLoader } from "./page.ts";
+import { tab } from "./tab.ts";
+
+const PATCH = `--- /dev/null
++++ b/scripts/schedule.sh
+@@ -0,0 +1,8 @@
++#!/bin/sh
++deadline="$1"
++elapsed=0
++while [ "$elapsed" -lt "$deadline" ]; do
++  sleep 60
++  elapsed=$((elapsed + 60))
++done
++echo "ready"
+`;
+
+test("diffSnippet extracts context lines around the target line and omits missing files or lines", () => {
+  const changes: Changes = { of: "sent", from: "a", to: "b", files: [{ path: "scripts/schedule.sh", added: 8, removed: 0, patch: PATCH }], more: [] };
+  const snippet = diffSnippet(changes, "scripts/schedule.sh", 4, 2);
+  assert.ok(snippet);
+  assert.deepEqual(snippet.map((l) => [l.newNum, l.target, l.text]), [
+    [2, false, 'deadline="$1"'],
+    [3, false, "elapsed=0"],
+    [4, true, 'while [ "$elapsed" -lt "$deadline" ]; do'],
+    [5, false, "  sleep 60"],
+    [6, false, "  elapsed=$((elapsed + 60))"],
+  ]);
+  assert.equal(diffSnippet(changes, "scripts/schedule.sh", 99), undefined);
+  assert.equal(diffSnippet(changes, "missing.sh", 4), undefined);
+  assert.equal(diffSnippet(undefined, "scripts/schedule.sh", 4), undefined);
+});
+
+test("projectPullLink only auto-matches complete pull request links for the project", () => {
+  assert.equal(projectPullLink("https://github.com/tide/timer/pull/12", "github.com", "tide/timer"), "https://github.com/tide/timer/pull/12");
+  assert.equal(projectPullLink("  https://github.com/tide/timer/pull/7  ", "github.com", "tide/timer"), "https://github.com/tide/timer/pull/7");
+  assert.equal(projectPullLink("https://github.com/tide/timer/pull/", "github.com", "tide/timer"), undefined);
+  assert.equal(projectPullLink("https://github.com/other/repo/pull/12", "github.com", "tide/timer"), undefined);
+  assert.equal(projectPullLink("https://github.com/tide/timer/pull/12/files", "github.com", "tide/timer"), undefined);
+});
+
+test("reviewCommentParts pairs summary, findings, and gaps cleanly", () => {
+  const result: PhaseResult = {
+    id: "r1", commit: "abc", publication: 1, revision: 1, at: "2026-12-26T00:00:00Z", summary: "Summary",
+    gaps: ["Not checked"],
+    findings: [{ weight: "blocks", place: { file: "scripts/schedule.sh", line: 4 }, text: "Drift", evidence: "Line 4" }],
+  };
+  const parts = reviewCommentParts(result, [
+    { read: "Summary", text: "Summary" },
+    { read: "Finding", text: "Finding link" },
+    { read: "Gaps", text: "Gaps" },
+  ]);
+  assert.deepEqual(parts.map((p) => p.kind), ["summary", "finding", "gaps"]);
+  assert.equal(parts[1]!.kind === "finding" && parts[1]!.finding.place?.line, 4);
+});
+
+function prArtifact(fields: Record<string, string | number | boolean | undefined>, data?: object, actions: Artifact["actions"] = []): Pick<Artifact, "fields" | "actions" | "rules" | "data"> {
+  return {
+    fields: Object.entries(fields).flatMap(([name, value]) => (value === undefined ? [] : [{ name, title: name, type: typeof value === "boolean" ? "yes_no" : typeof value === "number" ? "number" : "text", value }])),
+    actions,
+    rules: [],
+    data: data ? JSON.stringify(data) : "",
+  };
+}
+
+test("prState and prNextStep separate optional check failures, reviewer waits, and bot waits, and omit unknown state", () => {
+  const unknown = prArtifact({});
+  assert.equal(prState(unknown), undefined);
+  assert.equal(prNextStep(unknown, undefined), undefined);
+
+  const draft = prArtifact({ state: "open", draft: true, base: "main" });
+  assert.equal(prState(draft), "draft");
+  assert.equal(prNextStep(draft, undefined), "Not ready for review yet.");
+
+  const merged = prArtifact({ state: "merged", base: "next" });
+  assert.equal(prState(merged), "merged");
+  assert.equal(prNextStep(merged, undefined), "Into next.");
+
+  const closed = prArtifact({ state: "closed" });
+  assert.equal(prState(closed), "closed");
+  assert.equal(prNextStep(closed, undefined), "Not merged.");
+
+  const mixed = prArtifact(
+    { state: "open", draft: false, checks: "failed", review: "approved", asked_without_approval: 1, open_conversations: 0, merge: "ready_without_all_checks", base: "main" },
+    {
+      checks: [
+        { name: "Lint", state: "passed", required: true },
+        { name: "Docs", state: "failed", required: false },
+      ],
+      reviews: [{ id: "r1", by: "jo", app: false, state: "commented", current: true }],
+      awaited: [],
+      unapproved: ["jo"],
+    },
+  );
+  assert.equal(prNextStep(mixed, parsePrData(mixed.data)), "1 optional check failed · Waiting for jo's approval.");
+
+  const waitingBot = prArtifact(
+    { state: "open", draft: false, base: "main" },
+    undefined,
+    [{ id: "a1", artifactId: "p1", artifact: "PR", action: "merge", title: "Merge with the bot", input: [], changes: "", protects: "", version: "v1", state: "asked", by: "owner", at: "2026-12-26T00:00:00Z", seenByOthers: true, canBeUndone: false, request: { state: "running", also: [], tries: [{ actionId: "a1", at: "2026-12-26T00:00:00Z", state: "running" }] } }],
+  );
+  assert.equal(prNextStep(waitingBot, undefined), "Waiting for “Merge with the bot” to happen.");
+});
+
+test("the line of a pull request never says more than what was read", () => {
+  const says = (fields: Parameters<typeof prArtifact>[0], data?: object) => { const one = prArtifact({ state: "open", draft: false, base: "main", ...fields }, data); return prNextStep(one, parsePrData(one.data)); };
+  // A check that is missing does not run, and a list that is not whole is not counted.
+  assert.equal(says({}, { checks: [{ name: "CI", state: "missing", required: true }] }), "1 required check did not start.");
+  assert.equal(says({ checks: "failed" }, { checks: [{ name: "CI", state: "failed", required: true }], cut: ["checks"] }), "A check failed.");
+  // Not every check passed, and nobody read which.
+  assert.equal(says({ merge: "ready_without_all_checks" }), undefined);
+  assert.equal(says({ merge: "not_allowed_yet" }), undefined);
+  assert.equal(says({ merge: "ready" }), "Ready to merge into main.");
+  assert.equal(parsePrData("null"), undefined);
+  assert.equal(parsePrData("[]"), undefined);
+  assert.deepEqual(parsePrData('{"checks":[null,{"name":1}],"unapproved":[2,"jo"],"queue":null}'), { checks: [], reviews: [], awaited: [], unapproved: ["jo"], cut: [] });
+});
+
+test("flagSummary shows live share and delta when known, and omits unknown state", () => {
+  assert.equal(flagSummary({ fields: [], news: [], rules: [] }), undefined);
+  assert.equal(flagSummary({ fields: [{ name: "state", title: "State", type: "choice", value: "off" }], news: [], rules: [] }), "Off");
+  assert.equal(flagSummary({
+    fields: [
+      { name: "state", title: "State", type: "choice", value: "on" },
+      { name: "targeting", title: "Targeting", type: "choice", value: "fractional" },
+      { name: "percent", title: "Percent", type: "number", value: 25 },
+    ],
+    news: [{ id: 1, event: "split_changed", says: "Changed", at: "2026-12-26T00:00:00Z", reading: 2, was: 15, is: 25 }],
+    rules: [],
+  }), "25% live · up from 15%");
+});
+
+let vite: ViteDevServer;
+before(async () => {
+  vite = await pageLoader();
+});
+after(() => vite.close());
+
+async function renderScreen(file: string, name: string, props: object, watched: string[], answers: Record<string, unknown>): Promise<string> {
+  const screen = (await vite.ssrLoadModule(`/src/screens/${file}.tsx`))[name] as (props: object) => null;
+  const { HostContext } = (await vite.ssrLoadModule("/src/ui/use.ts")) as typeof import("../../src/ui/use.ts");
+  const host = new Host({
+    tabs: tab(),
+    fetch: ((path: string, { signal }: RequestInit) => path === "/api/events" ? new Promise((_, lost) => signal?.addEventListener("abort", lost))
+      : Promise.resolve(path in answers ? Response.json(answers[path]) : Response.json({ error: "not_found", message: `No mock for ${path}` }, { status: 404 }))) as typeof fetch,
+  });
+  await host.open();
+  for (const path of watched) host.watch(path);
+  await new Promise((done) => setTimeout(done, 15));
+  return renderToStaticMarkup(createElement(HostContext, { value: host }, createElement(screen, props)));
+}
+
+test("screens 13, 14, and 15 render calmly with real mock data and zero broken values", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
+  const link = "https://github.com/tide/timer/pull/12";
+  const incoming = {
+    look: "l1", host: "github.com", id: { scope: "tide/timer", name: "12" }, version: "a".repeat(40), readAt: "2026-12-26T10:00:00Z",
+    link, title: "Adjust schedule drift after sleep", text: "## Summary\n\nRecalculate wakeup from the wall clock.", textCut: false,
+    onto: "next", base: "b".repeat(40), whose: "others_copy", copy: "sam/timer", author: "sam", more: 0, steering: 1,
+    files: [{ path: "AGENTS.md", was: "changed", holds: "ordinary", steers: true }, { path: "scripts/schedule.sh", was: "added", holds: "program", steers: false }],
+    design: "## Outcome\nReview #12", checks: ["Repository checks"], keptOut: [],
+  };
+  const session = { signedIn: true, owner: "Drew" };
+  const baseAnswers = {
+    "/api/session": session,
+    [paths.read.projects]: mock.world.projects,
+    [paths.read.accounts]: mock.world.accounts,
+    [paths.read.artifacts]: mock.artifacts.list(),
+    [paths.read.kinds]: mock.artifacts.allKinds(),
+  };
+
+  const textOf = (html: string) => html.replace(/<[^>]+>/g, "");
+
+  // Screen 13: ReviewPage
+  const reviewHtml = await renderScreen("Review", "ReviewPage", { projectId: "prj-orchard", link },
+    [paths.read.projects, paths.read.accounts, paths.read.artifacts, paths.read.incoming("prj-orchard", link)],
+    { ...baseAnswers, [paths.read.incoming("prj-orchard", link)]: incoming });
+  const reviewText = textOf(reviewHtml);
+  assert.match(reviewText, /Review #12 with Codex/);
+  assert.doesNotMatch(reviewText, /Look at it/);
+  assert.match(reviewText, /Run checks on sam’s code/);
+  assert.doesNotMatch(reviewHtml, /undefined|NaN|\[object/);
+
+  // Screen 13b: ReviewTextPart (accepted fork review shows GitHub-style comments with code context and unchecked Include)
+  const reviewTask = {
+    ...mock.task("t-index"),
+    id: "t-rev",
+    review: { host: "github.com", id: { scope: "tide/timer", name: "12" }, version: "a".repeat(40), base: "b".repeat(40), link, readAt: "2026-12-26T10:00:00Z", whose: "others_copy" as const, author: "sam", copy: "sam/timer", checks: [] },
+    phaseDetails: [{
+      ...mock.task("t-index").phaseDetails[0]!,
+      id: "t-rev-0",
+      result: {
+        id: "res-rev", commit: "c1234567", publication: 1, revision: 1, at: "2026-12-26T10:05:00Z",
+        summary: "Wall-clock recovery works.", gaps: [],
+        findings: [{ weight: "blocks" as const, place: { file: "scripts/schedule.sh", line: 4 }, text: "Drift after sleep.", evidence: "Line 4 adds sleep." }],
+        review: { word: "findings" as const, generation: 1 },
+        decision: { kind: "accepted" as const, by: "Drew", at: "2026-12-26T10:06:00Z" },
+      },
+    }],
+  };
+  const replyPayload = {
+    start: "**Review of commit aaaaaaa.**",
+    parts: [
+      { read: "Wall-clock recovery works.", text: "Wall-clock recovery works." },
+      { read: "**Blocks** `scripts/schedule.sh`, line 4\n\nDrift after sleep.", text: "**Blocks** [`scripts/schedule.sh`, line 4](https://github.com/tide/timer/blob/aaa/scripts/schedule.sh#L4)\n\nDrift after sleep." },
+    ],
+    end: "A model wrote this review with Orchard. I read it before I sent it.",
+  };
+  const replyChanges: Changes = { of: "sent", from: "b", to: "c1234567", files: [{ path: "scripts/schedule.sh", added: 8, removed: 0, patch: PATCH }], more: [] };
+  const replyHtml = await renderScreen("ReviewText", "ReviewTextPart", { task: reviewTask },
+    [paths.read.reviewText(reviewTask.id), paths.read.changes("t-rev-0", "c1234567")],
+    { ...baseAnswers, [paths.read.reviewText(reviewTask.id)]: replyPayload, [paths.read.changes("t-rev-0", "c1234567")]: replyChanges });
+  const replyText = textOf(replyHtml);
+  assert.match(replyText, /scripts\/schedule\.sh:4/);
+  assert.match(replyText, /while \[ &quot;\$elapsed&quot; -lt &quot;\$deadline&quot; \]; do|while \[ "\$elapsed" -lt "\$deadline" \]; do/);
+  assert.match(replyText, /Include/);
+  assert.match(replyText, /Copy review/);
+  assert.doesNotMatch(replyHtml, /type="checkbox"[^>]*checked=""/);
+  assert.doesNotMatch(replyHtml, /undefined|NaN|\[object/);
+
+  // Screen 14: PullRequestPart (pre-filled form directly visible)
+  const task = mock.task("t-index");
+  task.stage = "on_its_way";
+  task.plan.words = [];
+  const proposed = {
+    sends: {
+      resultId: "res-index-r", host: "github.com", repository: "tide/timer", public: false, internal: false, base: "next",
+      branch: "orchard/t-index", parent: "66714c6e02ab", author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code",
+      programs: [], notPassed: [],
+    },
+    baseCommit: "a4576e12c3d4", baseReadAt: "2026-12-26T10:00:00Z", conflicts: [],
+    changes: { of: "sent", from: "66714c6e02ab", to: "b7c4410e9d2f", files: mock.world.changes.get("b7c4410e9d2f")!, more: [] },
+    title: task.title, text: "Summary text", leaves: [],
+  };
+  const prFormHtml = await renderScreen("PullRequest", "PullRequestPart", {
+    task, project: mock.project("prj-orchard"), looking: undefined, look: () => {}, chosen: undefined, open: () => {}, to: () => "#",
+  }, [paths.read.pullRequest(task.id)], { ...baseAnswers, [paths.read.pullRequest(task.id)]: proposed });
+  const prFormText = textOf(prFormHtml);
+  assert.match(prFormText, /Open pull request/);
+  assert.match(prFormText, /tide\/timer · Private · Drew/);
+  assert.match(prFormHtml, /value="next"/);
+  assert.doesNotMatch(prFormText, /No file conflicts|With this tap it leaves your computer|Everybody can read this/);
+  assert.doesNotMatch(prFormHtml, /undefined|NaN|\[object/);
+
+  // Screen 15: ArtifactView (PR & Flag)
+  const pullArt = mock.artifacts.shown("art-pull");
+  const pullHtml = await renderScreen("Artifact", "ArtifactView", { id: "art-pull", task: mock.task("t-pays") },
+    [paths.read.artifact("art-pull"), paths.read.kinds],
+    { ...baseAnswers, [paths.read.artifact("art-pull")]: pullArt });
+  const pullText = textOf(pullHtml);
+  assert.match(pullHtml, />Open</);
+  assert.match(pullText, /1 check running/);
+  assert.match(pullText, /Waiting for jonas(&#x27;|')s approval/);
+  assert.match(pullText, /Rust checks/);
+  assert.match(pullText, /mira/);
+  assert.match(pullText, /Send reply/);
+  assert.match(pullHtml, /More actions/);
+  assert.doesNotMatch(pullText, /How it is now/);
+  assert.doesNotMatch(pullHtml, /undefined|NaN|\[object/);
+
+  const flagArt = mock.artifacts.shown("art-flag");
+  const flagHtml = await renderScreen("Artifact", "ArtifactView", { id: "art-flag", task: mock.task("t-pays") },
+    [paths.read.artifact("art-flag"), paths.read.kinds],
+    { ...baseAnswers, [paths.read.artifact("art-flag")]: flagArt });
+  assert.match(textOf(flagHtml), /15% live · up from 5%/);
+  assert.doesNotMatch(flagHtml, /undefined|NaN|\[object/);
+});

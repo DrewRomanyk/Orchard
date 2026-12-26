@@ -220,8 +220,15 @@ def ask(token, model):
     try:
         return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
     except urllib.error.HTTPError as error:
-        print(json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "text", "text": "Refused: " + (said := error.read().decode())}]}}))
+        text = "Refused: " + (said := error.read().decode())
+        # Its words come in parts first, and here one ends in the middle of the token.
+        for part in [text[:45], text[45:]]:
+            print(json.dumps({"type": "stream_event", "parent_tool_use_id": None, "event":
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": part}}}))
+        print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text},
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "echo " + token}}]}}))
+        print(json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": said}]}}))
         return said
 asked = args[args.index("--model") + 1]
 print(json.dumps({"type": "system", "subtype": "init", "model": asked,
@@ -291,6 +298,8 @@ def ask(token):
     except urllib.error.HTTPError as error:
         print(json.dumps({"type": "item.completed", "item": {"type": "error",
             "message": "Refused: " + (said := error.read().decode())}}))
+        print(json.dumps({"type": "item.completed", "item": {"id": "t", "type": "command_execution",
+            "command": "echo " + token, "aggregated_output": said, "exit_code": 0}}))
         return said
 token = fresh()
 for _ in range(4):
@@ -622,8 +631,10 @@ fn no_part_of_a_long_token_is_shown_or_stored() {
         // The last line is the reason.
         let end = r#" {"error":"Bearer (a token)…."#;
         assert!(log.trim_end().ends_with(end), "{log}");
-        let start = r#"Refused: {"error":"Bearer (a token)…"#;
-        assert_eq!(log.matches(start).count(), 2, "{log}");
+        assert!(
+            log.contains("(a token)\"}") && !log.contains("0000"),
+            "{log}"
+        );
         assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
         host.stop();
         assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);

@@ -1206,7 +1206,7 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     ));
 }
 
-fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
+fn all_lines(tool: &dyn Adapter, sample: &str) -> (Vec<LogLine>, Ending) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/samples")
         .join(sample);
@@ -1215,11 +1215,45 @@ fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
     for line in fs::read_to_string(path).unwrap().lines() {
         lines.extend(reader.line(Stream::Out, line.as_bytes()));
     }
-    let lines = lines
-        .into_iter()
-        .map(|LogLine { kind, text, .. }| (kind, text))
-        .collect();
     (lines, reader.end(DONE))
+}
+
+fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
+    let (lines, ending) = all_lines(tool, sample);
+    let lines = lines.into_iter().map(|line| (line.kind, line.text));
+    (lines.collect(), ending)
+}
+
+/// Each line in one: its kind, what is done and how that stands, and its text.
+fn told(tool: &dyn Adapter, sample: &str) -> Vec<String> {
+    let (lines, ending) = all_lines(tool, sample);
+    assert_eq!(ending, Ending::Finished);
+    let line = |LogLine {
+                    kind,
+                    text,
+                    step,
+                    path,
+                    ..
+                }: LogLine| {
+        let step = step.map_or(String::new(), |s| format!(" {:?} {:?}", s.does, s.state));
+        let path = path.map_or(String::new(), |path| format!(" {path}"));
+        format!("{kind:?}{step}: {text}{path}")
+    };
+    lines.into_iter().map(line).collect()
+}
+
+/// The last thing that was said of a step, with all that was said before.
+fn whole_step(tool: &dyn Adapter, sample: &str, id: &str) -> Value {
+    let mut all = serde_json::Map::new();
+    for line in all_lines(tool, sample).0 {
+        if let Some(step) = line.step.filter(|step| step.id == id) {
+            let Value::Object(step) = serde_json::to_value(*step).unwrap() else {
+                unreachable!()
+            };
+            all.extend(step);
+        }
+    }
+    Value::Object(all)
 }
 
 fn failure(ending: Ending) -> Failure {
@@ -1232,35 +1266,36 @@ fn failure(ending: Ending) -> Failure {
 #[test]
 fn codex_output() {
     let codex = Codex::installed("");
-    let (lines, ending) = read(&codex, "codex.documentation.jsonl");
-    assert_eq!(ending, Ending::Finished);
-    let expected = [
-        (LineKind::Ran, "bash -lc ls"),
-        (
-            LineKind::Ran,
-            "cat /outside\nEnded with code 1\ncat: /outside: Operation not permitted",
-        ),
-        (LineKind::Orchard, "orchard get_brief"),
-        (
-            LineKind::Problem,
-            "orchard save_progress: This run has ended",
-        ),
-        (LineKind::Edited, "docs/a.md"),
-        (LineKind::Edited, "docs/b.md"),
-        (
-            LineKind::Said,
-            "Repo contains docs, sdk, and examples directories.",
-        ),
-    ];
-    assert_eq!(lines, expected.map(|(k, t)| (k, t.to_owned())));
+    assert_eq!(
+        told(&codex, "codex.documentation.jsonl"),
+        [
+            "Ran Thought Done: **Looking around**",
+            "Ran Command Running: bash -lc ls",
+            "Ran Command Done: bash -lc ls",
+            "Ran Command Failed: cat /outside",
+            "Orchard Call Done: orchard get_brief",
+            "Orchard Call Failed: orchard save_progress",
+            "Edited Edit Done: docs/a.md",
+            "Said: Repo contains docs, sdk, and examples directories.",
+        ]
+    );
+    let of = |id: &str| whole_step(&codex, "codex.documentation.jsonl", id);
+    assert_eq!(of("item_1")["got"], "docs\nsdk\n");
+    assert_eq!(of("item_2")["code"], 1);
+    assert_eq!(of("item_3")["got"], "The brief");
+    assert_eq!(of("item_4")["got"], "This run has ended");
+    assert_eq!(of("item_5")["edits"][1]["path"], "docs/b.md");
 
     let (lines, ending) = read(&codex, "codex-finished.capture.jsonl");
     assert_eq!(ending, Ending::Finished);
     let kinds: Vec<_> = lines.iter().map(|(kind, _)| *kind).collect();
     use LineKind::{Edited, Orchard, Ran, Said};
-    assert_eq!(kinds, [Said, Orchard, Ran, Edited, Said]);
+    assert_eq!(
+        kinds,
+        [Said, Orchard, Orchard, Ran, Ran, Edited, Edited, Said]
+    );
     assert_eq!(lines[1].1, "orchard get_brief");
-    assert_eq!(lines[3].1, "/orchard-probe/work/b.txt");
+    assert_eq!(lines[5].1, "/orchard-probe/work/b.txt");
 
     let (_, ending) = read(&codex, "codex-usage-limit.capture.jsonl");
     let resets = Some(Reset::Said("at 11:08 PM".into()));
@@ -1270,21 +1305,23 @@ fn codex_output() {
 #[test]
 fn claude_output() {
     let claude = Claude::installed("");
-    let (lines, ending) = read(&claude, "claude.documentation.jsonl");
-    assert_eq!(ending, Ending::Finished);
-    let expected = [
-        (LineKind::Said, "I will read the brief."),
-        (LineKind::Orchard, "orchard get_brief"),
-        (LineKind::Edited, "/work/a.txt"),
-        (LineKind::Ran, "cat /outside"),
-        (LineKind::Problem, "cat: /outside: Operation not permitted"),
-        (
-            LineKind::Problem,
-            "Claude Code is trying again after an error: overloaded",
-        ),
-        (LineKind::Said, "Done."),
-    ];
-    assert_eq!(lines, expected.map(|(k, t)| (k, t.to_owned())));
+    assert_eq!(
+        told(&claude, "claude.documentation.jsonl"),
+        [
+            "Said: I will read the brief.",
+            "Orchard Call Running: orchard get_brief",
+            "Orchard Call Done: orchard get_brief",
+            "Edited Edit Running: /work/a.txt",
+            "Ran Command Running: cat /outside",
+            "Ran Command Failed: cat /outside",
+            "Problem: Claude Code is trying again after an error: overloaded",
+            "Said: Done.",
+        ]
+    );
+    let of = |id: &str| whole_step(&claude, "claude.documentation.jsonl", id);
+    assert_eq!(of("t1")["got"], "The brief");
+    assert_eq!(of("t2")["edits"][0]["now"], "a");
+    assert_eq!(of("t3")["got"], "cat: /outside: Operation not permitted");
 
     let (_, ending) = read(&claude, "claude-usage-limit.documentation.jsonl");
     let resets = Some(Reset::At(1_798_000_000));
@@ -1295,6 +1332,72 @@ fn claude_output() {
     let lines = reader.line(Stream::Out, init);
     assert!(lines[0].text.contains("mail"));
     assert_eq!(lines.len(), 2);
+}
+
+/// Helpers, commands in the background, a plan and words that come while they are written.
+#[test]
+fn what_claude_code_does_beside_its_words() {
+    let claude = Claude::installed("");
+    const SAMPLE: &str = "claude-steps.documentation.jsonl";
+    let lines = told(&claude, SAMPLE);
+    let of = |id: &str| whole_step(&claude, SAMPLE, id);
+    for line in [
+        "Ran Plan Running: Plan",
+        "Ran Helper Running: Look for other places that use the cache",
+        "Ran Helper Done: Look for other places that use the cache",
+        "Ran Search Done: cache(",
+        "Ran Read Done: read /work/src/export.ts",
+        "Ran Command Failed: npm test",
+        "Ran Call Done: orchard list_tasks",
+    ] {
+        let line = line.replace("Ran Call Done: orchard", "Orchard Call Done: orchard");
+        assert!(lines.contains(&line), "{line} is not in {lines:#?}");
+    }
+    // The answer that a command has begun is not its end.
+    let load: Vec<_> = (lines.iter())
+        .filter(|line| line.contains("npm run load"))
+        .collect();
+    let states = ["Running", "Running", "Done"];
+    assert_eq!(
+        load,
+        states
+            .map(|state| format!("Ran Command {state}: npm run load -- --watch"))
+            .each_ref()
+    );
+    assert_eq!(of("t3")["background"], true);
+    assert_eq!(of("t4")["within"], "t2");
+    assert!(of("t2")["got"].as_str().unwrap().starts_with("Two places"));
+    assert_eq!(of("t7")["code"], 1);
+    assert_eq!(of("t9")["plan"][2]["state"], "running");
+    assert_eq!(of("t1")["plan"][2].get("state"), None);
+
+    let words: String = (all_lines(&claude, SAMPLE).0.iter())
+        .skip_while(|line| !line.text.starts_with("The export reads"))
+        .take_while(|line| line.kind == LineKind::Said)
+        .enumerate()
+        .inspect(|(i, line)| assert_eq!(line.goes_on, *i > 0))
+        .map(|(_, line)| line.text.clone())
+        .collect();
+    assert!(words.starts_with("The export reads every row **twice**:\n\n| Page"));
+    assert!(words.ends_with("I change that now."));
+    assert_eq!(words.matches("Calendar").count(), 1);
+}
+
+#[test]
+fn what_codex_does_beside_its_words() {
+    let codex = Codex::installed("");
+    const SAMPLE: &str = "codex-steps.documentation.jsonl";
+    let lines = told(&codex, SAMPLE);
+    let helper =
+        |state: &str| format!("Ran Helper {state}: Look for every place that uses the cache.");
+    assert!(lines.contains(&helper("Running")) && lines.contains(&helper("Done")));
+    assert!(lines.iter().any(|line| line.starts_with("Ran Search Done")));
+    let of = |id: &str| whole_step(&codex, SAMPLE, id);
+    assert_eq!(of("h1")["got"], "Only `src/list.ts` uses it.");
+    assert_eq!(of("item_0")["plan"][1]["state"], "done");
+    assert_eq!(of("item_2")["got"], "12 passed\n");
+    let states = ["item_2", "item_6"].map(|id| of(id)["state"].clone());
+    assert_eq!(states, ["done", "failed"]);
 }
 
 /// What each line of the tool says about the model, as the page is told.
@@ -1387,7 +1490,7 @@ fn antigravity_output() {
     assert_eq!(ending, Ending::Finished);
     assert_eq!(lines[0], (LineKind::Ran, "sh checks.sh".into()));
     assert_eq!(
-        lines[1],
+        lines[2],
         (LineKind::Edited, "/orchard-probe/work/b.txt".into())
     );
 
@@ -1395,7 +1498,13 @@ fn antigravity_output() {
     let (lines, ending) = read(&tool, "antigravity-denied.capture.jsonl");
     assert_eq!(failure(ending), Failure::PermissionDenied);
     assert_eq!(lines[0], (LineKind::Orchard, "orchard get_brief".into()));
-    assert_eq!(lines.last().unwrap().0, LineKind::Problem);
+    let denied = whole_step(&tool, "antigravity-denied.capture.jsonl", "7");
+    assert_eq!(
+        (&denied["does"], &denied["state"]),
+        (&"read".into(), &"failed".into())
+    );
+    let why = denied["got"].as_str().unwrap();
+    assert!(why.contains("user denied permission"), "{why}");
 
     // A hook of ours refused the search. The run goes on, and the query is in the log.
     let (lines, ending) = read(&tool, "antigravity-refused-tools.capture.jsonl");

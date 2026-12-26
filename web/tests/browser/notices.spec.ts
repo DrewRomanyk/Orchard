@@ -267,9 +267,15 @@ test("an Orchard that is away for minutes is told once, and that goes when it an
       await expect(page.getByText("Orchard is not answering")).toHaveCount(0, { timeout: 200 });
     }).toPass();
   };
-  /** The page is awake for so long. Its tries need moments between the steps of the clock to fail. */
+  /**
+   * The page is awake for so long. Only its clock is made up: a try to reach Orchard takes real time to fail, and counts from
+   * then on. So no step begins before the tries of the last one have ended.
+   */
   const awake = async (seconds: number) => {
-    for (let left = seconds; left > 0; left -= 15) await page.clock.runFor(15_000);
+    for (let left = seconds; left > 0; left -= 15) {
+      await page.clock.runFor(15_000);
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.asking), { intervals: [20] }).toBe("0");
+    }
   };
   // Also those that went again before anybody could look.
   await page.evaluate(() => {
@@ -279,6 +285,17 @@ test("an Orchard that is away for minutes is told once, and that goes when it an
     prototype.showNotification = function (title, options) {
       dataset.told = `${dataset.told ?? ""}${title}: ${options?.body}\n`;
       return showNotification.call(this, title, options);
+    };
+  });
+  await page.evaluate(() => {
+    const { fetch } = window;
+    const { dataset } = document.documentElement;
+    let asking = 0;
+    const count = (by: number) => { dataset.asking = String(asking += by); };
+    count(0);
+    window.fetch = (...asks) => {
+      count(1);
+      return fetch(...asks).finally(() => count(-1));
     };
   });
   const times = async () => (await page.evaluate(() => document.documentElement.dataset.told ?? "")).split(away).length - 1;

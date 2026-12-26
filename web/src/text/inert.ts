@@ -72,11 +72,13 @@ export type Block =
   /** `label` is whatever stood behind the opening fence. */
   | { kind: "code"; label: string; text: string }
   | { kind: "quote"; text: string }
+  /** Every row has as many cells as the head. */
+  | { kind: "table"; head: string[]; rows: string[][] }
   | { kind: "list"; ordered: boolean; items: { depth: number; marker: string; text: string }[] };
 
 /**
- * The small part of Markdown that designs need: headings, lists, quotes, code and emphasis.
- * Links, images, HTML and tables stay exactly as written, and every word of the source is in the
+ * The small part of Markdown that agents use: headings, lists, quotes, code, tables and emphasis.
+ * Links, images and HTML stay exactly as written, and every word of the source is in the
  * result. Each line is looked at once, so a long text takes no longer than its length.
  */
 export function blocks(text: string): Block[] {
@@ -95,6 +97,15 @@ export function blocks(text: string): Block[] {
       const body: string[] = [];
       while (++i < lines.length && !closes(lines[i]!, fence)) body.push(lines[i]!);
       out.push({ kind: "code", label: label.trim(), text: body.join("\n") });
+      continue;
+    }
+    const head = line.includes("|") && RULE.test(lines[i + 1] ?? "") ? cells(line) : [];
+    if (head.length && head.length === cells(lines[i + 1]!).length) {
+      flush();
+      const rows: string[][] = [];
+      // A row with more cells than the head is none, or its last words would be missing.
+      for (i++; lines[i + 1]?.includes("|") && cells(lines[i + 1]!).length <= head.length; i++) rows.push(head.map((_, n) => cells(lines[i + 1]!)[n] ?? ""));
+      out.push({ kind: "table", head, rows });
       continue;
     }
     const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
@@ -131,6 +142,25 @@ export function blocks(text: string): Block[] {
   }
   flush();
   return out;
+}
+
+/** The line below the head of a table. */
+const RULE = /^ {0,3}(?=.*\|)\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+/** What stands between the bars. One after a backslash, or in code, belongs to the words. */
+function cells(line: string): string[] {
+  const row = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  const out = [""];
+  let inCode = false;
+  for (let i = 0; i < row.length; i++) {
+    const char = row[i]!;
+    if (char === "`") inCode = !inCode;
+    if (char === "\\" && row[i + 1] === "|") out[out.length - 1] += row[++i]!;
+    else if (char === "|" && !inCode) out.push("");
+    else out[out.length - 1] += char;
+  }
+  // A sign that opens no code would swallow all bars after it.
+  return (inCode ? row.split("|") : out).map((cell) => cell.trim());
 }
 
 /** Only the same sign, at least as often and with nothing after it, ends a block of code. */

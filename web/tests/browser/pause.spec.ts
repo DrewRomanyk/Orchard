@@ -48,8 +48,10 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   await expect(card(page)).toContainText("Still at work: Review of Show who pays before every start and the Lead.");
   await expect(card(page)).toContainText("2 workers wait for your answer, and 6 other things wait.");
   await expect(card(page)).toContainText("Nothing starts then.");
-  await expect(page.locator(".trail .is-act")).toHaveCount(0);
-  await expect(page.locator(".trail .is-live")).not.toHaveCount(0);
+  const rows = page.getByRole("region", { name: "Tasks" });
+  await expect(rows).toContainText("Waits, because its project is paused");
+  await expect(rows.locator("svg.text-needs")).toHaveCount(0);
+  await expect(rows.locator("svg.text-working")).not.toHaveCount(0);
   await audit(page);
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "Orchard , Paused" })).toBeVisible();
@@ -229,11 +231,13 @@ test("a start in a paused project lets that task go on, until the owner holds it
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
   await expect(card(page)).toContainText("Goes on all the same: Keep long logs readable.");
   // Only a task that goes on may ask, so only its row can be amber.
-  const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Name branches the same way everywhere" }) }).locator(".trail");
-  await expect(row.locator(".is-act")).toHaveCount(0);
+  const rows = page.getByRole("region", { name: "Tasks" }).getByRole("listitem");
+  const amber = rows.filter({ has: page.locator("svg.text-needs") });
+  await expect(rows.filter({ hasText: "Name branches the same way everywhere" })).toContainText("The Lead is looking at a question");
+  await expect(amber).toHaveCount(0);
   Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "ready" });
   mock.changed(["t-logs"]);
-  await expect(page.locator(".trail .is-act")).toHaveText("Build: ready to start");
+  await expect(amber).toHaveText(/^Keep long logs readable.*Build: ready to start/);
 });
 
 test("a page from before a pause starts nothing until its owner read about the pause", async ({ page, orchard }) => {
@@ -258,16 +262,14 @@ test("a page from before a pause starts nothing until its owner read about the p
   expect(orchard.sent()[0]!.body).toMatchObject({ pause: 1, pace: 5 });
 });
 
-test("the owner starts the Lead of a paused project only after reading that it is paused", async ({ page, orchard }) => {
+test("the owner still writes to the Lead of a paused project, and the tap says that it knew of the pause", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-pack/lead");
-  await page.getByLabel("Give the Lead work, or ask it something").fill("Is the review skill too long?");
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is the review skill too long?");
   mock.pause("prj-pack");
-  await expect(page.getByText("The project is paused. Only the Lead starts with this tap.")).toBeVisible();
-  await expect(changed(page)).toContainText("that the project is paused now");
+  await expect(page.getByText(/project is paused/i)).toBeVisible();
   await audit(page);
-  await page.getByRole("button", { name: "I read what changed" }).click();
-  await page.getByRole("button", { name: "Send and start the Lead" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { pause: 1, working: false } });
   expect(mock.project("prj-pack").lead!.status).toBe("working");
 });

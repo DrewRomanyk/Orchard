@@ -66,8 +66,8 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "Tide" }).click();
   await main.getByRole("link", { name: "Write to the Lead" }).click();
-  await page.getByLabel("Give the Lead work, or ask it something").fill("What is missing in Tide?");
-  await tap(page, "Send and start the Lead");
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("What is missing in Tide?");
+  await tap(page, "Send");
   await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("Two things are missing in Tide")).toBeVisible();
   await go("needs-you");
   await needsYou(page, 6);
@@ -80,13 +80,16 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await open(page, start, "threads/new");
   const main = page.getByRole("main");
   await page.getByLabel("What do you want to think over?").fill("How do I begin?");
+  await tap(page, "Choose who answers");
   await page.getByRole("radio", { name: /^Stand-in/ }).check();
-  await tap(page, "Send and start");
+  await page.keyboard.press("Escape");
+  await tap(page, "Send");
   await expect(main.getByText("make a task of it")).toBeVisible();
-  await main.getByRole("link", { name: "Turn into a task" }).click();
+  await tap(page, "More about this thread");
+  await page.getByRole("menuitem", { name: "Turn into a task" }).click();
   await page.getByRole("radio", { name: /^Tide/ }).check();
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
-  await tap(page, "Hand it over and start the Lead");
+  await tap(page, "Send");
   await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 
@@ -112,10 +115,10 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
   await task(page, "Crumb", "Bake more than one loaf");
-  await tap(page, "Open a pull request…");
-  await tap(page, "Send it to tide/crumb");
+  await tap(page, "Open pull request");
   await expect(main.getByText("#8 at tide/crumb")).toBeVisible();
   await main.getByRole("link", { name: "Bake more than one loaf" }).click();
+  await main.getByText("Conversations and files", { exact: true }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.
@@ -138,7 +141,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(tried.getByText("water: 233 g")).toBeVisible();
   await tried.close();
   // The stand-in asked for a pull request on its way. That is no row before all of it is accepted.
-  await expect(main.getByRole("group", { name: "Asked for" })).toContainText("You decide once everything of the task is accepted.");
+  await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("Waits for your tap once the task is accepted.");
   const accept = async () => {
     // A check can end while the result is on screen, and then the page asks to read that first.
     const [yes, read] = [page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ }), page.getByRole("button", { name: "I read what changed" })];
@@ -158,9 +161,8 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   }
   await go("needs-you");
   await main.getByRole("link", { name: /^Pull request: / }).click();
-  await tap(page, "Open a pull request…");
   await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
-  await tap(page, "Send it to tide/crumb");
+  await tap(page, "Open pull request");
   await expect(main.getByText("#9 at tide/crumb")).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
@@ -171,9 +173,8 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "Crumb" }).click();
   await main.getByRole("link", { name: "Review a pull request" }).click();
-  await page.getByLabel("Link to the pull request").fill("https://github.com/tide/crumb/pull/7");
-  await tap(page, "Look at it");
+  await page.getByLabel("Pull request link").fill("https://github.com/tide/crumb/pull/7");
   await page.getByRole("radio", { name: /^Stand-in/ }).check();
-  await tap(page, "Start the review of #7 with Stand-in");
+  await tap(page, "Review #7 with Stand-in");
   await expect(main.getByText("100 grams show as 4 oz and not as 3.5 oz")).toBeVisible();
 });

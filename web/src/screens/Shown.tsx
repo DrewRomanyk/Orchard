@@ -12,7 +12,8 @@ import { isRunning, short } from "../ui/words.ts";
 import { DesignView, type Reading } from "./DesignView.tsx";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
-import { Log } from "./Log.tsx";
+import { Conversation } from "../talk/Conversation.tsx";
+import { useAccounts } from "./Limit.tsx";
 import { CheckLine, checksFor, WaitsFor } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -196,13 +197,5 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
 }
 
 function PhaseLog({ phase }: { phase: Phase }): ReactNode {
-  const run = phase.run!;
-  return (
-    <>
-      <p className="font-sans text-base text-muted-foreground">
-        Oldest line first. Worker {run.generation} started <When at={run.startedAt} />.
-      </p>
-      <Log path={paths.read.log(phase.id)} run={run} />
-    </>
-  );
+  return <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run }} accounts={useAccounts().value} opened />;
 }

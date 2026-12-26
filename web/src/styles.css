@@ -149,12 +149,6 @@ input:disabled { opacity: .5; }
 .rows > li:not(.item) { display: grid; gap: 10px; padding: 20px 0; border-top: 1px solid var(--line); justify-items: start; }
 .rows > li:not(.item) > * { max-width: 100%; }
 .rows > li:not(.item) > :is(dl, details) { width: 100%; }
-.trail { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: .875rem; color: var(--sub); }
-.trail li { display: flex; align-items: center; gap: 7px; }
-.trail li::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--edge); }
-.trail .is-act::before { display: none; }
-.trail .is-live::before { border-color: var(--good); }
-.trail .is-done::before { background: var(--good); border-color: var(--good); }
 .steps { padding-left: 20px; display: grid; gap: 8px; }
 .terms > div { padding: 8px 0; }
 
@@ -174,7 +168,6 @@ blockquote { border-left: 2px solid var(--edge); padding-left: 14px; display: gr
 .doc li { display: grid; grid-template-columns: minmax(22px, max-content) minmax(0, 1fr); }
 .doc .marker { color: var(--sub); }
 .depth-1 { margin-left: 20px; } .depth-2 { margin-left: 40px; } .depth-3 { margin-left: 60px; }
-pre .label { display: block; color: var(--sub); font-weight: 400; }
 pre { white-space: pre-wrap; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: .8125rem; max-height: 420px; overflow-y: auto; }
 /* What an agent wrote is read whole: a box that scrolls could hide its last line. */
 :is(pre.exact, .doc pre) { max-height: none; }
@@ -190,6 +183,5 @@ ins, del { text-decoration: none; }
   .check-row { grid-template-columns: minmax(0, 1fr); }
 }
 @media (forced-colors: active) {
-  .trail li::before { forced-color-adjust: none; }
   input:checked::before { background: SelectedItem; }
 }
