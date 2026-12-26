@@ -90,7 +90,9 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
 
 /** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. */
 async function lookNow(page: Page, waiting: string) {
-  const [asked] = await Promise.all([page.waitForRequest((one) => one.url().endsWith("/api/tasks")), page.reload()]);
+  // One that the reload cuts off never gets its answer, and Playwright does not know all its headers.
+  const [answer] = await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/tasks") && one.ok()), page.reload()]);
+  const asked = answer.request();
   const headers = { ...await asked.allHeaders(), origin: new URL(asked.url()).origin };
   const read = async (path: string) => (await page.request.get(asked.url() + path, { headers })).json();
   const { id } = (await read("")).find(({ title }: { title: string }) => title === waiting);
@@ -120,7 +122,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(look.or(merge)).toBeVisible();
   if (await look.isVisible()) await look.click();
   await merge.click();
-  await expect(panel.getByText("Merged into main")).toBeVisible();
+  await expect(panel.getByText("Merged into main", { exact: true })).toBeVisible();
   await go("needs-you");
   await lookNow(page, "Round to what a scale shows");
   const next = main.getByRole("link", { name: "Start Implement" });
