@@ -1,8 +1,10 @@
 import { useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { HowToTry, Phase, PhaseResult, Preview, StartPreview, StopPreview, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Dialog, DialogContent, DialogTitle } from "../components/dialog.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Output } from "../ui/parts.tsx";
+import { Act, Output, Place } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHandsOver, useRead, useStatus } from "../ui/use.ts";
@@ -10,53 +12,64 @@ import { joinCommand, short } from "../ui/words.ts";
 import type { TaskView } from "./Task.tsx";
 
 const idOf = (phase: Phase) => `try-${phase.id}`;
+const placeOf = (phase: Phase) => `try ${phase.id}`;
 const goesOn = (one: Preview) => one.state !== "ended";
 
+const LABEL = { starting: "Starting…", open: "It is open", stopping: "Stopping…" };
+
 /**
- * The owner opens the project's page as this result changes it. There is one at a time in the whole
- * Orchard, so it can also be the one of another project. `waits` says that nobody decided this result.
+ * The owner opens the project's page as this result changes it. There is one at a time in the whole Orchard, so it can
+ * also be the one of another project. `waits` says that nobody decided this result. The button stands with what the
+ * worker shows. Everything else is in a dialog, so whatever happens there moves nothing that decides.
  */
-export function TryIt({ result, phase, view, waits }: { result: PhaseResult; phase: Phase; view: TaskView; waits: boolean }) {
+export function useTryIt({ result, phase, view, waits }: { result: PhaseResult; phase: Phase; view: TaskView; waits: boolean }): { button: ReactNode; dialog: ReactNode } | undefined {
   const { value } = useRead(paths.read.previews);
+  const [open, setOpen] = useState(false);
   const { project, task } = view;
   const one = value?.[0];
   const busy = one !== undefined && goesOn(one);
   const own = one?.phaseId === phase.id && (busy || !result.decision) ? one : undefined;
   const earlier = own !== undefined && own.resultId !== result.id;
+  const how = waits ? project?.howToTry : undefined;
   // Whoever wrote what is reviewed would run their program with it, so the Host never starts one.
-  if (task.review || !own && !(waits && project)) return null;
-  if (!own && !project?.howToTry) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        To open the page of this project as a result changes it, name the program that serves it
-        in <a className="text-primary" href={href(["projects", project!.id, "settings"])}>the settings of the project</a>.
-      </p>
-    );
-  }
-  return (
-    <Part phase={phase}>
-      {own && <Own one={own} earlier={earlier} current={waits && !earlier} phase={phase} />}
-      {!own && one && busy && <Elsewhere one={one} phase={phase} task={view.task} />}
-      {waits && project?.howToTry && <Tap how={project.howToTry} newest={value && { id: one?.id }} result={result} phase={phase} busy={busy} again={own !== undefined && !earlier} />}
-    </Part>
-  );
+  if (task.review || !own && !how && !(waits && project?.proposedToTry)) return undefined;
+  return {
+    button: <Button variant="link" className="px-1.5" aria-haspopup="dialog" onClick={() => setOpen(true)}>{own && !earlier && own.state !== "ended" ? LABEL[own.state] : "Try it"}</Button>,
+    dialog: (
+      // What is in it changes its height by itself, so a tap that comes late can be beside it. It must not close it, or
+      // the next one would be on what lies below.
+      <Dialog open={open} onOpenChange={setOpen} disablePointerDismissal>
+        <DialogContent className="max-w-2xl">
+          <Part phase={phase}>
+            {own && <Own one={own} earlier={earlier} current={waits && !earlier} phase={phase} />}
+            {!own && one && busy && <Elsewhere one={one} phase={phase} task={task} />}
+            {how && <Tap how={how} newest={value && { id: one?.id }} result={result} phase={phase} busy={busy} again={own !== undefined && !earlier} />}
+            {!own && !how && project && (
+              <p>A worker says how the page of this project is served. Look at it in <a className="font-semibold text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a> and take it over there. Then you can open the page here.</p>
+            )}
+            <Place id={placeOf(phase)} />
+          </Part>
+        </DialogContent>
+      </Dialog>
+    ),
+  };
 }
 
 /** If somebody decides elsewhere, all of it goes. The result is then the nearest thing to have the focus. */
 function Part({ phase, children }: { phase: Phase; children: ReactNode }) {
-  const box = useRef<HTMLElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   useHandsOver(box, `r-${phase.id}`);
   return (
-    <section ref={box} aria-labelledby={idOf(phase)} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border pt-3">
-      <h5 id={idOf(phase)} tabIndex={-1} className="font-semibold">Try it yourself</h5>
+    <div ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+      <DialogTitle id={idOf(phase)} tabIndex={-1} className="pr-9">Try it yourself</DialogTitle>
       {children}
-    </section>
+    </div>
   );
 }
 
 /** `busy` hides it while one runs. It stays, so that it says afterwards what changed meanwhile. */
 function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newest: { id: string | undefined } | undefined; result: PhaseResult; phase: Phase; busy: boolean; again: boolean }) {
-  const change = useChange(`phase ${phase.id}`);
+  const change = useChange(placeOf(phase));
   const shown = useShown(newest && { result: { resultId: result.id, commit: result.commit }, howToTry: how, newest: newest.id }, {
     result: (was, now) => `the result, from commit ${short(was.commit)} to ${short(now.commit)}`, howToTry: "the command that serves the page",
     // It says nothing about this result, and the Host starts no second one.
@@ -73,7 +86,7 @@ function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newes
       <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
         void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
           say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
-        })}>{again ? "Try it again" : "Try it"}</Act>
+        })}>{again ? "Start it again" : "Start it"}</Act>
     </ForNow>
   );
 }
@@ -88,7 +101,7 @@ function ForNow({ phase, children }: { phase: Phase; children: ReactNode }) {
 /** `current` says that this result still waits for the owner. Otherwise Orchard ends it at its next look. */
 function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean; current: boolean; phase: Phase }) {
   const { online } = useStatus();
-  const change = useChange(`phase ${phase.id}`);
+  const change = useChange(placeOf(phase));
   const { address, howToTry: { note } } = one;
   // The Host says no more than that it starts, also when it only looks again.
   const [opened, open] = useState<string>();
@@ -125,7 +138,7 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
 }
 
 function Elsewhere({ one, phase, task }: { one: Preview; phase: Phase; task: Task }) {
-  const change = useChange(`phase ${phase.id}`);
+  const change = useChange(placeOf(phase));
   const other = one.taskId === task.id ? task.phaseDetails.find((p) => p.id === one.phaseId)?.name : undefined;
   return (
     <>

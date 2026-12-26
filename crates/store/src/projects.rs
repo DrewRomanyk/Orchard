@@ -358,7 +358,7 @@ impl Store {
         new: Option<&HowToTry>,
         was: Option<&HowToTry>,
     ) -> Result<Tapped<()>> {
-        let words = |one: Option<&HowToTry>| one.map(|h| json(&(&h.command, &h.opens, &h.note)));
+        let words = |one: Option<&HowToTry>| one.map(HowToTry::kept);
         let what = json(&("how to try", project, words(new), words(was)));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {

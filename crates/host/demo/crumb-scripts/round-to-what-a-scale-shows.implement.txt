@@ -14,8 +14,16 @@ append tests/bread.test.js   assert.deepEqual(recipe(333), { flour: 333, water: 
 append tests/bread.test.js });
 run node --test
 call save_progress {"note": "Weights are rounded to half grams.", "handled": "$ids"}
-call attach_evidence {"claim": "333 g of flour need 233 g of water", "method": "node --test", "observed": "The new case passes. Before, the page showed 233.09999999999997 g."}
-call finish_phase {"summary": "Every weight is one that a kitchen scale can show, in steps of half a gram.", "gaps": ["Nobody has looked at the page yet. Try it shows it."]}
+call attach_evidence {"claim": "333 g of flour need 233 g of water", "method": "node --test", "observed": "The new case passes. Before, the page showed 233.1 g.", "point": 1}
+bring scale-before.webp .orchard-proof/before.webp
+bring scale-now.webp .orchard-proof/now.webp
+call attach_evidence {"claim": "Every weight on the page is one that a scale shows", "file": ".orchard-proof/now.webp", "before": ".orchard-proof/before.webp", "point": 1}
+write .orchard-proof/off.csv part,before,now
+append .orchard-proof/off.csv Water,0.1,0
+append .orchard-proof/off.csv Salt,0.16,0
+append .orchard-proof/off.csv Yeast,0.169,0
+call attach_evidence {"claim": "How many grams each weight is off from the next half gram", "method": "recipe(333), and the difference to the nearest 0.5 g", "observed": "Nothing is off any more. Before, the yeast was off by 7 %.", "file": ".orchard-proof/off.csv", "chart": {"kind": "bar", "x": "part", "y": ["before", "now"], "before": "before"}}
+call finish_phase {"summary": "Every weight is one that a kitchen scale can show, in steps of half a gram.", "gaps": ["Only tried with 333 grams."]}
 finish
 
 == run 2

@@ -23,6 +23,13 @@ run node --test
 call save_progress {"note": "Hours are shown and tested."}
 call attach_evidence {"claim": "An hour and more shows hours", "method": "node --test", "observed": "The new case with 3725 seconds gives 1:02:05"}
 call attach_evidence {"claim": "Shorter times look as before", "method": "node --test", "observed": "3599 seconds still gives 59:59"}
+write .orchard-proof/times.csv Seconds,Before,Now
+append .orchard-proof/times.csv 59,0:59,0:59
+append .orchard-proof/times.csv 3599,59:59,59:59
+append .orchard-proof/times.csv 3600,60:00,1:00:00
+append .orchard-proof/times.csv 3725,62:05,1:02:05
+append .orchard-proof/times.csv 36000,600:00,10:00:00
+call attach_evidence {"claim": "What five times look like, before and now", "file": ".orchard-proof/times.csv"}
 say Somebody asked about exactly one hour in the pull request. I prepare an answer, and the owner sends it or not.
 call link_artifact {"names": "https://github.com/tide/timer/pull/12", "role": "The pull request of this task"}
 call propose_action {"artifact": "$artifact", "reading": "$reading", "action": "answer", "input": [{"name": "comment", "value": "line-9001"}, {"name": "text", "value": "It shows 1:00:00. Hours begin at 3600 seconds, and 3599 still shows 59:59."}], "why": "mira asked what happens at exactly one hour, and the function answers it."}

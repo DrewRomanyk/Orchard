@@ -27,6 +27,17 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
 - `read_plan` leaves out accounts of a plugin, because nothing starts by itself there, and never says who is signed in.
 
+## What evidence shows
+
+`attach_evidence` takes one file of the worker's folder, and for a picture the one from `before`. The Host reads it once and keeps the bytes with that save, so a file that changes later changes nothing.
+
+- **A file counts only as what it holds.** The end of its name says a type, and the content has to be of that type. An SVG is refused, because it is active content. A page is shown only in the [closed frame of a panel](../artifact/README.md#the-panel), without a network.
+- **No link is followed,** no hard link either, and nothing outside of the folder or in `.git` is read.
+- **`.orchard-proof/` is never saved.** A picture in a save would change the commit that it is a picture of, and all evidence would be outdated.
+- A picture has at most 10 MB, 40 million pixels and 20,000 on a side, a video 30 MB, a page 5 MB, a text 1 MB. A save has at most 50 pieces of evidence, and all files of a run together 200 MB. Orchard never deletes them.
+- [tables.json](tables.json) has cases of how a CSV is read. The Host and the page both follow them.
+- What `howToTry` of `finish_phase` says runs nothing. The owner takes it over in the project's settings, see [015](../../docs/decisions/015-try-it.md).
+
 ## Things outside
 
 `read_artifact` and `link_artifact` answer with the same: the number of the reading, its age, `facts`, the events and actions of its [kind](../artifact/README.md), and `saidByOthers`. Only a [closed field](../artifact/README.md#fields) is a fact. The title, other fields, entries and the program's reason for a look that failed stand in `saidByOthers`, because anybody who can write there wrote them. The brief has the title there too. The answer has at most about 12,000 bytes of entries, and says how many it left out. A run reads only what is linked to its own task, and a Lead what is linked to a task of its project. A kind that the owner did not agree to is refused, and nothing of it runs.

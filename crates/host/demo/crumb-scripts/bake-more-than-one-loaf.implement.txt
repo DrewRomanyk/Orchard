@@ -13,6 +13,9 @@ append tests/bread.test.js   assert.deepEqual(recipe(500, 2), recipe(1000));
 append tests/bread.test.js });
 run node --test
 call save_progress {"note": "The recipe and the page take a number of loaves.", "handled": "$ids"}
-call attach_evidence {"claim": "Two loaves need twice as much", "method": "node --test", "observed": "recipe(500, 2) gives the same as recipe(1000)"}
+call attach_evidence {"claim": "Two loaves need twice as much", "method": "node --test", "observed": "recipe(500, 2) gives the same as recipe(1000)", "point": 1}
+bring loaves-before.webp .orchard-proof/before.webp
+bring loaves-now.webp .orchard-proof/now.webp
+call attach_evidence {"claim": "The page asks how many loaves", "file": ".orchard-proof/now.webp", "before": ".orchard-proof/before.webp"}
 call finish_phase {"summary": "The page asks how many loaves, and everything grows with that.", "gaps": []}
 finish

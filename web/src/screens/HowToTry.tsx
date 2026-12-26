@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { HowToTry, Project, SetHowToTry } from "../api/types.ts";
+import type { HowToTry, Project, ProposedToTry, SetHowToTry } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Fields, useEdit } from "../ui/form.tsx";
 import { Act, CommandWords, Facts, Field } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, type Change } from "../ui/use.ts";
 import { joinCommand, splitCommand } from "../ui/words.ts";
@@ -57,6 +58,7 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
         itself needs no shell.
       </p>
       {arrived && <p role="status" className="note">What you wrote is saved.</p>}
+      {!howToTry && project.proposedToTry && <Proposed proposed={project.proposedToTry} onTake={(howToTry) => send(change, { howToTry }, "Saved. Now you can try a result.")} change={change} />}
       {newer && <Newer saved={howToTry} keep={() => { goOn(); focusOn("save-try"); }} drop={() => { drop(); focusOn("save-try"); }} />}
       <Fields change={remove.busy ? remove : change} className="gap-3">
         <Field label="Command that serves the page">
@@ -93,6 +95,20 @@ function Remove({ was, change, onRemove }: { was: HowToTry; change: Change; onRe
 const rows = ({ command, opens, note }: HowToTry): [string, ReactNode][] => [
   ["Command", <code><Inert text={joinCommand(command)} /></code>], ["Opens", <code><Inert text={opens} /></code>], ["Beside it", note ? <Inert text={note} /> : "Nothing"],
 ];
+
+/** A worker that built the page knows how it is served. It counts only once the owner takes it over. */
+function Proposed({ proposed: { howToTry, taskId, title }, change, onTake }: { proposed: ProposedToTry; change: Change; onTake: (how: HowToTry) => void }) {
+  const id = useId();
+  const shown = useShown({ howToTry }, { howToTry: "what the worker proposes" });
+  return (
+    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-lg border border-border p-4">
+      <h3 id={id} className="font-semibold">A worker proposes this</h3>
+      <p className="text-muted-foreground">From <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>. Each try runs this command, closed off from your files and from the internet.</p>
+      <Facts rows={rows(howToTry)} />
+      <Act change={change} shown={shown} look="go" about={id} onAct={(was) => onTake(was.howToTry)}>Use this</Act>
+    </section>
+  );
+}
 
 /** Somebody saved another command since the owner began to write. */
 function Newer({ saved, keep, drop }: { saved: HowToTry | undefined; keep: () => void; drop: () => void }) {

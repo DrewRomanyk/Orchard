@@ -55,6 +55,9 @@ desk! {
         inbox() -> Inbox;
         /// The file of the panel at this address, as `PanelAt` has it. It is not closed yet.
         panel(address: &str) -> String;
+        /// What some evidence shows, by the number of the file. Never a page, which only has a panel's
+        /// address.
+        evidence_file(file: i64) -> ShownFile;
         /// Sorts of artifacts, each from one folder. This runs nothing.
         kinds() -> Kinds;
         /// Copies a folder, so that the owner can agree to it. This runs nothing.
@@ -358,6 +361,13 @@ desk! {
     }
 }
 
+/// The bytes that a worker attached, with the only type that a browser may take them for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownFile {
+    pub media_type: &'static str,
+    pub bytes: Vec<u8>,
+}
+
 /// A new task as a connected tool writes it down.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -419,6 +429,9 @@ told! {
         purpose: String,
         /// What must be shown before the phase can finish.
         proof: String,
+        /// The project says how the owner tries a result.
+        #[serde(skip_serializing_if = "is_false")]
+        can_be_tried: bool,
         read_only: bool,
         /// Only for the independent review: how its result has to end.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -670,7 +683,16 @@ told! {
     /// Two accounts can use the same model, so it says when Orchard does not know which.
     struct MadeBy { account: String, tool: String, model: String, }
 
-    struct Claim { claim: String, method: String, observed: String, }
+    struct Claim {
+        claim: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        method: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        observed: String,
+        /// The name of the file that it shows. Only the owner can look at it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shows: Option<String>,
+    }
 
     struct Checked { name: String, state: CheckState, }
 
@@ -1099,7 +1121,18 @@ taken! {
     struct Choice { label: String, consequence: String, }
     struct Presentation { format: String, artifact_ref: String, }
 
-    struct AttachEvidence { claim: String, method: String, observed: String, }
+    struct AttachEvidence {
+        claim: String,
+        #[serde(default)]
+        method: String,
+        #[serde(default)]
+        observed: String,
+        file: Option<String>,
+        before: Option<String>,
+        /// Counted from 1 in the `acceptance` of the brief.
+        point: Option<usize>,
+        chart: Option<Chart>,
+    }
 
     #[derive(Serialize)]
     struct SubmitFeedback {
@@ -1120,6 +1153,7 @@ taken! {
         findings: Vec<Finding>,
         #[serde(default)]
         handled: Vec<Id>,
+        how_to_try: Option<HowToTry>,
     }
 
     struct AnswerQuestion {

@@ -25,12 +25,12 @@ use crate::{
     plugins::steered,
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
-    results::{CheckShown, Finding},
+    results::{CheckShown, FileShown, Finding},
     reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
     threads::{CameFrom, came_from},
-    values::{FACTS, PhaseFacts, from_json, is_for},
+    values::{FACTS, PhaseFacts, from_json, is_for, json},
     workers::{Asks, Worker},
 };
 
@@ -107,6 +107,8 @@ pub struct ProjectView {
     /// The names of those that never passed or failed for any task, as they are now.
     pub unseen: Vec<String>,
     pub how_to_try: Option<HowToTry>,
+    /// From the newest result with one that nobody sent back. Only if the owner did not say how.
+    pub proposed_to_try: Option<ProposedToTry>,
     /// Tasks under way that keep the checks from before the owner changed them, oldest first.
     pub older: Vec<OlderChecks>,
     /// Tasks with a phase that is not done, without those that were dropped.
@@ -124,6 +126,29 @@ pub struct HowToTry {
     pub opens: String,
     /// The owner's line beside it, such as what it does not show. Empty if there is none.
     pub note: String,
+}
+
+impl HowToTry {
+    pub(crate) fn kept(&self) -> String {
+        json(&(&self.command, &self.opens, &self.note))
+    }
+
+    fn read(kept: &str) -> Result<Self> {
+        let (command, opens, note) = from_json(kept)?;
+        Ok(Self {
+            command,
+            opens,
+            note,
+        })
+    }
+}
+
+/// What the worker of a result says about trying it. It counts for nothing until the owner takes it over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProposedToTry {
+    pub how: HowToTry,
+    pub task: String,
+    pub title: String,
 }
 
 /// GitHub's own program. No kind has this name, because each has a slash in it.
@@ -456,12 +481,41 @@ pub struct CheckView {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvidenceView {
+    pub(crate) id: i64,
     pub claim: String,
     pub method: String,
     pub observed: String,
+    /// See [`crate::NewEvidence`].
+    pub point: Option<String>,
+    pub chart: Option<String>,
+    pub file: Option<FileView>,
+    pub before: Option<FileView>,
     pub commit: String,
     /// It is about the current save.
     pub current: bool,
+}
+
+/// A file that evidence shows, by its number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileView {
+    pub id: i64,
+    pub file: FileShown,
+}
+
+impl FileView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            file: FileShown {
+                name: row.try_get("name")?,
+                format: row.try_get("type")?,
+                hash: row.try_get("hash")?,
+                size: row.try_get("size")?,
+                width: row.try_get("width")?,
+                height: row.try_get("height")?,
+            },
+        })
+    }
 }
 
 /// What the owner did with the newest result of a phase. Their note says why.
@@ -679,7 +733,40 @@ pub(crate) async fn how_to_try(
     }))
 }
 
+async fn proposed_to_try(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Option<ProposedToTry>> {
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT r.how_to_try, t.id, t.title FROM results r
+        JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN tasks t ON t.space=p.space AND t.id=p.task
+        WHERE r.space=? AND p.project=? AND r.how_to_try IS NOT NULL
+        AND r.superseded=0 AND r.decision IS NOT 'sent_back' ORDER BY r.rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_optional(tx)
+    .await?;
+    row.map(|(how, task, title)| {
+        let how = HowToTry::read(&how)?;
+        Ok(ProposedToTry { how, task, title })
+    })
+    .transpose()
+}
+
 impl Store {
+    /// A file that some evidence shows.
+    pub async fn evidence_file(&self, space: &str, file: i64) -> Result<Option<FileView>> {
+        let row = sqlx::query("SELECT * FROM evidence_files WHERE space=? AND id=?")
+            .bind(space)
+            .bind(file)
+            .fetch_optional(&self.0)
+            .await?;
+        row.as_ref().map(FileView::from).transpose()
+    }
+
     /// What the owner chose last for the phases of a task: the newest run with a choice of its own,
     /// for each account, among all phases of the project with the same name.
     pub async fn chosen_before(&self, space: &str, task: &str) -> Result<Vec<ChosenBefore>> {
@@ -766,12 +853,17 @@ impl Store {
                 None => None,
             };
             let older = older_checks(&mut tx, space, &id).await?;
+            let how_to_try = how_to_try(&mut tx, space, &id).await?;
             projects.push(ProjectView {
                 older,
+                proposed_to_try: match how_to_try {
+                    Some(_) => None,
+                    None => proposed_to_try(&mut tx, space, &id).await?,
+                },
+                how_to_try,
                 pause: pauses::read(&mut tx, space, &id).await?,
                 unseen: unseen_checks(&mut tx, space, &id).await?,
                 upstream: upstream(&mut tx, space, &id).await?,
-                how_to_try: how_to_try(&mut tx, space, &id).await?,
                 name: row.try_get("name")?,
                 repo: row.try_get("repo")?,
                 git: row.try_get("git")?,
@@ -1798,11 +1890,38 @@ const TAKEN_UP: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, 
         WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
     ORDER BY d.seq";
 
+async fn with_files(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    evidence: impl Iterator<Item = &mut EvidenceView>,
+) -> Result<()> {
+    let rows = sqlx::query(
+        "SELECT f.* FROM evidence_files f JOIN evidence e ON e.id=f.evidence
+        JOIN phases p ON p.space=e.space AND p.id=e.phase WHERE e.space=? AND p.task=?",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let mut files = HashMap::new();
+    for row in &rows {
+        let of: (i64, bool) = (row.try_get("evidence")?, row.try_get("before")?);
+        files.insert(of, FileView::from(row)?);
+    }
+    for one in evidence {
+        one.file = files.remove(&(one.id, false));
+        one.before = files.remove(&(one.id, true));
+    }
+    Ok(())
+}
+
 async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<PhaseView>> {
     let of = (space, task);
     let mut runs = by_phase(tx, RUNS, of, RunView::from).await?;
     let mut checks = by_phase(tx, CHECKS, of, CheckView::from).await?;
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
+    with_files(tx, space, task, evidence.values_mut().flatten()).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
     let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
@@ -1935,9 +2054,14 @@ impl JoinedView {
 impl EvidenceView {
     fn from(row: &SqliteRow) -> Result<Self> {
         Ok(Self {
+            id: row.try_get("id")?,
             claim: row.try_get("claim")?,
             method: row.try_get("method")?,
             observed: row.try_get("observed")?,
+            point: row.try_get("point")?,
+            chart: row.try_get("chart")?,
+            file: None,
+            before: None,
             commit: row.try_get("files")?,
             current: row.try_get("current")?,
         })

@@ -21,6 +21,7 @@
 //! | `wish KIND STEP` | Does the step only if the oldest message of the owner that waits, as `take_messages` last had it, is of this kind: `handed` came with a thread, `question` ends with a question mark, `short` has fewer than four words, and `clear` is any other. |
 //! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
+//! | `bring NAME PATH` | Copies a file that lies beside the script into the folder, such as a picture |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
 //! | `leave PROGRAM ARGS` | Starts a program that keeps the output open, and does not wait for it |
@@ -46,6 +47,7 @@ use std::{
     env, fs,
     io::{self, BufRead, BufReader, Write},
     mem::take,
+    path::Path,
     process::{ChildStdin, ChildStdout, Command, ExitCode, Stdio},
     sync::{Arc, atomic::AtomicBool},
     thread,
@@ -75,10 +77,12 @@ fn follow(args: &[String]) -> Fallible<u8> {
         let at = args.iter().position(|a| a == flag)?;
         args.get(at + 1)
     };
-    let script = fs::read_to_string(after("--script").ok_or("--script is missing")?)?;
+    let place = Path::new(after("--script").ok_or("--script is missing")?);
+    let script = fs::read_to_string(place)?;
     let run = after("--run").map_or(Ok(1), |n| n.parse())?;
     let mcp = args.iter().position(|a| a == "--mcp");
     let mut actor = Actor {
+        beside: place.parent().unwrap_or(place),
         mcp: mcp.map_or(&[], |at| &args[at + 1..]),
         session: after("--session"),
         connection: None,
@@ -121,10 +125,16 @@ fn steps(script: &str, run: u64) -> Vec<&str> {
     chosen
 }
 
+fn make_room(path: &str) -> io::Result<()> {
+    Path::new(path).parent().map_or(Ok(()), fs::create_dir_all)
+}
+
 /// So that a script ends even if Orchard refuses the same call each time.
 const MOST_AGAIN: u32 = 10;
 
 struct Actor<'a> {
+    /// The folder of the script.
+    beside: &'a Path,
     mcp: &'a [String],
     session: Option<&'a String>,
     connection: Option<Connection>,
@@ -154,6 +164,7 @@ impl Actor<'_> {
             "say" => tell("said", rest)?,
             "call" => self.call(first, text)?,
             "write" => {
+                make_room(first)?;
                 fs::write(first, format!("{text}\n"))?;
                 tell("edited", first)?;
             }
@@ -168,6 +179,11 @@ impl Actor<'_> {
             "remove" => {
                 fs::remove_file(first)?;
                 tell("edited", first)?;
+            }
+            "bring" => {
+                make_room(text)?;
+                fs::copy(self.beside.join(first), text)?;
+                tell("edited", text)?;
             }
             "run" => {
                 let done = program(rest).output()?;

@@ -104,6 +104,23 @@ async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Rep
     Ok(panel::closed(&app.desk.panel(&address).await?))
 }
 
+/// Never as anything that a browser would run, also if somebody opened the address itself.
+async fn an_evidence_file<D: OwnerDesk>(
+    State(app): State<App<D>>,
+    Path(file): Path<i64>,
+) -> Reply<Response> {
+    let shown = app.desk.evidence_file(file).await?;
+    let headers = [
+        (header::CONTENT_TYPE, shown.media_type),
+        (header::CONTENT_DISPOSITION, "attachment"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "sandbox; default-src 'none'",
+        ),
+    ];
+    Ok((headers, shown.bytes).into_response())
+}
+
 pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
     vec![
         Route::new(Access::Anyone, Method::GET, "/api/session", who),
@@ -111,6 +128,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         Route::new(Access::Owner, Method::DELETE, "/api/session", sign_out),
         read("/api/events", events),
         Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
+        read("/api/evidence/{file}", an_evidence_file),
         show!("/api/inbox", inbox),
         show!("/api/kinds", kinds),
         change(

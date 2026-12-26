@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
     desk::{HandedThread, TalkLine},
+    panel::Panels,
     types::*,
 };
 
@@ -67,6 +68,8 @@ pub struct Around {
     pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
     pub unasked: BTreeMap<String, String>,
+    /// Where the pages of evidence are.
+    pub panels: Panels,
     pub copied: Option<Copied>,
 }
 
@@ -760,13 +763,7 @@ fn phase(
         evidence: full
             .evidence
             .iter()
-            .map(|evidence| Evidence {
-                claim: evidence.claim.clone(),
-                method: evidence.method.clone(),
-                observed: evidence.observed.clone(),
-                commit: evidence.commit.clone(),
-                current: evidence.current,
-            })
+            .map(|one| super::evidence::shown(one, &around.panels))
             .collect(),
         result: line.result.as_ref().map(|one| PhaseResult {
             test_it: (around.copied.as_ref())
@@ -1260,6 +1257,11 @@ pub fn project(
         upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
         how_to_try: project.how_to_try.as_ref().map(how_to_try),
+        proposed_to_try: (project.proposed_to_try.as_ref()).map(|one| ProposedToTry {
+            how_to_try: how_to_try(&one.how),
+            task_id: one.task.clone(),
+            title: one.title.clone(),
+        }),
         prepared: prepared.to_str().map(Into::into),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),

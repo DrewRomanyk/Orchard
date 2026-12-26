@@ -130,8 +130,14 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await next.click();
   await page.getByRole("region", { name: "Start Implement" }).getByRole("radio", { name: /^Stand-in/ }).check();
   await tap(page, "Start with Stand-in");
+  // What it looks like comes first, as the worker showed it.
+  const shows = main.getByRole("region", { name: "What the worker shows" });
+  await expect(shows.locator("img")).toHaveCount(2);
+  await expect(shows.getByRole("img", { name: "before, now by part" })).toBeVisible();
+  await expect.poll(() => shows.locator("img").evaluateAll((all) => all.map((one) => (one as HTMLImageElement).naturalWidth))).toEqual([1080, 1080]);
   await tap(page, "Try it");
-  const [tried] = await Promise.all([page.waitForEvent("popup"), main.getByRole("link", { name: "Open the page in a new tab" }).click()]);
+  await tap(page, "Start it");
+  const [tried] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Open the page in a new tab" }).click()]);
   await expect(tried.getByText("water: 233 g")).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));

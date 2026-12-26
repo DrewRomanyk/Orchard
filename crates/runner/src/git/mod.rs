@@ -22,7 +22,7 @@ use std::{
 };
 
 pub use changes::{Becomes, ChangedName, Changes, FileChange};
-pub use files::{LeftOut, Misplaced, Named, Reason};
+pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, read_file};
 pub(crate) use folder::empty_repository;
 pub use folder::{park, remove};
 pub use newer::{Apart, Joined, WouldJoin};

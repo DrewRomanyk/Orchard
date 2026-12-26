@@ -169,5 +169,4 @@ test("nobody accepts or tries what a phase that was left out had proposed", asyn
   const card = page.getByRole("article", { name: "Result of Review" });
   await expect(card).toContainText("You went on without this phase, so nobody decides about this any more.");
   await expect(card.getByRole("button", { name: /Accept|Send back|Try it/ })).toHaveCount(0);
-  await expect(card.getByRole("region", { name: "Try it yourself" })).toHaveCount(0);
 });

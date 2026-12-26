@@ -83,6 +83,8 @@ interface Options {
 }
 
 const NOTHING: Loaded<never> = {};
+/** So that a day of looking at results does not fill the memory. */
+const MOST_FILES = 40;
 
 /**
  * Several reads that only make sense together. It has a value once all of them have one. Until then it
@@ -143,6 +145,8 @@ export class Host {
   #old = false;
   /** Runs whose log the owner has had on screen up to its last line. */
   #ends = new Set<string>();
+  /** What evidence shows, by the number of the file. Its bytes never change, so each is asked for once. */
+  #files = new Map<number, Promise<Blob | undefined>>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. */
@@ -584,6 +588,31 @@ export class Host {
     }
   }
 
+  /**
+   * A file that a worker attached, with the type that the Host gives it. Nothing if it did not come. An address in the
+   * page could not ask for it, because only a request of this class carries the key.
+   */
+  file(id: number): Promise<Blob | undefined> {
+    const known = this.#files.get(id);
+    if (known) return known;
+    const loading = this.#bytes(id);
+    this.#files.set(id, loading);
+    void loading.then((got) => { if (!got && this.#files.get(id) === loading) this.#files.delete(id); });
+    const oldest = this.#files.keys().next().value;
+    if (this.#files.size > MOST_FILES && oldest !== undefined) this.#files.delete(oldest);
+    return loading;
+  }
+
+  async #bytes(id: number): Promise<Blob | undefined> {
+    const life = this.#life;
+    try {
+      const answer = await this.#ask("GET", `/api/evidence/${id}`, undefined, life.signal, { accept: "*/*" });
+      if (answer.ok) return await answer.blob();
+      if ((await refusalOf(answer)).error === "signed_out" && life === this.#life) this.#end("itself");
+    } catch { /* The event stream notices whether the Host is gone. */ }
+    return undefined;
+  }
+
   async #read(path: string, signal: AbortSignal): Promise<Loaded<unknown> | "signed_out"> {
     const answer = await this.#ask("GET", path, undefined, signal);
     if (!answer.ok) {
@@ -758,6 +787,7 @@ export class Host {
     this.#key = undefined;
     this.#entries.clear();
     this.#ends.clear();
+    this.#files.clear();
     this.#busy.clear();
     this.#unsure.clear();
     this.#renewed = this.#changes;

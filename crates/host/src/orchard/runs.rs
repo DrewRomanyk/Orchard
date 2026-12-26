@@ -77,8 +77,9 @@ pub const WORKER: &str = concat!(
      that it needs. Call get_brief first, and read all of it, because it holds your assignment, \
      the approved design and the skills to follow. If its exact text is gone later, for example \
      after a summary of your conversation, call get_brief again before you go on. After the \
-     brief, call take_messages. Work only in this folder. Save with save_progress. End with \
-     finish_phase when the proof is complete, or with request_help when only someone else can \
+     brief, call take_messages. Work only in this folder. Save with save_progress. Where your \
+     result can be seen or measured, show it to the owner with attach_evidence: pictures, before \
+     and after, or data as a chart. End with finish_phase when the proof is complete, or with request_help when only someone else can \
      settle something, and then end your turn. What you did not save or send through these tools \
      is lost."
 );

@@ -30,6 +30,9 @@ const largest = (wanted = Infinity) => Math.round(Math.min(wanted, innerHeight *
 /** More messages than this in a second are no conversation. */
 const LOUD = 60;
 
+/** How a frame holds a stranger's page. The Host's policy for it says the rest. */
+export const CLOSED_FRAME = { sandbox: "allow-scripts", allow: "", referrerPolicy: "no-referrer" } as const;
+
 const CLOSED = {
   left: "This page ended while the panel was open, so Orchard does not open it by itself again.",
   silent: "The panel did not answer.",
@@ -207,7 +210,7 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
   return (
     <div ref={around} className={"relative"}>
       <iframe
-        ref={frame} src={address} title={name} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" onLoad={onLoad}
+        ref={frame} {...CLOSED_FRAME} src={address} title={name} onLoad={onLoad}
         data-shown={ready || undefined}
         className={cn("block size-full border-0 bg-transparent", !ready && "pointer-events-none opacity-0")}
       />

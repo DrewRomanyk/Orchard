@@ -15,8 +15,9 @@ import { approved, designChanged, isHeld, steeredChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
+import { Proof } from "./Proof.tsx";
 import { TestIt } from "./TestIt.tsx";
-import { TryIt } from "./TryIt.tsx";
+import { useTryIt } from "./TryIt.tsx";
 
 /**
  * Every check that counts for this task, on one exact commit. One without a result there counts as not run.
@@ -77,6 +78,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const withLead = waits && result.offer?.with === "lead";
   const found = result.findings ?? [];
   const heavy = found.some((one) => one.weight !== "small");
+  const tryIt = useTryIt({ result, phase, view, waits });
   return (
     <article className={cardVariants({ tone: open && current && !overtaken && !withLead && !isHeld(task, view.project) ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
       <div className="grid gap-0.5">
@@ -96,6 +98,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         </p>
       )}
       <Said by="The worker’s summary"><Doc text={result.summary} top={5} /></Said>
+      <Proof evidence={phase.evidence.filter((one) => one.commit === result.commit && (one.current || result.decision))} tryIt={tryIt?.button} />
+      {tryIt?.dialog}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <p className="font-semibold">Checks Orchard ran on this commit</p>
         {checks.length ? (
@@ -133,8 +137,6 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         : withLead ? <WithLead result={result} phase={phase} task={task} />
         : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
-      {/* It changes its height by itself. Below them it moves no button that decides. */}
-      <TryIt result={result} phase={phase} view={view} waits={waits} />
       {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} open={testing} onOpen={setTesting} />}
     </article>
   );
@@ -288,7 +290,7 @@ function Decision({ result, phase, view, checks, back, onBack }: Parameters<type
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
-    claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
+    claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),

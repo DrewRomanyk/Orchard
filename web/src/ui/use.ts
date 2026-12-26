@@ -55,6 +55,36 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   return loaded;
 }
 
+export interface File {
+  /** For a picture or a video. It is gone with what shows it. */
+  url?: string;
+  /** For everything that is text. */
+  text?: string;
+  failed: boolean;
+  again: () => void;
+}
+
+/** What a worker attached. It asks once more by itself when Orchard answers again. */
+export function useFile(id: number): File {
+  const host = useHost();
+  const { online } = useStatus();
+  const [tries, again] = useState(0);
+  const [got, take] = useState<{ id: number; url?: string; text?: string; failed: boolean }>();
+  useEffect(() => {
+    if (!online) return;
+    let url: string | undefined;
+    let gone = false;
+    void host.file(id).then(async (blob) => {
+      const text = blob?.type.startsWith("text/plain") ? await blob.text() : undefined;
+      if (gone) return;
+      if (blob && text === undefined) url = URL.createObjectURL(blob);
+      take({ id, failed: !blob, ...(url !== undefined && { url }), ...(text !== undefined && { text }) });
+    });
+    return () => { gone = true; if (url !== undefined) URL.revokeObjectURL(url); };
+  }, [host, id, online, tries]);
+  return { ...(got?.id === id ? got : { failed: false }), again: () => { take(undefined); again(tries + 1); } };
+}
+
 /** Whether GitHub is being asked for this now, or was asked last without an answer. */
 export function useLook(path: Read<unknown> | undefined) {
   const host = useHost();

@@ -156,6 +156,7 @@ fn the_page_has_the_types_of_the_host() {
     all.push(declared::<InputValue>(&cfg));
     all.push(declared::<Wanted>(&cfg));
     all.push(declared::<HowToTry>(&cfg));
+    all.push(declared::<Chart>(&cfg));
     all.push(declared::<StartsShown>(&cfg));
     all.push(declared::<PaidByUse>(&cfg));
     all.push(declared::<AwaitedFlag>(&cfg));

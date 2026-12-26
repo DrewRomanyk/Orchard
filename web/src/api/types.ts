@@ -25,6 +25,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder or letting a thread read it
  *                                                      `not_found` only if the folder is there, and neither it nor one above it has Git
  * GET    /api/projects/:id/tasks           TaskSummary[]
+ * GET    /api/evidence/:id                 The bytes of an `EvidenceFile`, but not those of a page. Any text comes as plain text
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/settings ChangeProject → Project

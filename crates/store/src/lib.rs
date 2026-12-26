@@ -89,8 +89,8 @@ pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
-    Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
-    Weight,
+    Attached, CheckShown, Decide, FileShown, Finding, Finished, MOST_EVIDENCE, MOST_SHOWN,
+    NewEvidence, Receiver, Undoes, Verdict, Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
@@ -171,7 +171,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 46;
+pub const VERSION: i64 = 53;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -545,6 +545,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "proposals",
             "message",
             "INTEGER REFERENCES lead_messages (seq)",
+        ),
+        ("evidence", "point", "TEXT"),
+        ("evidence", "chart", "TEXT CHECK (json_valid(chart))"),
+        (
+            "results",
+            "how_to_try",
+            "TEXT CHECK (json_valid(how_to_try))",
         ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")

@@ -19,12 +19,12 @@ use orchard_core::{
 };
 use orchard_store::{
     Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
-    CheckView, Choice, Decide, Ending, Finds, Finished, Handed, LeadShown, LeadStarted, LeadStatus,
-    LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask,
-    Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
-    ProjectCheck, Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role,
-    RunView, Saving, SetAside, Shown, Steered, Store, TalkShown, Tap, Tapped, TaskView, Undoes,
-    Verdict, Wording, Worker, Wrote, Yes,
+    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, Handed, LeadShown, LeadStarted,
+    LeadStatus, LeadView, LogKind, Loose, MOST_EVIDENCE, MOST_SHOWN, MessageView, Moved,
+    NewEvidence, NewPhase, NewProject, NewTask, Offered, Order, PauseShown, PhaseSummary,
+    PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt, Receiver,
+    Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered, Store,
+    TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote, Yes,
 };
 use sqlx::Result;
 
@@ -1138,7 +1138,9 @@ async fn one_save_holds_only_so_much_evidence() -> Result<()> {
     team.one.save(&worker, saving(0, "c0")).await?;
     let attach = async |saw: i64| {
         let saw = saw.to_string();
-        team.one.attach(&worker, "It works", "I ran it", &saw).await
+        team.one
+            .attach(&worker, NewEvidence::said("It works", "I ran it", &saw))
+            .await
     };
     for n in 0..MOST_EVIDENCE {
         assert_eq!(attach(n).await?, Attached::Done);
@@ -1147,6 +1149,36 @@ async fn one_save_holds_only_so_much_evidence() -> Result<()> {
     assert_eq!(attach(0).await?, Attached::Done, "a repeat is no more");
     team.one.save(&worker, saving(1, "c1")).await?;
     assert_eq!(attach(0).await?, Attached::Done, "the next save has none");
+    let shows = async |claim, size| {
+        let file = FileShown {
+            name: "now.mp4".into(),
+            format: "mp4".into(),
+            hash: claim.repeat(64),
+            size,
+            width: None,
+            height: None,
+        };
+        let evidence = NewEvidence {
+            claim,
+            file: Some(&file),
+            ..NewEvidence::default()
+        };
+        team.one.attach(&worker, evidence).await
+    };
+    assert_eq!(shows("a", MOST_SHOWN / 2).await?, Attached::Done);
+    team.one.save(&worker, saving(2, "c2")).await?;
+    assert_eq!(
+        shows("b", MOST_SHOWN / 2 + 1).await?,
+        Attached::TooLarge,
+        "all saves of a run count"
+    );
+    assert_eq!(shows("b", MOST_SHOWN / 2).await?, Attached::Done);
+    assert_eq!(
+        shows("b", MOST_SHOWN / 2).await?,
+        Attached::Done,
+        "a repeat takes nothing more"
+    );
+    assert_eq!(shows("b", 1).await?, Attached::ShowsAnother);
     Ok(())
 }
 
@@ -1155,7 +1187,10 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
     let team = Team::open().await?;
     let build = &team.phases[0];
     let worker = team.start(build).await?;
-    let attach = |worker| team.one.attach(worker, "It works", "I ran it", "Silence");
+    let attach = |worker| {
+        team.one
+            .attach(worker, NewEvidence::said("It works", "I ran it", "Silence"))
+    };
     assert_eq!(attach(&worker).await?, Attached::NothingSaved);
     team.one.save(&worker, saving(0, "c0")).await?;
     for _ in 0..2 {
@@ -1282,9 +1317,10 @@ async fn only_the_newest_of_two_results_for_one_commit_can_be_decided() -> Resul
     else {
         panic!("not saved")
     };
-    let attached = team
-        .one
-        .attach(&next.worker, "It works", "I ran it", "Silence");
+    let attached = team.one.attach(
+        &next.worker,
+        NewEvidence::said("It works", "I ran it", "Silence"),
+    );
     assert_eq!(attached.await?, Attached::Done);
     let replaced = team.finish(&next.worker, after, "c1").await?;
     assert_eq!(accept(&sent_back, 1).await?, outdated);
@@ -2370,7 +2406,7 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
         .finish(&lead, saving(0, "x"), "", &[], None)
         .await?;
     assert_eq!(finished, Finished::NotSaved(Progress::WrongRole));
-    let attached = team.one.attach(&lead, "", "", "").await?;
+    let attached = team.one.attach(&lead, NewEvidence::default()).await?;
     assert_eq!(attached, Attached::WrongRole);
     for tapped in [
         team.one.note_now(tap(), &lead.phase, "Hi", 0, None).await?,
@@ -4200,7 +4236,12 @@ async fn the_feed_names_what_changed_and_nothing_from_another_space() -> Result<
         match step {
             0 => _ = team.one.log(&worker, &[(LogKind::Said, "x")]).await?,
             1 => _ = team.one.save(&worker, saving(0, "c1")).await?,
-            2 => _ = team.one.attach(&worker, "a", "b", "c").await?,
+            2 => {
+                _ = team
+                    .one
+                    .attach(&worker, NewEvidence::said("a", "b", "c"))
+                    .await?
+            }
             3 => done(team.one.note_now(tap(), build, "Hi", 1, None).await?),
             4 => _ = team.one.lease(&worker, OPEN).await?,
             5 => _ = done(team.one.revise(tap(), &team.task, "x", 1).await?),

@@ -19,8 +19,8 @@ use std::{
 };
 
 use host::{
-    A_PANEL, Desk, LEAD, Owner, PAGE_KEY, PANEL, READER, Running, WORKER, read_answer, samples,
-    with,
+    A_PANEL, Desk, LEAD, Owner, PAGE_KEY, PANEL, PICTURE, READER, Running, WORKER, read_answer,
+    samples, with,
 };
 use lasting::lasting_folder;
 use orchard_host::{
@@ -187,6 +187,32 @@ async fn a_panel_comes_closed_and_only_into_a_frame_of_the_page() {
         405,
         "not_found",
     );
+}
+
+/// It comes from an agent. So a browser never takes it for more than its type says.
+#[tokio::test]
+async fn what_evidence_shows_comes_only_to_the_page_of_the_owner() {
+    let host = host();
+    let answer = host.ask("GET", "/api/evidence/1", &host.page(), "").await;
+    assert_eq!((answer.status, &*answer.body), (200, PICTURE));
+    let is = |name, value| assert_eq!(answer.header(name), Some(value), "{}", answer.head);
+    is("content-type", "image/png");
+    is("content-disposition", "attachment");
+    is("content-security-policy", "sandbox; default-src 'none'");
+    is("x-content-type-options", "nosniff");
+    is("cache-control", "no-store");
+    is("cross-origin-resource-policy", "same-origin");
+    // As a picture on another page would ask, and as one on this page would.
+    let mut without_key = host.page();
+    without_key.retain(|(name, _)| *name != PAGE_KEY);
+    let answer = (host.ask("GET", "/api/evidence/1", &without_key, "")).await;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    for nowhere in ["2", "x", "-1", "1/", "../1", "%2e%2e%2f1"] {
+        let path = format!("/api/evidence/{nowhere}");
+        let answer = host.ask("GET", &path, &host.page(), "").await;
+        assert!([400, 404].contains(&answer.status), "{nowhere}");
+        assert!(!answer.body.contains(PICTURE));
+    }
 }
 
 #[tokio::test]
@@ -643,7 +669,8 @@ async fn no_credential_works_on_the_other_side() {
         let path = path
             .replace("{revision}", "1")
             .replace("{tool}", "get_brief")
-            .replace("{address}", PANEL);
+            .replace("{address}", PANEL)
+            .replace("{file}", "1");
         let path = path.replace("{id}", "x") + "?of=c1&save=2";
         let ask = async |headers: &[(&'static str, String)]| {
             host.ask(method.as_str(), &path, headers, "{}").await

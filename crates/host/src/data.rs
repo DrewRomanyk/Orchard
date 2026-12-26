@@ -243,7 +243,7 @@ mod private {
 
     /// In one step, so a Host that dies here leaves the old file or the new one. Only for a file
     /// that one process writes at a time.
-    pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+    pub fn replace(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
         let new = path.with_extension("new");
         match fs::remove_file(&new) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -255,7 +255,7 @@ mod private {
             .create_new(true)
             .mode(0o600)
             .open(&new)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(content.as_ref())?;
         file.sync_all()?;
         fs::rename(new, path)
     }
@@ -306,7 +306,7 @@ mod private {
         ))
     }
 
-    pub fn replace(_: &Path, _: &str) -> io::Result<()> {
+    pub fn replace(_: &Path, _: impl AsRef<[u8]>) -> io::Result<()> {
         make_folder(Path::new(""))
     }
 

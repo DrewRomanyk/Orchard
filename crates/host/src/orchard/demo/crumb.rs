@@ -9,6 +9,16 @@ use std::{
 use super::{Demo, Git, LIMITED_STAND_IN, Visitor, files, is_checked, write};
 use crate::{desk::OwnerDesk, orchard::Reply, types::*};
 
+macro_rules! picture {
+    ($name:literal) => {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/demo/crumb-proof/",
+            $name
+        ))
+    };
+}
+
 const PROJECT: &[(&str, &str)] = files!("crumb":
     "package.json" "README.md" "index.html" "serve.js" "src/bread.js" "tests/bread.test.js");
 /// What somebody else wants to add with a pull request.
@@ -17,6 +27,14 @@ const SCRIPTS: &[(&str, &str)] = files!("crumb-scripts":
     "bake-more-than-one-loaf.implement.txt" "bake-more-than-one-loaf.review.txt"
     "round-to-what-a-scale-shows.implement.txt"
     "review-7-from-somebody-else-s-copy.review.txt");
+
+/// The page of each step, taken once in a browser from what the scripts write. The stand-ins have none.
+const PICTURES: &[(&str, &[u8])] = &[
+    ("loaves-before.webp", picture!("loaves-before.webp")),
+    ("loaves-now.webp", picture!("loaves-now.webp")),
+    ("scale-before.webp", picture!("scale-before.webp")),
+    ("scale-now.webp", picture!("scale-now.webp")),
+];
 
 const HOST: &str = "github.com";
 const REPOSITORY: &str = "tide/crumb";
@@ -30,6 +48,9 @@ impl Demo {
         let own = self.crumb();
         write(&own, PROJECT)?;
         write(&self.scripts(), SCRIPTS)?;
+        for (name, picture) in PICTURES {
+            fs::write(self.scripts().join(name), picture)?;
+        }
         git.begin(&own, "A page that scales a bread recipe")?;
         // A pull request carries the name in here, so the owner's own never gets into a demo.
         git.run(&own, &["config", "user.name", "you"])?;

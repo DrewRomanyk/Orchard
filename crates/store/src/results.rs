@@ -16,6 +16,7 @@ use crate::{
     events::HostEvent,
     initiatives::open_for,
     left_out::{ends, is_left_out},
+    read::HowToTry,
     reviews::is_of_pull_request,
     runs::{Ending, close_run},
     tasks::tell_design,
@@ -125,9 +126,61 @@ pub struct Undoes<'a> {
     pub left_out: Option<&'a str>,
 }
 
+/// What a worker claims about its last save.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NewEvidence<'a> {
+    pub claim: &'a str,
+    pub method: &'a str,
+    pub observed: &'a str,
+    /// The case of the design that it is about, in the design's words.
+    pub point: Option<&'a str>,
+    /// How to draw its table, as JSON.
+    pub chart: Option<&'a str>,
+    pub file: Option<&'a FileShown>,
+    /// The same thing before the change.
+    pub before: Option<&'a FileShown>,
+}
+
+impl<'a> NewEvidence<'a> {
+    /// Without anything to look at.
+    pub fn said(claim: &'a str, method: &'a str, observed: &'a str) -> Self {
+        Self {
+            claim,
+            method,
+            observed,
+            ..Self::default()
+        }
+    }
+
+    fn files(&self) -> impl Iterator<Item = (bool, &'a FileShown)> {
+        let shown = self.file.map(|file| (false, file));
+        shown
+            .into_iter()
+            .chain(self.before.map(|file| (true, file)))
+    }
+}
+
+/// A file that evidence shows. The Host keeps its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileShown {
+    /// Where it was in the worker's folder.
+    pub name: String,
+    /// The Host's word for what the bytes are.
+    pub format: String,
+    pub hash: String,
+    pub size: i64,
+    /// In pixels, only of a picture.
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Attached {
     Done,
+    /// The same claim of this save shows something else. What the owner may have seen stays.
+    ShowsAnother,
+    /// The files of this run are as large as they may be together.
+    TooLarge,
     /// Save first. Evidence belongs to exact files, and those of an earlier attempt do not count.
     NothingSaved,
     /// This save has as much as it can hold.
@@ -138,6 +191,9 @@ pub enum Attached {
 
 /// The most evidence on one save. More than anyone reads, and it has to have an end.
 pub const MOST_EVIDENCE: i64 = 50;
+
+/// The most that the files of one run may hold together. They stay for good.
+pub const MOST_SHOWN: i64 = 200 * 1024 * 1024;
 
 impl Store {
     /// A worker saves its work and proposes it as the phase's result. Its run ends with that.
@@ -150,10 +206,12 @@ impl Store {
         gaps: &[String],
         review: Option<Word>,
     ) -> Result<Finished> {
-        (self.finish_review(worker, saving, summary, gaps, review, &[])).await
+        (self.finish_review(worker, saving, summary, gaps, review, &[], None)).await
     }
 
-    /// The same, with what the review of a pull request found.
+    /// The same, with what the review of a pull request found, and with how the owner could try the
+    /// result if their project does not say it yet.
+    #[allow(clippy::too_many_arguments)]
     pub async fn finish_review(
         &self,
         worker: &Worker,
@@ -162,6 +220,7 @@ impl Store {
         gaps: &[String],
         review: Option<Word>,
         findings: &[Finding],
+        how_to_try: Option<&HowToTry>,
     ) -> Result<Finished> {
         let Worker {
             space,
@@ -171,10 +230,11 @@ impl Store {
         let heavy = findings.iter().filter(|one| one.weight != Weight::Small);
         let open = gaps.len() + heavy.count();
         let (gaps, listed) = (json(gaps), json(findings));
+        let how_to_try = how_to_try.map(HowToTry::kept);
         let mut tx = self.write().await?;
         let before: Option<String> = sqlx::query_scalar(
             "SELECT id FROM results WHERE space=? AND phase=? AND generation=?
-            AND summary=? AND gaps=? AND review IS ? AND findings=?",
+            AND summary=? AND gaps=? AND review IS ? AND findings=? AND how_to_try IS ?",
         )
         .bind(space)
         .bind(phase)
@@ -183,6 +243,7 @@ impl Store {
         .bind(&gaps)
         .bind(review.map(Word::name))
         .bind(&listed)
+        .bind(&how_to_try)
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(id) = before
@@ -217,7 +278,7 @@ impl Store {
         let id = new_id(&mut tx, "r").await?;
         sqlx::query(
             "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
-            review,findings) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            review,findings,how_to_try) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -230,6 +291,7 @@ impl Store {
         .bind(&gaps)
         .bind(review.map(Word::name))
         .bind(&listed)
+        .bind(&how_to_try)
         .execute(&mut *tx)
         .await?;
         close_run(&mut tx, worker, Ending::Finished, "", None).await?;
@@ -522,14 +584,15 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// A worker's claim about its latest save, with what it did and saw. Safe to repeat.
-    pub async fn attach(
-        &self,
-        worker: &Worker,
-        claim: &str,
-        method: &str,
-        observed: &str,
-    ) -> Result<Attached> {
+    /// A worker's claim about its latest save, with what it did and saw. Safe to repeat. The Host
+    /// has the bytes of the files already.
+    pub async fn attach(&self, worker: &Worker, new: NewEvidence<'_>) -> Result<Attached> {
+        let NewEvidence {
+            claim,
+            method,
+            observed,
+            ..
+        } = new;
         let mut tx = self.write().await?;
         if !is_active(&mut tx, worker).await? {
             return Ok(Attached::Fenced);
@@ -564,9 +627,9 @@ impl Store {
         if others >= MOST_EVIDENCE {
             return Ok(Attached::TooMany);
         }
-        sqlx::query(
-            "INSERT INTO evidence(space,phase,save,claim,method,observed) VALUES (?,?,?,?,?,?)
-            ON CONFLICT DO NOTHING",
+        let before: Option<(i64, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id, point, chart FROM evidence WHERE space=? AND phase=? AND save=?
+            AND claim=? AND method=? AND observed=?",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
@@ -574,8 +637,68 @@ impl Store {
         .bind(claim)
         .bind(method)
         .bind(observed)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
+        if let Some((id, point, chart)) = before {
+            let files: Vec<(bool, String)> = sqlx::query_as(
+                "SELECT before, hash FROM evidence_files WHERE evidence=? ORDER BY before",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let files = files.iter().map(|(before, hash)| (*before, &**hash));
+            let same = (point.as_deref(), chart.as_deref()) == (new.point, new.chart)
+                && files.eq(new.files().map(|(before, file)| (before, &*file.hash)));
+            return Ok(match same {
+                true => Attached::Done,
+                false => Attached::ShowsAnother,
+            });
+        }
+        let held: i64 = sqlx::query_scalar(
+            "SELECT coalesce(sum(f.size),0) FROM evidence_files f JOIN evidence e ON e.id=f.evidence
+            JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
+            WHERE e.space=? AND e.phase=? AND s.generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if held + new.files().map(|(_, file)| file.size).sum::<i64>() > MOST_SHOWN {
+            return Ok(Attached::TooLarge);
+        }
+        let evidence = sqlx::query(
+            "INSERT INTO evidence(space,phase,save,claim,method,observed,point,chart)
+            VALUES (?,?,?,?,?,?,?,?)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(facts.save)
+        .bind(claim)
+        .bind(method)
+        .bind(observed)
+        .bind(new.point)
+        .bind(new.chart)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_rowid();
+        for (before, file) in new.files() {
+            sqlx::query(
+                "INSERT INTO evidence_files(space,evidence,before,name,type,hash,size,width,height)
+                VALUES (?,?,?,?,?,?,?,?,?)",
+            )
+            .bind(&worker.space)
+            .bind(evidence)
+            .bind(before)
+            .bind(&file.name)
+            .bind(&file.format)
+            .bind(&file.hash)
+            .bind(file.size)
+            .bind(file.width)
+            .bind(file.height)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(Attached::Done)
     }

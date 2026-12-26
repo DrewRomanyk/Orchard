@@ -165,11 +165,15 @@ impl Tool {
             Self::AttachEvidence => About {
                 name: "attach_evidence",
                 roles: WORKER,
-                description: "Record one claim about your last save, how you checked it and what \
-                    you observed. Save first, because the evidence belongs to exactly that save \
-                    and is shown as outdated after the next one. Call it once for each part of \
-                    the proof your phase needs. The owner sees it as your claim, next to the \
-                    checks Orchard ran itself. Your run continues.",
+                description: "Show the owner that your last save works. Where something can be \
+                    seen or measured, attach a `file`: a screenshot with `before` and after, a \
+                    CSV with a `chart`, a report or a small page. The owner sees that first, \
+                    with your `claim` as its title. Without a `file`, `method` and `observed` \
+                    are required. `before` and `chart` need a `file`. Save first, because the \
+                    evidence belongs to exactly that save and is outdated after the next one \
+                    that changes something. Call it once for each part of the proof your phase \
+                    needs. The owner sees it as your claim, apart from the checks Orchard ran \
+                    itself. Your run continues.",
                 schema: contract!("worker-tools/attach_evidence.schema.json"),
             },
             Self::ReadPlan => About {
