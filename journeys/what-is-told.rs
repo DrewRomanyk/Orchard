@@ -1619,7 +1619,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
-        "continues" => json!({ "accountId": STAND_IN, "plan": 99, "newest": 99 }),
+        "continues" => {
+            json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
+        }
         "instead" => json!({ "id": "s99", "tries": 1 }),
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
         "sends" if right.is_none() => return vec![],
