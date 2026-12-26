@@ -137,7 +137,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const shows = main.getByRole("region", { name: "What the worker shows" });
   await expect(shows.locator("img")).toHaveCount(2);
   await expect(shows.getByRole("img", { name: "before, now by part" })).toBeVisible();
-  await expect.poll(() => shows.locator("img").evaluateAll((all) => all.map((one) => (one as HTMLImageElement).naturalWidth))).toEqual([1080, 1080]);
+  await expect.poll(() => shows.locator("img").evaluateAll((all) => all.map((one) => (one as HTMLImageElement).naturalWidth))).toEqual([720, 720]);
   await tap(page, "Try it");
   await tap(page, "Start it");
   const [tried] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Open the page in a new tab" }).click()]);
