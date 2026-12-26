@@ -689,10 +689,11 @@ impl Orchard {
 
     /// The Lead's list with this number, if it is for this project.
     async fn proposal_of(&self, project: &str, number: i64) -> Reply<orchard_store::ProposalView> {
-        self.project_view(project).await?;
         let view = self.store.proposal(SPACE, number).await?;
         let view = view.filter(|view| view.project == project);
-        view.ok_or_else(|| nothing_here("list"))
+        let view = view.ok_or_else(|| nothing_here("list"))?;
+        self.project_view(project).await?;
+        Ok(view)
     }
 
     async fn account_names(&self) -> Reply<BTreeMap<String, String>> {

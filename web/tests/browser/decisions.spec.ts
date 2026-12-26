@@ -1147,7 +1147,6 @@ test("a folder that belongs to another repository needs a second yes, for exactl
   orchard.mock.elsewhere.set(folder, "/Users/drew/work/private/.git");
   await orchard.open("projects/new");
   await page.getByLabel("Repository folder").fill("/nowhere");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(page.getByRole("alert")).toContainText("There is no folder /nowhere.");
   const add = page.getByRole("button", { name: "Add project" });
   await expect(add).toHaveCount(0);
@@ -1155,6 +1154,7 @@ test("a folder that belongs to another repository needs a second yes, for exactl
   await page.getByLabel("Repository folder").fill(folder);
   const other = page.getByRole("group", { name: "Another repository" });
   await expect(other).toContainText("/Users/drew/work/private/.git");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(add).toHaveAttribute("aria-disabled", "true");
   await audit(page);
   await other.getByRole("checkbox", { name: "Connect the repository at /Users/drew/work/private/.git" }).check();
@@ -1184,7 +1184,11 @@ test("a creation nobody confirmed can be let go of on purpose", async ({ page, o
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   orchard.mock.loseAnswers = false;
   await page.getByRole("button", { name: "Change it and add another one" }).click();
+  // It did happen, and the page says so now. Another one needs a branch of its own.
+  await expect(page.getByRole("link", { name: "open Guide" })).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("Guide two");
+  await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "true");
+  await page.getByLabel("Branch new work starts from").fill("next");
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "false", { timeout: 8000 });
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide two");

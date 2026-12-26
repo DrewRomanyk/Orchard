@@ -102,7 +102,7 @@ test("the dependencies stand in an area for each initiative, from left to right"
   await expect(main(page).getByRole("region", { name: "Passes renew" }).locator("path[data-tie=merge]")).toHaveCount(1);
   await expect(book.locator("path[data-tie=over]")).toHaveCount(1);
   // “Hold a place” to the course says nothing that its way over the group does not say.
-  await expect(book.locator("path")).toHaveCount(6);
+  await expect(book.locator("path[data-tie]")).toHaveCount(6);
   await audit(page);
   // To a screen reader it is a list, which says in words what the lines say.
   await expect(book.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Book for a group of friends", exact: true }) })).toContainText("Waits. Waits for “Hold a place while someone pays”.");
@@ -115,7 +115,10 @@ test("the dependencies stand in an area for each initiative, from left to right"
 test("what is done and holds up nothing is only a number among the dependencies", async ({ page, orchard }) => {
   const { mock } = orchard;
   related(mock);
-  for (const id of ["k-group", "k-course", "k-search", "k-zone", "k-qr"]) Object.assign(mock.task(id), { stage: "done", waits: [], initiativeId: undefined });
+  for (const id of ["k-group", "k-course", "k-search", "k-zone", "k-qr"]) {
+    Object.assign(mock.task(id), { stage: "done", waits: [], initiativeId: undefined });
+    for (const phase of mock.task(id).phaseDetails) phase.status = "done";
+  }
   await orchard.open("projects/prj-orchard");
   await page.getByRole("radio", { name: "Dependencies" }).check();
   const none = main(page).getByRole("region", { name: "Without an initiative" });
