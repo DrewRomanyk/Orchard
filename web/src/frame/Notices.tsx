@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { read } from "../api/paths.ts";
-import { needsOf } from "../ui/notices.ts";
+import { answersIn, needsOf } from "../ui/notices.ts";
 import { useSettings } from "../ui/settings.ts";
 import { isSeen, permission, tellEnd, Teller, usePermission } from "../ui/teller.ts";
 import { useHost, useRead, useStatus } from "../ui/use.ts";
@@ -14,9 +14,11 @@ export function Notices({ inbox, projects }: Pick<Work, "inbox" | "projects">) {
   const initiatives = useRead(read.initiatives);
   // Those that come later would seem new. If the Host refuses them, everything else is still told.
   const asked = initiatives.value ?? (initiatives.refusal && []);
+  const threads = useRead(read.threads);
+  const talks = threads.value ?? (threads.refusal && []);
   useEffect(() => {
-    if (teller && inbox && asked) void teller.hear(needsOf(inbox, asked, projects ?? []), allowed ? notify : undefined, tells);
-  }, [teller, tells, inbox, initiatives, projects, notify, allowed]);
+    if (teller && inbox && asked && talks) void teller.hear([...needsOf(inbox, asked, projects ?? []), ...answersIn(talks)], allowed ? notify : undefined, tells);
+  }, [teller, tells, inbox, initiatives, threads, projects, notify, allowed]);
   const { online } = useStatus();
   const away = useAway(online);
   useEffect(() => {

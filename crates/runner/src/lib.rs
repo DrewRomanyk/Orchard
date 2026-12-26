@@ -27,6 +27,7 @@ mod run;
 mod sandbox;
 mod serve;
 pub mod stand_in;
+mod step;
 mod text;
 mod toolbox;
 #[cfg(target_os = "linux")]
@@ -58,6 +59,7 @@ pub use private::{RunFolder, TOOL_LOG};
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Network, Sandbox};
 pub use serve::Served;
+pub use step::{Does, Edit, Step, StepState, Todo};
 pub use text::plain;
 pub use toolbox::{
     Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust, small_file, try_programs,

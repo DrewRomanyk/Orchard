@@ -11,10 +11,10 @@ import { Act, Field, Missing, More, Title, Unsure, Wait, WaitPage } from "../ui/
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, useWide, VoiceContext } from "../ui/use.ts";
+import { Conversation } from "../talk/Conversation.tsx";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { Messages } from "./Talk.tsx";
 import { theAgent } from "./Threads.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
@@ -161,7 +161,7 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
 function Beside({ id }: { id: string }) {
   const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];
   const accounts = useAccounts().value;
-  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><Messages to={theAgent(thread)} talk={talk} accounts={accounts} /></div>}</Wait>;
+  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} fromTop />}</Wait>;
 }
 
 /** Whether the owner wrote anything that would be a loss. */

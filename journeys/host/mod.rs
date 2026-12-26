@@ -243,6 +243,9 @@ impl OwnerDesk for Desk {
         read task(task: &str) -> Task = samples::full_task();
         read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
+        read phase_step(phase: &str, n: i64) -> AgentStep = samples::a_step();
+        read lead_step(project: &str, n: i64) -> AgentStep = samples::a_step();
+        read thread_step(thread: &str, n: i64) -> AgentStep = samples::a_step();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
         read review_text(task: &str) -> ReviewText = samples::review_text();

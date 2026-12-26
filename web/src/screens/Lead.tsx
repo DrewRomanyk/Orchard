@@ -16,7 +16,6 @@ import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
 import { ListsWait } from "./Proposal.tsx";
-import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
 const STATUS: Record<Lead["status"], string> = {
@@ -74,7 +73,6 @@ function Current({ project, lead, accounts, accepts, may }: { project: Project; 
               {run.detail && <>. <Inert text={run.detail} /></>}
             </>] as [string, ReactNode]] : []),
           ]} />
-          <More title="The Lead’s log">{() => <Log path={paths.read.leadLog(project.id)} run={run} />}</More>
           <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>
         </>
       )}</More>

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Account, Asks, Run } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
+import type { Payer } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Facts } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -9,7 +10,6 @@ import { focusOn } from "../ui/use.ts";
 import { AskAgain } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
-import type { Payer } from "./Talk.tsx";
 
 /** What the last run was asked for, so that the next one is asked for the same. */
 export type Before = Pick<Run, "accountId"> & { asks?: Asks | undefined };
@@ -25,18 +25,15 @@ export function usePayer({ about, accounts, picked, before, reader }: {
   const chosen = picked ?? before?.accountId;
   const account = accounts?.find((one) => one.id === (reader ?? chosen));
   const asking = choosing.of(account?.id);
-  /** Who gets the words, by what the owner read. */
-  const read = (was: Payer["facts"]) => was.reader ?? picked ?? was.last;
+  /** Who gets the words. While an agent is at work it is that one, and once it ends it is the one that the owner chose. */
+  const gets = (facts: Payer["facts"]) => facts.reader ?? picked ?? facts.last;
   const payer: Payer = {
     account,
     facts: { accounts: accounts?.map(terms) ?? [], ...(before && { last: before.accountId }), ...(reader !== undefined && { reader }) },
     changed: (was, now, starts) =>
-      (now.reader !== undefined && now.reader !== read(was) ? "which account the agent at work is on"
-        : !starts ? undefined
-        // Without a choice of the owner the next run goes on with the account of the last one, and that can become another.
-        : picked === undefined && now.last !== was.last ? "which account the agent starts on"
-        : accountsChanged(was.accounts, now.accounts, chosen ?? "")),
-    of: (was) => was.accounts.find(({ id }) => id === read(was)),
+      (gets(now) !== gets(was) ? starts ? "which account the agent starts on" : "which account the agent at work is on"
+        : starts ? accountsChanged(was.accounts, now.accounts, gets(now) ?? "") : undefined),
+    of: (was) => was.accounts.find(({ id }) => id === gets(was)),
     off: account?.budget === "spent" ? "This account’s budget is used up." : notNamed(asking),
     more: sentAsks(asking),
   };

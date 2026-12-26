@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
-    WhyNot, at, check, environment, text,
+    Adapter, Antigravity, Assignment, Availability, Claude, Codex, Ending, Exit, Kind, LineKind,
+    LogLine, Reader, Stream, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -62,6 +62,27 @@ impl Adapter for StandIn {
 struct StandInReader {
     finished: bool,
     last_error: String,
+    /// The tool whose recorded lines it repeats, with the reader of that tool.
+    repeats: Option<(String, Box<dyn Reader>)>,
+}
+
+impl StandInReader {
+    /// `tool` is the name of one, or nothing.
+    fn repeated(&mut self, tool: &str, line: &str) -> Vec<LogLine> {
+        if self.repeats.as_ref().is_none_or(|(name, _)| name != tool) {
+            let reader = match tool {
+                "claude" => Claude::installed("").reader(),
+                "codex" => Codex::installed("").reader(),
+                "antigravity" => Antigravity::installed("").reader(),
+                _ => return vec![LogLine::new(LineKind::Problem, "No such tool")],
+            };
+            self.repeats = Some((tool.into(), reader));
+        }
+        let reader = self.repeats.as_mut();
+        reader.map_or_else(Vec::new, |(_, reader)| {
+            reader.line(Stream::Out, line.as_bytes())
+        })
+    }
 }
 
 impl Reader for StandInReader {
@@ -78,6 +99,7 @@ impl Reader for StandInReader {
             "ran" => LineKind::Ran,
             "edited" => LineKind::Edited,
             "orchard" => LineKind::Orchard,
+            "repeats" => return self.repeated(at(&event, "/tool"), at(&event, "/text")),
             "finished" => {
                 self.finished = true;
                 return Vec::new();

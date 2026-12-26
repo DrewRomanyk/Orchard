@@ -144,12 +144,21 @@ export async function overview(page: Page): Promise<void> {
   await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
 }
 
+/** Goes to the end of an open log, like whoever wants to have it in front of them. */
+export async function toEnd(page: Page): Promise<void> {
+  const log = opened(page).getByRole("log");
+  await expect(log).toBeVisible();
+  const down = opened(page).getByRole("button", { name: "Latest" });
+  // A short one has its end on screen already.
+  await page.waitForTimeout(100);
+  if (await down.count()) await down.click();
+  await expect(down).toHaveCount(0);
+}
+
 /** Opens the last worker's log and goes to its end, as the owner has to before they say they looked. */
 export async function readWorkerLog(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open its log" }).click();
-  const log = opened(page);
-  await log.getByRole("button", { name: "Go to the end" }).click();
-  await expect(log.getByText(/The log of worker \d+ ends here/)).toBeInViewport();
+  await toEnd(page);
   await overview(page);
 }
 

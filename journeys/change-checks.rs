@@ -727,6 +727,8 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
         ALTER TABLE accounts DROP COLUMN by_use; ALTER TABLE accounts DROP COLUMN choice;
         ALTER TABLE results DROP COLUMN findings; ALTER TABLE log_lines DROP COLUMN from_room;
+        ALTER TABLE log_lines DROP COLUMN goes_on; ALTER TABLE log_lines DROP COLUMN step;
+        ALTER TABLE log_lines DROP COLUMN whole;
         DROP TRIGGER plugin_runs_steered; ALTER TABLE plugin_runs DROP COLUMN steered;";
     let lead = desk
         .one
@@ -758,6 +760,23 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         let lines = store.log_after("home", &phase, last.await? - 2, 9).await?;
         let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
         assert_eq!(kinds, [LogKind::Orchard, LogKind::Room]);
+        // The earlier lines have no step, and a new one keeps its long texts apart.
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.step.is_none() && !line.goes_on)
+        );
+        let [short, whole] = [r#"{"id":"a"}"#, r#"{"id":"a","got":"long"}"#];
+        let ran = NewLine {
+            step: Some(short.into()),
+            whole: Some(whole.into()),
+            ..NewLine::from((LogKind::Orchard, "New"))
+        };
+        store.log_steps(&worker, &[ran]).await?;
+        let new = store.log_before("home", &phase, None, 1).await?;
+        assert_eq!((new[0].step.as_deref(), new[0].more), (Some(short), true));
+        let read = store.whole_step("home", &phase, new[0].n).await?;
+        assert_eq!(read.as_deref(), Some(whole));
         let lines = store.log_after("home", &phase, 0, 99).await?;
         let of_room = lines.iter().filter(|line| line.kind == LogKind::Room);
         assert_eq!(of_room.count(), 1, "the earlier ones lost the column");

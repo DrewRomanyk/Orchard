@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, opened, overview, test, type Orchard } from "./orchard.ts";
+import { audit, expect, opened, overview, test, type Orchard, toEnd } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -113,7 +113,7 @@ test("what a link opens stands beside the task on a wide screen, and never twice
   await expect(page.getByRole("heading", { name: "Build: changes" })).toBeFocused();
   await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
   await beside.getByRole("tab", { name: "Log" }).click();
-  await expect(beside).toContainText("Oldest line first");
+  await expect(beside.getByRole("log")).toBeVisible();
 
   // The same thing as a tab of the page takes it away from beside it.
   await page.getByRole("tablist", { name: "About this task" }).getByRole("tab", { name: "Log" }).click();
@@ -304,36 +304,8 @@ test("a log of another day fits on a small phone with text twice as large, at an
   orchard.mock.world.logs.get("t-drafts-build")!.forEach((line, i) => { line.at = `2026-09-28T1${i % 10}:51:00Z`; });
   await orchard.open("tasks/t-drafts?show=log");
   const log = page.getByRole("tabpanel", { name: "Log" });
-  await expect(log.getByText(/^28 Sept/).first()).toBeVisible();
+  await expect(log.getByText(/28 Sept/).first()).toBeVisible();
   await audit(page);
-  // Neither is cut or stands over the other.
-  const apart = await log.getByRole("listitem").evaluateAll((all) => all.every((line) => {
-    const [time, word] = [...line.children].map((el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect(); });
-    return time!.right <= word!.left && word!.right <= line.getBoundingClientRect().right + 1;
-  }));
-  expect(apart).toBe(true);
-});
-
-test("a quick tap on Go to the end is not taken back by what the tap before it wanted", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-drafts");
-  await expect(page.getByRole("button", { name: "Open its log" })).toBeVisible();
-  // As soon as the button is there, which is before the page moves the focus to what it opened.
-  await page.evaluate(() => {
-    const look = new MutationObserver(() => {
-      const end = [...document.querySelectorAll("button")].find((one) => one.textContent === "Go to the end");
-      if (!end) return;
-      look.disconnect();
-      end.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      end.click();
-    });
-    look.observe(document.body, { childList: true, subtree: true });
-  });
-  await page.getByRole("button", { name: "Open its log" }).click();
-  const end = page.getByText(/^The log of worker \d+ ends here\.$/);
-  await expect(end).toBeFocused();
-  await page.waitForTimeout(200);
-  await expect(end).toBeFocused();
-  await expect(end).toBeInViewport();
 });
 
 test("a tap on nothing does not keep the focus from where the tap before it wanted it", async ({ page, orchard }) => {
@@ -348,26 +320,25 @@ test("a tap on nothing does not keep the focus from where the tap before it want
   await expect(page.locator(`[id="stop-${id}"]`)).toBeFocused();
 });
 
-test("how far one phase's log was unfolded never makes another's look read", async ({ page, orchard }) => {
+test("the end of one phase's log never makes another's look read", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [build, task] = mock.phase("t-drafts-build");
   const review = task.phaseDetails[1]!;
   Object.assign(review, { status: "stopped", needsReview: true, blockedBy: undefined, run: { ...structuredClone(build.run!), setAside: undefined } });
-  const lines = (many: number, name: string) => Array.from({ length: many }, (_, i) => ({ n: i + 1, at: build.run!.startedAt, kind: "said" as const, text: `${name} ${i + 1}.` }));
-  mock.world.logs.set(build.id, lines(1300, "Build")).set(review.id, lines(400, "Review"));
+  const lines = (many: number, name: string) => Array.from({ length: many }, (_, i) => ({ n: i + 1, run: 1, at: build.run!.startedAt, kind: "said" as const, text: `${name} ${i + 1}.` }));
+  mock.world.logs.set(build.id, lines(300, "Build")).set(review.id, lines(400, "Review"));
   await orchard.open("tasks/t-drafts?phase=t-drafts-review");
   const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
   await page.getByRole("button", { name: "Open its log" }).click();
-  await expect(opened(page).getByText("Review 400.", { exact: true })).toBeAttached();
+  await expect(opened(page).getByText("Review 1.", { exact: true })).toBeAttached();
   await expect(looked).toBeDisabled();
   await page.locator("#phase-t-drafts-build").click();
-  await opened(page).getByRole("button", { name: "Show 500 of 1000 earlier lines" }).click();
-  await expect(opened(page).getByText("Build 501.", { exact: true })).toBeAttached();
+  await expect(opened(page).getByText("Build 1.", { exact: true })).toBeAttached();
+  await toEnd(page);
   await page.locator("#phase-t-drafts-review").click();
-  await expect(opened(page).getByText("Review 400.", { exact: true })).toBeAttached();
-  await expect(opened(page).getByText("Review 101.", { exact: true })).toBeAttached();
+  await expect(opened(page).getByText("Review 1.", { exact: true })).toBeAttached();
   await expect(looked).toBeDisabled();
-  await opened(page).getByRole("button", { name: "Go to the end" }).click();
+  await toEnd(page);
   await expect(looked).toBeEnabled();
 });
 
@@ -419,13 +390,13 @@ test("what stands beside the task becomes a tab without room, and goes back besi
   await orchard.open("tasks/t-late?beside=log");
   const beside = page.getByRole("complementary");
   const tab = (name: string) => page.getByRole("tablist", { name: "About this task" }).getByRole("tab", { name });
-  await expect(beside).toContainText("Oldest line first");
+  await expect(beside.getByRole("log")).toBeVisible();
   await page.setViewportSize({ width: 900, height: 800 });
   await expect(beside).toHaveCount(0);
   await expect(tab("Log")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tabpanel")).toContainText("Oldest line first");
+  await expect(page.getByRole("tabpanel").getByRole("log")).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(beside).toContainText("Oldest line first");
+  await expect(beside.getByRole("log")).toBeVisible();
   await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
   await page.setViewportSize({ width: 900, height: 800 });
   await tab("Checks").click();

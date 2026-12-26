@@ -6,6 +6,7 @@ import { Archive, Gear, Pause, Plus, PullRequest } from "../components/icons.tsx
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
+import { useWish } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -16,7 +17,6 @@ import { Ask, ASK, AskLead, LeadButton } from "./Ask.tsx";
 import { WISH } from "./HandOver.tsx";
 import { PauseArea, usePausing } from "./Pause.tsx";
 import { PriorityMenu } from "./Priority.tsx";
-import { useWish } from "./Talk.tsx";
 import { Page, WorkView } from "./WorkView.tsx";
 
 // The work of a project, and nothing else. How it is set up is in its settings. See docs/proposals/calm-pages.md.

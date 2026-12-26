@@ -2,6 +2,7 @@ import type { InboxItem, TaskSummary } from "../api/types.ts";
 import type { Waiting } from "../frame/lines.ts";
 import type { State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
+import { Quote } from "../ui/parts.tsx";
 import { useClock } from "../ui/settings.ts";
 import { useMinute } from "../ui/use.ts";
 import { howLong } from "../ui/words.ts";
@@ -52,8 +53,8 @@ export function Long({ since }: { since: string }) {
 }
 
 /** What happens right now. `item` is about a worker, or about a question or a result that the Lead looks at. */
-export function Now({ item: { section, kind, step } }: { item: InboxItem }) {
+export function Now({ item: { section, kind, step, detail } }: { item: InboxItem }) {
   if (section === "waiting") return <>The Lead looks at its {kind}</>;
   if (!step) return "Begins";
-  return step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <Inert text={step.text} />;
+  return step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <><Inert text={detail.replace(/^On /, "")} />: <Quote text={step.text} /></>;
 }

@@ -12,7 +12,7 @@ test("every address that the page reads has the type that the type check knows, 
   assert.deepEqual(Object.keys(types), Object.keys(read));
   for (const [name, path] of Object.entries(read)) {
     const at = typeof path === "string" ? path : (path as (...ids: unknown[]) => string)("x/y?z", 2, 1);
-    assert.equal(typeAt(at), types[name] === "LogLine" ? undefined : types[name], `${name} at ${at}`);
+    assert.equal(typeAt(at), /^(LogLine|AgentStep)$/.test(types[name]!) ? undefined : types[name], `${name} at ${at}`);
   }
 });
 

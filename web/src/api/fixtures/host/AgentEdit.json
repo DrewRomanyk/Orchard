@@ -1,0 +1,10 @@
+[
+  {
+    "now": "two",
+    "path": "src/lib.rs",
+    "was": "one"
+  },
+  {
+    "path": "src/new.rs"
+  }
+]

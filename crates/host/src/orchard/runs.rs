@@ -18,10 +18,11 @@ use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
     LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset,
-    Run, RunFolder, Seen, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded, stop_hidden,
+    Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
+    stop_hidden,
 };
 use orchard_store::{
-    Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
+    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, SetAside, Standing, Worker,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -877,17 +878,16 @@ impl Orchard {
         let mut gave_sign = false;
         for event in batch.drain(..) {
             match event {
-                Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
+                Event::Line(line) => lines.push(new_line(line)),
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
                 Event::Ended(end) => ended = Some(end),
             }
         }
-        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
         if gave_sign && self.live.gave_sign(worker, now(), !lines.is_empty()) {
             self.tell_of(worker).await;
         }
-        self.write_down(worker, &lines).await;
+        self.write_steps(worker, lines).await;
         ended
     }
 
@@ -924,14 +924,22 @@ impl Orchard {
 
     /// Adds lines to the phase's log. Losing one must not change anything else.
     pub(super) async fn write_down(&self, worker: &Worker, lines: &[(LogKind, &str)]) {
+        let lines = lines.iter().map(|line| (*line).into()).collect();
+        self.write_steps(worker, lines).await;
+    }
+
+    /// The same for lines that can say what the agent's tool did.
+    pub(super) async fn write_steps(&self, worker: &Worker, mut lines: Vec<NewLine>) {
         if lines.is_empty() {
             return;
         }
-        let lines: Vec<_> = (lines.iter())
-            .map(|(kind, text)| (*kind, self.tokens.hide(text)))
-            .collect();
-        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
-        if let Err(error) = self.store.log(worker, &lines).await {
+        for line in &mut lines {
+            line.text = self.tokens.hide(&line.text);
+            for step in [&mut line.step, &mut line.whole].into_iter().flatten() {
+                *step = self.tokens.hide(step);
+            }
+        }
+        if let Err(error) = self.store.log_steps(worker, &lines).await {
             eprintln!("A log line of {} was lost: {error}", worker.phase);
         }
         self.changed();
@@ -1454,6 +1462,24 @@ fn files(count: i64) -> String {
     match count {
         1 => "1 file".into(),
         count => format!("{count} files"),
+    }
+}
+
+pub(super) fn new_line(line: orchard_runner::LogLine) -> NewLine {
+    let json = |step: &Step| serde_json::to_string(step).ok();
+    let (step, whole) = match line.step.as_deref() {
+        Some(step) => match step.in_short() {
+            Some(short) => (json(&short), json(step)),
+            None => (json(step), None),
+        },
+        None => (None, None),
+    };
+    NewLine {
+        kind: log_kind(line.kind),
+        text: line.text,
+        goes_on: line.goes_on,
+        step,
+        whole,
     }
 }
 

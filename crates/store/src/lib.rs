@@ -98,7 +98,7 @@ pub use results::{
     Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
-pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
+pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, SetAside};
 pub use sendings::{
     AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
     SendingView, Stood, There, Unlinked,
@@ -505,6 +505,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "from_room",
             "INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1))",
         ),
+        (
+            "log_lines",
+            "goes_on",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (goes_on IN (0, 1))",
+        ),
+        ("log_lines", "step", "TEXT CHECK (json_valid(step))"),
+        ("log_lines", "whole", "TEXT CHECK (json_valid(whole))"),
         ("artifact_news", "action", "TEXT"),
         (
             "artifact_news",

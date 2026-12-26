@@ -71,6 +71,8 @@ export const read = {
   news: "/api/news" as Read<T.NewsLine[]>,
   revision: (id: T.Id, n: number) => `${task(id)}/design/${n}` as Read<T.DesignRevision>,
   log: (id: T.Id) => `${phase(id)}/log` as Read<T.LogLine[]>,
+  /** What one line of a log holds of a step, with all its texts. */
+  step: (log: Read<T.LogLine[]>, n: number) => `${log}/${n}` as Read<T.AgentStep>,
   /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. */
   changes: (id: T.Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<T.Changes>,
   /** What Continue would bring in. `of` is `Phase.newerBase` and `save` the number of the newest one, or 0. */
