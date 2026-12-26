@@ -77,25 +77,23 @@ pub struct ArchivedProject {
     pub by: String,
 }
 
-/// How many tasks of a project `j` have work of which Orchard's copy is the only one: a save, set-aside
-/// edits or a folder that was moved aside, later than what last got to the owner's repository. Edits that
-/// the run of a result left are always from after it.
+/// How many tasks of a project `j` have work of which Orchard's copy is the only one: a save later than what
+/// last got to the owner's repository, or anything that was set or moved aside. No later run gets that, so
+/// no result has it.
 macro_rules! only_here {
     () => {
         "(SELECT count(*) FROM tasks t WHERE t.space=j.space AND t.project=j.id AND EXISTS (
-            SELECT 1 FROM phases p LEFT JOIN (SELECT r.space, r.phase, max(r.save) AS save,
-                    max(r.generation) AS generation FROM results r
+            SELECT 1 FROM phases p LEFT JOIN (SELECT r.space, r.phase, max(r.save) AS save FROM results r
                 JOIN given g ON g.space=r.space AND g.result=r.id AND g.at IS NOT NULL
                 GROUP BY r.space, r.phase) there ON there.space=p.space AND there.phase=p.id
-            WHERE p.space=t.space AND p.task=t.id AND p.read_only=0 AND (
-                EXISTS (SELECT 1 FROM saves s LEFT JOIN runs n ON n.space=s.space
+            WHERE p.space=t.space AND p.task=t.id AND (
+                p.read_only=0 AND EXISTS (SELECT 1 FROM saves s LEFT JOIN runs n ON n.space=s.space
                         AND n.phase=s.phase AND n.generation=s.generation
                     WHERE s.space=p.space AND s.phase=p.id AND s.files IS NOT n.base
                     AND s.number>coalesce(there.save,0))
                 OR EXISTS (SELECT 1 FROM runs n WHERE n.space=p.space AND n.phase=p.id
-                    AND n.aside_ref IS NOT NULL AND n.generation>=coalesce(there.generation,0))
-                OR EXISTS (SELECT 1 FROM kept k WHERE k.space=p.space AND k.phase=p.id
-                    AND k.generation>=coalesce(there.generation,0)))))"
+                    AND n.aside_ref IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM kept k WHERE k.space=p.space AND k.phase=p.id))))"
     };
 }
 
@@ -337,28 +335,32 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// The runs of a project that ended, and of which nobody knows yet what they left unsaved.
-    pub async fn not_kept(&self, space: &str, project: &str) -> Result<Vec<Worker>> {
-        let runs: Vec<(String, i64)> = sqlx::query_as(concat!(
-            "SELECT w.phase, w.generation FROM workers w
+    /// The runs of a project that ended, each with whether it is known what they left unsaved.
+    pub async fn ended_runs(&self, space: &str, project: &str) -> Result<Vec<(Worker, bool)>> {
+        let runs: Vec<(String, i64, bool)> = sqlx::query_as(concat!(
+            "SELECT w.phase, w.generation, coalesce(",
+            settled!(),
+            ",0) FROM workers w
             JOIN phases p ON p.space=w.space AND p.id=w.phase
             LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
             JOIN runs r USING (space,phase,generation)
             WHERE w.space=? AND coalesce(p.project,t.project)=? AND w.stopped=1
-            AND NOT coalesce(",
-            settled!(),
-            ",0) ORDER BY w.phase, w.generation"
+            ORDER BY w.phase, w.generation"
         ))
         .bind(space)
         .bind(project)
         .fetch_all(&self.0)
         .await?;
-        let worker = |(phase, generation)| Worker {
-            space: space.into(),
-            phase,
-            generation,
+        let run = |(phase, generation, known)| {
+            let space = space.into();
+            let worker = Worker {
+                space,
+                phase,
+                generation,
+            };
+            (worker, known)
         };
-        Ok(runs.into_iter().map(worker).collect())
+        Ok(runs.into_iter().map(run).collect())
     }
 
     /// The deleted projects of which folders can still be there, each with its runs.
