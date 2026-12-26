@@ -273,7 +273,10 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
         let says = format!("{name} goes on from its last save, and Orchard cannot see whether");
         assert!(text(&shown["says"]).starts_with(&says), "{shown}");
     };
-    orchard.start_phase(&doors, "Implement");
+    // Also if the project gets its usual agent with it.
+    let (path, mut body) = start(&orchard.task(&doors), "Implement");
+    body["keep"] = true.into();
+    orchard.tap(&path, &body);
     ends("Implement", true);
     orchard.accept(&doors, "Implement", true);
     ends("Verify", false);

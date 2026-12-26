@@ -514,6 +514,67 @@ async fn a_start_of_the_owner_lets_its_task_go_on() -> Result<()> {
 }
 
 #[tokio::test]
+/// What a tap on Start answers is found again in every form that it is stored in.
+#[tokio::test]
+async fn each_start_and_continue_of_the_owner_is_found_again() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let high = Asks {
+        model: None,
+        effort: Some("high".into()),
+    };
+    for (paused, keep, asks) in [
+        (false, false, &Asks::NOTHING),
+        (false, true, &Asks::NOTHING),
+        (false, false, &high),
+        (false, true, &high),
+        (true, true, &high),
+        (true, true, &Asks::NOTHING),
+    ] {
+        let task = desk.ready("Alarms").await?;
+        if paused {
+            desk.pause(Running::MayFinish).await?;
+        }
+        let phase = desk.phases(&task).await?.remove(0).0;
+        let order = Order {
+            pause: desk.sees(&task).await?,
+            asks,
+            ..order()
+        };
+        let handed = match keep {
+            true => (store.start_and_keep(tap(), &phase, "base", &[], &[], order)).await?,
+            false => store.start(tap(), &phase, "base", &[], &[], order).await?,
+        };
+        let run = done(handed).worker;
+        store.fence(&run).await?;
+        store.confirm_stopped(&run).await?;
+        let shown = Shown {
+            generation: 1,
+            base: "base",
+            save: 0,
+            set_aside: None,
+            earlier: &[],
+            waiting: &[],
+            newer: None,
+            joins: None,
+        };
+        let order = Order {
+            pause: desk.sees(&task).await?,
+            asks,
+            ..order
+        };
+        done(store.resume(tap(), &phase, shown, order).await?);
+        let taps = store.start_taps("home", &task).await?;
+        let taps: Vec<_> = taps
+            .iter()
+            .map(|tap| (&*tap.phase, &*tap.base, tap.plan))
+            .collect();
+        let both = [(&*phase, "base", 0), (&*phase, "base", 0)];
+        assert_eq!(taps, both, "{paused} {keep} {asks:?}");
+    }
+    Ok(())
+}
+
 async fn a_question_of_a_paused_task_wakes_no_lead() -> Result<()> {
     let mut desk = Desk::open().await?;
     desk.turn_lead_on().await?;
