@@ -49,7 +49,8 @@ const rests = (el: HTMLElement) => {
 /**
  * Says whether the page moved this button by itself a moment ago, put it in the place of another one or let
  * it do something else, so that a tap may have been aimed at what stood there before. All of that comes from
- * the Host. So it looks only when something came: once before that is drawn, and once after.
+ * the Host. So it looks only when something came: once before that is drawn, and once after. In the bar at the bottom a
+ * button stands over the page, so one that comes there covers what the owner may have aimed at.
  */
 export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
   const host = useHost();
@@ -64,7 +65,7 @@ export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
     rest.current = rests(el);
   });
   useLayoutEffect(() => {
-    if (!owns && button.current && performance.now() - went < SETTLES) rest.current = rests(button.current);
+    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide]"))) rest.current = rests(button.current);
     return goes;
   }, [button]);
   useEffect(() => {

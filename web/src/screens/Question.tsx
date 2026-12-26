@@ -24,11 +24,15 @@ import { Follows } from "./TaskHead.tsx";
 
 const NONE = -1;
 
-export function Question({ request: r, phase, view, focus = false, correct = false }: {
-  request: HelpRequest; phase: Phase; view: TaskView; focus?: boolean; correct?: boolean;
+/** Whether the owner decides on this question now, which needs the bar. While `correcting` that is one the Lead answered. */
+export const decides = (r: HelpRequest, phase: Phase, task: Task, correcting: boolean): boolean =>
+  task.design.publication?.number === r.publication && task.stage !== "dropped" &&
+  (r.state === "open" ? r.with === "owner" : r.state === "answered" && r.answer?.kind === "interpretation" && correcting && !whyFinal(r, phase, task));
+
+export function Question({ request: r, phase, view, focus = false, correcting, correct: setCorrecting }: {
+  request: HelpRequest; phase: Phase; view: TaskView; focus?: boolean; correcting: boolean; correct: (yes: boolean) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const [correcting, setCorrecting] = useState(correct);
   useEffect(() => {
     if (!focus) return;
     // It is drawn anew when somebody answers it in another window.
@@ -41,7 +45,7 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
   const byLead = r.answer?.kind === "interpretation";
   const final = r.state === "answered" && byLead ? whyFinal(r, phase, view.task) : undefined;
   const dropped = view.task.stage === "dropped";
-  const canAnswer = current && !dropped && ((r.state === "open" && r.with === "owner") || (r.state === "answered" && byLead && correcting && !final));
+  const canAnswer = decides(r, phase, view.task, correcting);
   const reworded = r.original !== undefined;
   const own = r.original ?? r;
 
@@ -188,6 +192,8 @@ function TakeOver({ request: r, focus }: { request: HelpRequest; focus: string }
   );
 }
 
+const bare = (text: string) => text.trim().replace(/\.$/, "");
+
 /** The one option that the recommendation begins with. Else its words stand below, and none is marked. */
 function suggestedOf({ options, recommendation }: Asked): number {
   const says = recommendation?.trim().toLowerCase() ?? "";
@@ -265,7 +271,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           </Choices>
         </fieldset>
       )}
-      {asked.recommendation && !(suggested >= 0 && asked.recommendation.trim() === asked.options[suggested]!.label.trim()) && <p className="max-w-184 text-muted-foreground"><b>{suggests(r.original !== undefined && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
+      {asked.recommendation && !(suggested >= 0 && bare(asked.recommendation) === bare(asked.options[suggested]!.label)) && <p className="max-w-184 text-muted-foreground"><b>{suggests(r.original !== undefined && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
       {!replaces && <p className="max-w-184 text-muted-foreground"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
       <OldWords words={words} set={set} />
       {/* It stays while the owner writes in it, also if other options took their choice away. */}
@@ -333,9 +339,11 @@ export function GoesOnWith({ account, phase, held }: { account: Account; phase: 
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} asks={phase.run?.asks} />.</p>
       <RunsAs account={account} />
+      <Through account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
       <Limit account={account} />
+      <Kept account={account} />
       {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout.says} /></p>}
     </>
   );

@@ -68,6 +68,32 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "plugin-t3-code" } });
 });
 
+test("what an agent without a sandbox can reach stands before each start, also where the owner chooses nothing", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  const { mock } = orchard;
+  account.kept = { at: "2026-12-23T09:40:00Z", why: "T3 Code was restarted." };
+  const NOT_YET = "until you accept that on Accounts.";
+  mock.project("prj-orchard").agent = { accountId: account.id };
+  await orchard.open("tasks/t-logs");
+  const start = page.getByRole("region", { name: "Start Build" });
+  await expect(start.getByRole("button", { name: "Change" })).toHaveAttribute("aria-expanded", "false");
+  await expect(start).toContainText(FULL);
+
+  const [asks, about] = [mock.request("req-keep")[0], mock.phase("t-aside-build")[0]];
+  const [result] = mock.phase("t-late-build");
+  for (const { run } of [about, result]) Object.assign(run!, { accountId: account.id, signedIn: account.signedIn });
+  await page.goto(`${orchard.url}#/tasks/${asks.taskId}`);
+  const main = page.getByRole("main");
+  await expect(dock(page).getByRole("button", { name: "Answer and continue" })).toBeVisible();
+  for (const words of [FULL, NOT_YET, "Since then: T3 Code was restarted."]) await expect(main).toContainText(words);
+  await audit(page);
+
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  for (const words of [FULL, NOT_YET, "Since then: T3 Code was restarted."]) await expect(dock(page)).toContainText(words);
+  await audit(page);
+});
+
 test("a plugin that changed while the owner reads is not agreed to", async ({ page, orchard }) => {
   const plugin = attach(orchard);
   await orchard.open("accounts");

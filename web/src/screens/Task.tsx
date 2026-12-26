@@ -1,12 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, HelpRequest, Phase, Project, Task } from "../api/types.ts";
 import { ROWS } from "../components/row.tsx";
-import { DockPlace } from "../frame/Bar.tsx";
+import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
 import { More, Place, Quote, Title, WaitPage } from "../ui/parts.tsx";
-import { go, href, type Params } from "../ui/route.ts";
+import { back, go, href, type Params } from "../ui/route.ts";
 import { focusOn, useRead, useWide } from "../ui/use.ts";
 import { isLast, keyOf, placeIn, wayOf, type At, type Tab } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
@@ -18,7 +18,7 @@ import { Dropped } from "./Drop.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { begins } from "./Next.tsx";
 import { PausedTask } from "./Pause.tsx";
-import { Question } from "./Question.tsx";
+import { decides, Question } from "./Question.tsx";
 import { Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
@@ -131,6 +131,11 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const artifacts: Opens = { chosen: artifact, open: openArtifact, to: toArtifact };
   const key = keyOf(at);
   const above = typeof at !== "string" || at === "ok";
+  const covers: Covers | undefined = tab && {
+    commit: (tab === "changes" ? params.get("of") : undefined) ?? phase?.save?.commit,
+    back: phase?.status === "result" ? "See the result" : "Back to the task",
+    leave: () => back(address({ show: undefined, of: undefined })),
+  };
   return (
     <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="@container min-w-0">
@@ -143,7 +148,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 {tab === "changes" ? <ChangesPage phase={phase} view={view} of={params.get("of") ?? undefined} /> : <ChecksPage phase={phase} view={view} />}
               </div>
             ) : <Head task={task} accounts={accounts} steps={stepsOf(task, project, at, panel)} />}
-            {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost and they can decide from there. */}
+            {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost. */}
+            <Covered value={covers}>
             <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details+details]:-mt-4">
               <Place id="task" />
               {dropped && <Dropped task={task} />}
@@ -165,6 +171,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               {at !== "design" && <ArtifactsPart task={task} {...artifacts} />}
               {phase && at !== "design" && <Details phase={phase} view={view} />}
             </div>
+            </Covered>
           </div>
           <DockPlace />
         </div>
@@ -185,24 +192,30 @@ export function PhaseBody({ phase, view, log, question, correct }: { phase: Phas
   // One at a time, because one bar at the bottom decides. The others stand below it, each as a line.
   const first = named ?? (own && phase.status === "result" ? undefined : open.find((r) => r.with === "owner") ?? open[0]);
   const others = mine.filter((r) => r !== first);
+  // Each question starts as its address says.
+  const [{ about, correcting }, set] = useState({ about: first?.id, correcting: correct });
+  if (about !== first?.id) set({ about: first?.id, correcting: correct });
+  // The question has the bar then, and what the phase waits for comes back after it.
+  const asks = first !== undefined && decides(first, phase, task, correcting);
   const result = named || isLast(task, phase) ? undefined : own;
-  const working = isRunning(phase) && !dropped;
+  const starts = !dropped && !asks && begins(phase);
+  const working = isRunning(phase) && !dropped && !asks;
   const quiet = !working && phase.run !== undefined;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-6" id="phase">
       <h2 className="sr-only"><Inert text={phase.name} /></h2>
       <Place id={`phase ${phase.id}`} />
-      {first && <Question key={first.id} request={first} phase={phase} view={view} focus={named !== undefined} correct={correct} />}
+      {first && <Question key={first.id} request={first} phase={phase} view={view} focus={named !== undefined} correcting={correcting} correct={(yes) => set({ about: first.id, correcting: yes })} />}
       {!dropped && <PhaseWaits phase={phase} />}
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
       {result && <Result result={result} phase={phase} view={view} />}
-      {!dropped && begins(phase) && <Begin phase={phase} view={view} />}
+      {starts && <Begin phase={phase} view={view} />}
       {working && <Works phase={phase} view={view} />}
-      {!dropped && !begins(phase) && <Waiting phase={phase} title={working ? "On its way to the worker"
+      {!dropped && !begins(phase) && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
         : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
         : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />}
       <Others of={others} task={task} result={named && own && phase} />
-      {quiet && <DidSoFar phase={phase} open={log} alone={!first && !result && !begins(phase)} />}
+      {quiet && <DidSoFar phase={phase} open={log} alone={!first && !result && !starts} />}
     </div>
   );
 }

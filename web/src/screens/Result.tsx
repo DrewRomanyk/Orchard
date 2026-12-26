@@ -1,11 +1,11 @@
-import { useId, useState, type ReactNode } from "react";
+import { useContext, useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Check, Finding, Phase, PhaseResult, ResultDecision, Reviewed, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Changed } from "../components/icons.tsx";
 import { OpensRow, ROWS } from "../components/row.tsx";
 import { Textarea } from "../components/textarea.tsx";
-import { Decide, Ways } from "../frame/Bar.tsx";
+import { Covered, Decide, Uncover, Ways } from "../frame/Bar.tsx";
 import { Doc, Inert, OneName, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { both, same, useConfirmed, useShown } from "../ui/shown.ts";
@@ -16,7 +16,7 @@ import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, isHeld, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
-import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
+import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, goesOn, GoesOnWith, wentOn } from "./Question.tsx";
 import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -304,11 +304,19 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const leave = () => { setDespite(false); setReturning(undefined); focusOn(`r-${phase.id}`); };
   const label = !sends ? "Accept" : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const next = <Follows view={view} />;
+  // Beside its own changes or checks the owner accepts it only if the page has nothing else to say that a yes rests on.
+  const covered = useContext(Covered);
+  const beside = covered?.commit === result.commit;
+  const plain = checks.length > 0 && checks.every((c) => c.state === "pass") && !result.gaps.length && !result.findings?.length && result.review?.word !== "findings" && !result.steered
+    && !result.offer?.because && !tested.old && !view.projectUnread && !olderOf(task, project) && !task.design.edit && !(last && one.refusal)
+    && !task.requests.some((r) => r.phaseId === phase.id && r.state === "open") && (!sends || isReady(one) && goesPlainly(task, one));
+  const does = sends ? isReady(one) && <Goes of={one} />
+    : phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository, and merges nothing.</>;
 
   let dock: ReactNode;
   if (back) {
     dock = (
-      <Decide above={(
+      <Decide here={beside} above={(
         <>
           <OldWords words={words} set={set} />
           <Field label="What should change?" hint={!repair ? undefined : note === repair ? "The Lead wrote this. You can change it. The worker gets what stands here when you send it." : "The worker gets your words. Those of the Lead stay with the result."}>
@@ -348,9 +356,9 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide next={next}>
+      <Decide next={next} here={beside} above={covered && plain && <p className="text-sm text-muted-foreground">{does}</p>}>
         <Button variant="outline" onClick={() => setReturning(result.id)}>Ask for changes</Button>
-        {last && !one.refusal ? (
+        {covered && !plain ? <Uncover of={covered} /> : last && !one.refusal ? (
           <Ways<Way> of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
             choose({ about: result.id, only: way === "only" });
             if (way !== "only" && isReady(one) && ways.draft) one.write({ draft: way === "draft" });
@@ -365,7 +373,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       <WhyYours offer={result.offer} returning={back} />
       {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
       {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
-      {!sends && !back && <p className="text-sm text-muted-foreground">{phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository, and merges nothing.</>}</p>}
+      {!sends && !back && <p className="text-sm text-muted-foreground">{does}</p>}
       {dock}
     </section>
   );

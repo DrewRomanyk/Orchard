@@ -72,7 +72,8 @@ function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullReque
 /** How it goes on from there: with a merge, if GitHub takes one from here now, or with more work. */
 function Ends({ task, project, sent, phase, view }: { task: Task; project: Project | undefined; sent: SentPullRequest; phase: Phase; view: TaskView }) {
   const [asking, ask] = useState(false);
-  const reopens = phase.status === "done" && phase.result && task.stage !== "dropped" && sent.stands === "open";
+  // What was accepted since goes there first, and that has the bar.
+  const reopens = phase.status === "done" && phase.result && phase.result.id === sent.resultId && task.stage !== "dropped" && sent.stands === "open";
   if (!reopens) return null;
   return (
     <>

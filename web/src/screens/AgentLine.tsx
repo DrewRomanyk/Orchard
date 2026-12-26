@@ -79,6 +79,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
         </p>
       )}
       {account && <RunsAs account={account} />}
+      {account?.plugin !== undefined && <FullAccess reach={account.reach} />}
       {(open || !account) && (
         <div id={choices} className="grid grid-cols-[minmax(0,1fr)] gap-3">
           <fieldset>
@@ -97,7 +98,6 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
           {accounts.filter((a) => (a.available || a.limit) && hasLimits(a)).map((a) => <LeftOn key={a.id} account={a} />)}
           {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
           {accounts.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
-          {account?.plugin !== undefined && <FullAccess reach={account.reach} />}
           {account && <PickAsks key={account.id} alone={alone} group={id} phase={phase} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
           {keep && <Tick checked={keep.yes} onTick={keep.set}>Take this agent for new work in <Inert text={keep.name} /></Tick>}
         </div>

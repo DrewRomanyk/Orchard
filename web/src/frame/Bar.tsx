@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { buttonVariants } from "../components/button.tsx";
+import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronDown } from "../components/icons.tsx";
 import { goes } from "../ui/moved.ts";
@@ -14,6 +14,13 @@ const Dock = createContext("dock");
 
 /** Whatever is decided in here, beside a page, is decided at the bottom of this. */
 export const DockBeside = ({ children }: { children: ReactNode }) => <Dock value="dock-beside">{children}</Dock>;
+
+/** Something stands in the place of what the owner decides on: what of the task that is, and the way back. `commit` is whose files or checks they are. */
+export interface Covers { commit: string | undefined; back: string; leave: () => void }
+export const Covered = createContext<Covers | undefined>(undefined);
+
+/** Leads back to what the owner decides on. */
+export const Uncover = ({ of: { back, leave } }: { of: Covers }) => <Button onClick={leave}>{back}</Button>;
 
 /** Where the page puts what belongs to it into the bar on top. */
 export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden" />;
@@ -50,18 +57,20 @@ const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[
 
 /**
  * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
- * `above` has what belongs to the decision, such as a field.
+ * `above` has what belongs to the decision, such as a field. While something covers what the decision rests on, there is
+ * only the way back, unless everything it rests on stands `here` in the bar.
  */
-export function Decide({ next, above, children }: { next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
+export function Decide({ next, above, here = false, children }: { next?: ReactNode; above?: ReactNode; here?: boolean; children?: ReactNode }) {
+  const covered = useContext(Covered);
   // The next decision takes its place, with other buttons.
   useLayoutEffect(() => goes, []);
   return (
     <Into id={useContext(Dock)}>
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
-        {above}
+        {(!covered || here) && above}
         <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
           {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
-          {children}
+          {covered && !here ? <Uncover of={covered} /> : children}
         </div>
       </div>
     </Into>
@@ -74,7 +83,7 @@ export function Ways<T extends string>({ of, value, onValue, children }: { of: R
     <div data-ways="" className="flex min-w-0 items-end gap-px @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
       {children}
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
+        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none [.act:has(>button[aria-disabled=true])+&]:border [.act:has(>button[aria-disabled=true])+&]:border-dashed [.act:has(>button[aria-disabled=true])+&]:border-input [.act:has(>button[aria-disabled=true])+&]:bg-transparent [.act:has(>button[aria-disabled=true])+&]:text-muted-foreground @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top">
           <DropdownMenuRadioGroup value={value} onValueChange={(next) => onValue(next as T)}>
             {(Object.entries(of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name}>{says}</DropdownMenuRadioItem>)}

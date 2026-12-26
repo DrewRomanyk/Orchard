@@ -1624,7 +1624,11 @@ test("what starts by itself says when, can be taken back, and asks for the owner
 });
 
 /** What puts "Accept" where something else was, or lets it do something else, while the owner is about to tap. */
-const COMES: Record<string, { at: string; before: (o: Orchard) => void; was: string; change: (o: Orchard) => void }> = {
+const COMES: Record<string, { at: string; before: (o: Orchard) => void; was: string | undefined; change: (o: Orchard) => void }> = {
+  "a result that the Lead leaves to the owner, where there was no bar": {
+    at: "tasks/t-late", before: (o) => { passing(o); o.mock.phase("t-late-build")[0].result!.offer = { with: "lead" } as never; }, was: undefined,
+    change: (o) => { delete o.mock.phase("t-late-build")[0].result!.offer; },
+  },
   "a worker that hands in its result": {
     at: "tasks/t-pays", before: () => {}, was: "Stop",
     change: (o) => {
@@ -1644,9 +1648,14 @@ const accepted = (o: Orchard) => o.sent().filter((sent) => sent.path.endsWith("/
 async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeof COMES)[string]): Promise<{ x: number; y: number }> {
   before(o);
   await o.open(at);
-  const old = dock(page).getByRole("button", { name: was, exact: true });
-  await expect(old).toBeVisible();
-  await expect(old).not.toHaveAttribute("data-moved");
+  if (was === undefined) {
+    await expect(page.getByRole("button", { name: "Decide it myself" })).toBeVisible();
+    await expect(dock(page)).toBeEmpty();
+  } else {
+    const old = dock(page).getByRole("button", { name: was, exact: true });
+    await expect(old).toBeVisible();
+    await expect(old).not.toHaveAttribute("data-moved");
+  }
   const there = page.evaluate(() => new Promise<{ x: number; y: number }>((done) => {
     const look = () => {
       const now = [...document.querySelectorAll("#dock button")].find((one) => one.textContent === "Accept")?.getBoundingClientRect();
@@ -1676,7 +1685,7 @@ for (const [name, one] of Object.entries(COMES)) {
 }
 
 test("a key accepts at once although the button has just changed", async ({ page, orchard }) => {
-  await comes(page, orchard, Object.values(COMES)[1]!);
+  await comes(page, orchard, COMES["a check that passes, so that it accepts at once"]!);
   await accept(page).evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
   await page.keyboard.press("Enter");
   await expect.poll(() => accepted(orchard).length).toBe(1);

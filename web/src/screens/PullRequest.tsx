@@ -222,6 +222,22 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
   );
 }
 
+/** What goes where, as whom, and who can read it there. */
+export const Goes = ({ of: { of: { sends }, title } }: { of: Ready }) => (
+  <>{sends.onto ? <>A commit onto #{sends.onto}</> : <>“<Inert text={title} />”</>} goes to <Name of={sends.repository} /> as <Inert text={sends.author} />. {readers(sends)}</>
+);
+
+/**
+ * Whether that line says all there is to know before the tap. It names whatever `WhatGoes` says beside the line, so
+ * something new there needs its place here.
+ */
+export function goesPlainly(task: Task, { of, written, problem, title, text }: Ready): boolean {
+  const { sends, leaves } = of;
+  return !of.wish && !problem && !leaves.length && !sends.programs.length && !of.programsUnsure && !sends.notPassed.length && !of.mergedUnsure && of.conflicts?.length === 0
+    && !sends.becomes?.byItself.length && !(sends.onto && of.stays) && !written.old && !written.oldTitle && !withoutOf(task.phaseDetails) && !(of.instead && task.pullRequest?.state === "half")
+    && seen(title) === title && seen(text) === text && !text.includes("<!--");
+}
+
 /**
  * Everything that would leave the computer. In front stands where it goes and as whom, what is in the way and what to know
  * before it. Title, text, files and the commit open from one line.
@@ -265,7 +281,7 @@ export function WhatGoes({ task, one, busy, again = false }: { task: Task; one: 
       {!onto && written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
       {onto && of.stays && <Stays number={onto} says={of.stays} address={addressOf(task.pullRequest)} />}
       <More title={(
-        <span className="font-normal">{onto ? <>A commit onto #{onto}</> : <>“<Inert text={title} />”</>} goes to <Name of={sends.repository} /> as <Inert text={sends.author} />. {readers(sends)}</span>
+        <span className="font-normal"><Goes of={one} /></span>
       )}>{() => (
         <>
           <Field label={onto ? "First line of the commit" : "Title"} hint={`${theirs("title") ? "An agent wrote this. " : ""}${locked ?? (onto ? theirs("title") ? "Say in it what changed." : "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit.")}`}>
@@ -436,18 +452,15 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
   const change = useChange();
   const { shown: which, problem, becomes } = sent;
   const shown = useShown({ which, problem, becomes }, { which: "the pull request", problem: "how far it came", becomes: becomesChanged });
-  const leave = () => {
-    if (change.busy) return;
-    void change.send<Task, LeavePullRequest>(paths.task(task.id) + "/pull-request/leave", { shown: which, problem: problem ?? "" }, {
-      say: "It does not wait for you any more", shows: paths.read.task(task.id), focus: HEAD,
-    });
-  };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text {sent.allowedBy ? "that it began with" : "you agreed to"}.</p>}
       {own && becomes && <Counts of={becomes} follows="Orchard follows it under this task once it is there." />}
       <Decide>
-        {!sent.letBe && <Button variant="outline" aria-disabled={change.busy} onClick={leave}>Leave it</Button>}
+        {!sent.letBe && <Act change={change} shown={shown} second={own} onAct={(was) =>
+          void change.send<Task, LeavePullRequest>(paths.task(task.id) + "/pull-request/leave", { shown: was.which, problem: was.problem ?? "" }, {
+            say: "It does not wait for you any more", shows: paths.read.task(task.id), focus: HEAD,
+          })}>Leave it</Act>}
         <Button variant={own ? "outline" : "default"} onClick={anew}>Send it anew…</Button>
         {own && <Act look="go" change={change} shown={shown} late="Still asking GitHub…" onAct={(was) =>
           void change.send<Task, FinishPullRequest>(paths.task(task.id) + "/pull-request/finish", { shown: was.which, byItself: was.becomes?.byItself ?? [] }, {

@@ -204,7 +204,15 @@ test("one that waits for the owner stands under what needs them, and leads to it
   await audit(page);
   await row.click();
   await expect(card(page)).toContainText("It did not get to the end.");
-  // They leave it as it is, and can still finish it later.
+  // They leave it as it is, and can still finish it later. Only what they read is left.
+  const { pullRequest } = task;
+  const problem = pullRequest!.problem;
+  pullRequest!.problem = "Nobody knows whether the pull request was opened. GitHub was slow.";
+  mock.changed([task.id], []);
+  await expect(dock(page)).toContainText("Changed while you were here: how far it came");
+  await expect(dock(page).getByRole("button", { name: "Leave it" })).toHaveAttribute("aria-disabled", "true");
+  pullRequest!.problem = problem!;
+  mock.changed([task.id], []);
   await card(page).getByRole("button", { name: "Leave it" }).click();
   await expect(card(page)).toContainText("You left it as it is.");
   await expect(card(page)).toContainText("Nobody knows whether the pull request was opened.");
