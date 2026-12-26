@@ -275,7 +275,7 @@ test("what is being worked on says what happens right now", async ({ page, orcha
   await expect(mine).toContainText("Runs pnpm test");
   orchard.mock.home.steps.set("t-pays-review", { kind: "said", text: "I look at the last screen", at: new Date().toISOString() });
   orchard.mock.changed();
-  await expect(mine).toContainText("Claude: “I look at the last screen”");
+  await expect(mine).toContainText("Claude Code: “I look at the last screen”");
   await expect(work.getByRole("row").filter({ hasText: "Name branches the same way" })).toContainText("The Lead looks at its question");
 });
 

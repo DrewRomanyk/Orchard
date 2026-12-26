@@ -279,8 +279,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     const [first, ...others] = options.map((option) => ({ name: <><Inert text={option.label} />{option === best && <span className="sr-only">, suggested</span>}</>, ...(option === best && { look: "first" as const }), onAct: (was: NonNullable<typeof question.facts>) => send(was, option) }));
     return draw(
       <>
-        <p className="text-foreground"><Inert text={asks.ask} /></p>
-        <p><Quote text={asks.situation} /></p>
+        <p><span className="text-foreground"><Inert text={asks.ask} /></span> <Quote text={asks.situation} /></p>
         {asks.leadNote !== undefined && <p>The Lead says: <Quote text={asks.leadNote} /></p>}
         {asks.ownerBecause !== undefined && <p><Inert text={asks.ownerBecause} /></p>}
         {options.map(({ responseId, label, consequence }) => consequence && <p key={responseId}><b className="font-semibold"><Inert text={label} />:</b> <Inert text={consequence} /></p>)}
