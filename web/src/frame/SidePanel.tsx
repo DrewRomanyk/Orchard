@@ -3,7 +3,7 @@ import { Button } from "../components/button.tsx";
 import { Close } from "../components/icons.tsx";
 import { instead, isField, onTop } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
-import { closePanel, openPanel, usePlace, withPanel } from "../ui/route.ts";
+import { closePanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
 import { useWalk } from "./lines.ts";
@@ -39,8 +39,7 @@ export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">
   return (
     <a {...props} href={withPanel(hash, panel)} aria-current={query.get("panel") === panel || undefined} onClick={(event) => {
       onClick?.(event);
-      // Another tab or window is the browser's to open.
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (opensElsewhere(event)) return;
       event.preventDefault();
       openPanel(panel);
     }} />
