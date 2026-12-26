@@ -9,6 +9,7 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
+import { ToolSign } from "../talk/ToolSign.tsx";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
@@ -19,7 +20,7 @@ import { cn } from "cn";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
 import { Ask } from "./Ask.tsx";
 import { approved, BRANCHES_CHANGED, designChanged } from "./facts.ts";
-import { COVERS, Long, Now, saysOf } from "./InShort.tsx";
+import { COVERS, Long, Now, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
@@ -35,10 +36,10 @@ export function HomePage() {
   const inbox = work.inbox;
   const answered = inbox?.items.filter((item) => item.kind === "lead_answered").length ?? 0;
   return (
-    <div className="min-h-dvh bg-background px-4 pt-4 pb-16 font-sans text-base sm:px-8 sm:pt-7">
-      <div className="@container mx-auto grid max-w-288 grid-cols-[minmax(0,1fr)] content-start gap-7">
+    <div className="min-h-dvh bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+      <div className="@container mx-auto grid w-full max-w-(--col-table) grid-cols-[minmax(0,1fr)] content-start gap-7">
         <Title name="Home" className="sr-only">Home</Title>
-        {work.projects?.length ? <Field projects={work.projects} /> : null}
+        {work.projects?.length ? <div className="mx-auto w-full max-w-(--col-reading)"><Field projects={work.projects} /></div> : null}
         <NeedsYou work={work} lines={lines} />
         <AtWork work={work} />
         {answered > 0 && (
@@ -150,7 +151,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
 
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
-const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_5rem_4.75rem_3.25rem_minmax(6rem,2fr)]";
+const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(6rem,2fr)]";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
 function Table({ name, heads, framed = false, children }: { name: string; heads: string[]; framed?: boolean; children: ReactNode }) {
@@ -186,7 +187,7 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{project && <Inert text={project.name} />}</td>
-      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 @4xl:flex-wrap text-sm text-muted-foreground @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
+      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 text-sm text-muted-foreground @4xl:whitespace-nowrap @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
         <Bars level={line.priority} /><span className="sr-only">{priorityWord[line.priority]}</span>
         {line.holdsUp > 0 && <span>Blocks {count(line.holdsUp, "task")}</span>}
       </td>
@@ -256,7 +257,8 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
 }
 
 function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {
-  const found = useRead(paths.read.proposals(projectId)).value?.find((one) => one.state === "open" && one.message?.n === message);
+  const list = useList(projectId, message);
+  const found = list?.state === "open" ? list : undefined;
   const change = useChange();
   const shown = useShown(found && project && { list: { number: found.number, tasks: found.tasks }, from: { base: found.base, startsFrom: project.startsFrom }, flags: found.flags }, {
     list: "the list", from: BRANCHES_CHANGED, flags: "the flag of a task that this list waits for",
@@ -282,7 +284,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
       void change.send<Proposal[], AcceptProposal>(`${paths.project(projectId)}/proposals/accept`, { proposal: was.list.number, ...was.from, flags: was.flags, starts: [] }, {
         say: `${count(many, "task")} created`, shows: paths.read.proposals(projectId), focus: decides.focus, done: () => decides.says(`${count(many, "task")} created`),
       }).then(decides.over);
-    }}>{many === 1 ? "Accept it" : `Accept all ${many}`}</Act></Above>,
+    }}>{many === 1 ? "Accept" : `Accept all ${many}`}</Act></Above>,
   );
 }
 
@@ -299,14 +301,18 @@ function AtWork({ work: { inbox, tasks } }: { work: Work }) {
     <section aria-labelledby="at-work" className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <div className="flex min-h-8 items-center gap-2"><h2 id="at-work" className={HEADING}>Being worked on</h2><span className="text-sm text-muted-foreground">{items.length}</span></div>
       <Table name="Being worked on" heads={["State", "Task", "What happens now", "Who", "Since"]}>
-        {items.map((item) => <Running key={item.id} item={item} title={tasks?.find((one) => one.id === item.taskId)?.title ?? item.title} />)}
+        {items.map((item) => {
+          const task = tasks?.find((one) => one.id === item.taskId);
+          return <Running key={item.id} item={item} title={task?.title ?? item.title} agent={task?.agent} />;
+        })}
       </Table>
     </section>
   );
 }
 
-function Running({ item, title }: { item: InboxItem; title: string }) {
+function Running({ item, title, agent }: { item: InboxItem; title: string; agent: string | undefined }) {
   const lead = item.section === "waiting";
+  const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === agent);
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
@@ -314,7 +320,9 @@ function Running({ item, title }: { item: InboxItem; title: string }) {
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">
         <Now item={item} />
       </p></td>
-      <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{!lead && <Inert text={item.detail} />}</td>
+      <td role="cell" className="hidden min-w-0 items-center gap-1.75 p-0 text-sm text-muted-foreground @4xl:flex">
+        {!lead && (account ? <><ToolSign kind={account.kind} /><span className="truncate"><Inert text={account.name} /></span></> : <span className="truncate"><Inert text={item.detail.replace(/^On /, "")} /></span>)}
+      </td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={item.at} /></td>
     </tr>
   );
