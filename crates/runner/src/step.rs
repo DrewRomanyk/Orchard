@@ -245,16 +245,21 @@ const PIECE: usize = 120;
 impl Words {
     pub fn add(&mut self, text: &str) -> Vec<LogLine> {
         self.waits.push_str(text);
+        // What stands between two pieces begins the second one, because a line loses the blanks at its end.
+        let last = |blank| {
+            let end = self.waits[..self.waits.rfind(blank)?].trim_end().len();
+            (end > 0).then_some(end)
+        };
         let end = match self.waits.len() {
             ..PIECE => None,
-            PIECE.. => self.waits.rfind('\n').or_else(|| {
+            PIECE.. => last('\n').or_else(|| {
                 let is_long = self.waits.len() >= 2 * PIECE;
-                is_long.then(|| self.waits.rfind(' ')).flatten()
+                is_long.then(|| last(' ')).flatten()
             }),
         };
         match end {
             Some(end) => {
-                let rest = self.waits.split_off(end + 1);
+                let rest = self.waits.split_off(end);
                 let piece = std::mem::replace(&mut self.waits, rest);
                 self.give(piece)
             }
@@ -319,6 +324,7 @@ mod tests {
         assert!(lines.len() > 2, "It has to come while it writes");
         lines.extend(words.whole(&text));
         assert_eq!(lines.iter().map(|l| &*l.text).collect::<String>(), text);
+        assert!(lines.iter().all(|line| line.text.trim_end() == line.text));
         let goes_on: Vec<_> = lines.iter().map(|line| line.goes_on).collect();
         assert!(!goes_on[0] && goes_on[1..].iter().all(|goes_on| *goes_on));
         // The next ones stand for themselves, also if the tool then says something else.
