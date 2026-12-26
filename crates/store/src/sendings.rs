@@ -779,9 +779,9 @@ impl Store {
         (id, tries): (&str, i64),
     ) -> Result<std::result::Result<(), Stops>> {
         let mut tx = self.write().await?;
-        type By = (String, String, Option<i64>, Option<String>, bool);
+        type By = (String, String, Option<i64>, Option<String>);
         let by: Option<By> = sqlx::query_as(
-            "SELECT task, result, iif(rule_ended, NULL, allowed_by), wish, let_be FROM sendings
+            "SELECT task, result, iif(rule_ended, NULL, allowed_by), wish FROM sendings
             WHERE space=? AND id=? AND tries=? AND state='sending'",
         )
         .bind(space)
@@ -789,7 +789,7 @@ impl Store {
         .bind(tries)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((task, result, rule, wish, false)) = by else {
+        let Some((task, result, rule, wish)) = by else {
             return Ok(Err(Stops::Changed));
         };
         if let Some(rule) = rule {

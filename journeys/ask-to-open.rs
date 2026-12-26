@@ -764,6 +764,9 @@ fn data_from_right_before_goes_on_and_nothing_of_it_opens_by_itself() {
     assert_eq!(desk.asked("create"), [Value::Null; 0]);
     let after = desk.place.rows("SELECT title || text FROM sendings");
     assert_eq!(after, before);
+    let one_each = "SELECT sql FROM sqlite_master WHERE name='one_action_rule'";
+    let one_each = desk.place.rows(one_each).remove(0);
+    assert!(one_each.contains("binds IS NULL"), "{one_each}");
     // The numbers of the rules go on.
     let numbers = desk
         .place

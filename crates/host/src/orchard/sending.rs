@@ -1737,11 +1737,9 @@ impl Orchard {
         let opening = match opener {
             None => {
                 let may_open = move || {
-                    let still = async {
-                        orchard.opener(&project, &one.what).await?;
-                        orchard.may_ask_for(&project, &one).await
-                    };
-                    host.block_on(still).map_err(|refusal| refusal.message)
+                    // No right opens one with gh, so nothing else is asked here.
+                    let still = host.block_on(orchard.opener(&project, &one.what));
+                    still.map(drop).map_err(|refusal| refusal.message)
                 };
                 runner(move || Ok(copy.ask_for(&request, got, may_open))).await
             }

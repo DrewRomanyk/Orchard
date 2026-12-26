@@ -517,7 +517,7 @@ pub(crate) async fn right_for(
 ) -> Result<Option<CreateRule>> {
     let by_owner: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-            JOIN result_decisions d ON d.space=r.space AND d.result=r.id AND d.role='lead'
+            JOIN result_decisions d ON d.space=r.space AND d.result=r.id AND d.role<>'owner'
             WHERE r.space=? AND p.task=? AND r.superseded=0 AND r.decision='accepted')",
     )
     .bind(space)
@@ -625,7 +625,7 @@ impl Store {
             LEFT JOIN results r ON r.space=?1 AND r.phase=?2 AND r.generation=?3
             WHERE w.space=?1 AND w.task=?8 AND w.back IS NULL AND (w.state='declined'
                 AND ((w.phase,w.generation)=(?2,?3) OR o.superseded=0 AND o.files=r.files)
-                OR (w.phase,w.generation)=(?2,?3)
+                OR w.state<>'put_away' AND (w.phase,w.generation)=(?2,?3)
                     AND w.by=?4 AND w.input=?5 AND w.why=?6 AND w.how=?7)
             ORDER BY w.state='declined' DESC, w.state='open' DESC, w.rowid DESC LIMIT 1",
         )
@@ -640,15 +640,8 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(row) = earlier {
-            let mut there = view(&mut tx, space, &row).await?;
-            if there.state == WishState::PutAway {
-                there.state = stands(&mut tx, space, new.task, (&phase, generation)).await?;
-            }
-            // One that was put away can be about work that is there again.
-            let is_over = matches!(there.state, WishState::Old(_));
-            if is_over || row.try_get::<&str, _>("state")? != "put_away" {
-                return Ok(Wished::There(Box::new(there)));
-            }
+            let there = view(&mut tx, space, &row).await?;
+            return Ok(Wished::There(Box::new(there)));
         }
         let sent: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space
@@ -800,8 +793,7 @@ impl Store {
         };
         let there = no(&mut tx, tap.space, task).await?;
         let right = rule(&mut tx, tap.space, &project).await?;
-        if !there.is_some_and(|one| one.id == id) || !right.is_some_and(|one| one.number == number)
-        {
+        if there.is_none_or(|one| one.id != id) || right.is_none_or(|one| one.number != number) {
             return Ok(Refusal::Outdated.into());
         }
         take_back(&mut tx, tap.space, task, tap.owner).await?;

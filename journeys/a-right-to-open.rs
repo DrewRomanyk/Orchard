@@ -4,6 +4,8 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)]
+mod outside;
 
 use desk::*;
 use orchard_core::{
@@ -11,12 +13,13 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    LeadStarted, NewRule, NewSending, NewWish, Old, Refusal, RulePlace, Tapped, ToCreate,
-    UpstreamView, WishState, WishView, Wished, Worker,
+    ActionWords, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal, RulePlace,
+    Stops, Tapped, ToCreate, UpstreamView, WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
 const HOW: &str = "gh";
+const KIND: &str = "letter";
 
 /// A project with a place, a Lead that runs, and this right.
 struct Office {
@@ -59,7 +62,7 @@ impl Office {
             words: false,
             bound: Bound::default(),
         };
-        let new = (who != Who::Owner).then_some((&right, "Without me.", "", "digest"));
+        let new = (who != Who::Owner).then_some((&right, "Without me.", KIND, "digest"));
         let was = self.number().await?;
         // The clock of the computer says nothing here, because it can stand still or go back.
         let set = (self.desk.store).set_create_rule(tap(), &self.desk.project, new, was, 0);
@@ -244,6 +247,23 @@ async fn what_waits_for_the_owner_still_does_whatever_an_agent_says_next() -> Re
         assert_eq!(wish.problem, "No check ran on it.");
         assert_eq!(office.due(&task).await?, None);
     }
+
+    // Another run hands in the same files.
+    let store = &office.desk.store;
+    let task = office.desk.ready("B").await?;
+    let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+    reads.bind(&task).execute(&office.desk.raw).await?;
+    office.desk.accept(&task, 0).await?;
+    let rest = office.desk.store.task("home", &task).await?.unwrap().rest;
+    done(store.leave_out(tap(), &task, &rest.unwrap()).await?);
+    let of = office.due(&task).await?.expect("covered");
+    let waits = store.wait_for_owner("home", &of, None, why, 5);
+    assert!(waits.await?);
+    let left = store.task("home", &task).await?.unwrap().left_out;
+    done(store.bring_back(tap(), &task, &left.unwrap().id).await?);
+    office.desk.accept(&task, 1).await?;
+    let wish = office.asks(&office.lead, &task, "It is done.").await?;
+    assert_eq!(wish.problem, "No check ran on it.");
     Ok(())
 }
 
@@ -261,13 +281,76 @@ async fn putting_one_away_is_no_no_and_only_for_what_is_out_of_date() -> Result<
     done(store.put_wish_away(tap(), &task, &wish.id, None).await?);
     assert_eq!(office.wish(&task).await?.unwrap().state, WishState::PutAway);
     assert_eq!(store.no_to_wish("home", &task).await?, None);
+    // The same words about the same work, because the way is there again.
+    let again = office.asks(&office.lead, &task, "It is done.").await?;
+    assert_ne!(again.id, wish.id);
+    assert_eq!(again.state, WishState::Waits);
     desk.accept_all(&task).await?;
     assert!(office.due(&task).await?.is_some(), "the right still counts");
 
-    // The same words again, because the way is there again.
-    let again = office.asks(&office.lead, &task, "It is done.").await?;
-    assert_ne!(again.id, wish.id);
-    assert_eq!(again.state, WishState::Asks);
+    Ok(())
+}
+
+/// A right sends it, the owner says no while it is on its way, and then lets the right count again. That
+/// is only for what comes after it, so nothing here goes on.
+#[tokio::test]
+async fn a_no_is_over_only_with_the_owners_word_and_for_what_comes_after_it() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let store = &office.desk.store;
+    let task = office.accepted("A").await?;
+    let of = office.due(&task).await?.expect("covered");
+    let new = sending(&of.result);
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    let sent = sent.await?.expect("it goes");
+    let wish = office.wish(&task).await?.unwrap().id;
+    office.declines(&task, &wish).await?;
+    let ask = || store.may_ask("home", (&sent.id, 1));
+    assert_eq!(ask().await?, Err(Stops::Declined));
+    let rule = office.number().await?;
+    done(store.let_rule_count(tap(), &task, (&wish, rule)).await?);
+    assert_eq!(ask().await?, Err(Stops::Changed));
+
+    let task = office.accepted("B").await?;
+    let wish = office.asks(&office.lead, &task, "It is done.").await?.id;
+    office.declines(&task, &wish).await?;
+    // Another no or another right is on screen than the ones that count.
+    for (no, number) in [("x", rule), (&*wish, rule + 1)] {
+        let said = store.let_rule_count(tap(), &task, (no, number)).await?;
+        assert_eq!(said, Tapped::Refused(Refusal::Outdated));
+    }
+    assert_eq!(store.no_to_wish("home", &task).await?.unwrap().id, wish);
+    done(store.let_rule_count(tap(), &task, (&wish, rule)).await?);
+    assert_eq!(store.no_to_wish("home", &task).await?, None);
+    assert_eq!(office.due(&task).await?, None, "it was accepted before");
+
+    // What the owner sends themselves ends it as well.
+    let task = office.accepted("C").await?;
+    let wish = office.asks(&office.lead, &task, "It is done.").await?.id;
+    office.declines(&task, &wish).await?;
+    let new = sending(&office.desk.result(&task).await?.unwrap());
+    done(store.send(tap(), &task, &new, (None, None)).await?);
+    assert_eq!(store.no_to_wish("home", &task).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dropped_task_and_work_that_the_lead_accepted_stay_with_the_owner() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    let of = office.due(&task).await?.expect("covered");
+    let by_lead = "UPDATE result_decisions SET role='lead', permission='setting', setting=1,
+        generation=1 WHERE result=?";
+    let by_lead = sqlx::query(by_lead).bind(&of.result);
+    by_lead.execute(&desk.raw).await?;
+    let new = sending(&of.result);
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    assert_eq!(sent.await?, None);
+
+    let task = office.accepted("B").await?;
+    assert!(office.due(&task).await?.is_some());
+    desk.drop(&task).await?;
+    assert_eq!(office.due(&task).await?, None);
     Ok(())
 }
 
@@ -309,7 +392,7 @@ async fn an_action_with_the_same_name_keeps_its_own_rules() -> Result<()> {
     office.allow(Who::ByItself).await?;
     // The kind whose right this is can have such an action after an update.
     let of_its_kind = NewRule {
-        kind: "",
+        kind: KIND,
         ..rule(0, "a")
     };
     done(store.set_rule(tap(), project, of_its_kind, 5).await?);
@@ -319,5 +402,60 @@ async fn an_action_with_the_same_name_keeps_its_own_rules() -> Result<()> {
     };
     done(store.set_rule(tap(), project, none, 5).await?);
     assert_eq!((office.number().await?, numbers().await?), (5, vec![6]));
+    Ok(())
+}
+
+/// The right names a kind whose newer version has such an action. It is no yes to that one.
+#[tokio::test]
+async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = desk.ready("A").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let letter = outside::Letter::default();
+    let id = (outside::followed(store, "home", &phase, &letter).await?).artifact;
+    let mut kind = outside::letters("files");
+    let create = outside::as_the_kind_has_it("create", "files");
+    kind.acts.insert("create".into(), create);
+    assert!(!store.acts_by_itself("home").await?);
+    let here = store.rules_here("home", &id, &kind, 1).await?;
+    assert!(here.is_empty(), "{here:?}");
+
+    let there = store.artifact("home", &id).await?.unwrap().artifact;
+    let none = Values::new();
+    let words = ActionWords {
+        title: "Create".into(),
+        changes: String::new(),
+        protects: String::new(),
+        risk: None,
+        acts_as: None,
+        seen_by_others: false,
+        can_be_undone: false,
+    };
+    let new = NewAction {
+        artifact: &id,
+        action: "create",
+        runs: "create",
+        given: &none,
+        input: &none,
+        version: "draft-0",
+        reading: there.reading,
+        shown: "files",
+        kind: &kind,
+        words: &words,
+        operation: "one",
+        proposal: None,
+        again_of: None,
+    };
+    done(store.begin_action(tap(), new, 1).await?);
+    let grounds: i64 = sqlx::query_scalar("SELECT count(*) FROM rule_grounds")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(grounds, 0, "no rule could have done that");
+
+    desk.accept_all(&task).await?;
+    desk.merged(&task, true).await?;
+    let far = 24 * 60 * 60 * 1000;
+    assert_eq!(store.to_look("home", far).await?, []);
     Ok(())
 }
