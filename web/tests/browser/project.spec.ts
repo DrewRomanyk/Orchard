@@ -570,11 +570,16 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   const { mock } = orchard;
   let free = Promise.resolve();
   let go = () => {};
-  await page.route("**/lead/messages", async (route) => { if (route.request().method() === "GET") await free; await route.fallback(); });
+  let breaks = true;
+  await page.route("**/lead/messages", async (route) => {
+    if (route.request().method() === "GET") await free;
+    // Only with the tap. Else the page can notice before it, and the button is off.
+    else if (breaks) mock.up = breaks = false;
+    await route.fallback();
+  });
   await orchard.open("projects/prj-orchard/lead");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("Look again");
-  mock.up = false;
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(field).toBeDisabled();
   // Brought back sooner, the browser would send the tap once more by itself.

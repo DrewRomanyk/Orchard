@@ -523,7 +523,13 @@ test("starting the Lead is refused if another window was first, and a lost answe
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
   const { asked, hear } = await asBefore(page, "**/api/projects");
   // Nothing but the refusal lets the page hear of it.
-  await page.route("**/lead/messages", async (route) => { if (route.request().method() === "POST") await hear(); await route.fallback(); });
+  let breaks = false;
+  await page.route("**/lead/messages", async (route) => {
+    if (route.request().method() === "POST") await hear();
+    // Only with the tap. Else the page can notice before it, and the button is off.
+    if (breaks && route.request().method() === "POST") mock.up = breaks = false;
+    await route.fallback();
+  });
   await orchard.open("needs-you");
   await asked;
   const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
@@ -535,7 +541,7 @@ test("starting the Lead is refused if another window was first, and a lost answe
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
   // The tap does not arrive, and then only its answer does not.
-  mock.up = false;
+  breaks = true;
   await button.click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   mock.up = true;

@@ -36,10 +36,10 @@ export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HT
     tall.current = heightOf(scrolls);
     // Rows that are drawn on the way push the end further down. That is not the owner, who leaves it.
     if (event && follows.current && !there && tall.current !== before) return down();
-    // What opens at its beginning stays there while it loads, until the owner goes to the end.
-    if (event || begins) follows.current = there;
+    // What opens at its beginning stays there until the owner goes to the end. While it is short, its end is in sight anyway.
+    if (begins || event && list.current!.offsetHeight > innerHeight) follows.current = there;
     setAway(!there);
-  }, [end, begins, down]);
+  }, [list, end, begins, down]);
   useLayoutEffect(() => { if (begins) down(); }, [begins, down]);
   useEffect(() => {
     const own = list.current!;
