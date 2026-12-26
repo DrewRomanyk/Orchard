@@ -56,7 +56,7 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const accounts = useAccounts().value;
   const artifact = params.get("artifact");
   // Without room beside the task it is a page of its own, at the same address.
-  if (!useBeside(params) && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
+  if (!useRoom() && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (
@@ -66,8 +66,7 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   );
 }
 
-/** Whether there is room for something beside the task. A panel of the frame takes it. */
-const useBeside = (params: URLSearchParams) => useWide("(min-width: 67.5rem)") && !params.has("panel");
+const useRoom = () => useWide("(min-width: 67.5rem)");
 
 /** The phase to open when the address names none: the first one that has not finished. */
 function likely(task: Task): Phase | undefined {
@@ -90,12 +89,14 @@ const named = (value: string | null) => (value !== null && Object.hasOwn(SHOWS, 
 function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
-  const wide = useBeside(params);
+  // A panel of the frame takes the room beside the task. What stood there comes back when it closes.
+  const panel = params.has("panel");
+  const wide = useRoom() && !panel;
   const phase = task.phaseDetails.find((p) => p.id === params.get("phase")) ?? likely(task);
   const second = named(params.get("beside"));
   // Without room beside the task, what stood there is a tab like the others.
   const tab = named(params.get("show")) ?? (wide ? undefined : second);
-  const artifact = params.get("artifact") ?? undefined;
+  const artifact = panel ? undefined : params.get("artifact") ?? undefined;
   const beside = wide && !artifact && second !== tab ? second : undefined;
   const aside = beside !== undefined || artifact !== undefined;
   const opener = useRef<HTMLElement | null>(null);
@@ -129,9 +130,10 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     go(address({ beside: what, ...fresh[what], ...more }), { replace: true });
     focusOn("beside");
   };
+  const toArtifact = (one: string) => address({ artifact: one, panel: undefined });
   const openArtifact = (one: string) => {
     opener.current = document.activeElement as HTMLElement | null;
-    go(address({ artifact: one }), wide ? { replace: aside } : { opened: true });
+    go(toArtifact(one), { ...(wide ? { replace: aside } : { opened: true }), closes: true });
     if (wide) focusOn("beside");
   };
   const close = () => {
@@ -165,7 +167,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const needsApproval = !dropped && (!publication || edit !== undefined);
 
   return (
-    <div className={`grid min-h-dvh bg-background ${aside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background ${aside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="task grid min-w-0 font-sans grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 sm:px-6">
         <Head task={task} accounts={accounts} />
         <Phases task={task} chosen={phase?.id} choose={(id) => go(address({ phase: id, question: undefined, correct: undefined, of: undefined }), { replace: true })} />
@@ -197,10 +199,10 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             {held && <WaitsFor task={task} first />}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
             {phase && !dropped && <PhaseWaits phase={phase} />}
-            <ArtifactsPart task={task} chosen={artifact} open={openArtifact} to={(one) => address({ artifact: one })} />
+            <ArtifactsPart task={task} chosen={artifact} open={openArtifact} to={toArtifact} />
             <LeftOutPart task={task} />
             <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />
-            <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} chosen={artifact} open={openArtifact} to={(one) => address({ artifact: one })} />
+            <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} chosen={artifact} open={openArtifact} to={toArtifact} />
             {/* The card that starts a worker says itself what the plan says. */}
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
             <Merged task={task} />

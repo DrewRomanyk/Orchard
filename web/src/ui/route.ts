@@ -195,6 +195,9 @@ export function back(to: string, closes = false): void {
   else go(to, { replace: true, opened: false, closes });
 }
 
+/** Whether this tap on a link is for another tab or window. That is the browser's to open, and this page stays as it is. */
+export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean => event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
 /** Opens something in the panel, or puts it in the place of what is open there. */
 export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
 export const closePanel = (): void => back(withPanel(place.hash), true);
