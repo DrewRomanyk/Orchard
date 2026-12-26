@@ -10,6 +10,8 @@ export function whatScrolls(inside: Element): Element | Window {
 
 const NEAR = 48;
 
+const heightOf = (scrolls: Element | Window) => (scrolls instanceof Window ? document.documentElement : scrolls).scrollHeight;
+
 /**
  * Keeps the end in sight while `list` grows, for as long as the owner is there. `away` says that they are not. `begins`
  * is whether the page opens at the end.
@@ -17,6 +19,12 @@ const NEAR = 48;
 export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HTMLElement | null>, begins: boolean) {
   const follows = useRef(begins);
   const [away, setAway] = useState(false);
+  const tall = useRef(0);
+  const down = useCallback(() => {
+    follows.current = true;
+    end.current?.scrollIntoView({ block: "end" });
+    if (end.current) tall.current = heightOf(whatScrolls(end.current));
+  }, [end]);
   const look = useCallback((event?: Event) => {
     const mark = end.current;
     if (!mark) return;
@@ -24,14 +32,14 @@ export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HT
     if (event && event.target !== (scrolls instanceof Window ? document : scrolls)) return;
     const bottom = scrolls instanceof Window ? innerHeight : scrolls.getBoundingClientRect().bottom;
     const there = mark.getBoundingClientRect().bottom <= bottom + NEAR;
+    const before = tall.current;
+    tall.current = heightOf(scrolls);
+    // Rows that are drawn on the way push the end further down. That is not the owner, who leaves it.
+    if (event && follows.current && !there && tall.current !== before) return down();
     // What opens at its beginning stays there while it loads, until the owner goes to the end.
     if (event || begins) follows.current = there;
     setAway(!there);
-  }, [end, begins]);
-  const down = useCallback(() => {
-    follows.current = true;
-    end.current?.scrollIntoView({ block: "end" });
-  }, [end]);
+  }, [end, begins, down]);
   useLayoutEffect(() => { if (begins) down(); }, [begins, down]);
   useEffect(() => {
     const own = list.current!;

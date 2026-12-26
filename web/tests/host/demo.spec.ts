@@ -173,9 +173,7 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   await main.getByRole("link", { name: "Review a pull request" }).click();
   await page.getByLabel("Link to the pull request").fill("https://github.com/tide/crumb/pull/7");
   await tap(page, "Look at it");
-  await tap(page, "Choose who answers");
   await page.getByRole("radio", { name: /^Stand-in/ }).check();
-  await page.keyboard.press("Escape");
   await tap(page, "Start the review of #7 with Stand-in");
   await expect(main.getByText("100 grams show as 4 oz and not as 3.5 oz")).toBeVisible();
 });

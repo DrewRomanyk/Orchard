@@ -92,15 +92,15 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
       <Textarea id={id} rows={1} aria-label={label} placeholder={placeholder} disabled={busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)}
-        className="max-h-[40dvh] min-h-9 resize-none border-0 bg-transparent px-2 py-1.5 text-lg outline-none"
+        className="max-h-[40dvh] min-h-9 touch:min-h-touch resize-none border-0 bg-transparent px-2 py-1.5 text-lg outline-none"
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || matchMedia("(pointer: coarse)").matches) return;
           event.preventDefault();
           if (text.trim() && !event.repeat) tap.current?.click();
         }} />
       {told !== undefined && !busy && <p className="px-2 text-sm">It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}
-      <div className="flex flex-wrap items-end justify-between gap-2 [&_.act]:justify-items-end">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-muted-foreground">{tools}</div>
+      <div className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end">
+        <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground">{tools}</div>
         {children}
       </div>
     </div>

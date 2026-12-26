@@ -63,7 +63,9 @@ test("Claude Code: words as they come, helpers and background commands above the
   const edit = await open(page, /^Changed /);
   await expect(edit).toContainText("const kept = read();");
   const call = await open(page, /orchard list_tasks/);
-  await expect(call.getByRole("table").first().getByRole("row")).toHaveCount(2);
+  // What it asked for stands first, and then what came back.
+  await expect(call.getByRole("table").nth(0)).toHaveText("stateopen");
+  await expect(call.getByRole("table").nth(1).getByRole("row")).toHaveCount(3);
   const list = call.locator("details", { hasText: "Raw data" }).first();
   await expect(list).toBeVisible();
   await expect(call.getByRole("columnheader")).toHaveText(["task", "steps"]);
@@ -77,12 +79,12 @@ test("Claude Code: words as they come, helpers and background commands above the
   await audit(page);
 });
 
-for (const { tool, sample, title, shows } of [
+for (const { tool, sample, title, shows, says } of [
   { tool: "codex", sample: "codex-steps.documentation", title: /^Worked.* · 1 command$/, shows: [[/^Ran npm test/, "12 passed"], ["Look for every place", "Only src/list.ts uses it."], ["Plan, 2 of 2 done", "Change it"]] },
   { tool: "codex", sample: "codex-finished.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "Operation not permitted"], [/^Changed .*b\.txt/, "b.txt"]] },
   { tool: "antigravity", sample: "antigravity-finished.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "sh checks.sh"], [/^Changed .*b\.txt/, "b.txt"]] },
-  { tool: "antigravity", sample: "antigravity-refused-tools.capture", title: /^Worked/, shows: [["search_web", "pomelo season"]] },
-] as { tool: string; sample: string; title: RegExp; shows: [string | RegExp, string][] }[]) {
+  { tool: "antigravity", sample: "antigravity-refused-tools.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "Operation not permitted"]], says: /^It tried search_web and was refused: .* pomelo season$/ },
+] as { tool: string; sample: string; title: RegExp; shows: [string | RegExp, string][]; says?: RegExp }[]) {
   test(`the lines of ${sample} become steps that one can open`, async ({ page, orchard }) => {
     const file = join(orchard.dir, "lines.jsonl");
     writeFileSync(file, `${lines(sample).join("\n")}\n`);
@@ -91,6 +93,7 @@ for (const { tool, sample, title, shows } of [
     await expect(talk.getByText(/^Working/)).toHaveCount(0);
     await open(page, title);
     for (const [line, inside] of shows) await expect(await open(page, line)).toContainText(inside);
+    if (says) await expect(talk.getByText(says)).toBeVisible();
     await audit(page);
   });
 }

@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { AgentStep, LogLine } from "../../src/api/types.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 
@@ -170,5 +170,10 @@ for (const width of [360, 480, 600]) {
     await field(page).fill("One line\nand another");
     await audit(page);
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
+    // However much there is to say about the account, the button stays at the right end.
+    await orchard.open("projects/prj-orchard/lead");
+    await expect(page.getByText(/^Orchard cannot tell who is signed in/)).toBeVisible();
+    const right = (one: Locator) => one.evaluate((it) => it.getBoundingClientRect().right);
+    expect(await right(page.getByRole("region", { name: "Write to the Lead" })) - await right(page.getByRole("button", { name: "Stop", exact: true }))).toBeLessThan(12);
   });
 }
