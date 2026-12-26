@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ViteDevServer } from "vite";
 import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
-import type { HelpRequest, Task, Thread, ThreadMessage } from "../../src/api/types.ts";
+import type { HelpRequest, Inbox, Task, Thread, ThreadMessage } from "../../src/api/types.ts";
 import { pageLoader } from "./page.ts";
 import { tab } from "./tab.ts";
 
@@ -56,12 +56,16 @@ for (const name of tasks) {
   });
 }
 
+/** What the first rows of Home read, which it waits for. */
+const { items, proposals } = sample("inbox") as Inbox;
+const rows = [...items.map(({ taskId }) => paths.read.task(taskId)), ...proposals.map(({ projectId }) => paths.read.proposals(projectId))];
+
 for (const [file, name, path] of [
   ["Home", "HomePage", paths.read.inbox],
   ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs], ["Work", "WorkPage", paths.read.allTasks],
 ] as const) {
   test(`${name} is drawn`, async () => {
-    const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives], common);
+    const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });

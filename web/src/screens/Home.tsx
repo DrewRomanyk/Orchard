@@ -27,16 +27,14 @@ import { Holding } from "./Plugins.tsx";
 import { Bars, Level } from "./Priority.tsx";
 import { inRow, ownPriority, plainList, plainResult, reasoned, suggested, TITLES } from "./quick.ts";
 import { checksChanged, onlyPassed } from "./Result.tsx";
+import { hasLimits } from "./whatIsLeft.ts";
 
 // One field for what should be done, then what needs the owner, then what is being worked on. See docs/proposals/calm-pages.md.
 
 export function HomePage() {
   const work = useWork();
   const inbox = work.inbox;
-  // The row of a list grows with what the list says. So the page waits for the lists it begins with, and for none that comes later.
-  const [whole, setWhole] = useState(false);
-  const read = useAnswered(inbox?.proposals.map(({ projectId }) => paths.read.proposals(projectId)) ?? []);
-  if (!whole && inbox && read) setWhole(true);
+  const whole = useWhole(work);
   const all = useLines(work);
   const lines = whole ? all : undefined;
   const early = inbox !== undefined && !whole;
@@ -57,6 +55,28 @@ export function HomePage() {
       </div>
     </div>
   );
+}
+
+/** A row grows with what it reads, and moves all below it. So the page waits a moment for what its first rows read, and for nothing that comes later. */
+const MOMENT = 2000;
+function useWhole({ inbox, tasks }: Work): boolean {
+  const [whole, setWhole] = useState(false);
+  const accounts = useRead(paths.read.accounts).value;
+  const decided = inbox?.items.filter(({ section, kind }) => section === "needs_you" && (kind === "question" || kind === "result")) ?? [];
+  // An answer lets the agent of the task go on, so its row says something of what is left there.
+  const goOn = decided.flatMap(({ kind, taskId }) => (kind === "question" ? accounts?.find(({ id }) => id === tasks?.find((task) => task.id === taskId)?.agent) ?? [] : []));
+  const read = useAnswered(whole || !inbox ? [] : [
+    ...inbox.proposals.map(({ projectId }) => paths.read.proposals(projectId)), ...decided.map(({ taskId }) => paths.read.task(taskId)),
+    ...(decided.length ? [paths.read.accounts, paths.read.allTasks] : []), ...goOn.filter(hasLimits).map(({ id }) => paths.read.left(id)),
+  ]);
+  const here = inbox !== undefined;
+  if (!whole && here && read) setWhole(true);
+  useEffect(() => {
+    if (!here || whole) return undefined;
+    const timer = setTimeout(() => setWhole(true), MOMENT);
+    return () => clearTimeout(timer);
+  }, [here, whole]);
+  return whole;
 }
 
 function Field({ projects }: { projects: Project[] }) {
