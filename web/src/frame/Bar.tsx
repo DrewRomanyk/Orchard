@@ -1,8 +1,9 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronDown } from "../components/icons.tsx";
+import { goes } from "../ui/moved.ts";
 import { cn } from "cn";
 
 // Two places of the frame that a page fills: the end of the bar on top, and the bar at the bottom that holds what the owner decides.
@@ -45,6 +46,8 @@ const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[
  * `above` has what belongs to the decision, such as a field.
  */
 export function Decide({ next, above, children }: { next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
+  // The next decision takes its place, with other buttons.
+  useLayoutEffect(() => goes, []);
   return (
     <Into id={DOCK}>
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">

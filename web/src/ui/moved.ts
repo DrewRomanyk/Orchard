@@ -37,6 +37,9 @@ const own = () => {
 /** When the last button went without a tap of the owner. Another one can come in its place. */
 let went = -Infinity;
 
+/** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
+export const goes = () => { if (!owns) went = performance.now(); };
+
 /** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
 const rests = (el: HTMLElement) => {
   el.dataset.moved = "";
@@ -62,7 +65,7 @@ export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
   });
   useLayoutEffect(() => {
     if (!owns && button.current && performance.now() - went < SETTLES) rest.current = rests(button.current);
-    return () => { if (!owns) went = performance.now(); };
+    return goes;
   }, [button]);
   useEffect(() => {
     // One listener for all buttons: adding the same one again does nothing.

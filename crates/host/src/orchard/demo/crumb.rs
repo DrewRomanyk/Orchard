@@ -169,7 +169,7 @@ impl Visitor {
                 despite_checks: None,
                 decision: Verdict::Accept,
                 note: None,
-                continues: false,
+                continues: None,
                 sends: None,
             };
             task = (self.orchard)

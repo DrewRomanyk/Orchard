@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, HelpRequest, Phase, Project, Task } from "../api/types.ts";
+import { ROWS } from "../components/row.tsx";
 import { DockPlace } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
@@ -149,6 +150,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                   : typeof at === "string" ? <Sent at={at} view={view} artifacts={artifacts} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
                   : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} />}
               </div>
+              {at === "ok" && phase && <Others of={task.requests.filter((one) => one.phaseId === phase.id && one.state === "open")} task={task} />}
               {at === "ok" && task.review && <Reviews of={task.review} />}
               {at === "ok" && <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />}
               {(at === "ok" || typeof at !== "string") && <LeftOutPart task={task} />}
@@ -171,10 +173,11 @@ function PhaseBody({ phase, view, log, question, correct }: { phase: Phase; view
   const dropped = task.stage === "dropped";
   const open = mine.filter((r) => r.state === "open");
   const named = mine.find((r) => r.id === question);
-  // One at a time. The others stand below it.
-  const first = named ?? open.find((r) => r.with === "owner") ?? open[0];
+  const own = phase.result;
+  // One at a time, because one bar at the bottom decides. The others stand below it, each as a line.
+  const first = named ?? (own && phase.status === "result" ? undefined : open.find((r) => r.with === "owner") ?? open[0]);
   const others = mine.filter((r) => r !== first);
-  const result = isLast(task, phase) ? undefined : phase.result;
+  const result = named || isLast(task, phase) ? undefined : own;
   const working = isRunning(phase) && !dropped;
   const quiet = !working && phase.run !== undefined;
   return (
@@ -190,18 +193,28 @@ function PhaseBody({ phase, view, log, question, correct }: { phase: Phase; view
       {!dropped && !begins(phase) && <Waiting phase={phase} title={working ? "On its way to the worker"
         : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
         : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />}
-      {others.length > 0 && <Others of={others} task={task} />}
+      <Others of={others} task={task} result={named && own && phase} />
       {quiet && <DidSoFar phase={phase} open={log} alone={!first && !result && !begins(phase)} />}
     </div>
   );
 }
 
-function Others({ of, task }: { of: HelpRequest[]; task: Task }) {
+const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1.5 py-2";
+
+/** What else there is about a phase. Each opens in the place of what stands above. */
+function Others({ of, task, result }: { of: HelpRequest[]; task: Task; result?: Phase | undefined }) {
+  if (of.length === 0 && !result) return null;
   return (
-    <section aria-label="Other questions">
-      <ul className="grid list-none divide-y divide-border border-y border-border">
+    <section aria-label="What else there is">
+      <ul className={ROWS}>
+        {result && (
+          <li className={LINE}>
+            <a className="text-foreground no-underline hover:underline" href={href(["tasks", task.id], { phase: result.id })}>The result of <Inert text={result.name} /></a>
+            <span className="text-sm text-muted-foreground">{result.status === "result" ? "Waits for you" : "Decided"}</span>
+          </li>
+        )}
         {of.map((r) => (
-          <li key={r.id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1.5 py-2">
+          <li key={r.id} className={LINE}>
             <a className="text-foreground no-underline hover:underline" href={href(["tasks", task.id], { phase: r.phaseId, question: r.id })}><Quote text={r.ask} /></a>
             <span className="text-sm text-muted-foreground">{r.state === "open" ? r.with === "lead" ? "With the Lead" : "Also open" : r.state === "closed" ? "Closed" : "Answered"}</span>
           </li>
