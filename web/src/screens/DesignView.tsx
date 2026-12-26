@@ -92,7 +92,7 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
           <p>
             {approved ? <b className="font-semibold text-done">Approved r{shown}</b>
               : <b className="font-semibold">r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
-            {approved ? <> by <Inert text={publication.by} />, <When at={publication.at} /></> : written && (
+            {approved ? <> by you, <When at={publication.at} /></> : written && (
               // The owner made the task, so the revision is theirs. That does not say who wrote it.
               shown === 1 && task.draftedBy !== undefined
                 ? <>, saved by <Inert text={written.author} /> from a draft by <Inert text={task.draftedBy} />, <When at={written.at} /></>

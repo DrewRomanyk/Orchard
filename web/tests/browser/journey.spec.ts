@@ -356,7 +356,7 @@ test("what the worker did not show leads to a test of one's own, and what that s
   await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("139 pass");
   await dock(page).getByRole("button", { name: "Accept despite the checks" }).click();
   await step(page, "Build").click();
-  await expect(result(page).getByRole("group", { name: "What the owner tested" })).toContainText("The browser tests: 139 pass.");
+  await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("The browser tests: 139 pass.");
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", note: "The browser tests: 139 pass." });
   // Decided, it asks for nothing any more.
   await expect(result(page).getByText("What the worker did not show")).toBeVisible();

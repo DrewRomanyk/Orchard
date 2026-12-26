@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, standing, step, test, styled, type Orchard } from "./orchard.ts";
+import type { LogLine } from "../../src/api/types.ts";
+import { about, audit, dock, expect, more, standing, step, test, styled, type Orchard } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -271,7 +272,7 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await dock(page).getByRole("button", { name: "Approve, start later" }).click();
   await expect(standing(page)).toHaveText("Ready to start");
   await step(page, "Design").click();
-  await expect(page.getByRole("region", { name: "Design" })).toContainText("Approved r1 by Drew");
+  await expect(page.getByRole("region", { name: "Design" })).toContainText("Approved r1 by you");
   await expect(dock(page)).toBeEmpty();
 
   // A question of the worker comes first. The new revision is one tap away and named.
@@ -839,4 +840,30 @@ test("a start says that the Lead may accept what comes of it", async ({ page, or
   await orchard.open("tasks/t-logs");
   await page.getByRole("region", { name: "Start Build" }).getByText("What it gets", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Start Build" })).toContainText("You let the Lead accept the result if every check passed and an independent review says that it is clear.");
+});
+
+test("the field for the worker is the last thing on the page, and what stands beside the task is a line above the work", async ({ page, orchard }) => {
+  const at = "2026-12-21T09:00:00Z";
+  orchard.mock.artifacts.fill();
+  const line = (n: number, kind: LogLine["kind"], text: string) => ({ n, run: orchard.mock.phase("t-pays-review")[0].run!.generation, at, kind, text });
+  orchard.mock.world.logs.set("t-pays-review", [
+    line(1, "orchard", "Connected. Tools: get_brief, take_messages"), line(2, "orchard", "orchard get_brief"), line(3, "orchard", "orchard take_messages"),
+    line(4, "said", "I look first."), line(5, "ran", "git log"), line(6, "said", "There it is."),
+  ]);
+  await orchard.open("tasks/t-pays");
+  const log = page.getByRole("log", { name: "What the worker did" });
+  // One line needs no other one above it, and what is only between the worker and Orchard is one line.
+  await expect(log.getByText(/^Worked/).filter({ visible: true })).toHaveCount(0);
+  await expect(log.getByText("Ran git log")).toBeVisible();
+  await expect(log.getByText(/Connected\. Tools/)).toHaveCount(0);
+  await log.getByText("Read the brief").click();
+  await expect(log.getByText("Connected. Tools: get_brief, take_messages")).toBeVisible();
+  await expect(log.getByText("Called orchard take_messages")).toBeVisible();
+
+  const beside = page.getByRole("region", { name: "Beside this task" });
+  await expect(beside.getByRole("listitem")).toHaveCount(2);
+  const [above, first] = [(await beside.boundingBox())!, (await log.boundingBox())!];
+  expect(above.y + above.height).toBeLessThanOrEqual(first.y);
+  await expect(page.getByRole("main").getByText("Details", { exact: true })).toHaveCount(0);
+  await expect((await about(page)).getByText("Told to", { exact: true })).toBeVisible();
 });

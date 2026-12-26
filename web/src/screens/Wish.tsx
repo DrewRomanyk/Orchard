@@ -12,7 +12,7 @@ const WHO: Record<Exclude<WishBy, "rule">, string> = { agent: "The worker", lead
 const FOCUS = "title";
 const PART = "grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2";
 
-/** That somebody else wants a pull request, or that the owner said no to one. One line, which opens to the reason and to every way out of it. */
+/** That somebody else wants a pull request, or that the owner said no to one. One line, which opens to the reason and the no while nothing waits for the owner. */
 export const Wishes = ({ task, asked = true }: { task: Task; asked?: boolean }) => <>{asked && task.wish && <Asked task={task} wish={task.wish} />}{task.saidNo && <No task={task} no={task.saidNo} />}</>;
 
 /** It only says so. What would leave stands where the owner sends it. */
@@ -22,27 +22,28 @@ export function Asked({ task, wish: { id, by, state, why, problem, allowed, at }
   const old = state === "old";
   const says = <>{by === "rule" ? "Your rule would open a pull request" : `${WHO[by]} ${old ? "requested" : "requests"} a pull request`} <span className="text-sm text-muted-foreground"><When at={at} /></span></>;
   const reason = why && <p className="text-sm"><Quote text={why} /></p>;
+  const decline = <div><Decline task={task} wish={id} /></div>;
   return (
     <div role="group" aria-label="Requested pull request" className={PART}>
       {problem && <p className="note"><b>{old ? "Out of date." : "Waiting for you."}</b> <Inert text={problem} /></p>}
-      {old ? (
+      {state !== "waits" ? (
         <>
           <p>{says}</p>
           {reason}
-          <Act change={change} shown={shown} onAct={(was) => void change.send<Task, PutWishAway>(paths.task(task.id) + "/wish/put-away", { wish: was.id }, {
+          {old ? <Act change={change} shown={shown} onAct={(was) => void change.send<Task, PutWishAway>(paths.task(task.id) + "/wish/put-away", { wish: was.id }, {
             say: "Dismissed", shows: paths.read.task(task.id), focus: FOCUS,
-          })}>Dismiss</Act>
+          })}>Dismiss</Act> : decline}
         </>
       ) : (
         <More title={<span className="font-normal">{says}</span>}>{() => (
           <>
             {reason}
-            {!problem && state === "waits" && (
+            {!problem && (
               <p className="text-sm text-muted-foreground">
                 {allowed ? "Opens automatically once the task is accepted." : "Waits for your tap once the task is accepted."}
               </p>
             )}
-            <div><Decline task={task} wish={id} /></div>
+            {decline}
           </>
         )}</More>
       )}

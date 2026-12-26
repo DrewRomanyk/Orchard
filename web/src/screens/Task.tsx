@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, HelpRequest, Phase, Project, Task } from "../api/types.ts";
 import { ROWS } from "../components/row.tsx";
@@ -23,7 +23,6 @@ import { Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
 import { ChangesPage, ChecksPage } from "./Shown.tsx";
-import { LeftOutPart } from "./LeftOut.tsx";
 import { TaskBar } from "./TaskBar.tsx";
 import { Details } from "./TaskFacts.tsx";
 import { Head } from "./TaskHead.tsx";
@@ -136,6 +135,15 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     back: phase?.status === "result" ? "See the result" : "Back to the task",
     leave: () => back(address({ show: undefined, of: undefined })),
   };
+  // The field for the worker is the last thing below what it writes, so while it works these stand above that. The facts are in the panel.
+  const about = (works: boolean) => at !== "design" && (
+    <>
+      {task.review && <Reviews of={task.review} projectId={task.projectId} />}
+      {at === "ok" && <ReviewTextPart task={task} />}
+      <ArtifactsPart task={task} line={works} {...artifacts} />
+      {phase && at !== "pull-request" && !works && <Details phase={phase} view={view} />}
+    </>
+  );
   return (
     <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="@container min-w-0">
@@ -161,15 +169,11 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 {at === "design" ? <DesignView view={view} revision={Number(params.get("rev")) || undefined} />
                   : at === "ok" ? phase?.result && <Result result={phase.result} phase={phase} view={view} />
                   : typeof at === "string" ? <Sent at={at} view={view} artifacts={artifacts} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
-                  : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} />}
+                  : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} about={about} />}
               </div>
               {above && <Wishes task={task} />}
               {at === "ok" && phase && <Others of={task.requests.filter((one) => one.phaseId === phase.id && one.state === "open")} task={task} />}
-              {task.review && at !== "design" && <Reviews of={task.review} projectId={task.projectId} />}
-              {at === "ok" && <ReviewTextPart task={task} />}
-              {at !== "design" && <LeftOutPart task={task} />}
-              {at !== "design" && <ArtifactsPart task={task} {...artifacts} />}
-              {phase && at !== "design" && at !== "pull-request" && <Details phase={phase} view={view} />}
+              {typeof at === "string" && about(false)}
             </div>
             </Covered>
           </div>
@@ -182,7 +186,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
 }
 
 /** Everything about one phase until its result is accepted: what it asks, what it does, or what it waits for. */
-export function PhaseBody({ phase, view, log, question, correct }: { phase: Phase; view: TaskView; log: boolean; question: string | null; correct: boolean }) {
+export function PhaseBody({ phase, view, log, question, correct, about: rest }: { phase: Phase; view: TaskView; log: boolean; question: string | null; correct: boolean; about?: (works: boolean) => ReactNode }) {
   const { task } = view;
   const mine = task.requests.filter((r) => r.phaseId === phase.id);
   const dropped = task.stage === "dropped";
@@ -210,12 +214,14 @@ export function PhaseBody({ phase, view, log, question, correct }: { phase: Phas
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
       {result && <Result result={result} phase={phase} view={view} />}
       {starts && <Begin phase={phase} view={view} />}
+      {working && rest?.(true)}
       {working && <Works phase={phase} view={view} />}
       {!dropped && !begins(phase) && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
         : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
         : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />}
       <Others of={others} task={task} result={named && own && phase} />
       {quiet && <DidSoFar phase={phase} open={log} alone={!first && !result && !starts} />}
+      {!working && rest?.(false)}
     </div>
   );
 }
