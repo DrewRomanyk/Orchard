@@ -6,6 +6,7 @@ import { Inert } from "../text/Text.tsx";
 import { useChange } from "../ui/use.ts";
 import { AgentWords } from "./AgentLine.tsx";
 import { answering, follows, useAnswering, wentOn } from "./answer.ts";
+import { goesOnWithOlder } from "./facts.ts";
 import { useLittle } from "./Left.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { plainStart } from "./quick.ts";
@@ -35,10 +36,13 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
       say: (now) => `Answered: ${plain(option.label)}.${went(now)}`, shows: paths.read.task(task.id), focus: row.focus, done: (now) => row.says(`“${option.label}”${starts ? `.${went(now)}` : ""}`),
     }).then(row.over);
   };
-  return { offered, shown, change, send, line: starts && offered && <GoesOn phase={offered.phase} account={starts} /> };
+  return { offered, shown, change, send, line: starts && offered && <GoesOn task={offered.task} phase={offered.phase} account={starts} /> };
 }
 
 /** The tap starts the worker, so who that is and who pays stands beside it. */
-const GoesOn = ({ phase, account }: { phase: Phase; account: Account }): ReactNode => (
-  <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} asks={phase.run?.asks} />.{account.runsAs !== undefined && <> <Inert text={account.runsAs} /></>}</p>
+const GoesOn = ({ task, phase, account }: { task: Task; phase: Phase; account: Account }): ReactNode => (
+  <>
+    <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} asks={phase.run?.asks} />.{account.runsAs !== undefined && <> <Inert text={account.runsAs} /></>}</p>
+    {task.design.edit && <p>{goesOnWithOlder(task)}</p>}
+  </>
 );
