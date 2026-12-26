@@ -89,6 +89,12 @@ for (const [why, prepare, reason, builds] of [
   ["locked", ({ git, main, tree }) => git(main, "worktree", "lock", tree), /keep locked/, true],
   ["recent", () => {}, /keep recent/, true],
   ["unknown target", ({ output }) => { rmSync(output); put(join(dirname(output), "personal")); }, /unrecognized target/, true],
+  ["tracked in HEAD", ({ git, tree }) => {
+    put(join(tree, "target/file"));
+    git(tree, "add", "-f", "target/file");
+    git(tree, "commit", "-qm", "track output");
+    git(tree, "rm", "--cached", "-q", "target/file");
+  }, /protected target\/file/, true],
   ["tracked", ({ git, tree }) => { put(join(tree, "target/file")); git(tree, "add", "-f", "target/file"); }, /protected target\/file/, true],
   ["private file inside output", ({ tree }) => put(join(tree, "target/.env")), /protected target\/.env/, true],
 ]) test(why + " keeps the copy", t => {
@@ -97,6 +103,24 @@ for (const [why, prepare, reason, builds] of [
   assert.match(f.tidy(why === "recent" ? ["--all"] : all), reason);
   assert(existsSync(f.tree));
   assert.equal(existsSync(dirname(f.output)), !!builds);
+});
+
+test("a link inside a cache is unlinked without touching its destination", t => {
+  const { tree, dir, tidy } = setup(t);
+  put(join(dir, "outside/data"));
+  symlinkSync(join(dir, "outside"), join(tree, "target/link"));
+  tidy(["--done"], tree);
+  assert(existsSync(join(dir, "outside/data")));
+  assert(!existsSync(join(tree, "target")));
+});
+
+test("invalid arguments never clean", t => {
+  const { tree, env, output } = setup(t);
+  for (const args of [["--all", "--done"], ["--idle", "0"], ["--all", "--idle", "-1"], ["--all", "--idle", "NaN"]]) {
+    const run = spawnSync(process.execPath, [script, ...args], { cwd: tree, env });
+    assert.notEqual(run.status, 0);
+    assert(existsSync(output));
+  }
 });
 
 test("symlinked parent, output and marker never authorize deletion", t => {
