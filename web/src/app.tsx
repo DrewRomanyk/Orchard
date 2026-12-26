@@ -80,7 +80,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
           : <TopBar place={place} here={steps.at(-1)} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
-          <Where steps={steps} up={!wide} />
+          {(wide || !panel) && <Where steps={steps} up={!wide} />}
           <Offline />
           <Old />
           <Demo />
