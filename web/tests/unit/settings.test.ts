@@ -5,8 +5,15 @@ import { known } from "../../src/ui/settings.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("only a choice that is known is taken from what the browser kept", () => {
-  assert.deepEqual(known('{"scheme":"dark","theme":"lake","hours":12,"notify":"bare","sidebar":"folded","panel":480,"folded":["pr-1"],"more":1}'), { scheme: "dark", theme: "lake", hours: 12, notify: "bare", sidebar: "folded", panel: 480, folded: ["pr-1"] });
-  for (const odd of [null, "", "null", "[]", '"dark"', '{"scheme":"system","theme":"sea","hours":"24","notify":true,"sidebar":true,"panel":"480px","folded":[1]}', '{"panel":-1}', "{"]) assert.deepEqual(known(odd), {}, String(odd));
+  assert.deepEqual(
+    known('{"scheme":"dark","theme":"lake","text":"large","motion":"reduce","hours":12,"notify":"bare","sidebar":"folded","panel":480,"folded":["pr-1"],"more":1}'),
+    { scheme: "dark", theme: "lake", text: "large", motion: "reduce", hours: 12, notify: "bare", sidebar: "folded", panel: 480, folded: ["pr-1"] },
+  );
+  assert.deepEqual(known('{"text":"small"}'), { text: "small" });
+  for (const odd of [
+    null, "", "null", "[]", '"dark"', '{"panel":-1}', "{",
+    '{"scheme":"system","theme":"sea","text":"huge","motion":"full","hours":"24","notify":true,"sidebar":true,"panel":"480px","folded":[1]}',
+  ]) assert.deepEqual(known(odd), {}, String(odd));
 });
 
 test("a time is written in 12 or 24 hours, also around midnight and noon", () => {
