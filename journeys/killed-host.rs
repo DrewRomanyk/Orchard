@@ -693,9 +693,32 @@ fn a_slow_check_never_outlives_what_it_is_for() {
     let commit = |task: &Value| phase(task, "Implement")["checks"][0]["commit"].clone();
     assert_ne!(commit(&before), commit(&after));
 
+    // Archiving stops it, and nothing is deleted before it has ended.
     let third = naps();
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    let card = host.get(&path("archive"));
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": [] });
+    let archived = host.tap(&path("archive"), &seen);
+    let one = json!({ "pause": archived[0]["pause"], "name": archived[0]["name"] });
+    if !naps().is_empty() {
+        let (_, why) = host.refused(&path("delete"), &one);
+        assert!(why.contains("is still stopping"), "{why}");
+    }
+    gone(&third, "the project's time");
+
+    // It is no result, so it starts over once the project is back.
+    let pause = &json!({ "pause": archived[0]["pause"] });
+    host.tap(&path("bring-back"), pause);
+    host.tap(
+        &path("go-on"),
+        &json!({ "pause": pause["pause"], "starts": [] }),
+    );
+    runs(&host, 2);
+
+    let last = naps();
     assert!(host.stop().success());
-    gone(&third, "the end of Orchard");
+    gone(&last, "the end of Orchard");
     assert_eq!(place.processes(&[]), Vec::<String>::new());
 }
 
