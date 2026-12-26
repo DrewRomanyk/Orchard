@@ -41,14 +41,14 @@ const They = ({ is }: Partner) => `The ${is}`;
 /** The newest message and the field are what one comes for. After that only the owner moves the page. */
 export function End({ ready }: { ready: boolean }) {
   const end = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { whatScrolls(end.current!).scrollTo(0, 1e9); }, [ready]);
+  useLayoutEffect(() => { end.current!.scrollIntoView({ block: "end" }); }, [ready]);
   return <div ref={end} />;
 }
 
 /** The messages stand on a page of their own, or in a column beside it that scrolls by itself. */
 function whatScrolls(row: Element): Element | Window {
   for (let one = row.parentElement; one && one !== document.body; one = one.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(one).overflowY)) return one;
+    if (one.scrollHeight > one.clientHeight && /auto|scroll/.test(getComputedStyle(one).overflowY)) return one;
   }
   return window;
 }
@@ -206,15 +206,7 @@ export function Write({ to, talk, apart, written, change, id, label, beside, don
   }, [arrived, set, tell, troubles, done]);
   // A message that comes in above does not push away what the owner is writing.
   useLayoutEffect(() => {
-    const at = field.current;
-    if (!at || document.activeElement !== at) return;
-    const box = whatScrolls(at);
-    if (box instanceof Window) at.scrollIntoView({ block: "nearest" });
-    else {
-      // The page behind a panel stays where it is.
-      const [around, inside] = [box.getBoundingClientRect(), at.getBoundingClientRect()];
-      box.scrollBy(0, Math.max(inside.bottom + parseFloat(getComputedStyle(at).scrollMarginBottom) - around.bottom, Math.min(0, inside.top - around.top)));
-    }
+    if (document.activeElement === field.current) field.current?.scrollIntoView({ block: "nearest" });
   }, [talk]);
   const waits = to.atWork ? 0 : waiting(talk).length;
   return (

@@ -77,7 +77,8 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
       }}>Skip to the page</a>
       <div className={`grid min-h-dvh content-start sm:content-stretch ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
         {wide
-          ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
+          // Not sticky: the browser would scroll the page for what has the focus in there.
+          ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
           : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
           {(wide || !panel) && <Where steps={steps} up={!wide} />}

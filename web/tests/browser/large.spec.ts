@@ -19,7 +19,7 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), address).toBeLessThanOrEqual(0);
   }
   const bar = page.locator("header[data-frame]");
-  await expect(bar.getByRole("link", { name: "Orchard" })).toBeVisible();
+  await expect(bar.getByRole("button")).toHaveCount(3);
   for (const button of await bar.locator("a, button").all()) {
     const { x, width, height } = (await button.boundingBox())!;
     expect(x + width).toBeLessThanOrEqual(360);

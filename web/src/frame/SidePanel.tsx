@@ -46,7 +46,7 @@ export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">
   );
 }
 
-const CloseIt = () => <Button variant="ghost" size="icon" className="absolute top-0 right-0" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
+const CloseIt = () => <Button variant="ghost" size="icon" className="absolute top-0 right-0 -scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
 
 /** In place of the page, where there is no room beside it. */
 export function PanelPage({ panel }: { panel: Panel }) {
@@ -65,7 +65,7 @@ export function SidePanel({ panel }: { panel: Panel }) {
   const box = useRef<HTMLElement>(null);
   useEscape(box);
   return (
-    <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="sticky top-0 col-start-3 h-dvh min-w-0 border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
+    <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="fixed inset-y-0 right-0 w-(--panel) border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
       <Edge of={box} />
       <div className="absolute top-2 right-2 z-2 size-8"><CloseIt /></div>
       <div key={panel.at} className="h-full overflow-y-auto overscroll-contain">{panel.body}</div>

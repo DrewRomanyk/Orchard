@@ -171,8 +171,20 @@ test("news in the panel and its end never move the page", async ({ page, orchard
   expect(await page.evaluate(() => scrollY)).toBe(at);
 });
 
+test("the page stays where it is while the focus goes through the frame", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  if (!phone()) await page.getByRole("main").getByRole("link", { name: "Write to the Lead" }).click();
+  if (!phone()) await expect(field(page)).toBeFocused();
+  await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
+  await page.evaluate(() => scrollTo(0, 400));
+  const moved = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-frame], [data-panel], nav[aria-label='Where you are']")].filter((part) => getComputedStyle(part).position !== "static")
+    .flatMap((part) => [...part.querySelectorAll<HTMLElement>("a[href], button, textarea, [tabindex='0']")]).map((one) => { one.focus(); return scrollY; }));
+  expect(moved.length).toBeGreaterThan(2);
+  expect(new Set(moved)).toEqual(new Set([400]));
+});
+
 test("a project folds away with its tasks, says how many need the owner, and stays so", async ({ page, orchard }) => {
-  await orchard.open("work");
+  await orchard.open("settings");
   const nav = await sidebar(page);
   const row = nav.getByRole("link", { name: /^Orchard/ }).and(nav.locator("[data-project]"));
   const task = nav.getByRole("link", { name: /^Write the first-run guide/ });
