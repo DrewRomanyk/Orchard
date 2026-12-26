@@ -76,7 +76,7 @@ export function News({ item, kind }: { item: InboxItem; kind?: string }) {
   if (!last) return kind;
   return (
     <span className="flex min-w-0">
-      <span className="truncate">{kind && `${kind}: `}{last.entry ? <>{last.entry.by && <><Inert text={last.entry.by} />: </>}<Quote text={last.entry.text} /></> : <Inert text={last.says} />}</span>
+      <span className="line-clamp-1 min-w-0 wrap-anywhere">{kind && `${kind}: `}{last.entry ? <>{last.entry.by && <><Inert text={last.entry.by} />: </>}<Quote text={last.entry.text} /></> : <Inert text={last.says} />}</span>
       {held!.length > 1 && <span className="shrink-0 whitespace-pre"> and {held!.length - 1} more</span>}
     </span>
   );
