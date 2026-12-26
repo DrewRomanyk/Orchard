@@ -32,6 +32,90 @@
     "conflicts": [
       "src/lib.rs"
     ],
+    "create": {
+      "always": [
+        {
+          "field": "test",
+          "is": "passed"
+        }
+      ],
+      "canAsk": true,
+      "canBeUndone": true,
+      "changes": "{percent} % of the people get it.",
+      "choices": [
+        {
+          "conditions": [
+            {
+              "field": "test",
+              "is": "passed"
+            }
+          ],
+          "name": "when_tested",
+          "says": "Once the test passed.",
+          "title": "When it is tested"
+        }
+      ],
+      "fixed": [
+        {
+          "name": "why",
+          "title": "Why",
+          "value": "For {version}",
+          "valueTitle": "for {version}"
+        }
+      ],
+      "from": {
+        "title": "everywhere",
+        "who": "place"
+      },
+      "input": [
+        {
+          "atLeast": 0,
+          "atMost": 100,
+          "entries": [],
+          "name": "percent",
+          "optional": false,
+          "startsWith": "percent",
+          "title": "Percent",
+          "type": "number",
+          "valueTitles": {},
+          "values": []
+        }
+      ],
+      "later": {
+        "minutes": 60,
+        "part": "roll-out"
+      },
+      "name": "set_percent",
+      "possibleIf": [
+        {
+          "field": "test",
+          "is": "passed"
+        }
+      ],
+      "protects": "The switch still says what it said when you looked.",
+      "rests": "The kind has no action `set_percent`.",
+      "risk": "If another program writes the file, one change is lost.",
+      "says": "Writes the new number into the file.",
+      "seenByOthers": true,
+      "shown": "f1",
+      "standsInFor": "Turn it off",
+      "starts": [
+        {
+          "name": "percent",
+          "value": 20
+        }
+      ],
+      "suggests": [
+        {
+          "field": "test",
+          "is": "passed"
+        }
+      ],
+      "title": "Change how many people get it",
+      "unprotected": "“Turn it up” then happens with whatever is there when it runs.",
+      "unsure": "Nobody knows for sure where this is."
+    },
+    "draft": true,
     "instead": {
       "id": "s1",
       "tries": 1
@@ -48,6 +132,15 @@
     "sends": {
       "author": "Kim <kim@example.com>",
       "base": "next",
+      "becomes": {
+        "byItself": [
+          "Merge"
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": true,
+        "shown": "k1",
+        "title": "Pull request"
+      },
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",
@@ -71,6 +164,7 @@
       "title": "Alarms"
     },
     "text": "Alarms ring.",
+    "textDoes": "On GitHub, “@kim” would call them.",
     "title": "Alarms, fixes #12",
     "titleProblem": "The title says \"fixes #12\"."
   },
@@ -114,6 +208,15 @@
     "sends": {
       "author": "Kim <kim@example.com>",
       "base": "next",
+      "becomes": {
+        "byItself": [
+          "Merge"
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": true,
+        "shown": "k1",
+        "title": "Pull request"
+      },
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",

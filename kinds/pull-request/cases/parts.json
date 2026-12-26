@@ -533,7 +533,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["checks_failed"]
     },
     {
       "ask": {
@@ -858,7 +858,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["ready_to_merge"]
     }
   ]
 }

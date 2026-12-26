@@ -5,12 +5,12 @@ An artifact is one thing outside of a task that matters to it: a pull request, a
 ```text
 switch-file/
   kind.json      its fields, its events, its actions, what it reaches
-  main.mjs       a program that answers five questions. Any language.
+  main.mjs       a program that answers up to six questions. Any language.
   panel.html     optional: its own interactive panel
   cases/         recorded questions and answers, for `orchard check-kind`
 ```
 
-[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: Create.
+[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: Create for others than the owner.
 
 **What you can rely on, and what not.** Orchard controls its own approvals: no kind, panel, agent or text can give one. But an installed program runs with the owner's rights, also while it only looks. Orchard cannot see what it really does. So the owner reads its folder, its command and what it reaches, and allows exactly these files. [How a folder comes in, and an update of it](../../kinds/README.md): Orchard runs a copy, so your program can write nothing beside itself that should last, and an update brings a new folder.
 
@@ -29,6 +29,7 @@ switch-file/
 | `entries` | Sorts of things that people write or do there, such as a comment or a review |
 | `events` | [Rules](#events) that Orchard applies to two readings |
 | `actions` | What can be changed outside, see [below](#actions) |
+| `creates` | Optional. It can open a new one, see [Create](#create). |
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
@@ -40,7 +41,7 @@ switch-file/
 
 Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
 
-- It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else.
+- It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else. With the last two its `gh` finds the same sign-in as the one that Orchard pushes with.
 - Orchard compares the files with your yes before each start of the program; this is a look and no lock, so a start that is on its way can still run what changes right then, and a kind does not belong in a folder where an agent can write, such as `/tmp`.
 - Changed files are noticed everywhere in the folder, but for `.DS_Store`, which the Finder of macOS writes. A folder with `.git` at its top is no kind, so copy one out of its repository. It may lie further down in one. If the owner [brings the folder in](../../kinds/README.md), Orchard leaves `.git` and `.DS_Store` out of its copy, so such a folder is fine there.
 - It says nothing if it does not end well: with another exit code than 0, without `done`, after the time limit, or with more than 4 MiB. That is for the whole answer, which can be about 16 artifacts, so keep each below 256 KiB. Its whole process group ends with it.
@@ -54,6 +55,7 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 | `act` | `artifact` with `id` and `version`, `action`, `input`, `operation` | `did`, `refused`, `unsure` |
 | `did_it` | the same as `act` | `did`, `did_not`, `unsure` |
 | `moment` | `moment`, and `artifact` with `id` and `version` | `proposals`, which can be empty |
+| `create` | `place`, `commit` with `id`, `branch` and `base`, `input`, `operation` | `did` with `made`, `refused`, `unsure`. Only a kind with `creates` gets it. |
 
 **Only a kind that says so in `kind.json` gets or gives more:**
 
@@ -371,6 +373,50 @@ No kind can have these names, because of the dot. They can be chosen in `link_ar
 
 The change itself comes as news like any other, without `doneHere`: Orchard only asked for it.
 
+## Create
+
+An action needs something that is there. `creates` is for what is not:
+
+```json
+"creates": {
+  "from": "commit",
+  "title": "Open a pull request",
+  "says": "Opens it from the accepted commit, which Orchard has pushed.",
+  "input": [
+    { "name": "title", "title": "Title", "type": "text" },
+    { "name": "text", "title": "Text", "type": "long_text" },
+    { "name": "draft", "title": "As a draft", "type": "yes_no" }
+  ],
+  "changes": "A pull request with the title {title} is open.",
+  "risk": "Mails about it cannot be taken back.",
+  "seenByOthers": true, "canBeUndone": false
+}
+```
+
+**`from` is only `commit` for now, and then the input is exactly these three.** Something that needs no commit, such as a ticket or a message, gets another word there later. Its name is `create`, so a kind with an action of that name cannot have `creates`. It stands in no list of actions, and no rule and no agent can ask for it. [What is different for the owner](#opening-a-new-one) at one place counts for it too.
+
+**Orchard keeps the push. The kind never gets the code.** It gets one question, only after the branch is there:
+
+```json
+{"format":1,"question":"create","place":"github.com/acme/site","commit":{"id":"9c1d…","branch":"orchard/new-menu","base":"main"},"input":{"title":"New menu","text":"…","draft":true},"operation":"…"}
+```
+
+It answers `did` with `made` (`id`, `title`, `link` and the same `place`), `refused` or `unsure`. It says `refused` if it knows no such place. With `did` it promises nothing: **Orchard looks at the place itself** whether a pull request has this branch and this commit, and only that counts. After a lost answer the kind gets no second question before ten minutes are over, also if the owner taps "Finish".
+
+| After a stop | What Orchard does |
+|---|---|
+| Before the push, or in it | The owner taps "Finish". Orchard pushes the same commit with the same ID, or finds it there. |
+| Before the answer to `create` | Looks. Found: it goes on. Not found: that proves nothing for ten minutes, and "Finish" is refused until then. After that the owner decides. |
+| Opened, but not linked | Asks `find` with the address, and links what has **exactly this address as its `link`**. Anything else is not linked, and neither is an `id` that Orchard already knows with another address. Only this is repeated, each time later, once an hour in the end. |
+
+**First Orchard stores the pull request that it looked at itself, and then it links it** with the role "The pull request of this work". From then on its news comes to the task, and the choices for this kind count for it. The task shows one card for both. Until then the card says that Orchard does not follow it yet. A link that the owner ended never comes back by itself.
+
+**The link is confirmed if the yes that opened it named the kind and it is what the owner sent,** also if `gh` opened it. When Orchard first saw it, it was open, had exactly the commit that was sent, and was a draft or none as the owner said. With another commit on top, or without the draft, the page says what is there, and the link waits for the owner's word, so no rule acts there. **The same goes if somebody else may have opened it.** After a lost answer, or if somebody was faster, the right branch and commit prove nothing. It counts as the owner's if the `link` in `made` has its number, or if the owner's account opened it with exactly the title and text that were sent. The same goes if the yes named no kind, because none was allowed at that moment or the pull request is older than this. If it named one that may not run right now, Orchard waits for that one and asks no other.
+
+**A later commit keeps that yes,** also if nobody has linked the first one yet. The page names before each of these taps what a rule lets happen by itself then.
+
+**Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself. If the owner chooses another one after they read what would be sent, nothing is sent, and "Finish" is refused too. The same goes if how the kind opens it became another one: its files, its settings there, or what the owner changed about it. **Orchard compares all of this once more right before the kind or `gh` is asked,** because the push before it can take minutes. Then the branch is there and nothing is opened, and the page says so and offers to send it anew. If the owner chose a kind that may not run right now, nobody opens one either.
+
 ## What is different for the owner
 
 A company calls a column "Shipped", merges only through its bot, or wants one repository handled in another way. **No kind has to know that.** The owner says it in an override: one JSON text for one kind, with [this schema](override.schema.json) and no code. This one is whole:
@@ -380,13 +426,14 @@ A company calls a column "Shipped", merges only through its bot, or wants one re
   "format": 1,
   "kind": "orchard/pull-request",
   "defaults": { "actions": {
+    "create": { "starts": { "draft": true } },
     "run_ci": { "title": "Run CI", "does": "comment", "with": { "text": "/ci run" } },
     "close": { "hide": true }
   } }
 }
 ```
 
-[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [A made-up company "Acme"](overrides/acme.json) merges only by a comment to its bot, and starts one job itself if it is missing. It also has a word for [Create](additions.md#create), which does nothing yet, so Orchard refuses that entry.
+[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [A made-up company "Acme"](overrides/acme.json) merges only by a comment to its bot, and starts one job itself if it is missing. It also begins each [new one](#opening-a-new-one) as a draft.
 
 An override can name, hide, fill in and allow the actions, add some, name the fields and their values, and fill in the settings. Nothing else of a kind can be changed: not its fields' meaning, `always`, `possibleIf`, `protects`, `risk`, what it reaches or its program.
 
@@ -431,6 +478,15 @@ An action has a name of its own, such as `run_ci`. Then it is one more. Or it ha
 - The question also names each of `always` that is not so now, or that nobody knows, such as "“Can it be merged” is “not yet” now." The owner can act all the same.
 - **No program can compare the content for a bot.** So the question and the rule say: "“Merge” then happens with whatever is there when it runs." With `{version}` in a fixed text they say that only the bot can compare it.
 - **Its words are no way around it.** If an agent may write comments, it could write `/merge` itself. So whatever an agent sends with the same order in it is a draft for the owner, whatever the rule for comments says, and the draft says: "The worker wrote words that do the same as “Merge”." That holds for the same `does` and for every other action with `canAsk`, such as an answer. Whose action the words belong to makes no difference: one that stands in, one of the kind whose text the owner filled in, or one with a name of its own, such as `run_ci`, also if the agent may trigger that one: then it triggers `run_ci`, where `everyHours` and the conditions count. **An order is known by its command, such as `/merge`, by whom it mentions, such as `@acme-bot`, and by the first word of its line, such as `bors`.** Whatever else stands in it does not matter, nor where in the text it is, such as in a quote or a comment of HTML, nor upper and lower case or signs that nobody sees. That makes some drafts too many, and misses no order. A bot can know other words for the same thing, so the page says where the owner lets agents comment: "With “Write a comment” an agent can also give orders to bots that listen there."
+
+### Opening a new one
+
+[`creates`](#create) is an action with the name `create`, with `title`, `says`, `with`, `starts` and `hide`, everywhere or for one place, and its program gets the `settings` of that place. The place is the repository that the project's work goes to, and GitHub itself confirms its name before each question. If it is called something else there now, nothing is sent.
+
+- **Hidden, or an entry that does not fit any more, means that nobody opens one there,** also not `gh` in its place. That stays so while the files of the kind changed or cannot be read. The owner can still choose `gh` in the project's settings.
+- `with` can fix `draft`, `title` and `text`, and `starts` say what they begin with. These are the owner's own words, so Orchard takes none of them apart, and the page names each that would call somebody or close an issue. `{version}` is refused, because nothing is there yet.
+- Nothing can stand in for it, and no action can have `"does":"create"`. `who` can only be `owner` [for now](additions.md).
+- **It is no request,** so it has no `later`, and nothing opens one a second time by itself. If nobody knows how it went, Orchard [looks there](#create), so the owner is not asked whether it happened.
 
 ### Where it is kept, and the owner's yes
 
@@ -569,6 +625,6 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
 - An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against what its looks have read and what is not known to be gone.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
-- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`.
+- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`.
 
 A yes from `check-kind` says that Orchard and the kind understand each other. It does not say that the kind is harmless.

@@ -1,13 +1,13 @@
 # Plan · Overrides, requests and Create
 
-For the three who build what [decision 018](../decisions/018-artifacts.md) and [014](../decisions/014-publishing.md) decided on 2026-12-25. The format is in [the contract](../../contracts/artifact/additions.md), and this page has only the work. Whoever builds the last part deletes it.
+For the three who build what [decision 018](../decisions/018-artifacts.md) and [014](../decisions/014-publishing.md) decided on 2026-12-25. The format is in [the contract](../../contracts/artifact/README.md), and this page has only the work. Whoever builds the last part deletes it.
 
 | | Behavior | Size | Data |
 |---|---|---|---|
 | **0** | The shared types, with no difference for anybody | Small | none |
 | **A** | Overrides | Large | 42 |
 | **B** | Requests, trying again, ready-made choices | Large | 43 |
-| **Ca** | The owner's own Create: push, open, link, and what happens after a stop | Medium | 44 |
+| **Ca** | The owner's own Create: push, open, link, and what happens after a stop. **Built,** see [014](../decisions/014-publishing.md#each-opened-pull-request-is-an-artifact). | Medium | 44 |
 | **Cb** | An agent's wish, its tool, and the right that the owner gives | Medium | 45 |
 
 **0 goes first and is merged alone.** Then A, B and Ca are built side by side, each from there. Whoever built Ca goes on with Cb. **They are merged in the order A, B, Ca, Cb,** because an older Orchard that is at 43 already would never do the step for 42. If one is merged earlier, [the next free number](../../crates/store/src/lib.rs) is its, and the others move up. Whoever is merged later rebases, and tests the upgrade from the step before and from 41.
@@ -99,10 +99,9 @@ In a file that two touch, whoever is not the owner adds and moves nothing. The n
 
 ### C also does
 
-Ca has the cases C1 to C4, C8 and C11 to C13, and Cb the others.
+Ca has the cases C1 to C4, C8, C11 to C13 and C15 to C22, and Cb the others.
 
 - Cb: `NewSending` makes the commit from `title` and `credit`. A title of its own for the pull request must not get into the commit, so it is another column.
-- An upstream names the kind that opens there. If the owner allowed exactly one kind that can, it is that one.
 
 ## Data
 
@@ -134,9 +133,10 @@ CREATE TABLE action_requests (
 -- unique: (space, artifact, name) while asked, running or no_answer and not tried again
 
 -- 44 (Ca)
--- sendings: opens TEXT (the kind, or empty for gh), operation TEXT, draft INTEGER, artifact TEXT,
---   confirms INTEGER (a kind was allowed at that yes), linked_at INTEGER (empty: not linked yet)
--- upstreams: opens TEXT
+-- sendings: opens TEXT (the kind, or empty for gh), operation TEXT, draft INTEGER,
+--   shown TEXT (stands for how that kind opened one then),
+--   confirms TEXT (the kind that the yes named), artifact TEXT (empty: not linked yet)
+-- upstreams: opens TEXT (a kind, `gh`, or empty for the only kind that can)
 
 -- 45 (Cb)
 CREATE TABLE create_wishes (
@@ -150,7 +150,7 @@ CREATE TABLE create_wishes (
 
 - A request row is written in the same step that sets the action to `running`, as `sending`, with `seen`. So a crash loses neither.
 - The reading, the state of the request, its news and the next try are one step.
-- The number of a pull request is stored before anything links it. `linked_at` is written with the link and stays when the owner unlinks. So "not linked yet" is an empty `linked_at`, and "unlinked by the owner" is the end in `artifact_links`.
+- The number of a pull request is stored before anything links it. `artifact` is written with the link and stays when the owner unlinks. So "not linked yet" is an empty `artifact`, and "unlinked by the owner" is the end in `artifact_links`.
 - `action_did` counts the reading up for the ask, as today. A request that ends counts it up once more, or an agent could wait for a reading that it saw before the end.
 
 ## What has to be tested
@@ -221,8 +221,8 @@ CREATE TABLE create_wishes (
 |---|---|---|
 | C1 | The owner's tap, as a draft | Pushed, opened by the kind, stored, linked and confirmed, one card on the task |
 | C2 | No kind can open one, or the owner allowed none | As today, through `gh`. A kind that is allowed later links it, **not confirmed,** and an older merge rule does nothing there. |
-| C3 | Killed after each step, and each answer lost once | One branch, one pull request, one link. If only `find` fails, the pull request is stored as "not linked yet", and only the linking is repeated. |
-| C4 | The kind says `did`, and there is none, or one with another commit | Not opened, and the page says what is there |
+| C3 | Killed after each step, and each answer lost once | One branch, one pull request, one link. If only `find` fails, the pull request is stored as "not linked yet", and only the linking is repeated. "Finish" asks the kind nothing before ten minutes are over. |
+| C4 | The kind says `did`, and there is none, or one with another commit. Or ours is in it with more on top, or it is no draft, or `find` names another one | Not opened, and the page says what is there. With ours in it: linked and **not confirmed.** Another one is never linked. |
 | C5 | A worker wishes for it, and the result is accepted by the owner, with and without the right | Opened, or the owner's form with its words |
 | C6 | **No:** before the acceptance; after "Send back"; for a wish of an earlier run | Nothing leaves the computer |
 | C7 | **No:** the Lead accepted; a check failed or is missing; a workflow file changed; the repository became public; another base or author; a refused word in the title | A draft with the reason. **Nothing was pushed.** |
@@ -233,6 +233,14 @@ CREATE TABLE create_wishes (
 | C12 | The owner unlinks one | It stays so, after a restart too |
 | C13 | **No:** the program finds something of the repository in its question | Only place, commit, branch, base, inputs and settings |
 | C14 | A merge rule for the project, and Create by itself | The new one falls under it at once, and the sentence of Create says that |
+| C15 | The owner changed how one is opened, for one repository | It counts there and nowhere else. A tap or "Finish" for how it was before opens nothing. |
+| C16 | **No:** the owner hid it for this repository, or their entry does not fit any more | Nobody opens one, also not `gh`, unless they choose it |
+| C17 | **No:** GitHub calls the repository something else now | Nothing is sent. Of one whose kind does not say where it is, nothing happens by itself. |
+| C18 | **No:** an override calls it a request, or wants more than one try | Refused with the line. Orchard looks at the place itself, so there is no outcome to wait for. |
+| C19 | A rule asks a bot to merge what was just opened | It is read at once, and the bot is asked. No later commit goes there before that has an end. |
+| C20 | **No:** while the commit is on its way, the owner hides Create, changes how the kind opens it, or chooses somebody else | The branch is there, and nobody opens anything. The page says so and offers to send it anew. |
+| C21 | **No:** somebody else opened one from our branch with our commit, before us or after a lost answer | It is linked, and no rule acts before the owner says that it belongs here |
+| C22 | **No:** the kind gives our address the ID of another artifact | Nothing is linked. Orchard asks again later. |
 
 ## Left open
 

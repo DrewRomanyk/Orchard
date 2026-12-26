@@ -167,6 +167,8 @@ sent! {
         events: Vec<KindEvent>,
         actions: Vec<KindAction>,
         moments: Vec<String>,
+        /// It can open a new one from an accepted commit.
+        creates: bool,
         has_panel: bool,
         /// What is different from what the owner agreed to before, by its place in the folder.
         changed: Vec<String>,

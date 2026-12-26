@@ -16,6 +16,8 @@ The sign-in then stands in a file of `gh` that each program of this account can 
 
 `gh` takes each name below `github.com` or below an organization's `*.ghe.com` for the server itself. The program asks for none of those, and it follows no redirect.
 
+Without a sign-in that it can reach, the kind opens no pull request either. In the project's settings the owner can have `gh` itself do that.
+
 ## What the words mean at GitHub
 
 | Here | At GitHub |
@@ -59,6 +61,7 @@ An [override](../../contracts/artifact/README.md#what-is-different-for-the-owner
   - if a rule names an app and there is only a commit status of that name, because GitHub does not say which app wrote it.
 - **Only the newest run of a workflow meets a requirement,** and only if a push, a pull request, a review or a deployment started it. Runs that somebody started by hand are left out, as at GitHub.
 - **A merge although a check did not pass** needs its name in the input `despite`. The question begins with those names, and the program refuses if another one failed since.
+- **What it opened counts only once Orchard found it itself,** with the branch and the commit that Orchard pushed. So `create.mjs` tries nothing twice and looks for nothing.
 - **An artifact is never `gone`.** GitHub answers the same for a deleted repository and for one that this account may not see.
 - **An entry stands where its comment was written.** The line where it is now is in `data`.
 - **An answer in a conversation has no `about`,** because it is about today, also if the conversation began at an older commit.

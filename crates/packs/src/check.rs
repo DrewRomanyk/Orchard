@@ -15,8 +15,8 @@ use serde_json::{Map, Value as Json, json};
 use crate::{
     Invalid, ensure,
     kind::{
-        Acted, Ask, Find, Follow, Kind, Line, MOST_ASKED, MOST_FOLLOWED, Moment, Seen, ToLook,
-        values_of,
+        Acted, Ask, CREATE, Find, Follow, Kind, Line, MOST_ASKED, MOST_FOLLOWED, Moment, Seen,
+        ToLook, values_of,
     },
     outside::{Exchange, Outside},
     program::inert,
@@ -78,6 +78,15 @@ enum Question {
     },
     Act(Action),
     DidIt(Action),
+    Create {
+        place: String,
+        #[allow(dead_code, reason = "only has to be there")]
+        commit: Commit,
+        input: Json,
+        #[allow(dead_code, reason = "only has to be there")]
+        operation: String,
+        settings: Option<Json>,
+    },
     Moment {
         moment: AtMoment,
         artifact: At,
@@ -109,6 +118,15 @@ struct Followed {
 struct At {
     id: String,
     version: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "only has to be there")]
+struct Commit {
+    id: String,
+    branch: String,
+    base: String,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +272,11 @@ impl Shown {
                 let did_not = format!("`did_it` for {name} without a trace of it");
                 need(self.did_not.contains(name), did_not);
             }
+        }
+        if kind.creates.is_some() {
+            need(self.did.contains(CREATE), "that `create` did it".into());
+            let refused = "that `create` is refused for a place that is not there";
+            need(self.refused.contains(CREATE), refused.into());
         }
         for moment in &kind.moments {
             need(
@@ -437,6 +460,14 @@ impl<'a> Play<'a> {
                     _ => Ok(()),
                 }
             }
+            Question::Create {
+                input, settings, ..
+            } => {
+                self.has_settings(settings.as_ref())?;
+                let creates = self.kind.creates.as_ref();
+                let creates = creates.ok_or("kind.json has no creates")?;
+                check_input(&creates.inputs, &values_of(input)?)
+            }
             Question::Moment {
                 moment, settings, ..
             } => {
@@ -496,6 +527,13 @@ impl<'a> Play<'a> {
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
                     Acted::Refused(_) => false,
+                };
+            }
+            Question::Create { place, .. } => {
+                match self.kind.created(place, lines).map_err(refused)? {
+                    Acted::Did { .. } => shown.did.insert(CREATE.into()),
+                    Acted::Refused(_) => shown.refused.insert(CREATE.into()),
+                    Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::Moment {

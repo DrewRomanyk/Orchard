@@ -3,7 +3,10 @@
 
 use std::{fs, path::Path};
 
-use orchard_core::effective::{Place, resolve};
+use orchard_core::{
+    artifact::Value as Plain,
+    effective::{Place, resolve},
+};
 use orchard_packs::{Kind, NoFit, parse_override, read_override, rests};
 use serde_json::{Value, json};
 
@@ -28,9 +31,10 @@ const WHOLE: &str = r#"{
     "run_ci": { "title": "Run CI", "does": "comment", "with": { "text": "/ci run" } },
     "merge": { "does": "comment", "with": { "text": "/merge" },
       "who": { "may": "worker", "conditions": [{ "field": "approvals", "atLeast": 1 }], "everyHours": 2 } },
-    "close": { "hide": true }
+    "close": { "hide": true },
+    "create": { "starts": { "draft": true } }
   } },
-  "places": { "github.com/acme/handbook": { "actions": { "merge": { "does": "merge" } } } }
+  "places": { "github.com/acme/handbook": { "actions": { "merge": { "does": "merge" }, "create": { "hide": true } } } }
 }"#;
 
 #[test]
@@ -52,6 +56,10 @@ fn a_whole_override_fits() {
         "merge",
         "merge"
     ));
+    let creates = |place| resolve(kind.says(), Some(&over), place).creates;
+    let begins = creates(Place::Everywhere).unwrap().starts;
+    assert_eq!(begins["draft"], Plain::YesNo(true));
+    assert_eq!(creates(Place::At("github.com/acme/handbook")), None);
 }
 
 #[test]
@@ -83,16 +91,8 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
     assert_eq!(list[0].at, "Line 8");
     let large = refused(&format!("{WHOLE}{}", " ".repeat(64 * 1024)));
     assert!(large[0].why.contains("64 KiB"));
-    // It works once a kind can open something new.
     let acme = read("contracts/artifact/overrides/acme.json");
-    let [create] = &refused(&acme)[..] else {
-        panic!("{:?}", refused(&acme))
-    };
-    assert_eq!(create.at, "Line 6, defaults, actions, create");
-    let mut acme: Value = serde_json::from_str(&acme).unwrap();
-    let actions = acme["defaults"]["actions"].as_object_mut().unwrap();
-    actions.remove("create");
-    let acme = parse_override(&pull_request(), &acme.to_string()).unwrap();
+    let acme = parse_override(&pull_request().name, &acme).unwrap();
     assert_eq!(rests(&pull_request(), &acme), []);
 }
 
@@ -100,7 +100,7 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
 fn what_the_kind_lost_rests_and_the_text_stays_readable() {
     let mut kind = pull_request();
     kind.actions.retain(|one| one.name != "comment");
-    let over = parse_override(&kind, WHOLE).unwrap();
+    let over = parse_override(&kind.name, WHOLE).unwrap();
     let all = rests(&kind, &over);
     let at: Vec<_> = all.iter().map(|one| one.at.join(".")).collect();
     assert_eq!(at, ["defaults.actions.merge", "defaults.actions.run_ci"]);
@@ -112,7 +112,7 @@ fn what_the_kind_lost_rests_and_the_text_stays_readable() {
 fn a_condition_that_the_kind_lost_lets_one_action_rest() {
     let mut kind = pull_request();
     kind.fields.retain(|one| one.field.name != "approvals");
-    let over = parse_override(&kind, WHOLE).unwrap();
+    let over = parse_override(&kind.name, WHOLE).unwrap();
     for place in [Place::Everywhere, Place::Unknown] {
         let all = resolve(kind.says(), Some(&over), place).actions;
         let rests = all.iter().filter(|one| one.rests.is_some());

@@ -13,7 +13,7 @@ use orchard_core::{
     effective::{Place, resolve},
 };
 use orchard_packs::{
-    Act, Acted, Ask, AtMoment, Find, Follow, Kind, Misfit, Moment, Seen, ToLook,
+    Act, Acted, Ask, AtMoment, Create, Find, Follow, Kind, Misfit, Moment, Seen, ToLook,
     check_kind_of_artifact, load_kinds, read_override, value_of,
 };
 use serde_json::{Value, json};
@@ -73,6 +73,19 @@ fn why(folder: &TempDir) -> String {
 #[test]
 fn the_example_fits() {
     assert_eq!(check(&example()).unwrap(), (6, 20));
+}
+
+/// Their recorded cases go stale unnoticed otherwise, as when a reading gets another field.
+#[test]
+fn the_kinds_of_orchard_fit() {
+    let path = std::env::var("PATH").unwrap();
+    for kind in ["flag-file", "pull-request"] {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+        let work = TempDir::new().unwrap();
+        let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);
+        let fits = fits.unwrap_or_else(|all| panic!("{kind}: {all:?}"));
+        assert!(fits.cases > 0, "{kind}");
+    }
 }
 
 #[test]
@@ -217,6 +230,82 @@ fn only_a_program_that_never_started_did_surely_nothing() {
     assert!(!folder.path().join("ran").exists());
     // Whether it happened is still open, although this question never ran.
     assert!(matches!(kind.did_it(ask, &act).0, Acted::Unsure(_)));
+}
+
+/// The kind is told where the commit is, and nothing of the task or the owner's folder.
+#[test]
+fn what_opens_a_pull_request_is_told_only_where_the_commit_is() {
+    let folder = example();
+    let input = json!([
+        {"name": "title", "title": "Title", "type": "text"},
+        {"name": "text", "title": "Text", "type": "long_text"},
+        {"name": "draft", "title": "As a draft", "type": "yes_no"},
+    ]);
+    change(&folder, "kind.json", |kind| {
+        kind["creates"] = json!({"from": "commit", "title": "Open", "says": "Opens it.",
+            "input": input, "changes": "It is open.", "seenByOthers": true, "canBeUndone": false});
+    });
+    let answers = |answer: Value| {
+        let program = format!(
+            "const fs = process.getBuiltinModule('fs'); fs.writeFileSync('asked', fs.readFileSync(0)); \
+             console.log({:?}); console.log('{{\"done\":true}}')",
+            answer.to_string()
+        );
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        assert!(
+            kind.action("create").is_none(),
+            "nobody can do it at an artifact"
+        );
+        let input = Values::from([
+            ("title".into(), Plain::Text("New menu".into())),
+            ("text".into(), Plain::Text("With soup.".into())),
+            ("draft".into(), Plain::YesNo(true)),
+        ]);
+        let new = Create {
+            settings: &Values::new(),
+            place: "github.com/cafe/shop",
+            commit: "9c1d",
+            branch: "orchard/new-menu",
+            base: "main",
+            input: &input,
+            operation: "op-1",
+        };
+        asked(|ask| kind.create(ask, &new)).0
+    };
+    let made = |place: &str| json!({"did": {"says": "It is open.", "made": {"id": "a", "title": "New menu", "place": place}}});
+    assert!(
+        matches!(answers(made("github.com/cafe/shop")), Acted::Did { made: Some(one), .. } if one.id == "a")
+    );
+    assert_eq!(
+        read(&folder.path().join("asked")),
+        json!({"format": 1, "question": "create", "place": "github.com/cafe/shop",
+            "commit": {"id": "9c1d", "branch": "orchard/new-menu", "base": "main"},
+            "input": {"title": "New menu", "text": "With soup.", "draft": true},
+            "operation": "op-1"})
+    );
+    let no_name = json!({"did": {"says": "It is open."}});
+    let mut only_asked = made("github.com/cafe/shop");
+    only_asked["did"]["asked"] = json!(true);
+    for unusable in [made("github.com/strange/shop"), no_name, only_asked] {
+        assert!(matches!(answers(unusable), Acted::Unsure(_)));
+    }
+    assert!(matches!(
+        answers(json!({"refused": "No."})),
+        Acted::Refused(_)
+    ));
+
+    let example = example();
+    fs::copy(
+        folder.path().join("kind.json"),
+        example.path().join("kind.json"),
+    )
+    .unwrap();
+    let why = why(&example);
+    assert!(
+        why.contains("`create` did it") && why.contains("`create` is refused"),
+        "{why}"
+    );
 }
 
 /// It answers each question with the lines in `says.json`, and keeps the question.

@@ -419,6 +419,19 @@ test("the owner says where the project is on GitHub, and reads why it cannot be 
   await expect(part).toContainText("Last read");
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/upstream", body: { upstream: { host: "github.com", repository: "tide/timer", branch: "next" } } });
 
+  const opens = part.getByRole("group", { name: "Who opens a pull request that you send" });
+  const save = part.getByRole("button", { name: "Save who opens them" });
+  await expect(opens.getByRole("radio", { name: "Pull request" })).toBeChecked();
+  await expect(save).toHaveCount(0);
+  await opens.getByRole("radio", { name: "GitHub’s program gh" }).check();
+  await audit(page);
+  await save.click();
+  await expect(save).toHaveCount(0);
+  await expect(opens.getByRole("radio", { name: "GitHub’s program gh" })).toBeChecked();
+  await expect(part).not.toContainText("Changed while you were here");
+  const at = { host: "github.com", repository: "tide/timer", branch: "next" };
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ upstream: { ...at, opens: "gh" }, was: at });
+
   Object.assign(project(orchard).upstream!, { problem: "Could not resolve host: github.com", problemSince: "2026-12-21T09:00:00Z" });
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(part).toContainText("It cannot be read since");
@@ -431,6 +444,8 @@ test("the owner says where the project is on GitHub, and reads why it cannot be 
   await expect(part).toContainText(apart);
   await expect(part).not.toContainText("It cannot be read");
   await part.getByRole("button", { name: "Stop reading it" }).click();
+  await expect(page.getByLabel("Repository on GitHub")).toBeVisible();
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ was: { ...at, opens: "gh" } });
   await expect(page.getByLabel("Repository on GitHub")).toHaveValue("");
 });
 

@@ -46,6 +46,9 @@ const MOST_RUNS: usize = 20;
 /// How long to wait for a program that was asked to end.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// What the owner, rules and overrides call the way in which a kind creates an artifact.
+pub const CREATE: &str = "create";
+
 /// How many characters Orchard keeps.
 const TITLE: usize = 300;
 const NAME: usize = 200;
@@ -117,6 +120,8 @@ pub struct Kind {
     pub events: Vec<KindEvent>,
     pub parts: Option<Parts>,
     pub actions: Vec<KindAction>,
+    /// Opens a new one from a commit. It is not among the actions, because those need an artifact.
+    pub creates: Option<KindAction>,
     /// It says for each artifact where that is, and the owner can want something else at one place.
     pub place: Option<PlaceOfKind>,
     /// What its program needs and only the owner knows, each with the value that counts otherwise.
@@ -248,6 +253,19 @@ pub struct Act<'a> {
     pub settings: &'a Values,
 }
 
+/// A new artifact out of a commit that Orchard has pushed already.
+#[derive(Clone, Debug)]
+pub struct Create<'a> {
+    /// The host and the repository, such as `github.com/acme/site`.
+    pub place: &'a str,
+    pub commit: &'a str,
+    pub branch: &'a str,
+    pub base: &'a str,
+    pub input: &'a Values,
+    pub operation: &'a str,
+    pub settings: &'a Values,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Acted {
     Did {
@@ -306,6 +324,7 @@ struct KindFile {
     parts: Option<Parts>,
     #[serde(default)]
     actions: Vec<ActionFile>,
+    creates: Option<CreatesFile>,
     place: Option<PlaceOfKind>,
     #[serde(default)]
     settings: Vec<SettingFile>,
@@ -450,6 +469,26 @@ struct SettingFile {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreatesFile {
+    #[serde(rename = "from")]
+    _from: FromFile,
+    title: String,
+    says: String,
+    input: Vec<InputFile>,
+    changes: String,
+    risk: Option<String>,
+    seen_by_others: bool,
+    can_be_undone: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FromFile {
+    Commit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct InputFile {
     name: String,
     title: String,
@@ -483,6 +522,7 @@ impl Kind {
     pub fn says(&self) -> OfKind<'_> {
         OfKind {
             actions: &self.actions,
+            creates: self.creates.as_ref(),
             fields: &self.fields,
             settings: &self.settings,
         }
@@ -613,13 +653,18 @@ impl Kind {
             .actions
             .into_iter()
             .map(|one| action(one, &fields, &entries));
-        let mut actions = actions.collect::<Result<Vec<_>, _>>()?;
+        let mut actions: Vec<KindAction> = actions.collect::<Result<_, _>>()?;
         if let Some(parts) = &file.parts {
             let ends: BTreeSet<_> = parts.outcomes.keys().cloned().collect();
             for one in &mut actions {
                 one.parts = Some(ends.clone());
             }
         }
+        let taken = actions.iter().any(|one| one.name == CREATE);
+        ensure(file.creates.is_none() || !taken, || {
+            format!("a kind with creates cannot have an action with the name {CREATE}")
+        })?;
+        let creates = file.creates.map(creates).transpose()?;
         if let Some(place) = &file.place {
             check_line("title", &place.title, 60)?;
             check_line("example", &place.example, PLACE)?;
@@ -648,6 +693,7 @@ impl Kind {
             events,
             parts: file.parts,
             actions,
+            creates,
             place: file.place,
             settings,
             moments,
@@ -695,6 +741,12 @@ impl Kind {
 
     pub fn action(&self, name: &str) -> Option<&KindAction> {
         self.actions.iter().find(|action| action.name == name)
+    }
+
+    /// The same, or how it opens a new one.
+    pub fn described(&self, name: &str) -> Option<&KindAction> {
+        let creates = self.creates.as_ref().filter(|one| one.name == name);
+        self.action(name).or(creates)
     }
 
     pub fn event(&self, name: &str) -> Option<&KindEvent> {
@@ -804,17 +856,39 @@ impl Kind {
             "operation": act.operation,
         });
         self.tell(&mut body, act.settings);
-        let answered = self.ask(ask, &body).and_then(|said| {
+        self.outcome(ask, &body, question != "did_it", |lines| {
+            self.acted_as(act.action, question, lines)
+        })
+    }
+
+    /// Whatever it says, only a look at the place itself tells whether there is one now.
+    pub fn create(&self, ask: Ask<'_>, new: &Create<'_>) -> (Acted, String) {
+        let mut body = json!({
+            "question": CREATE,
+            "place": new.place,
+            "commit": {"id": new.commit, "branch": new.branch, "base": new.base},
+            "input": to_json(new.input),
+            "operation": new.operation,
+        });
+        self.tell(&mut body, new.settings);
+        self.outcome(ask, &body, true, |lines| self.created(new.place, lines))
+    }
+
+    fn outcome(
+        &self,
+        ask: Ask<'_>,
+        body: &Json,
+        changes: bool,
+        read: impl FnOnce(Vec<Line>) -> Result<Acted, String>,
+    ) -> (Acted, String) {
+        let answered = self.ask(ask, body).and_then(|said| {
             let log = said.log.clone();
-            Ok((
-                said.read(|lines| self.acted_as(act.action, question, lines))?,
-                log,
-            ))
+            Ok((said.read(read)?, log))
         });
         answered.unwrap_or_else(|problem| {
             let why = problem.why.to_string();
             let acted = match problem.why {
-                Why::NotStarted(_) if question == "act" => Acted::Refused(why),
+                Why::NotStarted(_) if changes => Acted::Refused(why),
                 _ => Acted::Unsure(why),
             };
             (acted, problem.log)
@@ -1091,6 +1165,23 @@ impl Kind {
             ("unsure", _) => Ok(Acted::Unsure(says(&body)?)),
             _ => Err(other(&answer)),
         }
+    }
+
+    /// What came of `create` at this place.
+    pub(crate) fn created(&self, place: &str, mut lines: Vec<Line>) -> Result<Acted, String> {
+        let made = lines
+            .first_mut()
+            .and_then(|line| line.get_mut("did")?.get_mut("made")?.as_object_mut());
+        if let Some(made) = made {
+            let at = made.remove("place");
+            ensure(at.as_ref().and_then(Json::as_str) == Some(place), || {
+                "it made something in another place".into()
+            })?;
+        }
+        let acted = self.acted_as(CREATE, "act", lines)?;
+        let named = !matches!(acted, Acted::Did { made: None, .. });
+        ensure(named, || "it does not say what it made".into())?;
+        Ok(acted)
     }
 
     fn did(&self, body: &Json, can_ask: bool) -> Result<Acted, String> {
@@ -1462,6 +1553,39 @@ fn event(
         says: file.says,
         suggests: How::named(&file.suggests).ok_or("suggests has to be observe, batch or wake")?,
     })
+}
+
+/// These three are Orchard's own form, so a kind cannot ask for more.
+fn creates(file: CreatesFile) -> Result<KindAction, String> {
+    let asks = file.input.iter().map(|one| (&*one.name, one.of.into()));
+    let form = [
+        ("title", Type::Text),
+        ("text", Type::LongText),
+        ("draft", Type::YesNo),
+    ];
+    ensure(asks.eq(form), || {
+        "creates needs exactly the inputs title (text), text (long_text) and draft (yes_no)".into()
+    })?;
+    let as_action = ActionFile {
+        name: CREATE.into(),
+        title: file.title,
+        says: file.says,
+        input: file.input,
+        changes: file.changes,
+        protects: "The commit that the owner accepted.".into(),
+        risk: file.risk,
+        did_it: false,
+        seen_by_others: file.seen_by_others,
+        can_be_undone: file.can_be_undone,
+        suggests: vec![],
+        always: vec![],
+        possible_if: vec![],
+        sets: vec![],
+        later: None,
+        choices: vec![],
+        can_ask: false,
+    };
+    action(as_action, &[], &[])
 }
 
 fn action(

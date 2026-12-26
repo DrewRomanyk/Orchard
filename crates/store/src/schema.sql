@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS projects (
     CHECK (lead_account IS NOT NULL OR lead_starts_itself = 0)
 ) STRICT;
 
--- The branch outside of this computer that a project's work goes to, as the owner chose it.
+-- The branch outside of this computer that a project's work goes to, as the owner chose it. `opens` is
+-- the kind that they chose for its pull requests, or `gh`.
 CREATE TABLE IF NOT EXISTS upstreams (
     space TEXT NOT NULL,
     project TEXT NOT NULL,
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS upstreams (
     host TEXT NOT NULL,
     repository TEXT NOT NULL,
     branch TEXT NOT NULL,
+    opens TEXT,
     PRIMARY KEY (space, project),
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
@@ -1853,6 +1855,15 @@ CREATE TABLE IF NOT EXISTS members (
 -- `onto` is the number of the open pull request that gets this as another commit on top of `parent`,
 -- instead of one of its own. `later` is the one that the owner sent after this one was opened. It
 -- counts for the task then, and this one stays as it was.
+-- `chose` is what the project's settings said about who opens it, and `opens` the kind that this led to.
+-- Without one `gh` does. `operation` is for that kind alone. `shown` stands for how that kind opened
+-- one there when the owner agreed, with its files and all that they changed about it.
+-- `confirms` is the kind that the owner saw it become an artifact of, so their yes counts for that link.
+-- That holds only if it is `verified`: when Orchard first saw it, it was open, had exactly `commit_id`,
+-- was a draft or none as the owner had sent it, and was opened `by_us`. That is 0 if somebody else may
+-- have opened it. `is_draft` is what it was then.
+-- `artifact` is what it became for the task. It is written in the step that links it, and stays if the
+-- owner takes that off the task, so nothing links it a second time.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1889,6 +1900,16 @@ CREATE TABLE IF NOT EXISTS sendings (
     onto INTEGER,
     later TEXT,
     joined TEXT,
+    draft INTEGER NOT NULL DEFAULT 0 CHECK (draft IN (0, 1)),
+    chose TEXT,
+    shown TEXT,
+    opens TEXT,
+    confirms TEXT,
+    operation TEXT NOT NULL DEFAULT '',
+    artifact TEXT,
+    is_draft INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1)),
+    verified INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),
+    by_us INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

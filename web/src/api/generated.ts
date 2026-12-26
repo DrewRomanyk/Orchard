@@ -630,6 +630,21 @@ export type Became = {
   title: string,
 };
 
+/**
+ * Once it is open, the task has it as an artifact of this kind, and whatever the owner chose for that
+ * kind counts for it.
+ */
+export type Becomes = {
+  kindId: string,
+  title: string,
+  /** The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already. */
+  opens: boolean,
+  /** Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`. */
+  shown?: string,
+  /** Actions that a rule of the owner lets happen there without another tap, by their titles. */
+  byItself: Array<string>,
+};
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */
@@ -1484,6 +1499,8 @@ export type Kind = {
   events: Array<KindEvent>,
   actions: Array<KindAction>,
   moments: Array<string>,
+  /** It can open a new one from an accepted commit. */
+  creates: boolean,
   hasPanel: boolean,
   /** What is different from what the owner agreed to before, by its place in the folder. */
   changed: Array<string>,
@@ -2601,8 +2618,8 @@ export type PullRequest = {
   baseReadAt: string,
   changes: Changes,
   /**
-   * What the owner can change before it is sent. In the text Orchard broke words apart that
-   * would do something on GitHub.
+   * What the owner can change before it is sent. In a text of its own Orchard broke words apart
+   * that would do something on GitHub, and in one of the owner it breaks none.
    */
   title: string,
   text: string,
@@ -2616,8 +2633,18 @@ export type PullRequest = {
    * say that the owner should look if it still fits.
    */
   stays?: StaysThere,
+  /**
+   * How the kind in `sends.becomes` opens it, with everything that the owner changed about that
+   * for this place. What is `fixed` there is so in `title`, `text` and `draft`, and nobody can
+   * change it. Absent if GitHub's program `gh` opens it, or if it is open already.
+   */
+  create?: KindAction,
+  /** Begin with "As a draft". */
+  draft?: boolean,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
+  /** What words in this text would do on GitHub, such as call somebody. */
+  textDoes?: string,
   /**
    * The one that was sent before: one that did not get to the end and that this one would
    * replace, or one that was opened and that this one comes after. Send it back too.
@@ -3074,6 +3101,8 @@ export type SendPullRequest = {
   instead?: SendingShown,
   title: string,
   text: string,
+  /** Only for one that this opens. Say it as it was on screen, also if it was fixed. */
+  draft?: boolean,
 };
 
 /** One that was sent, as it was on screen. */
@@ -3128,6 +3157,11 @@ export type Sends = {
    * parent, so the commit is a merge, and `changes` compares with this one instead.
    */
   joined?: string,
+  /**
+   * The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
+   * this opens nothing new.
+   */
+  becomes?: Becomes,
 };
 
 /** What the owner sent of the task. */
@@ -3162,6 +3196,14 @@ export type SentPullRequest = {
    * of the commit.
    */
   onto: boolean,
+  /** It was opened as a draft, or should be. */
+  draft: boolean,
+  /** It is open, and a kind that the owner allowed did not find it yet. Orchard tries again. */
+  notLinked: boolean,
+  /** What it became, also if the owner took that off the task since. */
+  artifactId?: string,
+  /** Whose choices of the owner count once it got to the end. Only present if it did not yet. */
+  becomes?: Becomes,
   /** Present if it was opened, or if it goes onto one that is open. */
   number?: number,
   /** Where to read it. */
@@ -3881,6 +3923,8 @@ export type Upstream = {
   /** Such as `tide/timer`. */
   repository: string,
   branch: string,
+  /** What the owner chose, see `UpstreamAt.opens`. */
+  opens?: string,
   /** When it was last read. Absent if it was not since Orchard started. */
   readAt?: string,
   /**
@@ -3897,6 +3941,11 @@ export type UpstreamAt = {
   host: string,
   repository: string,
   branch: string,
+  /**
+   * Who opens its pull requests: the ID of a kind that can, or `gh`. Absent lets Orchard take
+   * the only kind that can, and otherwise `gh`.
+   */
+  opens?: string,
 };
 
 export type UsageLimit = {
@@ -4298,7 +4347,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
-  PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", instead: "SendingShown" },
+  PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", instead: "SendingShown" },
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
@@ -4321,8 +4370,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SeenCheck: { state: "CheckState" },
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
-  Sends: { notPassed: "NotPassed" },
-  SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", stands: "Stands" },
+  Sends: { notPassed: "NotPassed", becomes: "Becomes" },
+  SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", becomes: "Becomes", stands: "Stands" },
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetBudget: { budget: "BudgetChoice", was: "Budget" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },

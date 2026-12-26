@@ -80,6 +80,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("OlderChecks", vec![json(&older_checks())]);
     add("RunningCheck", vec![json(&running_check())]);
     let unread = Upstream {
+        opens: None,
         read_at: None,
         problem: None,
         problem_since: None,
@@ -380,11 +381,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("WouldBring", vec![json(&would_bring())]);
     let fine = PullRequest {
         title_problem: None,
+        text_does: None,
         programs_unsure: None,
         merged_unsure: None,
         conflicts: None,
         instead: None,
         stays: None,
+        create: None,
+        draft: None,
         ..pull_request()
     };
     add(
@@ -641,6 +645,7 @@ const PARTS: &[&str] = &[
     "HelpOption",
     "LeadOffer",
     "LeadShown",
+    "Becomes",
     "NotPassed",
     "ReadAt",
     "Reviewed",

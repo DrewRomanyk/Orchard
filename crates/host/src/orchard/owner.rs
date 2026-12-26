@@ -434,7 +434,18 @@ impl Orchard {
         around.chosen = self.store.chosen_before(SPACE, task).await?;
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
-        self.with_artifacts(show::task(&view, &around)).await
+        let mut shown = show::task(&view, &around);
+        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
+            && sent.state == SendingState::Half
+        {
+            let becomes =
+                self.counts_for(&view, &one.what, one.named.as_ref(), one.artifact.as_ref());
+            sent.becomes = becomes.await?.map(|becomes| crate::types::Becomes {
+                opens: one.what.opens.is_some(),
+                ..becomes
+            });
+        }
+        self.with_artifacts(shown).await
     }
 
     fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {
@@ -1137,12 +1148,14 @@ impl OwnerDesk for Orchard {
             host: at.host.trim().to_lowercase(),
             repository: at.repository.trim().into(),
             branch: at.branch.trim().into(),
+            opens: at.opens,
         };
         let (new, was) = (set.upstream.map(stored), set.was.map(stored));
         if let Some(new) = &new
             && !self.store.was_made(tap).await?
         {
             self.project_view(project).await?;
+            self.can_open(new).await?;
             // This can take long, so no other tap waits for it.
             let read = self.read_upstream(project, new).await;
             read.map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))?;
