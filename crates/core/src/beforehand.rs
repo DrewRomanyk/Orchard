@@ -20,6 +20,8 @@ pub struct Since {
     pub reopened: bool,
     /// The owner took back what the account may spend. Giving it again brings back no yes from before.
     pub budget: bool,
+    /// The owner changed the base branch of the project, or where its work goes outside.
+    pub starts_from: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub enum Ended {
     SignedIn,
     Reopened,
     Budget,
+    StartsFrom,
 }
 
 impl Ended {
@@ -47,6 +50,7 @@ impl Ended {
             Self::SignedIn => "its tool does not say that the same person is signed in",
             Self::Reopened => "earlier work was opened again",
             Self::Budget => "you took back what its account may spend",
+            Self::StartsFrom => "you changed where its project's work starts",
         }
     }
 }
@@ -68,6 +72,7 @@ pub fn ended(since: Since) -> Option<Ended> {
         (since.signed_in, Ended::SignedIn),
         (since.reopened, Ended::Reopened),
         (since.budget, Ended::Budget),
+        (since.starts_from, Ended::StartsFrom),
     ];
     let first = reasons.into_iter().find(|(is, _)| *is);
     first.map(|(_, why)| why)
@@ -90,10 +95,12 @@ mod tests {
             signed_in: place == 6,
             reopened: place == 7,
             budget: place == 8,
+            starts_from: place == 9,
         };
         use Ended::*;
         for (place, why) in [
             TakenBack, Dropped, LeftOut, Design, Waits, Account, SignedIn, Reopened, Budget,
+            StartsFrom,
         ]
         .into_iter()
         .enumerate()

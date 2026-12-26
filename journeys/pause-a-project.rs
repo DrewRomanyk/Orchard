@@ -252,6 +252,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
             before: StartsShown::default(),
             pause: desk.sees(&approved).await?,
             keep: false,
+            starts_from: None,
         },
         publication: 1,
         newest: 1,
@@ -513,7 +514,6 @@ async fn a_start_of_the_owner_lets_its_task_go_on() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
 /// What a tap on Start answers is found again in every form that it is stored in.
 #[tokio::test]
 async fn each_start_and_continue_of_the_owner_is_found_again() -> Result<()> {
@@ -575,6 +575,7 @@ async fn each_start_and_continue_of_the_owner_is_found_again() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
 async fn a_question_of_a_paused_task_wakes_no_lead() -> Result<()> {
     let mut desk = Desk::open().await?;
     desk.turn_lead_on().await?;

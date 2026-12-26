@@ -211,6 +211,7 @@ impl Desk {
                 asks: &orchard_store::Asks::NOTHING,
                 pause: self.sees(task).await?,
                 keep: false,
+                starts_from: None,
             },
             publication: 1,
             newest: 1,

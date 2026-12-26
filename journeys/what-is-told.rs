@@ -1634,8 +1634,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         Value::String(text) if text == "not_set" => vec![json!("left")],
         Value::String(text) if text == "high" => vec![json!("low"), Value::Null],
         // Without the draft the owner does it on their own, and the draft goes on waiting. Without the
-        // unsure one they do not try it again, and are told that nobody knows.
-        Value::String(text) if ["proposal", "againOf"].contains(&field) => {
+        // unsure one they do not try it again, and are told that nobody knows. A page can leave out
+        // where the work starts.
+        Value::String(text) if ["proposal", "againOf", "startsFrom"].contains(&field) => {
             vec![json!(format!("{text}0"))]
         }
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
@@ -2531,6 +2532,7 @@ finish
         json!({
             "accountId": STAND_IN, "phases": seen_phases(task, &["Verify"]), "signedIn": STAND_IN,
             "before": before.unwrap_or_else(|| json!({ "number": 0, "holds": false })),
+            "startsFrom": orchard.starts_from(task),
         })
     };
     approve["startsItself"] = later(&task);
@@ -2601,7 +2603,8 @@ finish
     taps.tap("POST /api/projects/:id/lead/stop", &path, &stop);
     // Together with a yes that the phase goes on, each part of that is what was on screen too.
     let (path, body) = answer_and_go_on(&task);
-    let continues = paused_too(body["continues"].clone());
+    let mut continues = paused_too(body["continues"].clone());
+    continues["startsFrom"] = orchard.starts_from(&task);
     for wrong in wrong("continues", Some(&continues)) {
         let mut old = body.clone();
         old["continues"] = wrong;

@@ -12,7 +12,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
     pauses::{For, pace},
-    read::{HowToTry, PaidByUse, UpstreamView, how_to_try, upstream},
+    read::{HowToTry, PaidByUse, ProjectView, UpstreamView, how_to_try, upstream},
     reviews::review,
     values::{json, new_id},
     who_accepts::end_with_lead,
@@ -75,6 +75,39 @@ impl<'a> LeadSetting<'a> {
             asks: &Asks::NOTHING,
         }
     }
+}
+
+/// Where new work starts from and what it is compared with: the base branch, and the branch outside if
+/// the owner named one. In a form that is only good to be compared.
+fn mark_of_start(base: &str, upstream: Option<&UpstreamView>) -> String {
+    json(&(base, upstream.map(branch_outside)))
+}
+
+fn branch_outside(of: &UpstreamView) -> (&str, &str, &str) {
+    (&of.host, &of.repository, &of.branch)
+}
+
+impl ProjectView {
+    /// What a tap names that lets work start later.
+    pub fn starts_from(&self) -> String {
+        mark_of_start(&self.base, self.upstream.as_ref())
+    }
+}
+
+/// [`ProjectView::starts_from`] as it is now. `None` without the project.
+pub(crate) async fn starts_from(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Option<String>> {
+    let base: Option<String> =
+        sqlx::query_scalar("SELECT base FROM projects WHERE space=? AND id=?")
+            .bind(space)
+            .bind(project)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let upstream = upstream(tx, space, project).await?;
+    Ok(base.map(|base| mark_of_start(&base, upstream.as_ref())))
 }
 
 impl Store {
@@ -316,6 +349,9 @@ impl Store {
             .bind(project)
             .execute(&mut *tx)
             .await?;
+        if new.base != was.base {
+            end_because(&mut tx, space, Because::StartsFrom(project)).await?;
+        }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -371,6 +407,9 @@ impl Store {
             .bind(&new.opens)
             .execute(&mut *tx)
             .await?;
+        }
+        if new.map(branch_outside) != was.map(branch_outside) {
+            end_because(&mut tx, tap.space, Because::StartsFrom(project)).await?;
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;

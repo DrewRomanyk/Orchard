@@ -46,7 +46,7 @@ fn approve_and_start(orchard: &Orchard, task: &Value) -> (String, Value) {
     body["requestId"] = new_id().into();
     body["startsItself"] = json!({
         "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
-        "phases": seen_phases(task, &phases),
+        "phases": seen_phases(task, &phases), "startsFrom": orchard.starts_from(task),
         "before": before.unwrap_or_else(|| json!({ "number": 0, "holds": false })), "keep": true,
     });
     (format!("/api/tasks/{}/approve", id(task)), body)
@@ -462,6 +462,92 @@ fn an_answer_from_before_an_edit_starts_nothing() {
     let shown = orchard.task(&task);
     assert_eq!(open_question(&shown)["state"], "open");
     stays_with(&orchard, &project, &task, 1);
+    orchard.stop();
+}
+
+/// The branch that the work would start from, or that its merges are looked for in, is another one now.
+#[test]
+fn a_yes_counts_only_for_the_branches_that_were_on_screen() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    place.git(&["branch", "next"]);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let settings = |base: &str, was: &str| {
+        let path = format!("/api/projects/{project}/settings");
+        let named = |base: &str| json!({ "name": "Bells", "base": base, "checks": [] });
+        let mut body = named(base);
+        body["was"] = named(was);
+        orchard.tap(&path, &body);
+    };
+    let name = orchard.get("/api/projects")[0]["name"].clone();
+    assert_eq!(name, "Bells");
+    let outside = |now: Value, was: Value| {
+        let mut body = json!({});
+        for (part, value) in [("upstream", now), ("was", was)] {
+            if !value.is_null() {
+                body[part] = value;
+            }
+        }
+        orchard.tap(&format!("/api/projects/{project}/upstream"), &body);
+    };
+    let asks = orchard.add_task(&project, "Alarms");
+    let shown = until_it_asks(&orchard, &place, &asks);
+    let unstarted = new_task(&orchard, &project);
+    let late = |orchard: &Orchard| {
+        let mut answer = answer_and_go_on(&shown);
+        answer.1["continues"]["startsFrom"] = orchard.starts_from(&shown);
+        [answer, approve_and_start(orchard, &unstarted)]
+    };
+
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
+
+    // The tap comes from a page that is older than the change.
+    let taps = late(&orchard);
+    settings("next", "main");
+    for tap in &taps {
+        is_late(&orchard, tap);
+    }
+    let taps = late(&orchard);
+    let github = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    outside(github.clone(), Value::Null);
+    for tap in &taps {
+        is_late(&orchard, tap);
+    }
+    assert_eq!(ran(&orchard.task(id(&unstarted)), "Implement"), 0);
+
+    // The change comes while the yes waits. The pause keeps both here until then.
+    let waits = |change: &dyn Fn()| {
+        let paused = orchard.get("/api/projects")[0]["paused"]["number"].clone();
+        assert_eq!(paused, Value::Null);
+        let newest = orchard.get(&format!("/api/projects/{project}/pause"))["newest"].clone();
+        let pause = format!("/api/projects/{project}/pause");
+        let number = orchard.tap(&pause, &json!({ "newest": newest }))["paused"]["number"].clone();
+        let task = new_task(&orchard, &project);
+        let tap = in_the_pause(&number, &task, approve_and_start(&orchard, &task));
+        orchard.tap(&tap.0, &tap.1);
+        assert_eq!(orchard.task(id(&task))["startsItself"]["holds"], true);
+        change();
+        let ended = orchard.task(id(&task))["startsItself"].clone();
+        assert_eq!(ended["holds"], false);
+        let says = text(&ended["says"]);
+        assert!(
+            says.contains("you changed where its project's work starts"),
+            "{says}"
+        );
+        let on = json!({ "pause": number, "starts": [] });
+        orchard.tap(&format!("/api/projects/{project}/go-on"), &on);
+        stays_with(&orchard, &project, id(&task), 0);
+    };
+    waits(&|| outside(Value::Null, github.clone()));
+    // Back and forth is no way to bring it back.
+    waits(&|| {
+        settings("main", "next");
+        settings("next", "main");
+    });
+    stays_with(&orchard, &project, &asks, 1);
     orchard.stop();
 }
 

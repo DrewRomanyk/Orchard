@@ -802,6 +802,16 @@ impl Orchard {
         );
     }
 
+    /// `Project.startsFrom` of the project of this task, as a page has it now.
+    pub fn starts_from(&self, task: &Value) -> Value {
+        let projects = self.get("/api/projects");
+        let mut projects = projects.as_array().unwrap().iter();
+        let project = projects.find(|one| one["id"] == task["projectId"]);
+        let mark = project.unwrap()["startsFrom"].clone();
+        assert!(mark.is_string(), "{project:#?}");
+        mark
+    }
+
     /// A Lead on the stand-in that may start by itself.
     pub fn add_lead(&self, project: &str) {
         self.allow_spending();
@@ -990,7 +1000,7 @@ pub fn by_itself(
     let mut body = json!({
         "accountId": account, "phases": seen_phases(task, names), "requestId": new_id(),
         "before": before(task),
-        "signedIn": orchard.signed_in(account),
+        "signedIn": orchard.signed_in(account), "startsFrom": orchard.starts_from(task),
     });
     for part in ["publication", "newest", "plan"] {
         body[part] = approval[part].clone();
