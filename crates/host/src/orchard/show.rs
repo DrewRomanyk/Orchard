@@ -1689,7 +1689,9 @@ pub fn inbox(
         .filter(|item| item.kind == InboxKind::Working)
     {
         let phase = item.phase_id.as_ref();
-        item.step = phase.and_then(|phase| known.steps.get(phase)).map(latest_step);
+        item.step = phase
+            .and_then(|phase| known.steps.get(phase))
+            .map(latest_step);
     }
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
         let Some(task) = tasks.clone().find(|task| task.id == given.task) else {
