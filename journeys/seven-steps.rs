@@ -408,10 +408,7 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(ids.len() >= 10);
     // Pages and pictures of the demo name its owner, and not whoever is signed in at this computer.
     let sent = demo_task(&orchard, "Send a reminder the evening before a class");
-    assert_eq!(
-        phase(&orchard.task(&sent), "Verify")["leftOut"]["by"],
-        "Robin Hale"
-    );
+    assert_eq!(orchard.task(&sent)["leftOut"]["by"], "Robin Hale");
     // One works for minutes, so that there is something to watch. Nobody has to wait for it.
     let watched = demo_task(&orchard, "Members can move a booking to another day");
     let working = orchard.until_status(&watched, "Implement", "working");
