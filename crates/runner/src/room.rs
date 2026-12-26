@@ -7,6 +7,9 @@ use crate::adapter::{LineKind, LogLine};
 const MOST: usize = 4_000_000;
 /// What a line needs besides its text, so that very short ones have an end too.
 const LINE: usize = 100;
+/// What the steps hold besides, such as the output of commands. Without it a line still says what
+/// was done.
+const MOST_IN_STEPS: usize = 40_000_000;
 /// Lines about what left this computer, which a full log still takes.
 const MOST_SENT_OUT: usize = 2_000;
 
@@ -18,6 +21,7 @@ const SENT_TOO_MUCH: &str = "It sent out more than the log can hold. The rest is
 #[derive(Debug, Clone, Default)]
 pub struct Room {
     taken: usize,
+    in_steps: usize,
     sent_out: usize,
     is_full: bool,
 }
@@ -35,9 +39,17 @@ impl Room {
     pub fn with(lines: usize, bytes: usize, is_full: bool) -> Self {
         Self {
             taken: bytes + lines * LINE,
+            in_steps: 0,
             sent_out: 0,
             is_full,
         }
+    }
+
+    /// Whether so much of what a step holds still has room. A smaller one later can still have.
+    pub fn takes_step(&mut self, bytes: usize) -> bool {
+        let fits = self.in_steps + bytes <= MOST_IN_STEPS;
+        self.in_steps += if fits { bytes } else { 0 };
+        fits
     }
 
     /// `sent` marks a line about something that left this computer.
@@ -63,5 +75,18 @@ impl Room {
             self.taken += size;
             Fits::Yes
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_steps_hold_has_an_end_that_a_small_one_can_still_fit_under() {
+        let mut room = Room::default();
+        let most = [MOST_IN_STEPS - 10, 20, 10, 1].map(|bytes| room.takes_step(bytes));
+        assert_eq!(most, [true, false, true, false]);
+        assert_eq!(room.take("The line itself", false), Fits::Yes);
     }
 }

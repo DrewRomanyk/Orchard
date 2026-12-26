@@ -513,7 +513,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   phase.branch = nasty;
   task.title = nasty;
   task.outcome = nasty;
-  orchard.mock.world.logs.get("t-late-build")!.push({ n: 99, at: new Date().toISOString(), kind: "said", text: nasty });
+  orchard.mock.world.logs.get("t-late-build")!.push({ n: 99, run: 2, at: new Date().toISOString(), kind: "said", text: nasty });
   orchard.mock.world.changes.get("t-late-build")![0]!.path = nasty;
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
@@ -590,8 +590,6 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   const lead = page.getByRole("region", { name: "Project Lead" });
   await expect(lead).toContainText("At work");
   await expect(lead).toContainText("It got 3 questions.");
-  await lead.getByText("The Lead’s log").click();
-  await expect(lead).toContainText("Deleting kept edits is a decision.");
   await lead.getByText("The Lead’s notes").click();
   await expect(lead).toContainText("Drew prefers a stable order over a fast one.");
   await lead.getByRole("button", { name: "Stop the Lead" }).click();

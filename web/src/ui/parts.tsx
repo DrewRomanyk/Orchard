@@ -5,6 +5,7 @@ import type { Check } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
+import { useCopy } from "./copy.ts";
 import { arrive, isUnheard } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
@@ -26,9 +27,9 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * read. `off` is that reason. `about` is the ID of a heading
  * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
- * `change`: that one already says what changed and what the Host refused.
+ * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -43,11 +44,15 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   sending?: string | undefined;
   late?: string | undefined;
   second?: boolean;
+  hush?: boolean;
+  className?: string;
+  button?: RefObject<HTMLButtonElement | null>;
 }) {
   const { online } = useStatus();
   const id = useId();
   const own = useId();
-  const button = useRef<HTMLButtonElement>(null);
+  const mine = useRef<HTMLButtonElement>(null);
+  const button = given ?? mine;
   const moved = useMoved(button);
   // The tap that began too soon after the page had moved the button, and whether the owner reads that.
   const early = useRef(false);
@@ -67,7 +72,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
-      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
+      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground", className)}
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
       // A key that is still held down was meant for whatever had the focus before.
@@ -89,7 +94,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {!second && <Place id={change.place} />}
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
-      {reason ? <span className="hint" id={id}>{reason}</span>
+      {reason ? <span className={hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
         : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
@@ -308,20 +313,6 @@ export function CommandWords({ command }: { command: string[] }) {
       )}
     </>
   );
-}
-
-/** What became of copying. If the browser refuses it, `select` marks the text for the owner's own keys. */
-export function useCopy(select: () => void): [said: string | undefined, copy: (text: string) => Promise<void>] {
-  const [said, say] = useState<string>();
-  return [said, async (text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      say("Copied.");
-    } catch {
-      select();
-      say("It is selected now, so you can copy it yourself.");
-    }
-  }];
 }
 
 /** Something for another program, with a button that copies it. Where a browser does not allow that, the button selects it. */

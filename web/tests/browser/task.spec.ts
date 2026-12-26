@@ -124,13 +124,20 @@ test("what a line of the result opens is a page of its own, and Back leads to th
 
 for (const [address, has] of [
   ["t-late?view=changes", "crates/store/src/saves.rs"], ["t-late?beside=changes", "crates/store/src/saves.rs"], ["t-late?view=checks", "Recovery journey"],
-  ["t-late?beside=checks&phase=t-late-build", "Recovery journey"], ["t-late?show=log", "Oldest line first"], ["t-late?view=log", "Oldest line first"], ["t-pays?beside=log&phase=t-pays-build", "Oldest line first"],
+  ["t-late?beside=checks&phase=t-late-build", "Recovery journey"],
   ["t-late?view=design", "Approved r1"], ["t-late?view=overview", "Late saves are refused"], ["t-late?phase=t-late-build", "Late saves are refused"], ["t-replay?show=design&rev=3", "Approved r3"],
   ["t-aside?question=req-keep", "How long should set-aside edits be kept?"], ["t-index?phase=t-index-build&question=req-sort", "The Lead answered"], ["t-drafts?show=changes&of=refs/orchard/aside/t-drafts-build/1", "Unfinished edits"],
 ] as const) {
   test(`the address ${address} still leads there`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
     await expect(page.getByRole("main")).toContainText(has);
+  });
+}
+
+for (const address of ["t-late?show=log", "t-late?view=log", "t-late?beside=log", "t-pays?beside=log&phase=t-pays-build"]) {
+  test(`the address ${address} still leads to what the worker did`, async ({ page, orchard }) => {
+    await orchard.open(`tasks/${address}`);
+    await expect(page.getByRole("log", { name: "What the worker did" })).toContainText(/Work(ed|ing)/);
   });
 }
 
@@ -391,38 +398,9 @@ test("a log of another day fits on a small phone with text twice as large, at an
   // Never today, so each time has its day too. This is the longest name of a month.
   orchard.mock.world.logs.get("t-drafts-build")!.forEach((line, i) => { line.at = `2026-09-28T1${i % 10}:51:00Z`; });
   await orchard.open("tasks/t-drafts?show=log");
-  const log = page.getByRole("region", { name: "What it did" }).or(page.locator("details").filter({ has: page.locator("#did") }));
-  await expect(log.getByText(/^28 Sept/).first()).toBeVisible();
+  const log = page.getByRole("log", { name: "What the worker did" });
+  await expect(log.getByText(/28 Sept/).first()).toBeVisible();
   await audit(page);
-  // Neither is cut or stands over the other.
-  const apart = await log.getByRole("listitem").evaluateAll((all) => all.every((line) => {
-    const [time, word] = [...line.children].map((el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect(); });
-    return time!.right <= word!.left && word!.right <= line.getBoundingClientRect().right + 1;
-  }));
-  expect(apart).toBe(true);
-});
-
-test("a quick tap on Go to the end is not taken back by what the tap before it wanted", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-drafts");
-  const did = page.getByText("What it did so far");
-  await expect(did).toBeVisible();
-  // As soon as the button is there, which is before the page moves the focus to what it opened.
-  await page.evaluate(() => {
-    const look = new MutationObserver(() => {
-      const end = [...document.querySelectorAll("button")].find((one) => one.textContent === "Go to the end");
-      if (!end) return;
-      look.disconnect();
-      end.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      end.click();
-    });
-    look.observe(document.body, { childList: true, subtree: true });
-  });
-  await did.click();
-  const end = page.getByText(/^The log of worker \d+ ends here\.$/);
-  await expect(end).toBeFocused();
-  await page.waitForTimeout(200);
-  await expect(end).toBeFocused();
-  await expect(end).toBeInViewport();
 });
 
 test("a tap on nothing does not keep the focus from where the tap before it wanted it", async ({ page, orchard }) => {

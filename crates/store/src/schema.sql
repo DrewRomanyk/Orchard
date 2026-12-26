@@ -780,6 +780,12 @@ CREATE TABLE IF NOT EXISTS log_lines (
     -- 1 for what the program in the run's closed room printed. Its kind is 'orchard' then. A kind of
     -- its own would need this whole table anew, only for the check above.
     from_room INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1)),
+    -- 1 if this goes on where the line of kind 'said' before it ended, with nothing between them.
+    goes_on INTEGER NOT NULL DEFAULT 0 CHECK (goes_on IN (0, 1)),
+    -- What the agent's tool did, in the words of the runner's step.rs. `whole` is there if `step`
+    -- leaves out a long text.
+    step TEXT CHECK (json_valid(step)),
+    whole TEXT CHECK (json_valid(whole)),
     PRIMARY KEY (space, phase, n),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;

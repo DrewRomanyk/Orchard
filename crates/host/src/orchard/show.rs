@@ -1237,12 +1237,59 @@ pub fn feedback(given: store::FeedbackView, around: &Around) -> Option<Feedback>
     })
 }
 
+/// `more` says that this is without its long texts.
+pub fn step(json: &str, more: bool) -> Option<AgentStep> {
+    use orchard_runner::{Does, Step, StepState};
+    let step: Step = serde_json::from_str(json).ok()?;
+    let state = |state| match state {
+        StepState::Running => AgentStepState::Running,
+        StepState::Done => AgentStepState::Done,
+        StepState::Failed => AgentStepState::Failed,
+    };
+    let edits = step.edits.into_iter().map(|edit| AgentEdit {
+        path: edit.path,
+        was: edit.was,
+        now: edit.now,
+    });
+    let plan = step.plan.into_iter().map(|todo| AgentTodo {
+        text: todo.text,
+        state: todo.state.map(state),
+    });
+    Some(AgentStep {
+        id: step.id,
+        does: match step.does {
+            Does::Command => AgentDoes::Command,
+            Does::Read => AgentDoes::Read,
+            Does::Edit => AgentDoes::Edit,
+            Does::Search => AgentDoes::Search,
+            Does::Call => AgentDoes::Call,
+            Does::Plan => AgentDoes::Plan,
+            Does::Helper => AgentDoes::Helper,
+            Does::Thought => AgentDoes::Thought,
+            Does::Other => AgentDoes::Other,
+        },
+        state: state(step.state),
+        within: step.within,
+        background: step.background.then_some(true),
+        code: step.code,
+        given: step.given,
+        got: step.got,
+        edits: Some(edits.collect()).filter(|edits: &Vec<_>| !edits.is_empty()),
+        plan: Some(plan.collect()).filter(|plan: &Vec<_>| !plan.is_empty()),
+        cut: step.cut.then_some(true),
+        more: more.then_some(true),
+    })
+}
+
 pub fn log_line(line: store::LogLine) -> LogLine {
     LogLine {
         n: line.n,
+        run: line.generation,
         at: line.at,
         kind: log_kind(line.kind),
         text: line.text,
+        goes_on: line.goes_on.then_some(true),
+        step: line.step.and_then(|json| step(&json, line.more)),
     }
 }
 
@@ -1260,7 +1307,7 @@ fn log_kind(kind: store::LogKind) -> LogKind {
 /// How much of a step the inbox has. The log has all of it.
 const STEP: usize = 200;
 
-fn step(step: &store::Step) -> LatestStep {
+fn latest_step(step: &store::Step) -> LatestStep {
     let mut lines = step.text.lines().map(str::trim);
     let line = lines.find(|line| !line.is_empty()).unwrap_or_default();
     let mut text: String = line.chars().take(STEP).collect();
@@ -1655,7 +1702,9 @@ pub fn inbox(
         .filter(|item| item.kind == InboxKind::Working)
     {
         let phase = item.phase_id.as_ref();
-        item.step = phase.and_then(|phase| known.steps.get(phase)).map(step);
+        item.step = phase
+            .and_then(|phase| known.steps.get(phase))
+            .map(latest_step);
     }
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
         let Some(task) = tasks.clone().find(|task| task.id == given.task) else {
@@ -2273,7 +2322,7 @@ mod tests {
     #[test]
     fn a_step_is_the_first_line_of_what_was_said() {
         let of = |text: &str| {
-            step(&store::Step {
+            latest_step(&store::Step {
                 kind: store::LogKind::Said,
                 text: text.into(),
                 at: String::new(),

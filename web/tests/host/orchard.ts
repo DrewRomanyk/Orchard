@@ -72,7 +72,7 @@ function empty(): { dir: string; repo: string } {
 }
 
 /** The Host as it runs, without the proxy. `dir` is the folder of this test, and a demo makes its own in there. */
-interface Real { url: string; dir: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
+export interface Real { url: string; dir: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
 
 export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
   /** Signs in and opens an address such as `tasks/t-late`. */

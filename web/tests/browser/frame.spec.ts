@@ -4,7 +4,7 @@ import { audit, expect, needsYou, newThings, sidebar, standing, test } from "./o
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
 const panel = (page: Page) => page.getByRole("complementary", { name: "The Lead" });
-const field = (page: Page) => page.getByLabel("Give the Lead work, or ask it something");
+const field = (page: Page) => page.getByRole("textbox", { name: "Write to the Lead" });
 const BESIDE = "projects/prj-orchard?panel=lead.prj-orchard";
 const wide = (page: Page) => panel(page).evaluate((it) => Math.round(it.getBoundingClientRect().width));
 

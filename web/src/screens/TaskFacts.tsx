@@ -11,7 +11,7 @@ import { accountName, count, list, modelWord, runWord, short, steeredSays } from
 import { InWords } from "./Asks.tsx";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { OWN_LOGINS } from "./Log.tsx";
+import { OWN_LOGINS } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { OthersWait, useOthers, WaitList } from "./Waits.tsx";
 

@@ -639,6 +639,11 @@ impl Orchard {
         Ok(lines.into_iter().map(show::log_line).collect())
     }
 
+    async fn step_of(&self, phase: &str, n: i64) -> Reply<AgentStep> {
+        let step = self.store.whole_step(SPACE, phase, n).await?;
+        (step.and_then(|step| show::step(&step, false))).ok_or_else(|| nothing_here("step"))
+    }
+
     pub(super) async fn compare(
         &self,
         copy: orchard_runner::Project,
@@ -963,6 +968,11 @@ impl OwnerDesk for Orchard {
         self.log_of(phase, part).await
     }
 
+    async fn phase_step(&self, phase: &str, n: i64) -> Reply<AgentStep> {
+        self.task_of(phase).await?;
+        self.step_of(phase, n).await
+    }
+
     async fn changes(&self, phase: &str, of: &str) -> Reply<Changes> {
         let task = self.task_view(&self.task_of(phase).await?).await?;
         // Only what this phase made can be looked at, whatever else is in Orchard's copy.
@@ -1005,6 +1015,10 @@ impl OwnerDesk for Orchard {
 
     async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.log_of(&self.lead_phase(project).await?, part).await
+    }
+
+    async fn lead_step(&self, project: &str, n: i64) -> Reply<AgentStep> {
+        self.step_of(&self.lead_phase(project).await?, n).await
     }
 
     async fn lead_talk(&self, project: &str, part: LogPart) -> Reply<Vec<LeadMessage>> {
@@ -2172,6 +2186,11 @@ impl OwnerDesk for Orchard {
 
     async fn thread_log(&self, thread: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.log_in(thread, part).await
+    }
+
+    async fn thread_step(&self, thread: &str, n: i64) -> Reply<AgentStep> {
+        self.step_of(&self.thread_view(thread).await?.phase, n)
+            .await
     }
 
     async fn start_thread(&self, owner: &str, start: StartThread) -> Reply<Thread> {

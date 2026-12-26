@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary } from "../../src/api/types.ts";
-import { needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
+import { answersIn, needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
 import { tellEnd, Teller, type Board } from "../../src/ui/teller.ts";
 
 const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem => ({
@@ -219,4 +219,12 @@ test("after signing out, or while the owner looks, nothing is left on show and n
     await tellEnd(browser.board, async () => seen, byItself);
     assert.equal(browser.shown.size, 0);
   }
+});
+
+test("a new answer makes itself heard with the owner's own words, and one that was read or put away does not", () => {
+  const thread = (more: object) => ({ id: "h1", begins: "Why is it slow?", newest: 4, unread: true, ...more }) as never;
+  const needs = answersIn([thread({}), thread({ unread: false }), thread({ away: "2026-12-25T10:00:00Z" })]);
+  assert.equal(needs.length, 1);
+  assert.deepEqual(noticeOf(needs, "all"), { title: "New answer", body: "Why is it slow?", to: "#/threads/h1" });
+  assert.equal(noticeOf(needs, "bare")!.body, "There is a new answer");
 });

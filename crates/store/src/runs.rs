@@ -101,6 +101,31 @@ impl LogKind {
     }
 }
 
+/// A line for a phase's log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewLine {
+    pub kind: LogKind,
+    pub text: String,
+    /// It goes on where the line of kind `Said` before it ended, with nothing between them.
+    pub goes_on: bool,
+    /// What the agent's tool did, as JSON. The store does not read it.
+    pub step: Option<String>,
+    /// The same with its long texts, if `step` leaves some out.
+    pub whole: Option<String>,
+}
+
+impl From<(LogKind, &str)> for NewLine {
+    fn from((kind, text): (LogKind, &str)) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            goes_on: false,
+            step: None,
+            whole: None,
+        }
+    }
+}
+
 impl Store {
     /// Whoever is signed in to the tool as it starts, see [`crate::ByItself::signed_in`].
     pub async fn runs_for(&self, worker: &Worker, signed_in: &str) -> Result<()> {
@@ -213,6 +238,12 @@ impl Store {
     /// Add lines to a phase's log and return the number of the last one. A worker that ended can
     /// still have output on its way.
     pub async fn log(&self, worker: &Worker, lines: &[(LogKind, &str)]) -> Result<i64> {
+        let lines: Vec<_> = lines.iter().map(|line| (*line).into()).collect();
+        self.log_steps(worker, &lines).await
+    }
+
+    /// The same for lines that can say what the agent's tool did.
+    pub async fn log_steps(&self, worker: &Worker, lines: &[NewLine]) -> Result<i64> {
         let mut tx = self.write().await?;
         let n = add_lines(&mut tx, worker, lines).await?;
         tx.commit().await?;
@@ -241,19 +272,33 @@ impl Store {
 pub(crate) async fn add_lines(
     tx: &mut SqliteConnection,
     worker: &Worker,
-    lines: &[(LogKind, &str)],
+    lines: &[NewLine],
 ) -> Result<i64> {
-    let shown = lines.iter().map(|(kind, text)| {
-        let shown = first(text, LOG_BYTES);
-        let cut = if shown.len() < text.len() { "…" } else { "" };
-        let from_room = i64::from(*kind == LogKind::Room);
-        (kind.name(), format!("{shown}{cut}"), from_room)
+    let shown = lines.iter().map(|line| {
+        let shown = first(&line.text, LOG_BYTES);
+        let cut = if shown.len() < line.text.len() {
+            "…"
+        } else {
+            ""
+        };
+        let from_room = i64::from(line.kind == LogKind::Room);
+        let text = format!("{shown}{cut}");
+        let goes_on = i64::from(line.goes_on);
+        (
+            line.kind.name(),
+            text,
+            from_room,
+            goes_on,
+            &line.step,
+            &line.whole,
+        )
     });
     // One statement for all of them, because everybody else who writes waits for it.
     sqlx::query(
-        "INSERT INTO log_lines(space,phase,n,generation,kind,text,from_room)
+        "INSERT INTO log_lines(space,phase,n,generation,kind,text,from_room,goes_on,step,whole)
         SELECT ?1,?2,l.key+1+(SELECT coalesce(max(n),0) FROM log_lines WHERE space=?1 AND phase=?2),
-            ?3,l.value->>0,l.value->>1,l.value->>2 FROM json_each(?4) l ORDER BY l.key",
+            ?3,l.value->>0,l.value->>1,l.value->>2,l.value->>3,l.value->>4,l.value->>5
+        FROM json_each(?4) l ORDER BY l.key",
     )
     .bind(&worker.space)
     .bind(&worker.phase)

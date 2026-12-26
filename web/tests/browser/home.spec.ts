@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
+import type { Proposal } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";
 import { audit, expect, needsYou, sidebar, test } from "./orchard.ts";
 
@@ -14,6 +15,19 @@ const menu = async (page: Page, button: RegExp | string, item: RegExp | string) 
 };
 /** The last question that is with the owner in the story, and the only one that is short. */
 const REPLAY = "Question: Replay an approval after a restart";
+/** The Lead's list with nothing in it that needs more words than its titles. The second one takes the place of the first. */
+function plainTasks(mock: Mock, ...titles: string[]): Proposal {
+  const [first] = newTasks(mock.world.projects[0]!, mock.world.packs[0]!).tasks;
+  const { starts: _, ...line } = first!;
+  return mock.proposes({ tasks: titles.map((title) => ({ ...line, key: title, title, approves: false })) });
+}
+/** Taps a row's button in the same moment in which the row shows `words`. A key is never too early for the button. */
+const tapAsSoonAs = (page: Page, words: string, button: string) => page.waitForFunction(([words, button]) => {
+  const row = [...document.querySelectorAll('[aria-label="Needs you"] tbody tr')].find((one) => one.textContent!.includes(words!));
+  const found = [...row?.querySelectorAll("button") ?? []].find((one) => one.textContent === button);
+  found?.click();
+  return found !== undefined;
+}, [words, button], { polling: "raf" });
 /** A result with nothing to add to it. */
 function plain(mock: Mock): void {
   const [phase] = mock.phase("t-late-build");
@@ -54,13 +68,15 @@ test("a short question is answered in its row, which stays where it is and says 
   await orchard.open();
   const question = row(page, REPLAY);
   await expect(question).toContainText("Should the journey also stop between the receipt and the message?");
-  await expect(question).toContainText("The journey takes a little longer and covers the last gap.");
+  // All that it rests on stands there, and none of it is cut.
+  for (const words of ["“The design names five points. The code has a sixth, between the receipt and the message.”", "Yes, stop there too: The journey takes a little longer", "No, five are enough: The sixth point stays untested", "If nobody answers: “The phase waits. Nothing is lost.”"]) await expect(question).toContainText(words);
+  await expect(question.getByRole("button", { name: "No, five are enough" })).toHaveAccessibleDescription(REPLAY);
   // The suggested one is the first.
   await expect(question.getByRole("button")).toHaveText(["Yes, stop there too, suggested", "No, five are enough"]);
   const before = await titles(needs(page));
   await question.getByRole("button", { name: "No, five are enough" }).click();
   await expect(question).toContainText("DecidedQuestion");
-  await expect(question.getByRole("status")).toHaveText("No, five are enough");
+  await expect(question.getByRole("status")).toHaveText("“No, five are enough”");
   await expect(question.getByRole("button")).toHaveCount(0);
   await expect(question.getByRole("link")).toBeFocused();
   expect((await titles(needs(page))).slice(0, before.length)).toEqual(before);
@@ -87,6 +103,65 @@ test("if the question changes under the finger nothing is sent for the new words
   expect(orchard.sent()).toHaveLength(1);
 });
 
+test("a question with more to read than fits is only opened, and a suggestion that is none of the answers keeps its own words", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-point");
+  request.recommendation = "No strong opinion";
+  await orchard.open();
+  const question = row(page, REPLAY);
+  await expect(question).toContainText("The worker suggests: “No strong opinion”");
+  await expect(question.getByRole("button")).toHaveText(["Yes, stop there too", "No, five are enough"]);
+  request.situation = "The code has a sixth point. ".repeat(12);
+  orchard.mock.changed();
+  await expect(question.getByRole("button")).toHaveCount(0);
+  await question.getByRole("link").click();
+  await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
+});
+
+test("what takes the place of a list, a result or a question is not decided by a tap that was meant for the one before", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  plain(mock);
+  plainTasks(mock, "Ring by day");
+  await orchard.open();
+  await expect(row(page, "Ring by day").getByRole("button", { name: "Accept it" })).toBeEnabled();
+  plainTasks(mock, "Ring by night");
+  await tapAsSoonAs(page, "Ring by night", "Accept it");
+  await expect(row(page, "Ring by night")).toContainText("Changed while you were here: the list.");
+
+  await expect(row(page, "Late saves are refused").getByRole("button", { name: "Accept" })).toBeEnabled();
+  const [phase] = mock.phase("t-late-build");
+  Object.assign(phase.result!, { id: "another", summary: "Late saves are kept aside.", at: new Date().toISOString() });
+  mock.changed();
+  await tapAsSoonAs(page, "Late saves are kept aside.", "Accept");
+  await expect(row(page, "Late saves are kept aside.")).toContainText("Changed while you were here: the result.");
+
+  await expect(row(page, REPLAY).getByRole("button").first()).toBeEnabled();
+  const [request, task] = mock.request("req-point");
+  task.requests = [{ ...structuredClone(request), id: "req-new", ask: "Is five enough?", askedAt: new Date().toISOString() }];
+  mock.changed();
+  await tapAsSoonAs(page, "Is five enough?", "No, five are enough");
+  await expect(row(page, "Is five enough?")).toContainText("Changed while you were here: the words of the question.");
+  // The list and the inbox arrive one after the other, and the row says it after both.
+  for (const words of ["Ring by night", "Late saves are kept aside."]) await expect(row(page, words)).toContainText("Changed while you were here");
+  expect(orchard.sent()).toEqual([]);
+
+  // Whoever has read the change decides about the new one.
+  await row(page, "Is five enough?").getByRole("button", { name: "I read what changed" }).click();
+  await row(page, "Is five enough?").getByRole("button", { name: "No, five are enough" }).click();
+  await expect(row(page, REPLAY).getByRole("status")).toHaveText("“No, five are enough”");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/requests/req-new/answer"]);
+});
+
+test("a decided row hides no new decision about the same thing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  plainTasks(mock, "Ring by day");
+  await orchard.open();
+  await row(page, "Ring by day").getByRole("button", { name: "Accept it" }).click();
+  await expect(row(page, "1 task created")).toBeVisible();
+  plainTasks(mock, "Ring by night");
+  await expect(row(page, "Ring by night").getByRole("button", { name: "Accept it" })).toBeVisible();
+  await expect(row(page, "1 task created")).toBeVisible();
+});
+
 test("a result with all checks passed is accepted in its row, and any other one is only opened", async ({ page, orchard }) => {
   await orchard.open();
   const result = row(page, "Refuse late saves");
@@ -94,7 +169,17 @@ test("a result with all checks passed is accepted in its row, and any other one 
   await expect(result.getByRole("button")).toHaveCount(0);
   plain(orchard.mock);
   await expect(result).toContainText(/All \d checks passed/);
-  await result.getByRole("button", { name: "Accept" }).click();
+  const accept = result.getByRole("button", { name: "Accept" });
+  await expect(accept).toHaveAccessibleDescription(/^Result: Refuse late saves/);
+  const { result: its } = orchard.mock.phase("t-late-build")[0];
+  const { summary } = its!;
+  its!.summary = `${"Late saves are refused. ".repeat(14)}Nobody tried a full disk.`;
+  orchard.mock.changed();
+  await expect(accept).toHaveCount(0);
+  // The same words are here again, and nothing could be tapped in between.
+  its!.summary = summary;
+  orchard.mock.changed();
+  await accept.click();
   await expect(result.getByRole("status")).toHaveText("Accepted");
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/phases/t-late-build/result", body: expect.objectContaining({ decision: "accept", commit: "a41f09c2be70" }) })]);
 });
@@ -111,8 +196,12 @@ test("a list that approves no design is accepted in its row", async ({ page, orc
     task.approves = false;
     delete task.starts;
   }
+  Object.assign(all.tasks[1]!, { priority: "normal", initiativeId: undefined });
+  all.tasks[2]!.priority = "urgent";
   // Read anew: a list that changed on screen has to be read before it can be accepted.
   await page.reload();
+  await expect(list.getByRole("listitem")).toHaveText(["“Write a month as CSV”", "“Name the kept edits in the export”", "“Export button”Urgent priority"]);
+  await audit(page);
   await list.getByRole("button", { name: "Accept all 3" }).click();
   await expect(list.getByRole("status")).toHaveText("3 tasks created");
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/projects/prj-orchard/proposals/accept", body: expect.objectContaining({ proposal: 4, starts: [] }) })]);
@@ -166,7 +255,11 @@ test("the field sends what should be done to the Lead of the chosen project and 
   await orchard.open();
   const field = page.getByLabel("What should be done?");
   await expect(page.locator("h1")).toBeFocused();
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+  // Before there is something to send, the button leads into the field.
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(field).toBeFocused();
+  expect(orchard.sent()).toEqual([]);
+  await audit(page);
   await field.fill("Ring only by day");
   await page.getByLabel("Project", { exact: true }).selectOption({ label: "Engineering pack" });
   await expect(field).toHaveValue("Ring only by day");
@@ -190,7 +283,7 @@ test("what is being worked on says what happens right now", async ({ page, orcha
   await expect(mine).toContainText("Runs pnpm test");
   orchard.mock.home.steps.set("t-pays-review", { kind: "said", text: "I look at the last screen", at: new Date().toISOString() });
   orchard.mock.changed();
-  await expect(mine).toContainText("I look at the last screen");
+  await expect(mine).toContainText("Claude Code: “I look at the last screen”");
   await expect(work.getByRole("row").filter({ hasText: "Name branches the same way" })).toContainText("The Lead looks at its question");
 });
 
@@ -243,7 +336,10 @@ test("all that is left is fine with one tap, and what cannot be corrected says w
   await expect(page.getByRole("button", { name: "Correct…" })).toHaveCount(0);
   await page.keyboard.press("c");
   await expect(page.getByLabel("What is right?")).toHaveCount(0);
-  await page.getByRole("button", { name: "All fine" }).click();
+  // The tap takes no answer that is not named here.
+  await expect(page.locator("h1")).toHaveText("Question 2?");
+  await expect(page.getByRole("region", { name: "Also answered" }).getByRole("listitem")).toHaveText(["Question 3?", /^[^?]+\?$/]);
+  await page.getByRole("button", { name: "Mark all 3 as fine" }).click();
   await expect(page.locator("h1")).toHaveText("That was all");
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/inbox/looked-at", body: expect.objectContaining({ questions: expect.arrayContaining(["req-sort", "req-b", "req-c"]) }) })]);
 });

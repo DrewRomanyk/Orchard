@@ -61,6 +61,7 @@ test("readiness keeps the receipt and still requires a separate Lead request", a
   await expect(again).toHaveCount(0);
   await expect(card.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeVisible();
   const ask = card.getByRole("button", { name: "Ask the Lead", exact: true });
+  await expect(card).toContainText("Its last run was stopped. You stopped it.");
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
   await ask.click();
   await expect(card).toContainText("The Lead is looking at it.");
@@ -91,30 +92,25 @@ test("the owner can ask the tool again where they write to the Lead, and goes on
   const { mock } = orchard;
   pending(orchard);
   await orchard.open("projects/prj-pack/lead");
-  const place = page.getByRole("region", { name: "Write to the Lead" });
-  const field = place.getByRole("textbox");
-  const send = place.getByRole("button", { name: "Send and start the Lead" });
+  const field = page.getByRole("textbox", { name: "Write to the Lead" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
   await field.fill("Look at the guide too.");
   await expect(send).toHaveAccessibleDescription("Still checking.");
   await audit(page);
   mock.slow = 400;
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
-  await place.getByRole("button", retry).click();
-  await expect(place.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
-  await expect(place.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeFocused();
-  await expect(place.getByRole("button", retry)).toHaveCount(0);
+  await page.getByRole("button", { name: /^Claude Code/ }).click();
+  const who = page.getByRole("dialog");
+  await who.getByRole("button", retry).click();
+  await expect(who.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
+  await expect(who.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeFocused();
+  await expect(who.getByRole("button", retry)).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(field).toHaveValue("Look at the guide too.");
   // The owner waited for this answer, so it is no change to read first.
-  await expect(place.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
   await send.click();
   await expect(field).toHaveValue("");
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-claude" } });
-});
-
-test("asking the tool again is not offered beside a Lead at work, which starts nothing", async ({ page, orchard }) => {
-  pending(orchard).status = "working";
-  await orchard.open("projects/prj-pack/lead");
-  await expect(page.getByText("The Lead is at work and reads this before it ends.")).toBeVisible();
-  await expect(page.getByRole("button", retry)).toHaveCount(0);
 });

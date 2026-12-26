@@ -225,6 +225,56 @@ export type Agent = {
   asks?: Asks,
 };
 
+/**
+ * - `call`: a tool of an MCP server, also Orchard's own.
+ * - `helper`: another agent that this one started.
+ * - `thought`: what it wrote down for itself.
+ * - `other`: Orchard does not know this tool. `given` and `got` are all there is.
+ */
+export type AgentDoes = "command" | "read" | "edit" | "search" | "call" | "plan" | "helper" | "thought" | "other";
+
+/** Without `was` and `now` the tool only named the file. */
+export type AgentEdit = {
+  path: string,
+  was?: string,
+  now?: string,
+};
+
+/**
+ * What an agent's tool did, in the same words for every tool. Several lines of a run can be about
+ * one step. The last one says how it stands, and what it leaves out holds as an earlier one said
+ * it.
+ */
+export type AgentStep = {
+  id: string,
+  does: AgentDoes,
+  state: AgentStepState,
+  /** The step of the helper that did it. */
+  within?: string,
+  /** The agent goes on meanwhile. */
+  background?: boolean,
+  /** What a command ended with. */
+  code?: number,
+  /** All that the tool was given, as it came. */
+  given?: string,
+  /** All that came back, as it came. */
+  got?: string,
+  edits?: Array<AgentEdit>,
+  plan?: Array<AgentTodo>,
+  /** Some of it was too much to keep. */
+  cut?: boolean,
+  /** Some of it is too long for a list. The line's own address has it. */
+  more?: boolean,
+};
+
+export type AgentStepState = "running" | "done" | "failed";
+
+/** Without a `state` it has not begun. */
+export type AgentTodo = {
+  text: string,
+  state?: AgentStepState,
+};
+
 export type AgreeToKind = {
   requestId: string,
   /** `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`. */
@@ -2030,9 +2080,14 @@ export type LogKind = "said" | "ran" | "edited" | "orchard" | "room" | "problem"
 
 export type LogLine = {
   n: number,
+  /** The number of the run that it belongs to. */
+  run: number,
   at: string,
   kind: LogKind,
   text: string,
+  /** It goes on where the line of kind `said` before it ended, with nothing between them. */
+  goesOn?: boolean,
+  step?: AgentStep,
 };
 
 export type LookAgain = {
@@ -4631,6 +4686,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   Agent: { asks: "Asks" },
+  AgentDoes: ["command", "read", "edit", "search", "call", "plan", "helper", "thought", "other"],
+  AgentStep: { does: "AgentDoes", state: "AgentStepState", edits: "AgentEdit", plan: "AgentTodo" },
+  AgentStepState: ["running", "done", "failed"],
+  AgentTodo: { state: "AgentStepState" },
   Answer: { continues: "Continues" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
@@ -4723,7 +4782,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LineStart: { kind: "AccountKind", asks: "Asks" },
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
-  LogLine: { kind: "LogKind" },
+  LogLine: { kind: "LogKind", step: "AgentStep" },
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
   Message: { kind: "MessageKind" },

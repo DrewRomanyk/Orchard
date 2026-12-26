@@ -1,5 +1,7 @@
-import { memo, useId, type ReactNode } from "react";
+import { memo, useId, useRef, type ReactNode } from "react";
 import { cn } from "cn";
+import { Button } from "../components/button.tsx";
+import { useCopy } from "../ui/copy.ts";
 import { blocks, inline, inName, pieces, plain, type Piece } from "./inert.ts";
 
 function Marks({ text, of = pieces }: { text: string; of?: (text: string) => Piece[] }): ReactNode {
@@ -62,8 +64,29 @@ export function Prose({ text }: { text: string }): ReactNode {
   );
 }
 
-/** A design, a note or what a worker wrote. Headings start below the page's own, so the outline stays in order. */
-export const Doc = memo(function Doc({ text, top }: { text: string; top: 2 | 3 | 4 | 5 }) {
+/** Code as it was written, with what stood behind its fence, such as the name of a file. */
+export function Code({ text, label }: { text: string; label?: string | undefined }) {
+  const box = useRef<HTMLPreElement>(null);
+  const [said, copy] = useCopy(() => { if (box.current) getSelection()?.selectAllChildren(box.current); });
+  return (
+    <div className="overflow-clip rounded-md border border-border bg-muted">
+      <div className="flex min-h-8 items-center gap-2 border-b border-border pl-3 font-mono text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1">{label && <Inert text={label} />}</span>
+        <span role="status" className="font-sans">{said}</span>
+        <Button variant="ghost" size="sm" className="font-sans font-normal" onClick={() => void copy(text)}>Copy</Button>
+      </div>
+      <pre ref={box} className="overflow-x-auto rounded-none border-0 bg-transparent"><Inert text={text} /></pre>
+    </div>
+  );
+}
+
+export const TABLE = "w-full border-collapse text-left text-sm [&_td]:border-t [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_th]:bg-hover [&_th]:px-3 [&_th]:py-2 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground";
+
+/**
+ * A design, a note or what an agent wrote. Headings start below the page's own, so the outline stays in order. `card`
+ * can draw a block of code in another way.
+ */
+export const Doc = memo(function Doc({ text, top, card }: { text: string; top: 2 | 3 | 4 | 5; card?: (text: string) => ReactNode }) {
   const all = blocks(text);
   const highest = all.reduce((least, b) => (b.kind === "heading" ? Math.min(least, b.level) : least), 9);
   let previous = top - 1;
@@ -75,7 +98,17 @@ export const Doc = memo(function Doc({ text, top }: { text: string; top: 2 | 3 |
           const Tag = `h${previous}` as "h2";
           return <Tag key={i}><Prose text={b.text} /></Tag>;
         }
-        if (b.kind === "code") return <pre key={i}>{b.label && <b className="label"><Inert text={b.label} />{"\n"}</b>}<Inert text={b.text} /></pre>;
+        if (b.kind === "code") return <div key={i}>{card?.(b.text) ?? <Code text={b.text} label={b.label} />}</div>;
+        if (b.kind === "table") {
+          return (
+            <div key={i} className="overflow-x-auto rounded-md border border-border">
+              <table className={TABLE}>
+                <thead><tr>{b.head.map((cell, n) => <th key={n} scope="col"><Prose text={cell} /></th>)}</tr></thead>
+                <tbody>{b.rows.map((row, n) => <tr key={n}>{row.map((cell, m) => <td key={m}><Prose text={cell} /></td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          );
+        }
         if (b.kind === "quote") return <blockquote key={i}><Prose text={b.text} /></blockquote>;
         if (b.kind === "paragraph") return <p key={i}><Prose text={b.text} /></p>;
         const List = b.ordered ? "ol" : "ul";

@@ -27,6 +27,7 @@ function Through({ answered }: { answered: InboxItem[] }) {
   const [at, go] = useState(0);
   const [correcting, correct] = useState<string>();
   const item = all[at];
+  const others = all.slice(at + 1);
   const left = all.slice(at).flatMap(({ requestId }) => requestId ?? []);
   const step = (to: number) => {
     if (to < 0 || to > all.length) return;
@@ -65,7 +66,13 @@ function Through({ answered }: { answered: InboxItem[] }) {
       <One key={`one ${item.id}`} item={item} correcting={correcting === item.id} correct={(on) => correct(on ? item.id : undefined)} next={() => step(at + 1)}>
         <div id="fine"><Fine look="go" title="F" questions={left.slice(0, 1)} done={() => go((now) => (now === at ? at + 1 : now))}>Fine</Fine></div>
       </One>
-      {left.length > 1 && correcting !== item.id && <div className="pt-6"><Fine key={item.id} questions={left} done={() => go(all.length)}>All fine</Fine></div>}
+      {others.length > 0 && correcting !== item.id && (
+        <section aria-labelledby="others" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 pt-8 text-sm">
+          <h2 id="others" className="text-sm font-semibold text-muted-foreground">Also answered</h2>
+          <ul className="oneline w-full list-none divide-y divide-border border-y border-border pl-0!">{others.map(({ id, title }) => <li key={id} className="py-1.5"><Inert text={title} /></li>)}</ul>
+          <Fine key={item.id} questions={left} done={() => go(all.length)}>{`Mark all ${left.length} as fine`}</Fine>
+        </section>
+      )}
     </div>
   );
 }

@@ -106,22 +106,17 @@ test("an answer without an option shows its words, on the question and among the
   await expect(page.locator("#a-req-sort")).toContainText("None of the options. “Newest first, always.”");
 });
 
-test("a long log opens at its end, and goes back on request", async ({ page, orchard }) => {
+test("a long log opens at its beginning, loads what is older by itself, and draws only what is near the screen", async ({ page, orchard }) => {
   const at = "2026-12-22T09:00:00Z";
-  orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 1301 }, (_, i) => ({ n: i + 1, at, kind: "said" as const, text: `Line ${i + 1}.` })));
+  orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 1301 }, (_, i) => ({ n: i + 1, run: 1, at, kind: "said" as const, text: `Line ${i + 1}.` })));
   await orchard.open("tasks/t-drafts");
   await page.getByText("What it did so far").click();
-  const log = page.getByRole("main");
-  await expect(log.getByText("Line 1301.", { exact: true })).toBeAttached();
-  await log.getByRole("button", { name: "Show 500 of 1001 earlier lines" }).click();
-  await expect(log.getByText("Line 502.", { exact: true })).toBeAttached();
-  await log.getByRole("button", { name: "Show 500 of 501 earlier lines" }).click();
-  await log.getByRole("button", { name: "Show 1 earlier line" }).click();
-  const lines = log.getByRole("listitem").filter({ hasText: /Line \d+\./ });
-  await expect(lines).toHaveCount(1301);
-  await expect(lines.first()).toContainText("Line 1.");
-  await log.getByRole("button", { name: "Go to the end" }).click();
-  await expect(log.getByText("The log of worker 1 ends here.")).toBeInViewport();
+  const log = page.getByRole("log", { name: "What the worker did" });
+  await expect(log.getByText("Line 1.", { exact: true })).toBeAttached();
+  await expect(log.getByText(/^Worked/)).toBeVisible();
+  expect(await log.locator("[data-row]").count()).toBeLessThan(400);
+  await page.getByRole("button", { name: "Latest" }).click();
+  await expect(log.getByText("Line 1301.", { exact: true })).toBeInViewport();
 });
 
 test("a folder that was kept is named before a new worker starts", async ({ page, orchard }) => {

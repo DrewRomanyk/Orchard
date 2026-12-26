@@ -45,6 +45,13 @@ const found = <T>(value: T | undefined): T => {
 };
 
 /** Stands in for the Host while the page is developed and tested. Everything is in memory. */
+/** A list leaves out the texts of a step that are long, and says so. */
+function inList(line: T.LogLine): T.LogLine {
+  const { given = "", got = "", ...step } = line.step ?? { given: "", got: "" };
+  if (!line.step || given.length + got.length <= 2000) return line;
+  return { ...line, step: { ...step, more: true } as T.AgentStep };
+}
+
 export class Mock {
   world: World;
   code = "orchard-demo";
@@ -432,8 +439,15 @@ export class Mock {
 
   #log(key: string, kind: T.LogLine["kind"], text: string): void {
     const lines = this.world.logs.get(key) ?? [];
-    lines.push({ n: (lines.at(-1)?.n ?? 0) + 1, at: iso(), kind, text });
+    lines.push({ n: (lines.at(-1)?.n ?? 0) + 1, run: this.#runOf(key), at: iso(), kind, text });
     this.world.logs.set(key, lines);
+  }
+
+  #runOf(key: string): number {
+    const { tasks, projects } = this.world;
+    const run = key.startsWith("lead ") ? projects.find(({ id }) => key === `lead ${id}`)?.lead?.run
+      : this.threads.get(key)?.run ?? tasks.flatMap(({ phaseDetails }) => phaseDetails).find(({ id }) => id === key)?.run;
+    return run?.generation ?? 1;
   }
 
   #deliver(task: T.Task, phaseId: string, kind: T.Message["kind"], text: string): void {
@@ -816,11 +830,13 @@ export class Mock {
   #read(path: string[], query: URLSearchParams): unknown {
     const [kind, id = "", part, more] = path;
     const w = this.world;
-    const lines = (key: string) => {
+    /** `n` is what stands behind the log's address: one line of it, with all texts of its step. */
+    const lines = (key: string, n: string | undefined) => {
       const all = w.logs.get(key) ?? [];
+      if (n !== undefined) return found(all.find((l) => l.n === Number(n))?.step);
       const after = query.get("after");
-      if (after !== null) return all.filter((l) => l.n > Number(after)).slice(0, LOG_PAGE);
-      return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
+      if (after !== null) return all.filter((l) => l.n > Number(after)).slice(0, LOG_PAGE).map(inList);
+      return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE).map(inList);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "inbox") return this.#inbox();
@@ -840,7 +856,7 @@ export class Mock {
     if (kind === "threads") {
       if (!id) return this.threads.list();
       const { talk } = this.thread(id);
-      if (part === "log") return lines(id);
+      if (part === "log") return lines(id, more);
       if (part === "messages") return talk.filter((one) => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
       if (!part) return this.threads.shown(id);
     }
@@ -857,7 +873,7 @@ export class Mock {
       if (part === "rules") return this.artifacts.rules(id);
       if (part === "may-create") return this.#mayCreate(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
-      if (part === "lead" && more === "log") return lines(`lead ${id}`);
+      if (part === "lead" && more === "log") return lines(`lead ${id}`, path[4]);
       if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies T.Changes;
     }
@@ -873,7 +889,7 @@ export class Mock {
     }
     if (kind === "phases") {
       const [phase] = this.phase(id);
-      if (part === "log") return lines(id);
+      if (part === "log") return lines(id, more);
       if (part === "changes") return this.#changes(phase, query.get("of"));
       if (part === "newer-base") {
         if (query.get("of") !== phase.newerBase || Number(query.get("save")) !== (phase.save?.number ?? 0)) throw outdated("The base branch or the work has something newer now. Look again.");

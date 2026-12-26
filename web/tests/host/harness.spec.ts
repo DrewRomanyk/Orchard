@@ -76,15 +76,19 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await expect(other.locator("#main")).toBeVisible();
   await other.goto(`${orchard.url}#/threads/new`);
   await other.getByLabel("What do you want to think over?").fill("Why is it slow?");
+  await other.getByRole("button", { name: "Choose who answers" }).click();
   await other.getByRole("radio", { name: /Stand-in/ }).check();
-  await other.getByRole("button", { name: "Send and start" }).click();
+  await other.keyboard.press("Escape");
+  await other.getByRole("button", { name: "Send", exact: true }).click();
   const row = page.getByRole("main").getByRole("link", { name: "Why is it slow?" });
   await expect(row).toBeVisible({ timeout: 5_000 });
-  await expect(other.getByText("Not at work. Last on Stand-in.")).toBeVisible();
+  await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
+  await expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0);
 
   const again = page.waitForRequest((request) => request.url().endsWith("/api/events"));
   orchard.dropStreams();
   await again;
-  await other.getByRole("button", { name: "Put away" }).click();
+  await other.getByRole("button", { name: "More about this thread" }).click();
+  await other.getByRole("menuitem", { name: "Put away" }).click();
   await expect(row).toHaveCount(0, { timeout: 5_000 });
 });

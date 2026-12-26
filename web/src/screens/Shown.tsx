@@ -12,7 +12,8 @@ import { useChange, useRead } from "../ui/use.ts";
 import { checkWord, isRunning, short } from "../ui/words.ts";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
-import { Log } from "./Log.tsx";
+import { Conversation } from "../talk/Conversation.tsx";
+import { useAccounts } from "./Limit.tsx";
 import type { TaskView } from "./Task.tsx";
 
 // What a phase made, each on a page of its own: its changes, its checks and its log.
@@ -186,14 +187,14 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
   );
 }
 
+/** What an agent with the owner's own logins did outside of Orchard stands in no log. */
+export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know all that it did.";
+
 export function PhaseLog({ phase }: { phase: Phase }): ReactNode {
-  const run = phase.run!;
   return (
     <>
-      <p className="font-sans text-base text-muted-foreground">
-        Oldest line first. Worker {run.generation} started <When at={run.startedAt} />.
-      </p>
-      <Log path={paths.read.log(phase.id)} run={run} />
+      {phase.run?.ownLogins && <p className="text-sm text-muted-foreground">{OWN_LOGINS}</p>}
+      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run }} accounts={useAccounts().value} opened />
     </>
   );
 }

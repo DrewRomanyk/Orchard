@@ -16,7 +16,13 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
     await page.goto(`${orchard.url}#/${address}`);
     await expect(page.locator("#main h1")).toBeVisible();
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), address).toBeLessThanOrEqual(0);
+    const over = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(await over(), address).toBeLessThanOrEqual(0);
+    await page.evaluate(() => {
+      const [sheet] = document.styleSheets;
+      if (![...sheet!.cssRules].some(({ cssText }) => cssText.includes("Verdana"))) sheet!.insertRule("* { font-family: Verdana, 'DejaVu Sans' !important }", sheet!.cssRules.length);
+    });
+    expect(await over(), `${address}, with the wide letters of Linux`).toBeLessThanOrEqual(0);
   }
   const bar = page.locator("header[data-frame]");
   await expect(bar.getByRole("button")).toHaveCount(3);

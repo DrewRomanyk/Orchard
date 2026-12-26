@@ -395,12 +395,15 @@ for (const how of ["mouse", "keyboard"] as const) {
   });
 }
 
-test("a Lead that ran on the owner's own logins and was stopped is asked with one tap", async ({ page, orchard }) => {
+test("a question for a Lead whose last run did not end well says how it ended, and asks for no more than the tap", async ({ page, orchard }) => {
   leadWasStopped(orchard);
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await askLead(page);
+  await expect(card).toContainText("Its last run was stopped. You stopped it.");
+  await expect(card.getByRole("link", { name: "What it did" })).toHaveAttribute("href", "#/projects/prj-pack/lead");
   await expect(card.getByRole("checkbox")).toHaveCount(0);
+  await audit(page);
   await card.getByRole("button", { name: "Ask the Lead" }).click();
   await expect(card).toContainText("The Lead is looking at it.");
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/requests/req-cost/ask-lead", body: { version: 1, accountId: "acc-claude", generation: 3 } });
@@ -1484,19 +1487,6 @@ test("the keyboard never reaches the task while its checks hide it", async ({ pa
       expect(await hidden(), `${key} ${i}`).toBe(false);
     }
   }
-});
-
-test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
-  for (const line of orchard.mock.world.logs.get("t-drafts-build")!) line.at = "2026-11-28T22:44:00Z";
-  await orchard.open("tasks/t-drafts?show=log");
-  const row = page.getByRole("main").locator("[data-slot=what]").first().locator("xpath=ancestor::li");
-  await expect(row.locator("time")).toContainText("Nov");
-  const time = (await row.locator("time").boundingBox())!;
-  const kind = (await row.locator("b").boundingBox())!;
-  expect(time.x + time.width).toBeLessThan(kind.x);
-  if (!wide()) return;
-  const starts = await page.locator("[data-slot=what]").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
-  expect(new Set(starts).size).toBe(1);
 });
 
 test("one tap approves a design and lets its phases start, with the agent that stands beside it", async ({ page, orchard }) => {

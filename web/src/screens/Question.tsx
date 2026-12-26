@@ -18,7 +18,7 @@ import { accountsChanged, chosenAccount, instructions, isHeld, notReady, pauseCh
 import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { CLEANS_UP, ranAs } from "./Talk.tsx";
+import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 

@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AgentStep, LogLine, Run } from "../../src/api/types.ts";
+import { chunked, type Chunk } from "../../src/talk/chunks.ts";
+import { patchOf, valueIn } from "../../src/talk/data.ts";
+import { beside, named, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
+
+const at = (minute: number) => `2026-12-25T10:${String(minute).padStart(2, "0")}:00Z`;
+let n = 0;
+const line = (minute: number, kind: LogLine["kind"], text: string, step?: Partial<AgentStep>, more: Partial<LogLine> = {}): LogLine =>
+  ({ n: ++n, run: 1, at: at(minute), kind, text, ...(step && { step: { id: `s${n}`, does: "command", state: "done", ...step } }), ...more });
+const run = (generation: number, more: Partial<Run> = {}): Run => ({ generation, accountId: "acc", ownLogins: false, startedAt: at(0), publication: 0, revision: 0, ...more });
+const owner = (n: number, minute: number, state = "answered"): Spoken => ({ n, from: "owner", by: "Drew", at: at(minute), text: `Asks ${n}`, state });
+const agent = (n: number, minute: number): Spoken => ({ n, from: "agent", by: "acc", at: at(minute), text: `Says ${n}` });
+/** What stands on the page, in short. */
+const shape = (talk: Spoken[], all: Did[], newest: Run | undefined, live = false) => rows(talk, all, newest, live).map((row) =>
+  row.kind === "work" ? `work ${row.all.length}${row.live ? " live" : ""}` : row.kind === "owner" || row.kind === "answer" ? row.message.text : row.kind === "said" ? `said ${row.text}` : row.kind);
+
+test("the lines of one step make one, with all that they said of it", () => {
+  const { all } = read([
+    line(1, "ran", "npm test", { id: "a", state: "running", given: "{}", background: true }),
+    line(1, "ran", "ls", { id: "b", state: "running" }),
+    line(3, "ran", "npm test -- --all", { id: "a", state: "failed", code: 1, got: "No", more: true }),
+  ]);
+  assert.equal(all.length, 2);
+  const [first] = all;
+  assert.ok(first?.kind === "step");
+  assert.equal(first.text, "npm test -- --all");
+  assert.deepEqual([first.step.state, first.step.given, first.step.got, first.step.code, first.step.background, first.until], ["failed", "{}", "No", 1, true, at(3)]);
+  assert.equal(first.whole.length, 1);
+  // Two runs can use the same name for a step.
+  assert.equal(read([line(1, "ran", "x", { id: "a" }), line(2, "ran", "x", { id: "a" }, { run: 2 })]).all.length, 2);
+});
+
+test("words that go on make one text, whatever the tool did meanwhile", () => {
+  const { all } = read([
+    line(1, "said", "The cache "), line(1, "ran", "ls", { state: "running" }), line(2, "said", "is missing.", undefined, { goesOn: true }), line(3, "said", "Done."),
+  ]);
+  assert.deepEqual(all.map((did) => did.text), ["The cache is missing.", "ls", "Done."]);
+  // The beginning of it is on an older page.
+  assert.deepEqual(read([line(2, "said", "is missing.", undefined, { goesOn: true })]).all.map((did) => did.text), ["is missing."]);
+});
+
+test("lines without a step say what they are by their kind, and what the closed room printed stands apart", () => {
+  const { all, room } = read([
+    line(1, "ran", "cargo test"), line(1, "edited", "a.rs, b.rs"), line(1, "orchard", "orchard get_brief"), line(1, "orchard", "orchard list_tasks: {\"state\":\"open\"}"),
+    line(1, "orchard", "Save 3: Bells"), line(1, "room", "warning"), line(1, "problem", "It lost some lines."),
+  ]);
+  assert.deepEqual(all.map((did) => (did.kind === "step" ? did.step.does : did.kind)), ["command", "edit", "call", "call", "note", "problem"]);
+  assert.deepEqual(all.map((did) => did.kind === "step" ? did.step.given : undefined).filter(Boolean), ["{\"state\":\"open\"}"]);
+  assert.deepEqual(room.map(({ text }) => text), ["warning"]);
+});
+
+test("a run that is over is one line and its answers, between the words of the owner", () => {
+  const { all } = read([
+    line(1, "said", "I look."), line(2, "ran", "ls", {}), line(9, "ran", "late", {}),
+    line(21, "said", "Again.", undefined, { run: 2 }), line(22, "said", "That is all.", undefined, { run: 2 }),
+  ]);
+  const talk = [owner(1, 0), agent(2, 8), owner(3, 20)];
+  assert.deepEqual(shape(talk, all, run(2, { endedAt: at(23), ending: "finished" })), ["Asks 1", "who", "work 3", "Says 2", "Asks 3", "who", "work 1", "said That is all."]);
+  assert.deepEqual(shape(talk, all, run(2, { endedAt: at(23), ending: "lost" })).at(-1), "ended");
+  // Whoever has no log still sees the talk.
+  assert.deepEqual(shape(talk, [], undefined), ["Asks 1", "who", "Says 2", "Asks 3"]);
+});
+
+test("while it works its words come one by one, and what is at its end is at work", () => {
+  const lines = [line(1, "said", "I look."), line(2, "ran", "ls", {}), line(2, "ran", "cat", {}), line(3, "said", "There it is."), line(4, "ran", "npm test", { state: "running" })];
+  assert.deepEqual(shape([owner(1, 0)], read(lines).all, run(1), true), ["Asks 1", "who", "said I look.", "work 2", "said There it is.", "work 1 live"]);
+  assert.deepEqual(shape([owner(1, 0)], read(lines.slice(0, 4)).all, run(1), true).at(-1), "said There it is.");
+});
+
+test("a message that nobody read is no row, because it waits at the end", () => {
+  assert.deepEqual(shape([owner(1, 0), owner(2, 1, "waits")], [], undefined), ["Asks 1"]);
+});
+
+test("helpers and what goes on behind stand apart while they run, and what a helper did stands in it", () => {
+  const { all } = read([
+    line(1, "ran", "Looks", { id: "h", does: "helper", state: "running" }), line(1, "ran", "grep", { within: "h" }), line(1, "ran", "watch", { id: "w", background: true, state: "running" }),
+    line(1, "ran", "npm test", { state: "running" }), line(1, "ran", "ended", { background: true }), line(1, "ran", "lost", { within: "nobody" }),
+  ]);
+  assert.deepEqual(beside(all, 1).map(({ text }) => text), ["Looks", "watch"]);
+  assert.deepEqual(beside(all, 2), []);
+  const { top, of } = within(all);
+  assert.deepEqual(top.map((did) => did.text), ["Looks", "watch", "npm test", "ended", "lost"]);
+  assert.deepEqual(of(top[0]!).map((did) => did.text), ["grep"]);
+});
+
+test("the closed line counts commands, each file once, and what failed", () => {
+  const edit = (path: string) => line(1, "edited", path, { does: "edit", edits: [{ path }] });
+  const { all } = read([line(1, "ran", "a", {}), line(1, "ran", "b", { state: "failed" }), edit("x"), edit("x"), edit("y"), line(1, "ran", "t", { does: "thought" }), line(1, "ran", "read z", { does: "read" })]);
+  assert.deepEqual(tally(all), { commands: 2, files: 2, other: 1, failed: 1 });
+});
+
+test("only what both the talk and the log reach is shown", () => {
+  assert.equal(reaches([owner(1, 5)], true, [line(1, "said", "x")], true), undefined);
+  assert.equal(reaches([owner(1, 5)], false, [line(1, "said", "x")], true), at(5));
+  assert.equal(reaches([owner(1, 5)], false, [line(8, "said", "x")], false), at(8));
+});
+
+test("a list of equal objects is a table, an object is pairs, and any other text stays text", () => {
+  const table = valueIn('[{"a":1,"b":"x"},{"a":2}]');
+  assert.ok(table?.kind === "table");
+  assert.deepEqual([table.names, table.rows[1]![1]], [["a", "b"], undefined]);
+  assert.equal(valueIn('[{"a":1},{"b":1},{"c":1}]')?.kind, "list");
+  assert.equal(valueIn('{"a":{"b":[1]}}')?.kind, "pairs");
+  for (const text of ["", "words", "12", "[]", "{}", "{a: 1}", "[12", '{"big": 12345678901234567890}', `[${"[".repeat(200_000)}`]) assert.equal(valueIn(text), undefined, text.slice(0, 40));
+  assert.ok(valueIn('{"id": "12345678901234567890"}'));
+});
+
+test("an edit shows only the lines that are others", () => {
+  assert.equal(patchOf("a\nb\nc\n", "a\nx\nc\nd\n"), " a\n-b\n+x\n c\n+d");
+  assert.equal(patchOf(undefined, "a\nb"), "+a\n+b");
+  assert.equal(patchOf("a", undefined), "-a");
+  const many = Array.from({ length: 1500 }, (_, i) => `line ${i}`).join("\n");
+  assert.equal(patchOf(many, many.replaceAll("line", "word")).split("\n").length, 3000);
+  // Too many to compare each with each: all that went, then all that came.
+  assert.equal(patchOf(many, many.replaceAll(/line (\d*[13579])$/gm, "word $1")).split("\n").filter((line) => line.startsWith(" ")).length, 1);
+});
+
+test("work keeps its name while more of it comes in at both ends, and when its run ends", () => {
+  n = 0;
+  const lines = [line(1, "ran", "a", { id: "x", state: "running" }), line(2, "ran", "b"), line(3, "ran", "a", { id: "x" }), line(4, "said", "Now"), line(5, "ran", "c")];
+  const names = new Map<string, string>();
+  const keys = (some: LogLine[], live = true) => named(rows([], read(some).all, run(1), live), names).filter(({ kind }) => kind === "work").map(({ key }) => key);
+  const before = keys(lines.slice(1, 4));
+  assert.equal(before.length, 1);
+  const [first, second] = keys(lines);
+  assert.equal(first, before[0]);
+  assert.notEqual(second, first);
+  assert.deepEqual(keys(lines, false), [first]);
+  // A step goes by what its tool calls it, so its first line can come later.
+  assert.equal(read(lines.slice(2)).all[0]!.key, read(lines).all[0]!.key);
+});
+
+test("a chunk keeps its rows while the list grows at both ends", () => {
+  const keys = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `k${from + i}`);
+  let chunks: Chunk[] = chunked([], keys(100, 220), 50);
+  const all = () => chunks.flatMap((chunk) => chunk.keys);
+  assert.deepEqual(chunks.map((chunk) => chunk.keys.length), [50, 50, 20]);
+  const before = structuredClone(chunks);
+  chunks = chunked(chunks, keys(100, 260), 50);
+  assert.deepEqual(chunks.slice(0, 2), before.slice(0, 2));
+  assert.equal(chunks[2]!.id, before[2]!.id);
+  assert.deepEqual(chunks.map((chunk) => chunk.keys.length), [50, 50, 50, 10]);
+  chunks = chunked(chunks, keys(30, 260), 50);
+  assert.deepEqual(chunks.map(({ id }) => id), [...new Set(chunks.map(({ id }) => id))]);
+  assert.deepEqual(chunks.find(({ id }) => id === before[0]!.id), before[0]);
+  assert.deepEqual(all(), keys(30, 260));
+  // Rows can also go, such as the last words of a run that turn into its answer.
+  chunks = chunked(chunks, keys(30, 255), 50);
+  assert.deepEqual(all(), keys(30, 255));
+  assert.deepEqual(chunked(chunks, ["other"], 50).flatMap((chunk) => chunk.keys), ["other"]);
+});
