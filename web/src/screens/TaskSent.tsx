@@ -14,7 +14,8 @@ import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { delivered } from "./Drop.tsx";
 import { Merged } from "./Merged.tsx";
-import { addressOf, PullRequestPart } from "./PullRequest.tsx";
+import { addressOf, PullRequestPart, standsOf } from "./PullRequest.tsx";
+import { PrBadge } from "./PullState.tsx";
 import { Reopen } from "./Reopen.tsx";
 import { ChangesRow } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -50,6 +51,7 @@ const MOST = 6;
 function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullRequest; phase: Phase | undefined; view: TaskView; artifacts: Opens }) {
   const one = view.task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId);
   const address = addressOf(sent);
+  const state = standsOf(view.task, sent);
   const fields = one?.artifact.fields.filter(({ tone, value }) => tone !== undefined && value !== undefined).slice(0, MOST) ?? [];
   const waits = one && one.artifact.asks + one.held.length > 0;
   return (
@@ -57,6 +59,7 @@ function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullReque
       <div className="flex min-h-13 items-center gap-2.5 px-4 py-2">
         <Pull className="size-4 shrink-0" />
         <h2 id="there" className="min-w-0 flex-1 truncate text-base font-semibold"><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></h2>
+        {state && <PrBadge state={state} />}
         {waits && <Sign state="action">Needs you</Sign>}
         {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
         {one && <Button variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(one.artifact.id)}><ChevronRight /></Button>}
