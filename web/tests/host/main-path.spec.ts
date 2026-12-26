@@ -37,7 +37,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await expect(page.getByRole("region", { name: "Starts by itself" })).toContainText("It could not start yet: Decide first what");
   const task = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#/accounts`);
-  await page.getByRole("button", { name: "Allow without a limit" }).click();
+  const standIn = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
+  await standIn.getByRole("button", { name: "Allow without a limit" }).click();
   await page.goto(`${orchard.url}#${task}`);
 
   const card = page.getByRole("article", { name: "Which clock counts?" });

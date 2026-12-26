@@ -500,11 +500,9 @@ test("a message to the Lead that waits can start it without more words, and name
     Object.assign(lead, { status: "stopped", run: { generation, accountId: "acc-claude", ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
     mock.changed([], ["prj-pack"]);
   };
-  mock.world.logs.set("lead prj-pack", [{ n: 1, at: new Date().toISOString(), kind: "ran", text: "gh pr list" }]);
   ended(3);
   await orchard.open("projects/prj-pack/lead");
-  await page.getByText("The Lead’s log").click();
-  await expect(page.getByText("gh pr list")).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
   ended(4);
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
   await expect(page.getByText("Your message above has no answer yet.")).toBeVisible();

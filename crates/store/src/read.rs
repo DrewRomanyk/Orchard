@@ -1280,7 +1280,7 @@ async fn lead(
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
             LastRun::Never | LastRun::Finished => LeadStatus::Idle,
-            LastRun::Limited { .. } | LastRun::Failed { .. } => LeadStatus::Stopped,
+            LastRun::Limited | LastRun::Failed => LeadStatus::Stopped,
         },
         is_ending: lead.last != LastRun::Working && !lead.settled,
         run: run.as_ref().map(RunView::from).transpose()?,
