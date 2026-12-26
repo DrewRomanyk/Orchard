@@ -4,6 +4,9 @@ import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
+// While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
+test.use({ serviceWorkers: "block" });
+
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.locator("#main h1");
 const field = (page: Page) => page.getByRole("combobox", { name: "Search" });
