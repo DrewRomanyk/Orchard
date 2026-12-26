@@ -299,11 +299,13 @@ impl Orchard {
     /// Orchard's copy of a project. It is made again if it is missing, because it holds nothing
     /// that the owner's repository and the saves do not.
     pub(super) async fn copy_of(&self, project: &str) -> Reply<Project> {
-        self.open_copy(self.places.project(project), Some(project)).await
+        self.open_copy(self.places.project(project), Some(project))
+            .await
     }
 
     pub(super) async fn notes_of(&self, project: &str) -> Reply<Project> {
-        self.open_copy(self.places.notes(project), Some(project)).await
+        self.open_copy(self.places.notes(project), Some(project))
+            .await
     }
 
     /// Every thread begins with its empty commit. What an agent leaves in its folder is set aside

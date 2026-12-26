@@ -16,9 +16,9 @@ use desk::*;
 use orchard_core::{artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Agent, Archiving, Asks, Ending, Finished, Given,
-    KindProposes, Left, MadeArtifact, NewDraft, NewSending, PauseShown, Process, Progress, Receiver,
-    Refusal, Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap,
-    Tapped, There, UpstreamView, Worker,
+    KindProposes, Left, MadeArtifact, NewDraft, NewSending, PauseShown, Process, Progress,
+    Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store,
+    TakingUp, Tap, Tapped, There, UpstreamView, Worker,
 };
 use sqlx::Result;
 
@@ -758,9 +758,10 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
         .await?;
     let run = desk.phases(&works).await?[0].0.clone();
     let lists: Vec<i64> = sqlx::query_scalar(
-        "INSERT INTO proposals(space,project,phase,generation,call,account,list,workflows,checks)
-        SELECT 'home',?,phase,generation,n.value,account,'{}','{}','[]'
-        FROM runs, json_each('[1,2,3]') n WHERE phase=? RETURNING number",
+        r#"INSERT INTO proposals(space,project,phase,generation,call,account,list,workflows,checks)
+        SELECT 'home',?,phase,generation,n.value,account,
+            '{"why":"","tasks":[]}','{}','[]'
+        FROM runs, json_each('[1,2,3]') n WHERE phase=? RETURNING number"#,
     )
     .bind(&desk.project)
     .bind(&run)
@@ -768,7 +769,10 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     .await?;
     for (list, what) in [
         (lists[0], r#"["accept list",1,{"Secret line":"codex"}]"#),
-        (lists[1], r#"["[\"accept list\",2,{\"Secret line\":1}]",{}]"#),
+        (
+            lists[1],
+            r#"["[\"accept list\",2,{\"Secret line\":1}]",{}]"#,
+        ),
         (lists[2], r#"["decline list","Secret line"]"#),
         // The same number is somebody else's ID.
         (lists[0], r#"["sort","Another list"]"#),
@@ -1070,8 +1074,14 @@ async fn nothing_is_deleted_before_the_edits_of_a_stopped_worker_are_kept() -> R
     desk.archive().await?;
     let shown = store.archived_projects("home").await?.remove(0);
     let delete = async || {
-        let delete =
-            store.delete_project(tap(), &shown.id, shown.pause, &shown.name, shown.only_here, &[]);
+        let delete = store.delete_project(
+            tap(),
+            &shown.id,
+            shown.pause,
+            &shown.name,
+            shown.only_here,
+            &[],
+        );
         delete.await
     };
     let no = Tapped::Refused(Refusal::StillRuns);

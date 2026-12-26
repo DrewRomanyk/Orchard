@@ -916,11 +916,12 @@ fn folders_of(place: &Place, project: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![place.data()];
     while let Some(folder) = folders.pop() {
-        for one in fs::read_dir(folder).unwrap().flatten() {
+        // It can go while a worker writes there.
+        for one in fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = one.file_name().to_string_lossy().into_owned();
             if name.trim_start_matches('.').starts_with(project) || name.ends_with(".old") {
                 found.push(one.path());
-            } else if one.file_type().unwrap().is_dir() {
+            } else if one.file_type().is_ok_and(|one| one.is_dir()) {
                 folders.push(one.path());
             }
         }
@@ -933,7 +934,8 @@ fn archive(host: &Orchard, project: &str) -> Value {
     let path = format!("/api/projects/{project}/archive");
     let card = host.get(&path);
     let running = card["running"].as_array().unwrap().iter();
-    let stops = running.map(|one| json!({ "phaseId": one["phaseId"], "generation": one["generation"] }));
+    let stops =
+        running.map(|one| json!({ "phaseId": one["phaseId"], "generation": one["generation"] }));
     let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
         "stops": stops.collect::<Vec<_>>(), "pullRequests": [], "waitedForBy": [] });
     let archived = host.tap(&path, &seen);
@@ -1046,7 +1048,6 @@ fn a_look_leaves_a_project_alone_that_went_meanwhile() {
     let there = place.scripts().join("upstreams/github.com/tide/timer.git");
     fs::create_dir_all(there.parent().unwrap()).unwrap();
     place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
-    let asked = place.path("asked");
     let host = Orchard::start(&place);
     let project = host.add_project_with(&place, &json!([]));
     let path = |tap: &str| format!("/api/projects/{project}/{tap}");
@@ -1054,23 +1055,24 @@ fn a_look_leaves_a_project_alone_that_went_meanwhile() {
     host.tap(&path("upstream"), &json!({ "upstream": upstream }));
     assert!(host.stop().success());
 
-    place.before_git(&format!(
-        "case \"$*\" in *timer.git*) echo \"$*\" >> {};; esac",
-        asked.display()
-    ));
     let (_, held) = Hold::at(&place, "");
     held.on();
-    let (host, _) = Orchard::start_and_hold_at(&place, "project looked at");
+    let (host, _) = Orchard::start_and_hold_at(&place, "project looked at|upstream asked");
     held.until_there();
     let archived = archive(&host, &project);
-    let _ = fs::remove_file(&asked);
+    held.on();
     held.go_on();
-    // A page that still shows it asks for its folder right after it is deleted.
+    // It would be there at once.
+    sleep(Duration::from_secs(1));
+    assert!(
+        held.is_wanted(),
+        "GitHub is asked about an archived project"
+    );
     assert_eq!(delete(&host, &archived), None);
-    assert_eq!(fs::read_to_string(&asked).unwrap_or_default(), "");
     assert!(host.stop().success());
 }
 
+/// The page asked while the project was still there, and its answer comes after all is over.
 #[test]
 fn a_page_does_not_bring_the_folders_of_a_deleted_project_back() {
     let place = Place::new();
@@ -1078,15 +1080,16 @@ fn a_page_does_not_bring_the_folders_of_a_deleted_project_back() {
     let project = host.add_project_with(&place, &json!([]));
     let path = format!("/api/projects/{project}/downloads");
     host.get(&path);
-    let archived = archive(&host, &project);
     held.on();
     std::thread::scope(|scope| {
         let page = scope.spawn(|| host.try_get(&path));
         held.until_there();
-        let gone = delete(&host, &archived);
+        let archived = archive(&host, &project);
+        let stays = delete(&host, &archived);
         held.go_on();
-        page.join().unwrap();
-        assert_eq!(gone, None);
+        let (status, said) = page.join().unwrap().unwrap();
+        assert_eq!(stays, None);
+        assert_ne!(status, 200, "{said}");
     });
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
@@ -1125,7 +1128,11 @@ fn a_folder_that_cannot_be_removed_holds_up_no_other_project() {
 fn until_gone(place: &Place, project: &str) {
     let deadline = Instant::now() + LONG;
     while !folders_of(place, project).is_empty() {
-        assert!(Instant::now() < deadline, "{:?}", folders_of(place, project));
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            folders_of(place, project)
+        );
         sleep(SOON);
     }
 }

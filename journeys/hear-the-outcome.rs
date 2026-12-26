@@ -549,6 +549,21 @@ fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
     assert!(why.contains("Nobody can tell now what is at work"), "{why}");
     assert_eq!(desk.wishes(), 0);
 
+    // A page from before the project was archived does not even make Orchard look.
+    let path = |tap: &str| format!("/api/projects/{}/{tap}", desk.project);
+    let card = desk.host.get(&path("archive"));
+    let seen = json!({"newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": []});
+    let archived = desk.host.tap(&path("archive"), &seen);
+    let looks = desk.follow().len();
+    let (_, why) = desk.host.refused(&at(&desk.artifact, "/act"), &tap(&now));
+    assert!(why.contains("You archived this project"), "{why}");
+    assert_eq!(desk.follow().len(), looks);
+    let pause = &archived[0]["pause"];
+    desk.host.tap(&path("bring-back"), &json!({"pause": pause}));
+    desk.host
+        .tap(&path("go-on"), &json!({"pause": pause, "starts": []}));
+
     // The old run failed. That says nothing about the line that comes now.
     let old = job(JOB, "1", "failed", Some("timed_out"));
     jobs(json!([old]));
