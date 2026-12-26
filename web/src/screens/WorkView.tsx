@@ -60,7 +60,7 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
   // Until it is known which there are, it counts as it is.
   const goal = of.initiative ?? (its === undefined || asked === NONE || its.some(({ id }) => id === asked) ? asked : undefined);
   const shown = useMemo(() => {
-    if (!tasks || !states || !inbox || !lines || !its) return undefined;
+    if (!projects || !tasks || !states || !inbox || !lines || !its) return undefined;
     const about = Map.groupBy(inbox.items, (item) => item.taskId);
     const place = new Map(lines.map((one, i) => [one.item?.taskId, { one, i }] as const).toReversed());
     const all = tasks.filter((task) => (of.project === undefined || task.projectId === of.project) && (goal === undefined || (partOf(task, initiatives.value ?? [])?.id ?? NONE) === goal))
@@ -75,7 +75,7 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
     // The Host gives the last change first. What was dropped is no news.
     groups.get("done")?.sort((a, b) => Number(a.state === "dropped") - Number(b.state === "dropped"));
     return { groups, all: (Object.keys(GROUPS) as Group[]).flatMap((one) => groups.get(one) ?? []) };
-  }, [tasks, states, inbox, lines, its, initiatives, of.project, goal]);
+  }, [projects, tasks, states, inbox, lines, its, initiatives, of.project, goal]);
   // What waits for the owner and belongs to no task, such as a list of new tasks.
   const others = lines?.filter(({ line, item, project, initiative }) => !item && project !== undefined && (of.project === undefined || project.id === of.project)
     && (goal === undefined || line.of === "initiative" && initiative?.id === goal)) ?? [];

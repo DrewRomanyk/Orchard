@@ -252,6 +252,7 @@ test("a project without a repository on GitHub leads to its settings", async ({ 
   await orchard.open("tasks/t-index");
   await expect(card(page)).toHaveCount(0);
   await page.getByRole("link", { name: "the settings of the project" }).click();
+  await page.getByRole("button", { name: "Change where it is on GitHub" }).click();
   await expect(page.getByLabel("Repository on GitHub")).toBeVisible();
 });
 

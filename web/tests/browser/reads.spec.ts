@@ -18,7 +18,7 @@ for (const what of ["projects", "tasks", "inbox"]) {
     const main = page.getByRole("main");
     const go = await late(page, what);
     await orchard.open("work");
-    await expect(main.getByText("Loading all work…")).toBeVisible();
+    await expect(main.getByText("Loading the work…")).toBeVisible();
     await expect(main.locator("[role=status]")).toHaveText("");
     go();
     await expect(main.getByRole("listitem")).toHaveCount(10);
@@ -49,13 +49,13 @@ test("what needs the owner is named before the tasks are here, and if they are r
   for (const name of await names.all()) await expect(name).toHaveText(/\S/);
 });
 
-test("a project in the address of all work stays there while projects are on their way", async ({ page, orchard }) => {
+test("a project in the address of all work leads to its page once the projects are there", async ({ page, orchard }) => {
   const go = await late(page, "projects");
   await orchard.open("work?project=prj-pack");
-  await page.getByRole("radio", { name: "By state" }).check();
+  await expect(page.locator("h1")).toHaveText("All work");
   expect(page.url()).toContain("project=prj-pack");
   go();
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(1);
+  await expect(page.locator("h1")).toHaveText("Engineering pack");
 });
 
 test("what is on screen already is not asked for again", async ({ page, orchard }) => {
