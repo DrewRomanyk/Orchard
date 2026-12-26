@@ -72,18 +72,16 @@ fn because(old: Old) -> &'static str {
     }
 }
 
-/// For a page that also says what is at GitHub already. `not` is what Orchard was about to do with it.
-fn stopped(why: Stops, not: &str) -> String {
-    let why = match why {
-        Stops::Declined => "You said no to it",
-        Stops::RuleEnded => "You took back the right that sent it, or gave another one",
-        Stops::Paused => "This project is paused",
-        Stops::Elsewhere => {
-            "This project's work goes somewhere else now than when this was to be sent"
-        }
-        Stops::Changed => "Something about this task changed on the way",
-    };
-    format!("{why}, so Orchard did not {not} it.")
+/// For a page that also says that it did not finish, and what is at GitHub already.
+fn stopped(why: Stops) -> &'static str {
+    match why {
+        Stops::Declined => "You stopped it.",
+        Stops::RuleEnded => "You took back the right that sent it, or gave another one.",
+        Stops::Paused => "This project was paused.",
+        Stops::Dropped => "You dropped this task.",
+        Stops::Elsewhere => "This project's work goes somewhere else now.",
+        Stops::Changed => "The result that it was for does not count any more.",
+    }
 }
 
 const OTHER_WAY: &str = "Where it goes or how it is opened there is different since.";
@@ -870,7 +868,7 @@ impl Orchard {
         let turn = self.turn_of_right(project, one, held).await?;
         let may = self.store.may_push(SPACE, (&one.id, one.tries)).await?;
         drop(turn);
-        may.map_err(|why| blocked(stopped(why, "send")))
+        may.map_err(|why| blocked(stopped(why)))
     }
 
     /// The same right before Orchard asks for the pull request, because the push can have taken minutes too.
@@ -885,7 +883,7 @@ impl Orchard {
         // This comes last, because from here on it is too late for a no.
         let may = self.store.may_ask(SPACE, (&one.id, one.tries)).await?;
         drop(turn);
-        may.map_err(|why| blocked(stopped(why, "open")))?;
+        may.map_err(|why| blocked(stopped(why)))?;
         fault::point("create may open");
         Ok(())
     }

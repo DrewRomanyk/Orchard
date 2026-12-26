@@ -1299,7 +1299,7 @@ export class Mock {
     if (task.wish?.id !== wish && sent?.wish !== wish) throw outdated("This was replaced by another one.");
     if (sent?.wish === wish) {
       delete sent.wish;
-      Object.assign(sent, { state: "half", problem: `You said no to it, so Orchard did not open it. The branch was sent to ${sent.repository}, and no pull request for ${sent.base} has this commit.` });
+      Object.assign(sent, { state: "half", problem: `You stopped it. The branch was sent to ${sent.repository}, and no pull request for ${sent.base} has this commit.` });
     }
     delete task.wish;
     this.#noes.set(task.id, { id: wish, by: "Drew", at: iso() });

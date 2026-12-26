@@ -151,7 +151,7 @@ test("the owner stops one that a rule is just sending", async ({ page, orchard }
   await expect(card(page)).toContainText("Stops it before it is open. Its branch can stay on GitHub.");
   await audit(page);
   await card(page).getByRole("button", { name: "Decline" }).click();
-  await expect(card(page)).toContainText("You said no to it, so Orchard did not open it. The branch was sent to tide/timer, and no pull request for next has this commit.");
+  await expect(card(page)).toContainText("You stopped it. The branch was sent to tide/timer, and no pull request for next has this commit.");
   await expect(no(page)).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/decline", body: { wish: "wish-9" } });
 });

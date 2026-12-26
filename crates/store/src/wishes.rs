@@ -172,6 +172,7 @@ pub enum Stops {
     /// The owner took it back, or gave another one.
     RuleEnded,
     Paused,
+    Dropped,
     /// The project's work goes to another place, or somebody else opens it there.
     Elsewhere,
     /// The work is not the same any more, or somebody else is at it.

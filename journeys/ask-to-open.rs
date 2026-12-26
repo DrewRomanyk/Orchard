@@ -958,9 +958,9 @@ fn held_at(point: &str, decides: Decides) {
     assert_eq!(half["state"], "half", "{half}");
     let why = text(&half["problem"]);
     let says = match decides {
-        Decides::No => "You said no to it",
+        Decides::No => "You stopped it",
         Decides::AnotherRight | Decides::NoRight => "You took back the right that sent it",
-        Decides::Pause => "This project is paused",
+        Decides::Pause => "This project was paused",
     };
     assert!(why.contains(says), "{point}, {decides:?}: {why}");
     let (branches, there) = match point {
@@ -1107,7 +1107,7 @@ fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
                 hold.go_on();
                 let half = ended(&orchard, &task, 2);
                 let why = text(&half["problem"]);
-                assert!(why.contains("This project is paused"), "{point}: {why}");
+                assert!(why.contains("This project was paused"), "{point}: {why}");
                 assert!(why.contains(there), "{point}: {why}");
                 stays_so(&orchard, &desk, &task);
                 go_on(&orchard, &project);
@@ -1180,15 +1180,15 @@ fn own_tap_held(what: &str, point: &str, opener: &str) {
         "drop" => {
             let drop = dropping(&orchard.task(&task));
             orchard.tap(&format!("/api/tasks/{task}/drop"), &drop);
-            "Something about this task changed on the way"
+            "You dropped this task."
         }
         "result" => {
             reopen(&orchard, &task, "Quieter.");
-            "Something about this task changed on the way"
+            "The result that it was for does not count any more."
         }
         "place" => {
             goes_to_next(&orchard, &desk, &project);
-            "This project's work goes somewhere else now than when this was to be sent"
+            "This project's work goes somewhere else now."
         }
         "kind" => {
             differs(&orchard, json!({ "create": { "hide": true } }), json!({}));
@@ -1212,11 +1212,11 @@ fn own_tap_held(what: &str, point: &str, opener: &str) {
     let about = format!("{what}, {point}, {opener}: {why}");
     assert_eq!(half["state"], "half", "{about}");
     assert!(why.contains(says), "{about}");
-    let (not, there) = match before {
-        0 => ("so Orchard did not send it.", NOTHING_THERE),
-        _ => ("so Orchard did not open it.", BRANCH_THERE),
+    let there = if before == 0 {
+        NOTHING_THERE
+    } else {
+        BRANCH_THERE
     };
-    assert!(what == "kind" || why.contains(not), "{about}");
     assert!(why.contains(there), "{about}");
     assert_eq!(desk.branches(), before, "{about}");
     let asked = desk.asked("create").len() + desk.by_gh();
@@ -1258,11 +1258,11 @@ fn a_later_commit_is_held_back_too_if_it_is_about_something_else_now() {
                 let says = match what {
                     "result" => {
                         reopen(&orchard, &task, "Louder.");
-                        "Something about this task changed on the way, so Orchard did not send it."
+                        "The result that it was for does not count any more."
                     }
                     _ => {
                         goes_to_next(&orchard, &desk, &project);
-                        "goes somewhere else now than when this was to be sent, so Orchard did not send it."
+                        "This project's work goes somewhere else now."
                     }
                 };
                 hold.go_on();
@@ -1745,6 +1745,29 @@ fn the_same_title_is_not_the_same_action_for_a_right_to_open() {
     accept_all(&orchard, &task);
     waits(&orchard, &task, "Say thanks");
     nothing_left(&desk);
+}
+
+/// Data 53 did not count the tries that the owner stopped. What a right had begun there has its one retry still.
+#[test]
+fn what_a_right_began_with_data_53_goes_on_once() {
+    let (desk, orchard, project) = begun(None);
+    desk.set("kind-refuses", true);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let task = orchard.add_task(&project, "Alarms");
+    accept_all(&orchard, &task);
+    ended(&orchard, &task, 1);
+    orchard.stop();
+    desk.place.rows("ALTER TABLE sendings DROP COLUMN stopped");
+    desk.place.rows("PRAGMA user_version = 53");
+    let orchard = Orchard::start(&desk.place);
+    ended(&orchard, &task, 2);
+    assert_eq!(
+        desk.place.number("PRAGMA user_version"),
+        Some(orchard_store::VERSION)
+    );
+    let stopped = desk.place.number("SELECT stopped FROM sendings");
+    assert_eq!(stopped, Some(0));
+    assert!(desk.place.data().join("private/before/data-53").exists());
 }
 
 #[test]

@@ -611,6 +611,11 @@ async fn what_stops(
     let Some((task, result, rule, wish)) = by else {
         return Ok(Some(Stops::Changed));
     };
+    match Touches::Accepted(&result).refused(tx, space).await? {
+        None => {}
+        Some(Refusal::Dropped) => return Ok(Some(Stops::Dropped)),
+        Some(_) => return Ok(Some(Stops::Changed)),
+    }
     if let Some(rule) = rule {
         let by = (rule, &*wish.unwrap_or_default());
         if let Some(why) = wishes::stops(tx, space, (&task, &result), by).await? {
@@ -622,8 +627,7 @@ async fn what_stops(
     let (Some(one), Some(project)) = (one.filter(|one| one.id == id), project) else {
         return Ok(Some(Stops::Changed));
     };
-    let dropped = Touches::Accepted(&result).refused(tx, space).await?;
-    if dropped.is_some() || !still_accepted(tx, space, &task, &one.what).await? {
+    if !still_accepted(tx, space, &task, &one.what).await? {
         return Ok(Some(Stops::Changed));
     }
     let same_place = same_place(tx, space, &project, &one.what).await?;

@@ -463,7 +463,7 @@ export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest })
 function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; result: string | undefined }) {
   const half = sent.state === "half";
   if (task.stage === "dropped") {
-    return <p className="text-sm text-muted-foreground">Task dropped. {half ? "Nothing further will be sent." : sent.stands === "open" && "Close it on GitHub if it should not be merged."}</p>;
+    return <p className="text-sm text-muted-foreground">{half ? "Nothing further will be sent." : <>Task dropped.{sent.stands === "open" && " Close it on GitHub if it should not be merged."}</>}</p>;
   }
   if (result === undefined) return <p className="text-sm text-muted-foreground">Work continues. {half ? "What is accepted next can be sent then." : "This pull request holds the earlier result."}</p>;
   if (result !== sent.resultId) return <p className="text-sm text-muted-foreground">Newer result accepted.{half ? " This attempt will not continue."

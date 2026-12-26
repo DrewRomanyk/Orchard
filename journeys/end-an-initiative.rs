@@ -1583,7 +1583,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let sent = sent.expect("taken up, it goes");
     let this = (&*sent.id, sent.tries);
     desk.drop(&of.task).await?;
-    assert_eq!(store.may_ask("home", this).await?, Err(Stops::Changed));
+    assert_eq!(store.may_ask("home", this).await?, Err(Stops::Dropped));
     desk.take_up(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Ok(()));
     store.stopped_sending().await?;
