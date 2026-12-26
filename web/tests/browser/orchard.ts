@@ -148,10 +148,30 @@ export async function reads(page: Page, path: string, change: () => void): Promi
   await page.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
 }
 
+/**
+ * Taps a row of an open menu. `click()` of Playwright can scroll the page before it taps, and then the menu moves away
+ * between the press and the release, so that the tap is lost. The mouse alone scrolls nothing.
+ */
+export async function tapRow(row: Locator): Promise<void> {
+  let at: { x: number; y: number } | undefined;
+  await expect.poll(async () => {
+    at = await row.evaluate(async (el) => {
+      const before = el.getBoundingClientRect();
+      for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const [middle, line] = [x + width / 2, y + height / 2];
+      const takes = before.x === x && before.y === y && el.ariaDisabled !== "true" && el.contains(document.elementFromPoint(middle, line));
+      return takes ? { x: middle, y: line } : undefined;
+    });
+    return at !== undefined;
+  }, "the row stands still, and nothing covers it").toBe(true);
+  await row.page().mouse.click(at!.x, at!.y);
+}
+
 /** One of the things that one can do with a page, in its "…". */
 export async function pick(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name, exact: true }).click();
+  await tapRow(page.getByRole("menuitem", { name, exact: true }));
 }
 
 /** The bar at the bottom, with what the owner decides now. */
@@ -167,7 +187,7 @@ export const standing = (page: Page): Locator => page.locator("#main header p").
 /** Opens the menu of a task, takes this from it, and gives the window that it opens. */
 export async function more(page: Page, name: string | RegExp): Promise<Locator> {
   await page.getByRole("button", { name: "More about this task" }).click();
-  await page.getByRole("menuitem", { name }).click();
+  await tapRow(page.getByRole("menuitem", { name }));
   const window = page.getByRole("dialog");
   await expect(window).toBeVisible();
   return window;
@@ -196,7 +216,7 @@ export async function about(page: Page): Promise<Locator> {
 /** The filled button of a design approves it and starts nothing, once the owner chose that way. */
 export async function startLater(page: Page): Promise<Locator> {
   await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Approve, start later" }));
   return dock(page).getByRole("button", { name: "Approve, start later" });
 }
 

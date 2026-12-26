@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { LogLine } from "../../src/api/types.ts";
-import { about, audit, dock, expect, more, standing, step, test, styled, type Orchard, takes } from "./orchard.ts";
+import { about, audit, dock, expect, more, standing, step, tapRow, test, styled, type Orchard, takes } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -322,7 +322,7 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await expect(step(page, "Design")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "Design", exact: true })).toBeAttached();
   await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Approve, start later" }));
   expect(orchard.sent(), "choosing the way decides nothing").toEqual([]);
   await dock(page).getByRole("button", { name: "Approve, start later" }).click();
   await expect(standing(page)).toHaveText("Ready to start");

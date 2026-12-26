@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, standing, startLater, step, test, type Orchard, takes } from "./orchard.ts";
+import { audit, dock, expect, standing, startLater, step, tapRow, test, type Orchard, takes } from "./orchard.ts";
 
 // After a decision the page itself shows what comes next, and says what happened.
 
@@ -96,7 +96,7 @@ test("the last accepted result leads to its pull request", async ({ page, orchar
   mock.task("t-late").phaseDetails.splice(1);
   await orchard.open("tasks/t-late?phase=t-late-build");
   await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Only accept" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
   await isAt(page, "Pull request");
   await expect(dock(page).getByRole("button", { name: "Open pull request" })).toBeVisible();

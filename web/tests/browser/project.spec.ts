@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, startLater, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, startLater, tapRow, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -77,7 +77,7 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   const was = structuredClone(project(orchard).checks);
   await orchard.open("projects/prj-orchard");
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Settings" }));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard");
   await expect(page.getByText("sh -c 'cargo build && cargo test'")).toBeVisible();
   await unfold(page);

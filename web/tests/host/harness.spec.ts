@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { sidebar } from "../browser/orchard.ts";
+import { sidebar, tapRow } from "../browser/orchard.ts";
 import { expect, type Orchard, test } from "./orchard.ts";
 
 const add = (page: Page) => page.getByRole("button", { name: "Add project" });
@@ -89,6 +89,6 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   orchard.dropStreams();
   await again;
   await other.getByRole("button", { name: "More about this thread" }).click();
-  await other.getByRole("menuitem", { name: "Put away" }).click();
+  await tapRow(other.getByRole("menuitem", { name: "Put away" }));
   await expect(row).toHaveCount(0, { timeout: 5_000 });
 });

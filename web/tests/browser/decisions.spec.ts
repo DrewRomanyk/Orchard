@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, step, test, takes } from "./orchard.ts";
+import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, step, tapRow, test, takes } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -1379,7 +1379,7 @@ test("a design shows every word an approval covers", async ({ page, orchard }) =
 
 const exactly = async (page: Page) => {
   await page.getByRole("button", { name: "More about this task" }).click();
-  await page.getByRole("menuitem", { name: "Show the exact text of the design" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Show the exact text of the design" }));
   await expect(page.locator("pre.exact")).toBeVisible();
 };
 
