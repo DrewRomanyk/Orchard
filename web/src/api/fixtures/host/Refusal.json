@@ -32,8 +32,8 @@
     "message": "No."
   },
   {
+    "archivedProject": "tide",
     "error": "blocked",
-    "message": "No.",
-    "removedProject": "tide"
+    "message": "No."
   }
 ]

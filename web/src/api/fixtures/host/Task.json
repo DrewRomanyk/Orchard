@@ -16,6 +16,9 @@
       ],
       "title": "Inbox"
     },
+    "followed": [
+      "t-4"
+    ],
     "id": "t-1",
     "onlyReads": false,
     "outcome": "People sleep.",
@@ -106,6 +109,7 @@
     "workflow": "Build a change"
   },
   {
+    "agent": "codex",
     "artifacts": [
       {
         "artifact": {
@@ -291,6 +295,9 @@
       }
     },
     "draftedBy": "Claude Code",
+    "followed": [
+      "t-4"
+    ],
     "id": "t-1",
     "initiativeId": "i-1",
     "leftOut": {

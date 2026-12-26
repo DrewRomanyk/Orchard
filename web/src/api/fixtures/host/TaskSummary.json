@@ -1,5 +1,8 @@
 [
   {
+    "followed": [
+      "t-4"
+    ],
     "id": "t-1",
     "onlyReads": false,
     "phases": [
@@ -79,6 +82,10 @@
     "workflow": "Build a change"
   },
   {
+    "agent": "codex",
+    "followed": [
+      "t-4"
+    ],
     "id": "t-1",
     "initiativeId": "i-1",
     "onlyReads": false,
@@ -159,6 +166,10 @@
     "workflow": "Build a change"
   },
   {
+    "agent": "codex",
+    "followed": [
+      "t-4"
+    ],
     "id": "t-1",
     "initiativeId": "i-1",
     "onlyReads": false,
@@ -239,6 +250,10 @@
     "workflow": "Build a change"
   },
   {
+    "agent": "codex",
+    "followed": [
+      "t-4"
+    ],
     "id": "t-1",
     "initiativeId": "i-1",
     "onlyReads": false,
@@ -319,6 +334,10 @@
     "workflow": "Build a change"
   },
   {
+    "agent": "codex",
+    "followed": [
+      "t-4"
+    ],
     "id": "t-1",
     "initiativeId": "i-1",
     "onlyReads": false,

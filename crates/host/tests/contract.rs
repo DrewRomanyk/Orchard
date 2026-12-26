@@ -709,6 +709,7 @@ const PARTS: &[&str] = &[
     "LeftBranch",
     "Model",
     "Original",
+    "OneFolder",
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
