@@ -397,7 +397,7 @@ export function Reviews({ of, projectId }: { of: Review; projectId: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <a className="text-sm font-medium text-primary" href={href(["projects", projectId, "review"], { link: of.link })}>Review latest</a>
+          <a className="inline-flex min-h-6 items-center text-sm font-medium text-primary touch:min-h-touch" href={href(["projects", projectId, "review"], { link: of.link })}>Review latest</a>
           {of.link.startsWith(`https://${of.host}/`) && (
             <a href={of.link} target="_blank" rel="noreferrer" aria-label={`Open #${of.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
               <Outside className="size-4" />

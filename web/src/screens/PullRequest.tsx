@@ -418,7 +418,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
   const against = heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
   const into = project && project.base !== sent.base ? "the project’s base branch" : <Name of={sent.base} />;
   const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
-  const link = address ? <a className="font-semibold text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : <span className="font-semibold">{named}</span>;
+  const link = address ? <a className="inline-flex min-h-6 items-center gap-1 font-semibold text-primary touch:min-h-touch" href={address} target="_blank" rel="noreferrer">{named}</a> : <span className="font-semibold">{named}</span>;
   // What stands there now is the artifact's. Without one, a draft is what was sent, and somebody can have made it ready since.
   const linked = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
   const state = sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);

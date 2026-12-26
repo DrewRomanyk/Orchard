@@ -89,7 +89,7 @@ export function ReviewTextPart({ task }: { task: Task }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={HEAD} tabIndex={-1} className="text-lg font-semibold">Send review comments</h3>
         {task.review.link.startsWith(`https://${task.review.host}/`) && (
-          <a href={task.review.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-primary">
+          <a href={task.review.link} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-sm font-medium text-primary touch:min-h-touch">
             Open #{task.review.id.name} on GitHub <Outside className="size-3.5" />
           </a>
         )}

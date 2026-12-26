@@ -8,6 +8,11 @@ const FLAG = "tasks/t-pays?artifact=art-flag";
 const panelOf = (page: Page, kind: string) => page.frameLocator(`iframe[title="Panel by ${kind}"][data-shown]`);
 const question = (page: Page) => page.getByRole("dialog");
 const happenedBox = (page: Page) => page.locator("details", { has: page.locator("#happened") });
+/** The panel of a pull request, which is long, so what stands below it is far from the questions. */
+const openPanel = async (page: Page) => {
+  await page.getByText("Conversations and files", { exact: true }).click();
+  await expect(page.locator('iframe[title="Panel by orchard/pull-request"][data-shown]')).toBeVisible();
+};
 const openActions = (page: Page) => page.getByText(/^All actions & permissions/).click();
 const openHappened = (page: Page) => page.locator("#happened").click();
 
@@ -327,6 +332,8 @@ const writes = (artifacts: Artifacts, text: string) => {
 test("the page stays where the owner answered, and the question that follows is in sight", async ({ page, orchard }) => {
   Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
+  // Long enough that the page does not end where the draft was. A page that gets too short has to move.
+  await page.addStyleTag({ content: "#artifact { padding-bottom: 1500px; }" });
   const draft = page.getByRole("region", { name: "The worker drafted a reply" });
   // What came is also a line further up, so the page is held by what stands between the two.
   const top = async () => (await page.getByRole("region", { name: "Reviewers" }).boundingBox())!.y;
@@ -377,6 +384,7 @@ test("a line that goes by itself keeps its place for a finger on its way, and st
   artifacts.ends = { state: "refused", says: "It is long. ".repeat(40) };
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
   await orchard.open(PULL);
+  await openPanel(page);
   await openActions(page);
   await doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" }).click();
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
@@ -410,6 +418,7 @@ test("a line that goes by itself keeps its place for a finger on its way, and st
 test("what comes in a part of the page that is out of sight is named, with a way there", async ({ page, orchard }) => {
   Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
+  await openPanel(page);
   await openActions(page);
   const comment = doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" });
   await comment.scrollIntoViewIfNeeded();

@@ -43,12 +43,14 @@ test("the owner adds what a bot has to merge, and reads why it failed and what c
   const { main, task, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/acme/site/pull/41");
   await expect(main.getByRole("heading", { name: "Show the timer on the first page" })).toBeVisible();
+  await main.getByText(/^What happened/).click();
   await lookUntil(/It looks like a fault of the machines/);
   await expect(main.getByText(/Next retry/).first()).toBeVisible();
 
   await page.goto(task);
   await add(page, "https://github.com/acme/site/pull/42");
   await expect(main.getByRole("heading", { name: "Let visitors choose a sound" })).toBeVisible();
+  await main.getByText(/^What happened/).click();
   await lookUntil(/Another try would fail as well/);
   await expect(main.getByText(/Next retry/)).toHaveCount(0);
 });
@@ -57,7 +59,8 @@ test("a job that is missing is asked for first, and then the bot merges at the f
   const { main, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/acme/site/pull/43");
   await expect(main.getByRole("heading", { name: "Ring in every open window" })).toBeVisible();
-  const happened = main.getByRole("listitem");
+  await main.getByText(/^What happened/).click();
+  const happened = main.locator("details", { has: page.locator("#happened") }).getByRole("listitem");
   await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);
   await expect(happened.filter({ hasText: /Merge with the bot was asked for/ })).toHaveCount(0);
   await lookUntil(/Merge with the bot was asked for, and it happened/);
@@ -75,9 +78,11 @@ test("a reviewer who only commented is waited for by name, until they approve", 
   await main.getByText("Conversations and files", { exact: true }).click();
   const jo = page.frameLocator("iframe[data-shown]").getByRole("listitem").filter({ hasText: "jo" });
   await expect(jo).toContainText("commented. Was asked and did not approve what it is now");
+  await main.getByText(/^All actions & permissions/).click();
   await expect(main.getByText(/“Asked for a review and did not approve what it is now” is at most 0 \(now: 1\)/)).toBeVisible();
   await expect(main.getByText(/Can it be merged” is “yes”/).first()).toBeVisible();
   await main.getByRole("button", { name: "Look again" }).click();
+  await main.getByText(/^What happened/).click();
   await expect(main.getByText(/Merge with the bot was asked for/)).toHaveCount(0);
 
   // A minute later. The demo counts from the time of this file.
