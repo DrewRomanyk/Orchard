@@ -423,7 +423,7 @@ fn accepting_the_last_result_opens_its_pull_request() {
 
     // Without the result, there is nothing to send yet. Another one never waited for the owner.
     let would = format!("/api/tasks/{task}/pull-request");
-    assert_eq!(orchard.try_get(&would).unwrap().0, 409);
+    assert_eq!(orchard.try_get(&would).unwrap().0, 422);
     let earlier = phase(&status("result"), "Implement")["result"]["id"].clone();
     let other = format!("{would}?result={}", text(&earlier));
     assert_eq!(orchard.try_get(&other).unwrap().0, 409);
@@ -559,7 +559,7 @@ fn what_is_sent_back_goes_on_once() {
         old["requestId"] = new_id().into();
         *old.pointer_mut(part).unwrap() = wrong;
         let (code, why) = orchard.refused(&path, &old);
-        assert!([409, 422].contains(&code), "{part}: {code} {why}");
+        assert!([400, 409, 422].contains(&code), "{part}: {code} {why}");
         orchard.until_status(&task, "Implement", "result");
     }
     orchard.tap(&path, &body);

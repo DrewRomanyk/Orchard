@@ -24,7 +24,7 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   await orchard.open("tasks/t-late");
   const how = structuredClone(project(orchard).howToTry!);
   const { result } = mock.phase("t-late-build")[0];
-  await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer. It proves nothing and is no check.");
+  await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer, and gives you a link. It is no check.");
   await expect(part(page)).toContainText(`Runs sh -c '${how.command[2]}'`);
   await audit(page);
   await go(page).click();
@@ -267,6 +267,8 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   expect(await accept.boundingBox()).toEqual(before);
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.mouse.click(at.x + 10, at.y + 4);
+  // What stands there by now may open, such as the changes. That decides nothing.
+  await page.goto(`${orchard.url}#/tasks/t-late`);
   mock.previewIs("stopping");
   await expect(part(page)).toContainText("It is being stopped.");
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);

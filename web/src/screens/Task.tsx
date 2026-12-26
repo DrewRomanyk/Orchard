@@ -97,7 +97,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const show: TaskView["show"] = (what, more) => {
     if (!tab) opener.current = document.activeElement as HTMLElement | null;
     const its = what === "design" ? {} : { phase: phase?.id };
-    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
+    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, rev: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
     if (what === "changes" || what === "checks") scrollTo(0, 0);
     else focusOn(what === "log" ? "did" : "design");
   };
