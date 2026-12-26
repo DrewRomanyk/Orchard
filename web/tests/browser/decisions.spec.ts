@@ -314,7 +314,7 @@ const CASES: Record<string, Case> = {
   "choose a Lead": {
     at: "projects/prj-pack/settings", ready: async (page) => {
       await page.getByRole("button", { name: "Change the Lead" }).click();
-      await takes(page, /Codex/);
+      await page.getByRole("group", { name: "Account for the Lead" }).getByRole("radio", { name: /Codex/ }).check();
     },
     button: "Save this Lead", change: (o) => (o.mock.world.accounts[0]!.pays = "Your own card."), says: /Codex/, sends: { accountId: "acc-codex" },
   },
@@ -561,7 +561,7 @@ for (const [name, { at, button, last, next = { available: false, why: "Signed ou
     await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
 
     if (at.startsWith("projects")) {
-      await takes(page, /Codex/);
+      await page.getByRole("group", { name: "Account for the Lead" }).getByRole("radio", { name: /Codex/ }).check();
       act = page.getByRole("button", { name: "Save this Lead" });
       await expect(act).toHaveAttribute("aria-disabled", "false");
     }
@@ -620,7 +620,9 @@ test("a tool that was only slow can be asked again where the owner needs it, and
   Object.assign(codex!, { available: false, asking: true, why: "Codex could not list its models. Orchard asks again by itself." });
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await expect(card.getByRole("radio", { name: /Codex/ })).toBeDisabled();
+  const codexRadio = card.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ });
+  await card.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(codexRadio).toBeDisabled();
   // Signed out is a definite answer, so asking again is no help here.
   await expect(card.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again"]);
   await audit(page);
@@ -628,7 +630,7 @@ test("a tool that was only slow can be asked again where the owner needs it, and
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
   await card.getByRole("button", { name: "Ask Codex again" }).click();
   await expect(card.getByText("Asking Codex. This can take half a minute.")).toBeVisible();
-  await expect(card.getByRole("radio", { name: /Codex/ })).toBeEnabled();
+  await expect(codexRadio).toBeEnabled();
   await expect(card.getByRole("button", { name: /^Ask/ })).toHaveCount(0);
   await expect(card.getByText(/^Asked at .*: Codex is ready\.$/)).toBeFocused();
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
@@ -670,6 +672,7 @@ test("what came of asking stands on the page, and leaves an owner alone who went
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
   const ask = card.getByRole("button", { name: "Ask Codex again" });
+  await card.getByRole("button", { name: "Change", exact: true }).click();
   await ask.click();
   await expect(card.getByText(`: ${why}`)).toContainText("Asked at");
   await expect(ask).toBeFocused();
@@ -1104,7 +1107,8 @@ test("a task names its own checks, also if the project has others by now or cann
 
 /** What lets something go on later needs the project. Each case: where, what the owner does first, the button, and what else it says. */
 const LATER: Record<string, { at: string; ready: (page: Page) => Promise<void>; button: string }> = {
-  "approve and start": { at: "tasks/t-guide?show=design", ready: pick(/Codex/), button: "Approve and start" },
+  "approve and start": { at: "tasks/t-guide?show=design", ready: pick(/Codex/), button: "Approve and start with Codex" },
+  "approve a change and start": { at: "tasks/t-replay?show=design", ready: pick(/Codex/), button: "Approve and start with Codex" },
   "answer and continue": { at: "tasks/t-aside", ready: answers(/For 30 days/), button: "Answer and continue" },
   "ask for changes": {
     at: "tasks/t-late",
@@ -1118,7 +1122,7 @@ const LATER: Record<string, { at: string; ready: (page: Page) => Promise<void>; 
     at: "tasks/t-logs",
     ready: async (page) => {
       await more(page, "Let phases start by themselves…");
-      await page.getByRole("dialog").getByRole("radio", { name: /Codex/ }).check();
+      await takes(page.getByRole("dialog"), /Codex/);
     },
     button: "Let them start by themselves",
   },
