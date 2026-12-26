@@ -259,6 +259,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
   const loaded = view.accounts !== undefined && project !== undefined;
   const follows = goesOn(run?.generation ?? 0, phase, account, loaded);
+  const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
     design: approved(task),
@@ -270,7 +271,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
-    commands: "the checks that count for this task", present: "the checks of the project",
+    // Where the project loads only later, its checks are news only if they are others than the ones that count.
+    commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     // Only who goes on with it rests on these.
     run: "the last worker", plan: () => (back ? "what this task waits for" : undefined),
     account: (was, now) => (back && was && now ? accountsChanged([was], [now]) : undefined),
@@ -301,7 +303,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const covered = useContext(Covered);
   const beside = covered?.commit === result.commit;
   const plain = checks.length > 0 && checks.every((c) => c.state === "pass") && !result.gaps.length && !result.findings?.length && result.review?.word !== "findings" && !result.steered
-    && !result.offer?.because && !tested.old && !view.projectUnread && !olderOf(task, project) && !task.design.edit && !(last && one.refusal)
+    && !result.offer?.because && !tested.old && !view.projectUnread && !older && !task.design.edit && !(last && one.refusal)
     && !task.requests.some((r) => r.phaseId === phase.id && r.state === "open") && (!sends || isReady(one) && goesPlainly(task, one));
   // A review leaves nothing behind but its words.
   const does = task.review ? undefined : sends ? isReady(one) && <Goes of={one} />

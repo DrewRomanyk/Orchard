@@ -274,7 +274,8 @@ test("an agent whose news came meanwhile stands beside the tap that lets it go o
   await expect(card(page)).toContainText("Nothing starts then.");
   heard(orchard, "t-logs");
   mock.changed(["t-logs"]);
-  await expect(card(page)).toContainText("What this agent waited for has happened, so it goes on then: Build of Keep long logs readable, on Codex");
+  await expect(card(page)).toContainText("What this agent waited for has happened, so it goes on then:");
+  await expect(card(page).getByRole("listitem")).toHaveText(["Build of Keep long logs readable, on Codex"]);
   await expect(card(page)).not.toContainText("Nothing starts");
   await expect(changed(card(page))).toContainText("what goes on then");
   await expect(card(page).getByRole("button", { name: "Go on and start 1 agent" })).toHaveAttribute("aria-disabled", "true");

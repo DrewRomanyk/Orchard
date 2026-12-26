@@ -841,7 +841,7 @@ test.describe("while the accounts load", () => {
     await goOn.click();
     await expect.poll(() => orchard.sent().length).toBe(1);
     const { accountId } = phase.run!;
-    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn: "somebody-7", asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
+    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn: "somebody-7", asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number, startsFrom: orchard.mock.project("prj-orchard").startsFrom })));
   });
 
   test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
@@ -1077,6 +1077,13 @@ test("a task names its own checks, also if the project has others by now or cann
   await accept(page).click();
   await expect(dock(page)).toContainText(/without a result/);
   expect(orchard.sent()).toEqual([]);
+
+  // Once the project is there, the owner reads that it has others before they decide.
+  await page.unroute("**/api/projects");
+  await page.getByRole("button", { name: "Load it again" }).first().click();
+  await expect(card).toContainText("The project has other checks now.");
+  await expect(page.getByText("the checks of the project").first()).toBeVisible();
+  await expect(accept(page)).toHaveAttribute("aria-disabled", "true");
 });
 
 /** What lets something go on later needs the project. Each case: where, what the owner does first, the button, and what else it says. */
