@@ -5,6 +5,7 @@
     "by": "Drew",
     "id": "tide",
     "name": "Tide",
+    "onlyHere": 2,
     "openTasks": 3,
     "pause": 4,
     "repo": "/code/tide",

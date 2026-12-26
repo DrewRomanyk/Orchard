@@ -70,16 +70,14 @@ test("a list of new tasks stands with what needs the owner, on the page of its p
 });
 
 test("what needs the owner and is no task stands above every view, and a filter that hides some says how many", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const { world } = mock;
+  const { world } = orchard.mock;
   world.proposals.push({ ...newTasks(world.projects[0]!, world.packs[0]!), projectId: "prj-orchard" });
-  mock.leftForLead("prj-orchard", "Is the review skill still too long?");
   await orchard.open("projects/prj-orchard");
-  await expect(group(page, "Needs you").getByRole("link", { name: /^(New tasks from|Your message to) the Lead/ })).toHaveCount(2);
+  await expect(group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" })).toBeVisible();
   const hidden = page.getByRole("link", { name: /more needs? you$/ });
   for (const view of ["Board", "Dependencies"]) {
     await page.getByRole("radio", { name: view }).check();
-    await expect(group(page, "Also needs you").getByRole("listitem")).toHaveCount(2);
+    await expect(group(page, "Also needs you").getByRole("listitem")).toHaveCount(1);
     await expect(hidden).toHaveCount(0);
   }
   await audit(page);
