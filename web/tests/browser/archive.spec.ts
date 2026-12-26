@@ -74,7 +74,7 @@ test("an archived project is deleted only after its name is written", async ({ p
   const open = page.getByRole("button", { name: "Delete…" });
   await open.click();
   const dialog = page.getByRole("dialog", { name: `Delete ${name}?` });
-  await expect(dialog).toContainText("Your repository stays as it is.");
+  await expect(dialog).toContainText("Only a copy from before an upgrade still has them. Your repository stays as it is.");
   await audit(page);
   const sure = dialog.getByRole("button", { name: "Delete", exact: true });
   await dialog.getByRole("textbox").fill(name.slice(0, -1));

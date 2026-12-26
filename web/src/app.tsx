@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
@@ -7,7 +7,7 @@ import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/
 import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { TopBar, Where } from "./frame/TopBar.tsx";
 import { Walk } from "./frame/Walk.tsx";
-import { whereIs } from "./frame/where.ts";
+import { wayComes, whereIs } from "./frame/where.ts";
 import { JustArchived } from "./screens/Archived.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
@@ -59,7 +59,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const search = useCallback(() => setSearching((was) => !was), []);
   useEffect(() => setSearching(false), [hash]);
   useCommandKey("k", search);
-  useNewTaskKey(target);
+  useNewTaskKey(target, place);
   const folded = useSettings().sidebar === "folded";
   const fold = useCallback(() => {
     // What had the focus in there goes with it.
@@ -85,7 +85,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
           : <TopBar place={place} here={steps.at(-1)} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
-          {(wide || !panel) && <Where steps={steps} up={!wide} />}
+          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work)} />}
           <Offline />
           <Old />
           <Demo />
@@ -117,16 +117,25 @@ function placeOf([first = "", id, more]: string[]): Here {
 }
 
 /** Option and N, or Alt and N, wherever the owner is not typing. On a Mac the letter that arrives is another one. */
-function useNewTaskKey(project: string | undefined): void {
+function useNewTaskKey(project: string | undefined, place: string): void {
+  // Pressed while the projects still load. Whatever the owner does next takes that back.
+  const early = useRef(false);
   useEffect(() => {
-    if (project === undefined) return undefined;
+    const forget = () => { early.current = false; };
+    addEventListener("pointerdown", forget);
+    return () => { forget(); removeEventListener("pointerdown", forget); };
+  }, [place]);
+  useEffect(() => {
+    if (project !== undefined && early.current) go(href(["projects", project, "new"]));
     const press = (event: KeyboardEvent) => {
+      early.current = false;
       if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
       if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select")) return;
       // Asks what covers the page, not where the focus is: that comes into a dialog a moment after the dialog.
       if (document.querySelector("[role=dialog][data-open]")) return;
       event.preventDefault();
-      go(href(["projects", project, "new"]));
+      if (project === undefined) early.current = true;
+      else go(href(["projects", project, "new"]));
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);

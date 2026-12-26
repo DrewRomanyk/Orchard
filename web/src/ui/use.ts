@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
-import { arrive, title, writesElsewhere } from "./focus.ts";
+import { arrive, placing, title, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
@@ -301,7 +301,9 @@ export function useKeepPlace<T>(
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let over = false;
+    placing.add(was);
     const move = () => {
+      placing.delete(was);
       if (held.current !== was) return;
       held.current = undefined;
       const now = document.activeElement;
@@ -312,6 +314,7 @@ export function useKeepPlace<T>(
     void host.arrived(rests).then(() => { if (!over) timer = setTimeout(move, 100); });
     return () => {
       over = true;
+      placing.delete(was);
       clearTimeout(timer);
     };
   });

@@ -63,22 +63,24 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
     if (!projects || !tasks || !states || !inbox || !lines || !its) return undefined;
     const about = Map.groupBy(inbox.items, (item) => item.taskId);
     const place = new Map(lines.map((one, i) => [one.item?.taskId, { one, i }] as const).toReversed());
-    const all = tasks.filter((task) => (of.project === undefined || task.projectId === of.project) && (goal === undefined || (partOf(task, initiatives.value ?? [])?.id ?? NONE) === goal))
-      .map((task): Shown => {
-        const its = about.get(task.id) ?? [];
-        const state = states.get(task.id)!;
-        return { task, state, group: groupOf(state, its), about: its, needs: place.get(task.id)?.one };
-      });
+    const [all, hidden]: [Shown[], Shown[]] = [[], []];
+    for (const task of tasks) {
+      if (of.project !== undefined && task.projectId !== of.project) continue;
+      const its = about.get(task.id) ?? [];
+      const state = states.get(task.id)!;
+      const inGoal = goal === undefined || (partOf(task, initiatives.value ?? [])?.id ?? NONE) === goal;
+      (inGoal ? all : hidden).push({ task, state, group: groupOf(state, its), about: its, needs: place.get(task.id)?.one });
+    }
     const groups = Map.groupBy(all, ({ group }) => group);
     groups.get("needs")?.sort((a, b) => (place.get(a.task.id)?.i ?? lines.length) - (place.get(b.task.id)?.i ?? lines.length));
     for (const one of ["working", "on_its_way", "waiting"] as const) groups.get(one)?.sort((a, b) => LEVELS[a.task.priority.level] - LEVELS[b.task.priority.level]);
     // The Host gives the last change first. What was dropped is no news.
     groups.get("done")?.sort((a, b) => Number(a.state === "dropped") - Number(b.state === "dropped"));
-    return { groups, all: (Object.keys(GROUPS) as Group[]).flatMap((one) => groups.get(one) ?? []) };
+    return { groups, all: (Object.keys(GROUPS) as Group[]).flatMap((one) => groups.get(one) ?? []), hidden: hidden.filter(({ group }) => group === "needs").length };
   }, [projects, tasks, states, inbox, lines, its, initiatives, of.project, goal]);
   // What waits for the owner and belongs to no task, such as a list of new tasks.
-  const others = lines?.filter(({ line, item, project, initiative }) => !item && project !== undefined && (of.project === undefined || project.id === of.project)
-    && (goal === undefined || line.of === "initiative" && initiative?.id === goal)) ?? [];
+  const beside = lines?.filter(({ item, project }) => !item && project !== undefined && (of.project === undefined || project.id === of.project)) ?? [];
+  const others = beside.filter(({ line, initiative }) => goal === undefined || (line.of === "initiative" ? initiative?.id : NONE) === goal);
   const byProject = of.project === undefined && of.initiative === undefined && (projects?.length ?? 0) > 1;
   const names = byProject ? new Map(projects!.map(({ id, name }) => [id, name])) : undefined;
   // By project, as they are listed. Two can have the same name, and one that is complete is still worth a look.
@@ -102,10 +104,19 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
         <p role="status" className="sr-only">{shown && count(shown.all.length, "task")}</p>
       </div>
       <Wait of={waits} what="the work">
-        {({ groups, all }) => all.length + others.length === 0 ? <Nothing filtered={goal !== undefined && of.initiative === undefined} />
-          : view === "list" ? <List groups={groups} others={others} names={names} tasks={tasks!} place={path.join("/")} />
-          : view === "board" ? <Board groups={groups} names={names} tasks={tasks!} />
-          : <DependsView shown={all} tasks={tasks!} initiatives={ordered(its ?? [])} projects={(projects ?? []).filter(({ id }) => of.project === undefined || id === of.project)} many={byProject} one={of.initiative !== undefined} />}
+        {({ groups, all, hidden }) => {
+          const more = of.initiative === undefined ? hidden + beside.length - others.length : 0;
+          return (
+            <>
+              {more > 0 && <p><a href={href(path)} className="text-primary touch:inline-flex touch:min-h-touch touch:items-center">{more} more need{more === 1 && "s"} you</a></p>}
+              {view !== "list" && others.length > 0 && <Section group="needs" name="Also needs you" many={others.length}>{others.map((one) => <Other key={one.key} one={one} tasks={tasks!} project={names?.get(one.project!.id)} />)}</Section>}
+              {all.length + others.length === 0 ? <Nothing filtered={goal !== undefined && of.initiative === undefined} />
+                : view === "list" ? <List groups={groups} others={others} names={names} tasks={tasks!} place={path.join("/")} />
+                : view === "board" ? <Board groups={groups} names={names} tasks={tasks!} />
+                : <DependsView shown={all} tasks={tasks!} initiatives={ordered(its ?? [])} projects={(projects ?? []).filter(({ id }) => of.project === undefined || id === of.project)} many={byProject} one={of.initiative !== undefined} />}
+            </>
+          );
+        }}
       </Wait>
     </div>
   );
@@ -148,8 +159,20 @@ const SIGN: Record<Group, State> = { needs: "question", working: "working", on_i
 /** Done is over, so a long past is only a tap away. */
 const LAST = 10;
 
-function List({ groups, others, names, tasks, place }: { groups: Map<Group, Shown[]>; others: Waiting[]; names: Map<string, string> | undefined; tasks: TaskSummary[]; place: string }) {
+function Section({ group, name = GROUPS[group], many, children, after }: { group: Group; name?: string; many: number; children: ReactNode; after?: ReactNode }) {
   const id = useId();
+  return (
+    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)]">
+      <h2 id={id} className="flex min-h-8 items-center gap-2 rounded-sm bg-hover px-2 text-base font-semibold tracking-normal">
+        <Glyph state={SIGN[group]} /><span className={groupColor[group]}>{name}</span> <span className="font-normal text-muted-foreground">{many}</span>
+      </h2>
+      <ul className="list-none divide-y divide-border border-b border-border">{children}</ul>
+      {after}
+    </section>
+  );
+}
+
+function List({ groups, others, names, tasks, place }: { groups: Map<Group, Shown[]>; others: Waiting[]; names: Map<string, string> | undefined; tasks: TaskSummary[]; place: string }) {
   // Whoever comes back from a task finds the list as they left it.
   const [open, unfold] = useDraft<boolean>(`all done ${place}`);
   return (Object.keys(GROUPS) as Group[]).map((group) => {
@@ -158,16 +181,10 @@ function List({ groups, others, names, tasks, place }: { groups: Map<Group, Show
     if (all.length + more.length === 0) return null;
     const rows = group === "done" && !open && all.length > LAST + 2 ? all.slice(0, LAST) : all;
     return (
-      <section key={group} aria-labelledby={id + group} className="grid grid-cols-[minmax(0,1fr)]">
-        <h2 id={id + group} className="flex min-h-8 items-center gap-2 rounded-sm bg-hover px-2 text-base font-semibold tracking-normal">
-          <Glyph state={SIGN[group]} /><span className={groupColor[group]}>{GROUPS[group]}</span> <span className="font-normal text-muted-foreground">{all.length + more.length}</span>
-        </h2>
-        <ul className="list-none divide-y divide-border border-b border-border">
-          {more.map((one) => <Other key={one.key} one={one} tasks={tasks} project={names?.get(one.project!.id)} />)}
-          {rows.map((one) => <Row key={one.task.id} one={one} tasks={tasks} project={names?.get(one.task.projectId)} />)}
-        </ul>
-        {rows.length < all.length && <Button variant="ghost" size="sm" className="mt-1 justify-self-start text-muted-foreground touch:min-h-touch" onClick={() => unfold(true)}>{all.length - rows.length} more</Button>}
-      </section>
+      <Section key={group} group={group} many={all.length + more.length} after={rows.length < all.length && <Button variant="ghost" size="sm" className="mt-1 justify-self-start text-muted-foreground touch:min-h-touch" onClick={() => unfold(true)}>{all.length - rows.length} more</Button>}>
+        {more.map((one) => <Other key={one.key} one={one} tasks={tasks} project={names?.get(one.project!.id)} />)}
+        {rows.map((one) => <Row key={one.task.id} one={one} tasks={tasks} project={names?.get(one.task.projectId)} />)}
+      </Section>
     );
   });
 }

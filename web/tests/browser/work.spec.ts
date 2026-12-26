@@ -17,6 +17,8 @@ const rows = (page: Page) => main(page).getByRole("listitem");
 const row = (page: Page, title: string) => rows(page).filter({ has: page.locator("a[data-task]").filter({ hasText: title }) });
 const group = (page: Page, name: string) => main(page).getByRole("region", { name: new RegExp(`^${name}`) });
 const names = (of: Locator) => of.locator("a[data-task]");
+/** How many rows need the owner. */
+const needing = (page: Page) => group(page, "Needs you").getByRole("listitem").count();
 
 test("all work lists every task by what it is at, and says what each one needs or does", async ({ page, orchard }) => {
   await orchard.open();
@@ -65,6 +67,36 @@ test("a list of new tasks stands with what needs the owner, on the page of its p
   await expect(group(page, "Needs you").getByRole("listitem")).toHaveCount(2);
   await group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/new tasks/i);
+});
+
+test("what needs the owner and is no task stands above every view, and a filter that hides some says how many", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { world } = mock;
+  world.proposals.push({ ...newTasks(world.projects[0]!, world.packs[0]!), projectId: "prj-orchard" });
+  mock.leftForLead("prj-orchard", "Is the review skill still too long?");
+  await orchard.open("projects/prj-orchard");
+  await expect(group(page, "Needs you").getByRole("link", { name: /^(New tasks from|Your message to) the Lead/ })).toHaveCount(2);
+  const hidden = page.getByRole("link", { name: /more needs? you$/ });
+  for (const view of ["Board", "Dependencies"]) {
+    await page.getByRole("radio", { name: view }).check();
+    await expect(group(page, "Also needs you").getByRole("listitem")).toHaveCount(2);
+    await expect(hidden).toHaveCount(0);
+  }
+  await audit(page);
+  await page.getByRole("radio", { name: "List" }).check();
+  await expect(group(page, "Being worked on")).toBeVisible();
+  const all = await needing(page);
+  await page.getByRole("radio", { name: "Board" }).check();
+  await narrow(page, /^Nothing is lost when a worker stops/);
+  await expect(group(page, "Also needs you")).toHaveCount(0);
+  await page.getByRole("radio", { name: "List" }).check();
+  await expect(group(page, "Needs you").getByRole("link", { name: /the Lead/ })).toHaveCount(0);
+  await expect(hidden).toHaveText(`${all - (await needing(page))} more need you`);
+  await hidden.click();
+  await expect(group(page, "Needs you").getByRole("listitem")).toHaveCount(all);
+  // They belong to no initiative.
+  await narrow(page, "Without an initiative");
+  await expect(group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" })).toBeVisible();
 });
 
 test("each place keeps the view that the owner chose there", async ({ page, orchard }) => {

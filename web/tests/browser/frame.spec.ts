@@ -207,6 +207,21 @@ test("the Lead takes the place of an artifact beside the task, and gives it back
   await expect(beside).toBeVisible();
 });
 
+for (const list of ["projects", "tasks"]) {
+  test(`the page does not jump when its way has loaded, with late ${list}`, async ({ page, orchard }) => {
+    let come = () => {};
+    const late = new Promise<void>((done) => (come = done));
+    await page.route(`**/api/${list}`, async (route) => { await late; await route.fallback(); });
+    await orchard.open("tasks/t-late");
+    await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+    const y = async () => (await title(page).boundingBox())!.y;
+    const before = await y();
+    come();
+    await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Orchard" })).toBeVisible();
+    expect(await y()).toBe(before);
+  });
+}
+
 test("a page with little on it does not scroll", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 4000 });
   await orchard.open("tasks/t-late");
@@ -238,6 +253,8 @@ test("a project folds away with its tasks, says how many need the owner, and sta
   await audit(page);
   // Whatever is open there is still marked, at its project.
   await page.goto(`${orchard.url}#/tasks/t-logs`);
+  // The drawer closes with its page, a moment after the address changed.
+  if (phone()) await expect(page.locator("[role=dialog]")).toHaveCount(0);
   await sidebar(page);
   await expect(row).toHaveAttribute("aria-current", "true");
   await fold.click();

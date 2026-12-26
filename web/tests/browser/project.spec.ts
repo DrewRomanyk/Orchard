@@ -566,7 +566,7 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   await expect(page.getByText("not known whether this")).toHaveCount(0);
   // It did not arrive. Meanwhile the Lead says something, and the same tap is still safe.
   await field.fill("Do this too");
-  mock.up = false;
+  mock.leavesAtTap = true;
   await send.click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   await expect(field).toBeDisabled();
@@ -604,7 +604,7 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   await orchard.open("projects/prj-orchard/lead");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("Look again");
-  mock.up = false;
+  mock.leavesAtTap = true;
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(field).toBeDisabled();
   // Brought back sooner, the browser would send the tap once more by itself.

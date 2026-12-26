@@ -183,7 +183,7 @@ function Delete({ project }: { project: ArchivedProject }) {
         <DialogHeader>
           <DialogTitle>Delete <Inert text={name} />?</DialogTitle>
           <DialogDescription>
-            {tasks > 0 ? `${count(tasks, "task")} and all conversations are` : "All conversations are"} gone for good, with everything else that Orchard has of it. Your repository stays as it is.
+            {tasks > 0 ? `${count(tasks, "task")} and all conversations go` : "All conversations go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
           </DialogDescription>
         </DialogHeader>
         <Field label={`Write “${plain(name)}” to go on`}>
@@ -209,7 +209,7 @@ export function NoProject({ id }: { id: string }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-8 sm:pt-8">
       <Title name={one.name} className="font-sans text-xl font-bold tracking-tight"><Inert text={one.name} /> is archived</Title>
-      <p>Archived <When at={one.at} />, with {count(one.tasks, "task")}. It comes back paused, so nothing starts by that.</p>
+      <p>Archived <When at={one.at} />, with {count(one.tasks, "task")}. It comes back paused. No agent starts. Checks and accepted branches go on.</p>
       <BringBack project={one} />
     </div>
   );
