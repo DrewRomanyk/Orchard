@@ -131,12 +131,12 @@ test("only what the Lead wrote carries its name", async ({ page, orchard }) => {
   await expect(card).toContainText("Why it is with you: The Lead may not start by itself on this account.");
   await expect(card).not.toContainText(/The Lead (asks|says|suggests)/);
   await card.getByText("Ask the Lead instead").click();
-  await expect(card).toContainText("Who pays: Your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, on your Claude plan.");
   await expect(card.getByRole("button", { name: "Ask the Lead", exact: true })).toBeVisible();
   // Also a Lead that starts by itself can miss one, for example when its last run failed.
   orchard.mock.project("prj-pack").lead!.startsItself = true;
   orchard.mock.changed();
-  await expect(card).toContainText("Asking starts it with Claude Code.");
+  await expect(card).toContainText("Asking starts it with Claude Code, on your Claude plan.");
 
   // The Lead passed it on with a note, and the words of the question stay the worker's.
   orchard.mock.request("req-cost")[0].recommendation = "Only when it breaks readers, and never for a rename.";
@@ -180,7 +180,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
   await page.goto(`${orchard.url}#/tasks/t-council`);
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await card.getByText("Ask the Lead instead").click();
-  await expect(card).toContainText("Asking starts it with Claude Code. Who pays: Your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, on your Claude plan.");
   await card.getByRole("button", { name: "Ask the Lead", exact: true }).click();
   await expect(card).toContainText("The Lead is looking at it.");
   await expect(card.getByRole("button", { name: "Answer it myself" })).toBeVisible();
@@ -308,8 +308,8 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   await expect(page.getByRole("main")).toContainText("TODO same date for every file");
   await page.goBack();
   await expect(next.getByRole("button", { name: "See what was set aside" })).toBeFocused();
-  await page.getByText("What it did so far").click();
-  await expect(page.getByRole("main")).toContainText("Usage limit reached. It resets at 23:40.");
+  // It failed, so what it did is open.
+  await expect(page.getByRole("log")).toContainText("Usage limit reached. It resets at 23:40.");
   await go.click();
   await expect(standing(page)).toContainText("Working");
   expect(orchard.sent()[0]!.body).toMatchObject({ generation: 1, save: 2, setAside: "refs/orchard/aside/t-drafts-build/1" });
