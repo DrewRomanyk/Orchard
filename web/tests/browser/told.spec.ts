@@ -112,7 +112,8 @@ test("a long log opens at its beginning, loads what is older by itself, and draw
   await orchard.open("tasks/t-drafts");
   const log = page.getByRole("log", { name: "What the worker did" });
   await expect(log.getByText("Line 1.", { exact: true })).toBeAttached();
-  await expect(log.getByText(/^Worked/)).toBeVisible();
+  // What a worker says never folds.
+  await expect(log.getByText(/^Worked/)).toHaveCount(0);
   expect(await log.locator("[data-row]").count()).toBeLessThan(400);
   await page.getByRole("button", { name: "Latest" }).click();
   await expect(log.getByText("Line 1301.", { exact: true })).toBeInViewport();

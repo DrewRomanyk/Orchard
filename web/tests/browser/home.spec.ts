@@ -90,8 +90,8 @@ test("a short question is answered in its row, which stays where it is and says 
 });
 
 /** The one line that says who the tap of an answer starts, and who pays. */
-const GOES_ON = "Then Build goes on with Codex, on your ChatGPT plan, as whoever is signed in there.";
-const ON_PAGE = "Build goes on with Codex, on your ChatGPT plan.";
+const GOES_ON = "Then Build goes on with Codex, Default model, on your ChatGPT plan, as whoever is signed in there.";
+const ON_PAGE = "Build goes on with Codex, Default model, on your ChatGPT plan.";
 
 test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -107,7 +107,7 @@ test("one tap in the row lets the worker go on, and sends what the page of the q
   mock.world.tasks[at] = asked;
   mock.changed(["t-replay"]);
   await page.goto(`${orchard.url}#/home`);
-  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, gpt-5.5, high effort, on your ChatGPT plan, as whoever is signed in there.");
+  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, GPT-5.5 · high, on your ChatGPT plan, as whoever is signed in there.");
   await audit(page);
   await row(page, REPLAY).getByRole("button", { name: "No, five are enough" }).click();
   await expect(row(page, REPLAY).getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
@@ -185,7 +185,7 @@ test("a tool that never says what is left gets its answer in the row too, once t
   codex.signedIn = mock.phase("t-replay-build")[0].run!.signedIn = "somebody-1";
   mock.changed(["t-replay"], ["prj-orchard"]);
   await expect(question.getByRole("button")).toHaveCount(2);
-  await expect(question).toContainText("Then Build goes on with Codex, on your ChatGPT plan.");
+  await expect(question).toContainText("Then Build goes on with Codex, Default model, on your ChatGPT plan.");
   await expect(question).not.toContainText("does not know");
 });
 
@@ -592,7 +592,7 @@ test("the field sends what should be done to the Lead of the chosen project and 
   expect(orchard.sent()).toEqual([]);
   // On whose behalf the agent runs matters only once there is something to send.
   const whose = page.getByText(/^Orchard cannot tell who is signed in to Codex/);
-  await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Codex, / })).toBeVisible();
   await expect(whose).toHaveCount(0);
   await audit(page);
   await field.fill("Ring only by day");

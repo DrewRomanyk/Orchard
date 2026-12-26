@@ -97,7 +97,7 @@ export const ranAs = (run: Run | undefined) =>
 export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment.";
 
 /** What a message does while an agent works. The Host lets none finish that has not read it. */
-export const READS = <span className="text-sm">It reads this when it comes to it, before it ends.</span>;
+export const READS = <span className="px-2">It gets to this before it ends.</span>;
 
 /** The field that `Note` and `Tool` stand in, and whether a tap would send something. */
 const In = createContext({ id: "", ready: false });
@@ -161,7 +161,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={to.atWork ? <>{tools}{READS}</> : tools} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={below && to.atWork ? <>{tools}{READS}</> : tools} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && to.atWork && !text.trim() && !told ? <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />
           : <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} {...(done && { done })} {...send} />}

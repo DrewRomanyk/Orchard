@@ -158,7 +158,7 @@ export function Work({ all, log, live, bare, newest, hold }: { all: Did[]; log: 
   const stays = () => { if (held === undefined && lines[first]) keep(lines[first].key); hold(); };
   return (
     <div onClickCapture={stays} onFocusCapture={stays}>
-      {first > 0 && <Button variant="ghost" size="sm" className="-ml-1 font-normal text-muted-foreground" aria-expanded={everything} onClick={() => show(!everything)}>{everything ? "Hide" : "Show"} {count(first, "earlier step")}</Button>}
+      {first > 0 && <Button variant="ghost" size="sm" className="ml-3.5 font-normal text-muted-foreground" aria-expanded={everything} onClick={() => show(!everything)}>{everything ? "Hide" : "Show"} {count(first, "earlier step")}</Button>}
       <Lines shown={everything ? lines : lines.slice(first)} bare={bare} log={log} live={live} of={of} />
     </div>
   );

@@ -57,7 +57,7 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   );
 }
 
-/** What it means for the work is its tooltip. "Stop" in the menu of the task says the same and asks once more. */
+/** One tap, as in the other conversations. The menu of the task says more and asks once more. */
 function Stop({ phase, task }: { phase: Phase; task: Task }) {
   const change = useChange(`phase ${phase.id}`);
   const { generation, accountId } = phase.run!;
