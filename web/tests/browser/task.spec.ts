@@ -844,6 +844,7 @@ test("a start says that the Lead may accept what comes of it", async ({ page, or
 
 test("the field for the worker is the last thing on the page, and what stands beside the task is a line above the work", async ({ page, orchard }) => {
   const at = "2026-12-21T09:00:00Z";
+  orchard.mock.artifacts.fill();
   const line = (n: number, kind: LogLine["kind"], text: string) => ({ n, run: orchard.mock.phase("t-pays-review")[0].run!.generation, at, kind, text });
   orchard.mock.world.logs.set("t-pays-review", [
     line(1, "orchard", "Connected. Tools: get_brief, take_messages"), line(2, "orchard", "orchard get_brief"), line(3, "orchard", "orchard take_messages"),
@@ -864,5 +865,5 @@ test("the field for the worker is the last thing on the page, and what stands be
   const [above, first] = [(await beside.boundingBox())!, (await log.boundingBox())!];
   expect(above.y + above.height).toBeLessThanOrEqual(first.y);
   await expect(page.getByRole("main").getByText("Details", { exact: true })).toHaveCount(0);
-  await expect((await about(page)).getByText("Commit", { exact: true })).toBeVisible();
+  await expect((await about(page)).getByText("Told to", { exact: true })).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, more, pick, standing, startLater, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, pick, standing, startLater, step, test, type Orchard } from "./orchard.ts";
 
 const NAME = "Go on without Review";
 const BACK = "Bring Review back";
@@ -69,7 +69,9 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(card).toContainText("Not noted in the text.");
   await card.getByLabel("Text", { exact: true }).fill(proposed);
   await expect(card.getByLabel("Text", { exact: true })).toHaveValue(/\*\*Not done:\*\* Review\. The owner went on without them\./);
-  await card.getByRole("button", { name: "Open pull request" }).click();
+  await dock(page).getByRole("button", { name: "Open pull request" }).click();
+  await expect(card).toContainText("Opening on tide/timer…");
+  orchard.mock.sent(task);
   // It went out like this, so nobody brings it back. That it was the owner's choice stands with the other facts.
   await expect(step(page, "Checks and reviewers")).toHaveAttribute("aria-current", "page");
   expect(await offered(page)).not.toContain(`${BACK}…`);
