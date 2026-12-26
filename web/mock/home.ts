@@ -13,7 +13,8 @@ export class Home {
   readonly steps = new Map<string, T.LatestStep>();
   sorted: T.Sorted = "blocking";
 
-  constructor(private readonly world: World) {}
+  private readonly world: World;
+  constructor(world: World) { this.world = world; }
 
   /** The nearest that says one counts. */
   #ranked(own: string, ...above: [T.PriorityFrom, string | undefined][]): T.Ranked {

@@ -18,7 +18,7 @@ import { Outdates, questionChanged, wording } from "./Question.tsx";
 
 export function AnswersPage() {
   const inbox = useRead(paths.read.inbox);
-  return <Wait of={inbox} what="the Lead’s answers">{({ items }) => <Through answered={items.filter(({ kind }) => kind === "lead_answered")} />}</Wait>;
+  return <div className="min-h-dvh bg-background"><Wait of={inbox} what="the Lead’s answers">{({ items }) => <Through answered={items.filter(({ kind }) => kind === "lead_answered")} />}</Wait></div>;
 }
 
 /** Those that were there when the page opened, because each one leaves the inbox once it was looked at. */
@@ -27,13 +27,9 @@ function Through({ answered }: { answered: InboxItem[] }) {
   const [at, go] = useState(0);
   const [correcting, correct] = useState<string>();
   const item = all[at];
-  const fine = useChange();
   const left = all.slice(at).flatMap(({ requestId }) => requestId ?? []);
-  const look = (questions: string[], to: number) => void fine.send<Inbox, LookedAt>(`${paths.read.inbox}/looked-at`, { questions }, {
-    say: questions.length === 1 ? "Fine" : `${count(questions.length, "answer")} are fine`, shows: paths.read.inbox, done: () => go(to), focus: "title",
-  });
   const step = (to: number) => {
-    if (to < 0 || to > all.length || fine.busy) return;
+    if (to < 0 || to > all.length) return;
     correct(undefined);
     go(to);
     focusOn("title");
@@ -49,12 +45,10 @@ function Through({ answered }: { answered: InboxItem[] }) {
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
   });
-  const nothing = useShown({ questions: item?.requestId === undefined ? [] : [item.requestId] }, {});
-  const rest = useShown({ questions: left }, {});
   if (!item) {
     return (
       <div className="mx-auto grid max-w-184 justify-items-center gap-4 px-4 pt-[18vh] pb-16 text-center font-sans text-base sm:px-8">
-        <Title name="The Lead’s answers" className="text-xl font-bold">{all.length ? "That was all" : "Nothing to look through"}</Title>
+        <Title name="The Lead’s answers" className="font-sans text-xl font-bold">{all.length ? "That was all" : "Nothing to look through"}</Title>
         <a href={NEEDS_YOU} className={buttonVariants({ className: "no-underline" })}>Back to Home</a>
       </div>
     );
@@ -67,12 +61,23 @@ function Through({ answered }: { answered: InboxItem[] }) {
         <Button variant="ghost" size="icon" aria-label="The next one" title="The next one (→)" onClick={() => step(at + 1)}><ArrowRight /></Button>
         <a className="ml-auto truncate text-primary" href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId })}>Open its task</a>
       </div>
-      <Title key={item.id} name="The Lead’s answers" className="text-xl font-bold tracking-normal"><Inert text={item.title} /></Title>
+      <Title key={item.id} name="The Lead’s answers" className="font-sans text-xl font-bold tracking-normal"><Inert text={item.title} /></Title>
       <One key={`one ${item.id}`} item={item} correcting={correcting === item.id} correct={(on) => correct(on ? item.id : undefined)} next={() => step(at + 1)}>
-        <div id="fine"><Act look="go" change={fine} shown={nothing} title="F" onAct={(was) => look(was.questions, at + 1)}>Fine</Act></div>
+        <div id="fine"><Fine look="go" title="F" questions={left.slice(0, 1)} done={() => go((now) => (now === at ? at + 1 : now))}>Fine</Fine></div>
       </One>
-      {left.length > 1 && correcting !== item.id && <div className="pt-6"><Act change={fine} shown={rest} onAct={(was) => look(was.questions, all.length)}>All fine</Act></div>}
+      {left.length > 1 && correcting !== item.id && <div className="pt-6"><Fine key={item.id} questions={left} done={() => go(all.length)}>All fine</Fine></div>}
     </div>
+  );
+}
+
+/** That the owner looked at these answers. It decides nothing. */
+function Fine({ questions, done, children, ...looks }: { questions: string[]; done: () => void; children: string; look?: "go"; title?: string }) {
+  const change = useChange();
+  const shown = useShown({ questions }, { questions: "the list" });
+  return (
+    <Act change={change} shown={shown} {...looks} onAct={(was) => void change.send<Inbox, LookedAt>(`${paths.read.inbox}/looked-at`, was, {
+      say: was.questions.length === 1 ? "Fine" : `${count(was.questions.length, "answer")} are fine`, shows: paths.read.inbox, done, focus: "title",
+    })}>{children}</Act>
   );
 }
 

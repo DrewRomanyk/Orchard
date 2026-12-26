@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
@@ -53,7 +54,7 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
   return (
     <>
       <Write to={theLead(id, lead)} talk={talk ?? []} apart={id} written={written} change={change} id={WISH} label="What should be done?" look={home ? "box" : "page"} done={theirs} beside={
-        <select aria-label="Project" className="min-h-8.5 w-auto max-w-full py-1 touch:min-h-touch" disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
+        <select aria-label="Project" className={cn("min-h-8.5 w-auto max-w-full py-1 touch:min-h-touch", home && "border-0 bg-transparent px-2 text-sm font-semibold text-muted-foreground hover:bg-hover")} disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
           {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
         </select>
       }>

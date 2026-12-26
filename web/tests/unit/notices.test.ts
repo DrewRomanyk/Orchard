@@ -10,7 +10,7 @@ const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem =>
 });
 const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf({ items: [inInbox(requestId, more)], leads: [], proposals: [], drafts: [], asks: [], threads: [], kinds: [] }, [], [])[0]!;
 const initiative = (state: InitiativeSummary["state"], id = "i-1"): InitiativeSummary =>
-  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [] });
+  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [], priority: { level: "normal", from: "nobody" } });
 const result = (at: string) => item("", { kind: "result", title: "Build: Ring at night", detail: "Done", requestId: undefined as never, at });
 
 /** Shows notifications as a browser does: a second one with the same tag takes the place of the first. */

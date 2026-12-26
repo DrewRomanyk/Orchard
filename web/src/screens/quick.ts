@@ -1,5 +1,5 @@
 import type { HelpOption, HelpRequest, Phase, Project, Proposal, Task } from "../api/types.ts";
-import { olderOf } from "./OlderChecks.tsx";
+import { olderOf } from "./facts.ts";
 
 // Which decisions are short enough for a row of Home. Whatever has more to read opens beside it.
 

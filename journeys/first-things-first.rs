@@ -193,7 +193,7 @@ async fn data_of_number_46_gets_priorities_and_a_tap_counts_once() -> sqlx::Resu
     desk.restart().await?;
     let store = &desk.store;
     let ranked = async || -> sqlx::Result<_> {
-        let ranked = store.task("home", &task).await?.unwrap().ranked;
+        let ranked = store.task("home", &task).await?.unwrap().summary.ranked;
         Ok((ranked.priority, ranked.by))
     };
     assert_eq!(ranked().await?, (Priority::Normal, SaidBy::Nobody));

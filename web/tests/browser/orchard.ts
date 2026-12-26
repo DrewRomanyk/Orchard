@@ -88,7 +88,7 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
 
 /** Home says that so many things need the owner. */
 export async function needsYou(page: Page, many: number): Promise<void> {
-  await expect(page.locator("h1")).toHaveText(many ? "Needs you" : "Nothing needs you");
+  await expect(page.locator("#needs")).toHaveText(many ? "Needs you" : "Nothing needs you");
   if (many) await expect(page.locator("main [data-slot=many]")).toHaveText(String(many));
 }
 

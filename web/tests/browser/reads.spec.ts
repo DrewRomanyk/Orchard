@@ -13,8 +13,6 @@ async function late(page: Page, what: string): Promise<() => void> {
 const refuse = (page: Page, what: string) => page.route(`**/api/${what}`, (route) =>
   route.fulfill({ status: 403, json: { error: "forbidden", message: `No ${what} for you.` } }));
 
-const PACK = "Say when a council is worth it";
-
 for (const what of ["projects", "tasks", "inbox"]) {
   test(`all work waits for ${what}, and says if they are refused`, async ({ page, orchard }) => {
     const main = page.getByRole("main");

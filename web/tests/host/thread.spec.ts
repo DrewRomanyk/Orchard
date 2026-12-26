@@ -38,7 +38,7 @@ test("the owner asks something without any project, reads the answer and asks on
   await expect(row).toBeVisible();
   await expect(page.getByText(/^Put away/)).toHaveCount(0);
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toHaveText(/Nothing needs you/);
+  await expect(page.locator("#needs")).toHaveText("Nothing needs you");
 });
 
 test("a thread reads the last commit of a folder, and each answer says which one", async ({ page, orchard }) => {

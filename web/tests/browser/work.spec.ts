@@ -139,7 +139,7 @@ test("no task is listed before it is known where, and without the initiatives th
   await orchard.open("work");
   // Everything else is here, as the sidebar shows, and only the initiatives are missing.
   await others;
-  if (!phone()) await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: /^Needs you/ })).toContainText("8");
+  if (!phone()) await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: /^Home/ })).toContainText("8");
   await expect(page.getByText("Loading all work…")).toBeVisible();
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
   go();

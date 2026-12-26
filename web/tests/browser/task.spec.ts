@@ -572,7 +572,7 @@ test("an accepted task can be dropped and taken up, which opens its completed in
 
   mock.initiatives.push({
     id: "i-done", projectId: "prj-orchard", name: "Every journey is found", goal: "One index", reachedWhen: "It lists all", version: 3, state: "completed",
-    tasks: ["t-index"], running: [], confirmedAt: new Date().toISOString(), confirmedBy: "Drew",
+    tasks: ["t-index"], running: [], confirmedAt: new Date().toISOString(), confirmedBy: "Drew", priority: { level: "normal", from: "nobody" },
   });
   mock.changed(["t-index"], ["prj-orchard"]);
   await expect(main.getByText("Its initiative Every journey is found is complete. Taking this up opens it again.")).toBeVisible();

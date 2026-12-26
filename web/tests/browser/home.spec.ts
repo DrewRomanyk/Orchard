@@ -25,7 +25,7 @@ function plain(mock: Mock): void {
 test("Home has every address that it had before, and the sidebar says how many things need the owner", async ({ page, orchard }) => {
   for (const address of ["", "inbox", "needs-you", "needs-you?kind=draft", "home"]) {
     await orchard.open(address);
-    await expect(page.locator("h1")).toHaveText("Needs you");
+    await expect(page.locator("h1")).toHaveText("Home");
     await expect(page).toHaveTitle(/^(\(\d+\) )?Home/);
     if (!phone()) await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveAttribute("aria-current", "page");
   }
@@ -78,7 +78,7 @@ test("if the question changes under the finger nothing is sent for the new words
   const question = row(page, "Is a change to a public contract");
   await question.getByRole("button", { name: "Yes, always" }).click();
   await expect(needs(page).getByRole("alert")).toBeVisible();
-  await expect(needs(page).getByText("Done", { exact: true })).toHaveCount(0);
+  await expect(needs(page).getByText("Decided", { exact: true })).toHaveCount(0);
   orchard.mock.request("req-point")[0].ask = "Is five enough?";
   orchard.mock.changed();
   const other = row(page, "Is five enough?");
@@ -223,7 +223,7 @@ test("the owner looks through the answers of the Lead one at a time, and none co
   expect(two).toMatchObject({ body: { note: "Sort by date, for sure", working: true } });
   expect(three).toMatchObject({ path: "/api/inbox/looked-at" });
   await page.getByRole("link", { name: "Back to Home" }).click();
-  await expect(page.locator("h1")).toHaveText("Needs you");
+  await expect(page.locator("h1")).toHaveText("Home");
   await expect(page.getByText(/^The Lead answered/)).toHaveCount(0);
 });
 

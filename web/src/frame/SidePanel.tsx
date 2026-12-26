@@ -35,9 +35,9 @@ export function PanelTitle({ name, children }: { name: string; children: ReactNo
 
 /** Opens a panel beside the page that one is on, and leaves the page as it is. */
 export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">, "href"> & { panel: string }) {
-  const { hash } = usePlace();
+  const { hash, query } = usePlace();
   return (
-    <a {...props} href={withPanel(hash, panel)} onClick={(event) => {
+    <a {...props} href={withPanel(hash, panel)} aria-current={query.get("panel") === panel || undefined} onClick={(event) => {
       onClick?.(event);
       // Another tab or window is the browser's to open.
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

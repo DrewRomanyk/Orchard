@@ -35,13 +35,13 @@ test("the first page is whole from the start and stays as it is", async ({ page,
     Object.assign(window, { shown });
     new MutationObserver(() => {
       const table = document.querySelector("main table");
-      const now = [document.querySelector("main h1"), ...table?.querySelectorAll("a") ?? []].map((one) => one?.textContent).join();
+      const now = [document.querySelector("#needs"), ...table?.querySelectorAll("a") ?? []].map((one) => one?.textContent).join();
       if (location.hash.endsWith("/needs-you") && table && shown.at(-1) !== now) shown.push(now);
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
   const go = await open(page, start);
   await go("needs-you");
-  await expect(heading(page)).toHaveText("Needs you", { timeout: 1000 });
+  await expect(page.locator("#needs")).toHaveText("Needs you", { timeout: 1000 });
   await needsYou(page, 5);
   const main = page.getByRole("main");
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("link");
