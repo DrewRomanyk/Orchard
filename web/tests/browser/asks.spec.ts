@@ -66,6 +66,7 @@ test("an effort that the model does not have any more can be taken away", async 
   orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", efforts: [] }]);
   await orchard.open("tasks/t-drafts");
   const panel = page.getByRole("region", { name: "Continue Build" });
+  await panel.getByText("With Codex, gpt-large with high effort").click();
   await panel.getByText("Choose the model and the effort").click();
   await expect(panel).toContainText("This model has no choice of effort.");
   await panel.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "As it is" }).click();
@@ -114,6 +115,7 @@ test("the next worker of a phase asks for the same, and an older choice is one t
 
   await orchard.open("tasks/t-drafts");
   const panel = page.getByRole("region", { name: "Continue Build" });
+  await panel.getByText("With Codex, gpt-large with high effort").click();
   await expect(panel).toContainText(`${asksFor} gpt-large with high effort.`);
   // The tool may have changed since. Then nothing starts, and the choice is still there.
   orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", efforts: ["low"] }]);

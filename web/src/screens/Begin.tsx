@@ -11,7 +11,7 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
-import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
+import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { AskMeFirst, KeepAgent, StartsItself, usualAgent } from "./ByItself.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
@@ -211,14 +211,20 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }
   const agents = !accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
     : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
-      <Choices>
+      <><Choices>
         {accounts.map((a) => (
           <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={whyNot(a) !== undefined} onChoose={() => setPicked(a.id)} title={<Inert text={a.name} />}>
             {tooOpen(a, task.review?.whose) ?? <>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></>}
           </Choice>
         ))}
       </Choices>
+      {accounts.filter((a) => (a.available || a.limit) && hasLimits(a)).map((a) => <LeftOn key={a.id} account={a} />)}</>
     );
+  // What the usual agent runs as and is asked for stands behind its name, and beside the choice once there is one to make.
+  const usually = accounts?.find((a) => a.id === usual?.accountId);
+  const settled = account && usually && !whyNot(usually) && !usually.limit;
+  const which = <fieldset className="grid w-full gap-2"><legend className={settled ? "sr-only" : "mb-2 font-semibold"}>Which agent {last ? "goes on with it" : "does it"}?</legend>{agents}</fieldset>;
+  const how = account && <><RunsAs account={account} /><ChooseAsks group={phase.id} phase={phase} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} /></>;
   return (
     <section className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3" aria-label={`${verb} ${phase.name}`}>
       <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{last ? <>The last worker {howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
@@ -258,15 +264,12 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           <More title={`${phase.takenUp.length - WHOLE} earlier ${phase.takenUp.length - WHOLE === 1 ? "one" : "ones"}`}>{() => <Messages of={phase.takenUp.slice(0, -WHOLE)} />}</More>
         )}
       </Told>
-      {usual === undefined || !account || whyNot(account) !== undefined || account.limit
-        ? <fieldset><legend className="mb-2 font-semibold">Which agent {last ? "goes on with it" : "does it"}?</legend>{agents}</fieldset>
-        : <More key={phase.id} title={<span className="font-normal">With <b className="font-semibold"><Inert text={account.name} /></b></span>}>{() => <fieldset className="w-full"><legend className="sr-only">Which agent {last ? "goes on with it" : "does it"}?</legend>{agents}</fieldset>}</More>}
-      {account && hasLimits(account) && <LeftOn account={account} />}
+      {!settled ? which
+        : <More key={phase.id} title={<span className="font-normal">With <b className="font-semibold"><Inert text={account.name} /></b>{(asking.asks.model || asking.asks.effort) && <>, <InWords asks={asking.asks} account={account.name} /></>}</span>}>{() => <>{which}{how}</>}</More>}
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       {account?.byUse && <p>Who pays: <Inert text={account.pays} /></p>}
       <More title="What it gets">{() => <Facts rows={what(account, task, phase)} />}</More>
-      {account && <RunsAs account={account} />}
       <Plan task={task} />
       {phase.startsWithout && (
         <p className="note">
@@ -280,7 +283,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       {account && <Through account={account} who="worker" />}
-      {account && <ChooseAsks group={phase.id} phase={phase} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
+      {!settled && how}
       {account && !last && <KeepAgent project={project} kept={kept} keep={keep} />}
       <Decide next={<Follows view={view} from={phase} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
