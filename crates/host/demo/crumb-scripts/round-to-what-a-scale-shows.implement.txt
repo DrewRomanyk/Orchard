@@ -15,6 +15,7 @@ append tests/bread.test.js });
 run node --test
 call save_progress {"note": "Weights are rounded to half grams.", "handled": "$ids"}
 call attach_evidence {"claim": "333 g of flour need 233 g of water", "method": "node --test", "observed": "The new case passes. Before, the page showed 233.09999999999997 g."}
+call create_artifact {"input": [{"name": "title", "value": "Show weights that a scale can show"}, {"name": "text", "value": "The page showed 233.09999999999997 g of water. Now every weight is in steps of half a gram."}], "why": "Two people of Crumb bake from this page and wait for it."}
 call finish_phase {"summary": "Every weight is one that a kitchen scale can show, in steps of half a gram.", "gaps": ["Nobody has looked at the page yet. Try it shows it."]}
 finish
 

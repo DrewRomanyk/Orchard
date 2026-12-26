@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
-import { Glyph } from "../frame/Glyph.tsx";
+import { Glyph, Sign } from "../frame/Glyph.tsx";
 import { useWork, WORK } from "../frame/Sidebar.tsx";
 import { isQuiet, live, needing, phaseColor, type State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
@@ -160,7 +160,7 @@ function TaskGroup({ group: { name, detail, tasks, projects, parts }, states, ab
             <h3 id={`${id}${one?.id ?? NONE}`} className="font-sans text-base font-semibold">
               {one ? <a href={href(["initiatives", one.id])} className="inline-flex items-center text-foreground underline-offset-2 hover:underline touch:min-h-touch"><Inert text={one.name} /></a> : "No initiative"}
             </h3>
-            {one && <p className={`text-sm ${asks.includes(one.id) ? "font-semibold text-needs" : "text-muted-foreground"}`}>{initiativeWord(one)}</p>}
+            {one && (asks.includes(one.id) ? <p className="text-sm"><Sign state="complete">{initiativeWord(one)}</Sign></p> : <p className="text-sm text-muted-foreground">{initiativeWord(one)}</p>)}
           </div>
           <Rows tasks={tasks} projects={projects} states={states} about={about} />
         </section>

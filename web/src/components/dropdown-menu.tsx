@@ -48,6 +48,11 @@ export function DropdownMenuItem({
   );
 }
 
+/** Leads to another page. */
+export function DropdownMenuLink({ className, ...props }: Styled<MenuPrimitive.LinkItem.Props>) {
+  return <MenuPrimitive.LinkItem data-slot="dropdown-menu-link" closeOnClick className={cn(row, "text-foreground no-underline", className)} {...props} />;
+}
+
 /** Stays open after a tap, so that one can choose several. */
 export function DropdownMenuCheckboxItem({ className, children, ...props }: Styled<MenuPrimitive.CheckboxItem.Props>) {
   return (

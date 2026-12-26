@@ -1,4 +1,4 @@
-// A ticket in a file: {title, board, column, ready, agreed, version, comments}. Each question is a line in `asked.jsonl`.
+// A ticket in a file: {title, board, column, ready, agreed, version, comments}. With `makes`, which is {id, place}, a comment makes another ticket. Each question is a line in `asked.jsonl`.
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -21,7 +21,8 @@ function act({ artifact, action, input, operation, settings }) {
   if (action === "move") ticket.column = input.to === "open" ? "Open" : settings[`column_${input.to}`];
   if (action === "finish") ticket.column = settings.column_done;
   writeFileSync(artifact.id, JSON.stringify(ticket));
-  return { did: { says: "It is done.", version: artifact.version } };
+  const made = action === "comment" && ticket.makes;
+  return { did: { says: "It is done.", version: artifact.version, ...(made && { made: { title: "The next one", ...made } }) } };
 }
 
 if (asked.question === "find") {
