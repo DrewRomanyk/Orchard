@@ -15,20 +15,15 @@ import { End, Messages, useWritten, Write } from "./Talk.tsx";
 
 // Where the owner and the Lead of a project write to each other. What the Lead writes is a word and decides nothing.
 
-const useTalk = (id: string) => together({ projects: useRead(paths.read.projects), talk: useRead(paths.read.leadTalk(id)) });
-
 export function LeadTalkPage({ id }: { id: string }) {
   return (
-    <WaitPage of={useTalk(id)} name="project">
+    <WaitPage of={together({ projects: useRead(paths.read.projects), talk: useRead(paths.read.leadTalk(id)) })} name="project">
       {({ projects, talk }) => {
         const project = projects.find((one) => one.id === id);
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
-            <div className="grid gap-1">
-              <p className="text-sm"><a className="text-primary" href={href(["projects", id])}><Inert text={project.name} /></a></p>
-              <Title name={`The Lead of ${project.name}`} className="font-sans text-xl font-bold tracking-normal">The Lead of <Inert text={project.name} /></Title>
-            </div>
+            <Title name={`The Lead of ${project.name}`} className="font-sans text-xl font-bold tracking-normal">The Lead of <Inert text={project.name} /></Title>
             <Conversation project={project} talk={talk} />
           </div>
         );
@@ -39,14 +34,18 @@ export function LeadTalkPage({ id }: { id: string }) {
 
 /** The same beside a page of the project or one of its tasks. */
 export function LeadPanel({ id }: { id: string }) {
+  const talk = useRead(paths.read.leadTalk(id));
   return (
-    <Wait of={useTalk(id)} what="the Lead">
-      {({ projects, talk }) => {
+    <Wait of={useRead(paths.read.projects)} what="the Lead">
+      {(projects) => {
         const project = projects.find((one) => one.id === id);
+        if (!project) return <PanelTitle name="Not found">This project does not exist</PanelTitle>;
         return (
           <>
-            <PanelTitle name={project ? `The Lead of ${project.name}` : "Not found"}>{project ? <>The Lead of <Inert text={project.name} /></> : "This project does not exist"}</PanelTitle>
-            {project && <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-3 pb-6"><Conversation project={project} talk={talk} opened /></div>}
+            <PanelTitle name={`The Lead of ${project.name}`}>The Lead of <Inert text={project.name} /></PanelTitle>
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-3 pb-6">
+              <Wait of={talk} what="what you wrote">{(talk) => <Conversation project={project} talk={talk} opened />}</Wait>
+            </div>
           </>
         );
       }}

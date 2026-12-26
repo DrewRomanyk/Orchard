@@ -55,7 +55,6 @@ export function ProposalPage({ id, message }: { id: Id; message: number | undefi
           <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
             {list ? <List list={list} project={project} initiatives={initiatives} /> : (
               <div className="grid gap-1">
-                <Above project={project} />
                 <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">No new tasks from the Lead</Title>
                 <p>{message === undefined ? "The Lead of this project has not proposed any so far." : "The list for this message is not here any more."}</p>
               </div>
@@ -73,7 +72,6 @@ export function ProposalPage({ id, message }: { id: Id; message: number | undefi
   );
 }
 
-const Above = ({ project }: { project: Project }) => <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>;
 
 const STATE = { open: "Needs your decision", accepted: "Accepted", declined: "Declined" };
 
@@ -94,7 +92,6 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   return (
     <>
       <div className="grid gap-1">
-        <Above project={project} />
         <p><Sign state={open ? "approve_design" : list.state === "accepted" ? "done" : "dropped"}>{STATE[list.state]}</Sign></p>
         <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">{count(n, "new task")} from the Lead</Title>
         {list.message && <p className="line-clamp-3 text-muted-foreground">For your message <Quote text={list.message.text} /></p>}

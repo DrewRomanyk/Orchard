@@ -27,7 +27,7 @@ const Whole = createContext(false);
 /** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. */
 export function PanelTitle({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div className={`sticky top-(--panel-top) z-1 flex min-h-12 items-center border-b border-border bg-background py-2 pl-4 ${useWalk() ? "pr-33" : "pr-13"}`}>
+    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center border-b border-border bg-background py-2 pl-4 ${useWalk() ? "pr-33" : "pr-13"}`}>
       {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <h2 className="text-lg font-semibold">{children}</h2>}
     </div>
   );

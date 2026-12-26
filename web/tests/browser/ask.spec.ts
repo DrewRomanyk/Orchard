@@ -111,7 +111,7 @@ test("what costs money for each use, and what is in the way, stands in front of 
   lead!.needsReview = false;
   account.available = false;
   account.why = "Signed out.";
-  orchard.mock.changed([], ["prj-pack"]);
+  await page.reload();
   await expect(send(page)).toHaveAccessibleDescription(/Signed out\./);
 });
 

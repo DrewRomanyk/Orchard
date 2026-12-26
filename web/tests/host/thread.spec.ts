@@ -83,7 +83,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await page.getByRole("radio", { name: /Stand-in/ }).check();
   await page.getByRole("button", { name: "Make it the Lead" }).click();
 
-  const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
+  const list = { why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
   await page.getByRole("textbox", { name: "What do you want from the Lead?" }).fill("Make it fast again.");
   await expect(page.getByText(/up to the answer of Stand-in at/)).toBeVisible();

@@ -5,8 +5,9 @@ import { Search, useCommandKey } from "./frame/Search.tsx";
 import { useWalk } from "./frame/lines.ts";
 import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
 import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
-import { TopBar } from "./frame/TopBar.tsx";
+import { TopBar, Where } from "./frame/TopBar.tsx";
 import { Walk } from "./frame/Walk.tsx";
+import { whereIs } from "./frame/where.ts";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
 import { go, href, usePlace } from "./ui/route.ts";
@@ -51,6 +52,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
+  const steps = whereIs(path, work);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
@@ -79,8 +81,9 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
       <div className={`grid min-h-dvh content-start sm:content-stretch ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
         {wide
           ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
-          : <TopBar place={place} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
+          : <TopBar place={place} here={steps.at(-1)} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
+          {(wide || !panel) && <Where steps={steps} up={!wide} />}
           <Offline />
           <Old />
           <Demo />

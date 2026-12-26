@@ -1,12 +1,13 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { ArrowLeft, ArrowRight, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Folder, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
-import { useKeepPlace, useRead } from "../ui/use.ts";
+import { choose, useSettings } from "../ui/settings.ts";
+import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
 import { stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Glyph, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
@@ -80,7 +81,10 @@ const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string |
 /** That project, or else the first one. */
 export const newTaskIn = (work: Work, here: Here): string | undefined => projectOf(work, here) ?? work.projects?.[0]?.id;
 
-const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
+const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
+
+/** Names a part of the sidebar. */
+const Caption = ({ id, children }: { id: string; children: ReactNode }) => <h2 id={id} className="px-2 pt-3 pb-1 text-xs font-semibold text-muted-foreground">{children}</h2>;
 
 /** The pages of the sidebar that belong to no project, in both of its forms. */
 const PLACES = [
@@ -120,14 +124,15 @@ export function Rail({ work, here, onSearch, onFold }: { work: Work; here: Here;
 /** Without `onFold` it stands in a drawer, which closes by itself. */
 export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; here: Here; folds: Folds; onSearch: () => void; onFold?: () => void }) {
   const { projects, states, needs, homes, placed, at: listed } = work;
+  const folded = useSettings().folded ?? [];
   const initiatives = work.initiatives.value ?? [];
   const open = here.task === undefined ? undefined : states?.get(here.task);
   const box = useRef<HTMLDivElement>(null);
   const home = here.task === undefined ? undefined : homes?.get(here.task);
   const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? foldOf(home, open) : undefined;
   // What has no row of its own any more is marked at its project.
-  const over = initiatives.find((one) => one.id === here.initiative && one.confirmedAt !== undefined)?.projectId
-    ?? (homes && home === undefined ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
+  const over = initiatives.find((one) => one.id === here.initiative && (one.confirmedAt !== undefined || folded.includes(one.projectId)))?.projectId
+    ?? (homes && (home === undefined || work.tasks?.some((task) => task.id === here.task && folded.includes(task.projectId))) ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
   const [, setFold] = folds;
 
   // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
@@ -202,18 +207,23 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
         <New target={newTaskIn(work, here)} />
       </div>
       <div className="px-2 pb-2">{PLACES.map(row)}</div>
-      <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border" data-slot="projects">
-        <Threads all={work.threads} here={here} />
-        <ul className="list-none">
+      <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
+        {projects !== undefined && projects.length > 0 && <Caption id="in-projects">Projects</Caption>}
+        <ul aria-labelledby="in-projects" className="list-none">
           {projects?.map((one) => (
-            <li key={one.id} className="border-b border-border p-2">
-              <ProjectRow project={one} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
-              {states && homes && <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />}
-              {states && homes && <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />}
+            <li key={one.id}>
+              <ProjectRow project={one} needs={states && listed(one.id).concat(live(initiatives).filter(({ projectId }) => projectId === one.id).flatMap(({ id }) => listed(id))).filter(({ id }) => !isQuiet(states.get(id)!)).length} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
+              {states && homes && !folded.includes(one.id) && (
+                <div className="ml-4 border-l border-border pl-1">
+                  <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
+                  <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
-        {projects?.length === 0 && <div className="p-2"><a href={href(["projects", "new"])} className={ROW}><Plus className="size-4 shrink-0" />Add a project</a></div>}
+        {projects?.length === 0 && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
+        <Threads all={work.threads} here={here} />
       </div>
       <div className="border-t border-border p-2">
         {row(SETTINGS)}
@@ -229,7 +239,9 @@ const RECENT = 5;
 function Threads({ all = [], here }: { all?: Thread[] | undefined; here: Here }) {
   const shown = all.filter(({ away, id }) => away === undefined || id === here.thread).filter((one, i) => i < RECENT || one.id === here.thread || threadWord(one) !== undefined);
   return shown.length > 0 && (
-    <ul aria-label="Threads" className="list-none border-b border-border p-2">
+    <>
+    <Caption id="in-threads">Recent threads</Caption>
+    <ul aria-labelledby="in-threads" className="list-none">
       {shown.map((one) => (
         <li key={one.id}>
           <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
@@ -240,6 +252,7 @@ function Threads({ all = [], here }: { all?: Thread[] | undefined; here: Here })
         </li>
       ))}
     </ul>
+    </>
   );
 }
 
@@ -252,7 +265,7 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
         const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
         return (
           <li key={id} className="pt-1">
-            <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "pl-5 font-semibold")}>
+            <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "font-semibold")}>
               <OneLine text={name} className="flex-1" />
               {work.inbox?.asks.includes(id) ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
                 : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
@@ -265,15 +278,21 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
   );
 }
 
-/** Where the owner is `near`, the project's Lead is one tap away, beside whatever is open. */
-function ProjectRow({ project, near, current }: { project: Project; near: boolean; current: "page" | "true" | undefined }) {
+/** Where the owner is `near`, the project's Lead is one tap away, beside whatever is open. A folded one still says how many of its tasks need them. */
+function ProjectRow({ project, needs, near, current }: { project: Project; needs: number | undefined; near: boolean; current: "page" | "true" | undefined }) {
+  const folded = useSettings().folded ?? [];
+  const shut = folded.includes(project.id);
+  const Chevron = shut ? ChevronRight : ChevronDown;
   return (
     <div className="flex">
-      <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "min-w-0 flex-1 font-bold")}>
-        <OneLine text={project.name} className="flex-1" />
+      <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "min-w-0 flex-1 font-semibold")}>
+        <Folder className="size-4 shrink-0 text-muted-foreground" /><OneLine text={project.name} className="flex-1" />
+        {shut && needs ? <><span className="sr-only">, needs you: </span><NeedsNumber n={needs} /></> : null}
         {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
       </a>
       {near && project.lead && <PanelLink panel={`lead.${project.id}`} aria-label="Ask the Lead" title="Ask the Lead" className={cn(ROW, "w-auto shrink-0 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /></PanelLink>}
+      <button type="button" aria-expanded={!shut} aria-label={`Tasks of ${project.name}`} title={shut ? "Unfold" : "Fold"} onClick={() => choose({ folded: shut ? folded.filter((id) => id !== project.id) : [...folded, project.id] })}
+        className={cn(ROW, "w-auto shrink-0 cursor-pointer px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Chevron className="size-4" /></button>
     </div>
   );
 }
@@ -293,7 +312,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
     const state = states.get(task.id)!;
     return (
       <li key={task.id}>
-        <a href={href(["tasks", task.id])} data-task={task.id} aria-current={here === task.id ? "page" : undefined} className={cn(ROW, "pl-5")}>
+        <a href={href(["tasks", task.id])} data-task={task.id} aria-current={here === task.id ? "page" : undefined} className={ROW}>
           <Glyph state={state} />
           <OneLine text={task.title} className="flex-1" /><span className="sr-only">, {stateWord[state].toLowerCase()}</span>
         </a>
@@ -306,7 +325,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
     <>
       {needs.length > 0 && <ul className="list-none">{needs.map(line)}</ul>}
       {quiet.length > 0 && (
-        <div className="flex flex-wrap gap-0.75 pt-0.5 pl-5">
+        <div className="flex flex-wrap gap-0.75 pt-0.5 pb-1 pl-0.5">
           {quiet.map(({ state, key, list }) => (
             <button key={key} type="button" data-fold={key} aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
               aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
@@ -319,7 +338,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
       )}
       {quiet.filter(({ key }) => open.has(key)).map(({ state, key, list }) => (
         <div key={key}>
-          <p className="pt-1 pl-5 text-xs text-muted-foreground" id={id + state}>{stateWord[state]}</p>
+          <p className="pt-1 pl-2 text-xs text-muted-foreground" id={id + state}>{stateWord[state]}</p>
           <ul aria-labelledby={id + state} className="list-none">{list.map(line)}</ul>
         </div>
       ))}
@@ -327,9 +346,10 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
   );
 }
 
+/** In a browser its own buttons do this. */
 function Steps() {
   usePlace();
-  return (
+  return useWide("(display-mode: browser)") ? null : (
     <>
       <Button variant="ghost" size="icon" aria-label="Back" title="Back" disabled={!step.canBack()} focusableWhenDisabled onClick={step.back} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowLeft /></Button>
       <Button variant="ghost" size="icon" aria-label="Forward" title="Forward" disabled={!step.canForward()} focusableWhenDisabled onClick={step.forward} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowRight /></Button>

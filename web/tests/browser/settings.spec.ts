@@ -47,7 +47,7 @@ test("a theme tints the whole page, light and dark, and amber stays what it was"
     document.body.append(probe);
     const color = (value: string) => { probe.style.color = value; return getComputedStyle(probe).color; };
     const all = ["--background", "--muted", "--popover", "--border", "--primary"].map((name) => color(`var(${name})`));
-    const [old, needs] = [["--ground", "--line", "--green"].map((name) => color(`var(${name})`)), ["--color-needs", "--color-needs-soft", "--good"].map((name) => color(`var(${name})`))];
+    const [old, needs] = [["--ground", "--line", "--green"].map((name) => color(`var(${name})`)), ["--color-needs", "--color-needs-fill", "--good"].map((name) => color(`var(${name})`))];
     probe.remove();
     return { page: getComputedStyle(document.body).backgroundColor, all, old, needs, samples: [...document.querySelectorAll("[data-theme] > span")].map((one) => getComputedStyle(one).backgroundColor) };
   });

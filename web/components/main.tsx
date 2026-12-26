@@ -53,7 +53,7 @@ function Colors() {
     <Part name="Colors">
       <Swatch className="bg-primary text-primary-foreground" name="primary">Orchard, and what one can do</Swatch>
       <Swatch className="bg-accent text-primary" name="accent">The row one is on</Swatch>
-      <Swatch className="bg-needs text-needs-foreground" name="needs">Only: this needs you</Swatch>
+      <Swatch className="bg-needs-fill text-needs-foreground" name="needs">Only: this needs you</Swatch>
       <Swatch className="bg-working-soft text-working" name="working">Is being worked on</Swatch>
       <Swatch className="bg-done-soft text-done" name="done">Is done, or was added</Swatch>
       <Swatch className="bg-destructive-soft text-destructive" name="destructive">Failed, or takes something away</Swatch>
