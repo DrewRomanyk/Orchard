@@ -2032,6 +2032,15 @@ fn may_go_on(task: &store::TaskSummary) -> bool {
     task.plan.stage == Stage::OnItsWay && !merged
 }
 
+/// How much of it waits for the owner, and since when. Once the task is over, nothing is left to
+/// decide about what happens outside, unless something failed that was asked for.
+fn asks_for(news: &store::ForOwner, stage: Stage) -> Option<(i64, i64)> {
+    match stage {
+        Stage::Done | Stage::Dropped => news.failed,
+        Stage::Open | Stage::OnItsWay => Some((news.many, news.since)),
+    }
+}
+
 fn item(task: &store::TaskSummary) -> InboxItem {
     InboxItem {
         id: task.id.clone(),
@@ -2125,6 +2134,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
         });
     }
     for news in around.news.iter().filter(|news| news.task == task.id) {
+        let Some((many, since)) = asks_for(news, task.plan.stage) else {
+            continue;
+        };
         items.push(InboxItem {
             id: format!("{}:news:{}", task.id, news.artifact),
             section: Section::NeedsYou,
@@ -2133,12 +2145,12 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 true => "News from outside".into(),
                 false => format!("News about {}", news.title),
             },
-            detail: match news.many {
+            detail: match many {
                 1 => "One piece of news waits for you.".into(),
                 many => format!("{many} pieces of news wait for you."),
             },
             artifact_id: Some(news.artifact.clone()),
-            at: moment(news.since),
+            at: moment(since),
             ..item(task)
         });
     }
@@ -2367,6 +2379,26 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn news_of_a_task_that_is_over_asks_for_nothing_unless_something_failed() {
+        let news = |failed| store::ForOwner {
+            task: "t".into(),
+            artifact: "a".into(),
+            title: "A pull request".into(),
+            many: 3,
+            since: 10,
+            failed,
+        };
+        for stage in [Stage::Done, Stage::Dropped] {
+            assert_eq!(asks_for(&news(None), stage), None);
+            assert_eq!(asks_for(&news(Some((1, 20))), stage), Some((1, 20)));
+        }
+        // An accepted task whose pull request was closed without a merge is still on its way.
+        for stage in [Stage::Open, Stage::OnItsWay] {
+            assert_eq!(asks_for(&news(None), stage), Some((3, 10)));
+        }
+    }
 
     #[test]
     fn a_step_is_the_first_line_of_what_was_said() {

@@ -180,6 +180,9 @@ pub struct ForOwner {
     pub many: i64,
     /// When the first of it came.
     pub since: i64,
+    /// How many of it say that something failed that was asked for, and when the first of them came.
+    /// That needs a person also when the task is over.
+    pub failed: Option<(i64, i64)>,
 }
 
 /// News that an agent got with its other messages.
@@ -565,20 +568,25 @@ impl Store {
     }
 
     /// Where the owner has something to look at: words of others that nobody sent, and all news of a
-    /// task that has no phase left to get it.
+    /// task that is dropped or has no phase left to get it.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
         let rows = sqlx::query(
-            "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since
+            "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since,
+                count(*) FILTER (WHERE s.event=?2) AS failed,
+                min(s.at) FILTER (WHERE s.event=?2) AS failed_since
             FROM link_news n JOIN link_phases p USING(space,link)
             JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
             JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
-            WHERE n.space=? AND s.action IS NULL
+            WHERE n.space=?1 AND s.action IS NULL
             -- These stand there themselves.
             AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
-            AND (n.state='held' OR n.state='waiting' AND p.phase IS NULL)
+            AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
+                OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
+                    AND d.taken_up IS NULL)))
             GROUP BY p.link ORDER BY since DESC",
         )
         .bind(space)
+        .bind(orchard_core::artifact::FAILED)
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {
@@ -588,6 +596,9 @@ impl Store {
                 title: row.try_get("title")?,
                 many: row.try_get("many")?,
                 since: row.try_get("since")?,
+                failed: (row.try_get::<Option<i64>, _>("failed_since")?)
+                    .map(|since| Ok::<_, sqlx::Error>((row.try_get("failed")?, since)))
+                    .transpose()?,
             })
         };
         rows.iter().map(read).collect()

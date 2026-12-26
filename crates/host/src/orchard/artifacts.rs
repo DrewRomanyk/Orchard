@@ -789,7 +789,15 @@ impl Orchard {
             let nobody = (task.phase_details.iter())
                 .all(|phase| matches!(phase.status, PhaseStatus::Done | PhaseStatus::LeftOut));
             let (mut held, mut waiting) = (all_of(&one.held), all_of(&one.waiting));
-            if nobody {
+            if matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped) {
+                // Only what failed still needs a person. The rest stands with the artifact, and waits
+                // for a phase that is opened again.
+                waiting.append(&mut held);
+                held.extend(waiting.extract_if(.., |news| {
+                    news.action_id.is_none() && news.event == orchard_core::artifact::FAILED
+                }));
+                waiting.sort_by_key(|news| news.id);
+            } else if nobody {
                 // What Orchard did itself asks nobody to look at it.
                 held.extend(waiting.extract_if(.., |news| news.action_id.is_none()));
                 held.sort_by_key(|news| news.id);

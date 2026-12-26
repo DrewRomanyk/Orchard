@@ -8,7 +8,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
-import { delivered } from "./Drop.tsx";
+import { delivered, inPull } from "./Drop.tsx";
 import { useMerge } from "./Merge.tsx";
 import { Merged } from "./Merged.tsx";
 import { addressOf, PullRequestPart, standsOf } from "./PullRequest.tsx";
@@ -81,10 +81,9 @@ function Ends({ task, project, sent, phase, view }: { task: Task; project: Proje
   const [asking, ask] = useState(false);
   const merge = useMerge(task);
   const merges = project !== undefined && merge?.ready === true;
-  const wrong = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact.fields.some(({ tone, value }) => tone === "bad" && value !== undefined);
+  const wrong = merge?.wrong || task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact.fields.some(({ tone, value }) => tone === "bad" && value !== undefined);
   // What was accepted since goes there first, and that has the bar.
-  const reopens = phase.status === "done" && phase.result && phase.result.id === sent.resultId && task.stage !== "dropped" && sent.stands === "open";
-  if (!reopens) return null;
+  if (inPull(task)?.id !== phase.id) return null;
   return (
     <>
       <Decide next={<Follows view={view} />}>
