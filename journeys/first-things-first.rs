@@ -191,29 +191,32 @@ fn data_of_number_44_arrives_with_priorities_that_work() {
     std::fs::set_permissions(place.data(), private).unwrap();
     place.new_database(include_str!("from-44.sql"));
     let orchard = Orchard::start(&place);
-    let all = || orchard.get("/api/tasks");
-    let tasks = all().as_array().unwrap().clone();
-    assert!(!tasks.is_empty());
+    let tasks = orchard.get("/api/tasks");
+    let old = &tasks[0];
     let nobody = json!({"level": "normal", "from": "nobody"});
-    assert!(tasks.iter().all(|task| task["priority"] == nobody));
-    let inbox = orchard.get("/api/inbox");
-    assert_eq!(inbox["sorted"], "blocking");
+    assert_eq!(old["priority"], nobody);
+    assert_eq!(orchard.get("/api/inbox")["sorted"], "blocking");
 
-    // The oldest thing that needs the owner goes to the end, and stays there after a restart.
-    let before: Vec<_> = first(&inbox).into_iter().map(str::to_owned).collect();
-    let items = inbox["items"].as_array().unwrap();
-    let lines = inbox["lines"].as_array().unwrap();
-    let id = &lines.iter().find(|line| line["of"] == "item").unwrap()["id"];
-    let item = items.iter().find(|item| item["id"] == *id).unwrap();
-    let task = format!("tasks/{}", text(&item["taskId"]));
-    assert!(before.len() > 1, "{before:?}");
-    let low = json!({"level": "low", "from": "own"});
-    assert_eq!(rank(&orchard, &task, None, Some("low")), low);
+    // What was there before gets the priority of its project, and what is new stands in the order.
+    let project = text(&old["projectId"]);
+    let high = json!({"level": "high", "from": "own"});
+    let of_project = format!("projects/{project}");
+    assert_eq!(rank(&orchard, &of_project, None, Some("high")), high);
+    let oldest = design(&orchard, project, "Oldest");
+    design(&orchard, project, "Newest");
+    let mine = |orchard: &Orchard| {
+        let inbox = orchard.get("/api/inbox");
+        let titles = first(&inbox).into_iter().map(str::to_owned);
+        titles.collect::<Vec<_>>()
+    };
+    assert_eq!(mine(&orchard), ["Oldest", "Newest"]);
+    rank(&orchard, &format!("tasks/{oldest}"), None, Some("low"));
+    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
     orchard.stop();
     let orchard = Orchard::start(&place);
-    let inbox = orchard.get("/api/inbox");
-    assert_ne!(first(&inbox)[0], before[0], "{inbox}");
-    assert_eq!(first(&inbox).last().unwrap(), &before[0], "{inbox}");
+    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
+    let of_old = orchard.task(text(&old["id"]))["priority"].clone();
+    assert_eq!(of_old, json!({"level": "high", "from": "project"}));
 }
 
 /// Before 50 nothing had a priority.
