@@ -81,6 +81,12 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
   const cut = total > MOST && full !== shown;
   const waits = mode === "changes" ? before : fetched;
   const off = mode === "changes" && !rows ? "Off until both revisions have loaded." : cut && "Show the whole text first.";
+  // Where there is nothing to compare, the text itself comes first.
+  const how = (
+    <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{
+      ...(since !== undefined && { changes: `What changed since r${since}` }), all: `All of r${shown}`, exact: "Exact text",
+    }} />
+  );
   return (
     <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <h2 id={HEAD} tabIndex={-1} className="sr-only">Design</h2>
@@ -128,13 +134,12 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
           {edit.otherSections.length > 0 && <>{edit.protectedSections.length ? "Also changed" : "Changed"}: <Inert text={list(edit.otherSections)} />. </>}
         </p>
       )}
-      {!approved && <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{
-        ...(since !== undefined && { changes: `What changed since r${since}` }), all: `All of r${shown}`, exact: "Exact text",
-      }} />}
+      {since !== undefined && how}
       {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
         : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>
         : mode === "exact" ? <pre className="exact"><Inert text={text} /></pre>
         : <div className="max-w-184 text-[.9375rem]/[1.6] [&_*]:max-w-none"><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></div>}
+      {since === undefined && !approved && text !== undefined && how}
       {cut && (
         <div className="note">
           <p>{count(total - MOST, "more line")} {total - MOST === 1 ? "is" : "are"} not shown yet.</p>
