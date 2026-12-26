@@ -38,7 +38,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
     Object.assign(window, { shown });
     new MutationObserver(() => {
       const table = document.querySelector("main table");
-      const now = [document.querySelector("#needs"), ...table?.querySelectorAll("a") ?? []].map((one) => one?.textContent).join();
+      const now = [document.querySelector("#needs"), ...table?.querySelectorAll("td:nth-child(2)") ?? []].map((one) => one?.textContent).join();
       if (location.hash.endsWith("/needs-you") && table && shown.at(-1) !== now) shown.push(now);
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
