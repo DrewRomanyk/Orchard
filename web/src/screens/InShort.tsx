@@ -31,7 +31,7 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
       : item.kind === "approve_design" ? "Read it and approve it"
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
       : item.kind === "pull_request" ? "It stopped halfway"
-      : item.kind === "wish" ? "Open one for this work?"
+      : item.kind === "wish" ? "Decide whether it is opened"
       : item.kind === "unseen" ? <>Orchard cannot see the worker of <Inert text={name} /></>
       : item.kind === "stopped" ? <><Inert text={name} /> stopped{item.detail && <>. <Inert text={item.detail} /></>}</>
       : item.kind === "continue" ? <>Continue <Inert text={name} /></> : <>Start <Inert text={name} /></>;

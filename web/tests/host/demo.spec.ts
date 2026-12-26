@@ -157,7 +157,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
     await accept();
   }
   await go("needs-you");
-  await main.getByRole("link", { name: "Decide about a pull request for this work" }).click();
+  await main.getByRole("link", { name: /^Pull request: / }).click();
   await tap(page, "Open a pull request…");
   await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
   await tap(page, "Send it to tide/crumb");
