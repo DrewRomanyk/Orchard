@@ -4543,3 +4543,117 @@ esac
     assert_eq!(phase(&ended, BUILD)["waiting"], json!([]));
     orchard.stop();
 }
+
+/// The first two replies of real runs for contracts/worker-tools/measure.py.
+#[test]
+#[ignore = "prints a sample for the measurement script"]
+fn measure_agent_input() {
+    let (place, orchard, project, task) = a_task("hang\n");
+    let sample = |role: &str, run: &Value| {
+        for tool in ["get_brief", "take_messages"] {
+            let answer = told(&place, run, tool, &json!({})).unwrap();
+            let (data, next) = answer.rsplit_once("\n\n").unwrap();
+            let mut data: Value = serde_json::from_str(data).unwrap();
+            for line in data
+                .get_mut("conversation")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                line["at"] = "when".into();
+            }
+            for key in ["baseCommit", "projectFiles"] {
+                if data.get(key).is_some() {
+                    data[key] = key.into();
+                }
+            }
+            let text = format!("{}\n\n{next}", serde_json::to_string_pretty(&data).unwrap());
+            println!("INPUT {}", json!([role, tool, text]));
+        }
+    };
+    place.script("lead", "hang\n");
+    place.script("thread", "hang\n");
+    orchard.add_lead(&project);
+    let thread =
+        json!({"text": "Can I export a month?", "accountId": STAND_IN, "signedIn": STAND_IN});
+    let ask = json!({
+        "text":thread["text"], "accountId":STAND_IN, "signedIn":STAND_IN, "generation":0,
+        "working":false, "newest":0
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    sample("lead", &lead_at_work(&place));
+    sample("worker", phase(&orchard.start_phase(&task, BUILD), BUILD));
+    orchard.tap("/api/threads", &thread);
+    let ids = place.rows("SELECT phase FROM threads");
+    sample("thread", &json!({"id":ids[0], "run":{"generation":1}}));
+}
+
+#[test]
+fn three_tasks_can_start_with_an_independent_draft() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    host.add_lead(&project);
+    let ask = json!({
+        "text":"Export a month with a button and a shortcut.", "accountId":STAND_IN,
+        "signedIn":STAND_IN, "generation":0, "working":false, "newest":0
+    });
+    host.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    let lead = lead_at_work(&place);
+    let send = |name, input: Value| call(&place, &lead, name, &input).unwrap();
+    send("get_brief", json!({}));
+    let owner = send("take_messages", json!({}));
+    send("read_plan", json!({}));
+    let mut list: Value =
+        serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
+    list["message"] = owner["conversation"][0]["n"].clone();
+    let first = list["tasks"][0].as_object_mut().unwrap();
+    first.remove("waits");
+    first.remove("starts");
+    list["tasks"][0]["design"]["accept"] = false.into();
+    list["tasks"].as_array_mut().unwrap().push(json!({
+        "key":"shortcut", "title":"Keyboard shortcut", "outcome":"Export from the keyboard",
+        "workflow":BUILD_A_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
+        "waits":[{"onNew":"button","why":"Invoke the button action."}]
+    }));
+    let path = format!("/api/projects/{project}/proposals");
+    let why = call(&place, &lead, "propose_tasks", &list).unwrap_err();
+    assert!(
+        why.contains("tasks[0]") && why.contains(r#""waits": []"#),
+        "{why}"
+    );
+    assert_eq!(host.get(&path), json!([]));
+    list["tasks"][0]["waits"] = json!([]);
+    send("propose_tasks", list);
+    let shown = host.get(&path);
+    let tasks = &shown[0]["tasks"];
+    assert_eq!(tasks[0]["waits"], json!([]), "{shown}");
+    for (index, key) in [(1_usize, "format"), (2, "button")] {
+        assert_eq!(tasks[index]["waits"][0]["onNew"], key, "{shown}");
+    }
+    assert!(place.rows("SELECT id FROM tasks").is_empty());
+}
+
+#[test]
+fn the_example_question_can_copy_the_approval_from_the_brief() {
+    let (place, host, _, task) = a_task("hang\n");
+    let view = host.start_phase(&task, BUILD);
+    let run = phase(&view, BUILD);
+    let ask = |name, input: &Value| call(&place, run, name, input);
+    let brief = ask("get_brief", &json!({})).unwrap();
+    ask("take_messages", &json!({})).unwrap();
+    let mut question: Value =
+        serde_json::from_str(include_str!("../contracts/request-help/decision.json")).unwrap();
+    let approval = &brief["design"]["subjectRevision"];
+    assert_eq!(approval, "publication-1");
+    assert_eq!(question["subjectRevision"], *approval);
+    question["subjectRevision"] = "publication-2".into();
+    let why = ask("request_help", &question).unwrap_err();
+    assert!(why.contains("design.subjectRevision"), "{why}");
+    assert!(host.task(&task)["requests"].as_array().unwrap().is_empty());
+    question["subjectRevision"] = approval.clone();
+    ask("request_help", &question).unwrap();
+    let sent = host.until_status(&task, BUILD, "asks");
+    assert_eq!(open_question(&sent)["ask"], question["ask"]);
+}

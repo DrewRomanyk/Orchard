@@ -13,11 +13,9 @@ import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { notNamed, sentAsks } from "./Asks.tsx";
-import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
-import { AskMeFirst, StartsItself, usualAgent } from "./ByItself.tsx";
+import { AskAgain, askingFirst } from "./AskAgain.tsx";
+import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
-import { Limit } from "./Limit.tsx";
-import { NotAccepted } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 import { WaitList } from "./Waits.tsx";
@@ -138,16 +136,18 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
   // After a run it is that one's, and a new run is news of its own.
-  const usual = usualAgent(task, project, phase);
+  const whyNot = (a: Account) => tooOpen(a, task.review?.whose) ?? notReady(a);
+  const known = useUsual(view, whyNot, phase);
+  const { usual, sure } = known;
   // Whoever goes on in this phase with the same account is asked for the same.
-  const agent = useAgent(`${phase.id} ${last?.generation ?? 0}`, usual, last ? undefined : project);
+  const agent = useAgent(`${phase.id} ${last?.generation ?? 0}`, known, last ? undefined : project);
   const { accountId: chosen, choosing } = agent;
   const newer = last && phase.newerBase;
   const would = useRead(newer ? paths.read.newerBase(phase.id, newer, phase.save?.number ?? 0) : undefined);
   const [wanted, want] = useState(false);
   const brings = wanted && newer !== undefined && would.value?.commits !== 0 && would.refusal?.error !== "blocked";
   // Without the project nobody knows whether it is paused. If the Host refuses to name it, it still refuses a start that needs that.
-  const shown = useShown(accounts && (project || view.projectUnread) ? {
+  const shown = useShown(accounts && sure && (project || view.projectUnread) ? {
     pause: pauseFor(project, task),
     design: approved(task),
     newer,
@@ -182,7 +182,6 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
   const verb = last ? "Continue" : "Start";
-  const whyNot = (a: Account) => tooOpen(a, task.review?.whose) ?? notReady(a);
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
     : !task.design.publication ? "Approve the design first."
@@ -256,9 +255,6 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </p>
       )}
       {held && <p className="note"><b><Inert text={project!.name} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
-      {account && <Limit account={account} />}
-      {account && <Kept account={account} />}
-      {account && <NotAccepted account={account} who="worker" />}
       <More title="What it gets">{() => (
         <>
           <Facts rows={what(account, task, phase)} />

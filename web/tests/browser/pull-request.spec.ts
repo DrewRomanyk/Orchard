@@ -469,14 +469,16 @@ test("the card says what is true of a pull request once the task went on", async
   // Only an address at the host that it was sent to is a link.
   await expect(part.getByRole("link", { name: "GitHub" })).toHaveCount(0);
   await says("Closed without merging.", () => { one.stands = "closed"; });
-  await says("GitHub says so, but Orchard has not found this work in next yet. If it is in, say so below.", () => { one.stands = "merged"; });
+  await says("GitHub says so, but Orchard has not found this work in next yet. If it is in, say so in the menu of the task.", () => { one.stands = "merged"; });
   const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
-  await says("Marked as not merged in next, see below.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
+  await says("Marked as not merged in next.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
   expect(task.stage).toBe("on_its_way");
   await expect(step(page, "Merged")).toHaveCount(0);
-  await page.getByText("Who says that it is merged").click();
-  await expect(page.getByRole("region", { name: "Is it merged?" })).toContainText("Counts as not merged.");
-  await says("Who says that it is merged", () => { task.plan.words.push({ ...word, number: 999, by: "owner", reached: true }); });
+  const known = await more(page, "Say whether it is merged…");
+  await expect(known.getByRole("region", { name: "Is it merged?" })).toContainText("Counts as not merged.");
+  await page.keyboard.press("Escape");
+  task.plan.words.push({ ...word, number: 999, by: "owner", reached: true });
+  mock.changed([task.id], [task.projectId]);
   await expect(step(page, "Merged")).toHaveAttribute("aria-current", "page");
   await says("Newer result accepted.", () => { task.plan.words.pop(); later(task); });
   later(task, "res-index-r");
@@ -510,7 +512,7 @@ test("the filled button is what helps now: more work while something is wrong th
   stands({ checks: ["failed", "bad"], merge: ["not_allowed_yet", "warn"] });
   await expect(again).toHaveClass(filled);
   await expect(merge).toHaveCount(0);
-  await expect(dock(page)).toContainText("Then Merged");
+  await expect(dock(page)).toContainText("Then it is merged");
   // GitHub may take it all the same, so the menu has it.
   await page.getByRole("button", { name: "More about this task" }).click();
   await page.getByRole("menuitem", { name: "Merge…" }).click();

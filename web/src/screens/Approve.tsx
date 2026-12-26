@@ -22,13 +22,14 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const { task, project, projectUnread, accounts } = view;
   const [later, setLater] = useState(false);
   const change = useChange("task");
+  const itself = useStarting(view);
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest, untouched } = task.design;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    ...startingFacts(task, project, accounts),
+    ...startingFacts(task, project, accounts, itself.usual),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
@@ -36,13 +37,15 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task),
   };
-  const itself = useStarting(task, project);
   const { chosen, agent: { choosing, picked, keeps } } = itself;
   const [refused, setRefused] = useState(false);
   const { closes, running, results, leftOut: left } = now;
-  const shown = useShown(known && now, {
+  const starts = itself.phases.length > 0;
+  const begins = starts && !later;
+  // The agent beside the tap is there at once, and does not take the place of a list under the finger.
+  const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
-    checks: CHECKS, ...startingNames(chosen, picked),
+    checks: CHECKS, ...startingNames(chosen, picked || !begins),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
@@ -54,7 +57,6 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     read(round);
     setTaken(undefined);
   }, [own, read, round]);
-  const starts = itself.phases.length > 0;
   const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off;
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
@@ -67,13 +69,13 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };
-  const begins = starts && !later;
+  const agent = accounts?.find((a) => a.id === chosen.accountId);
   const button = (
     <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, project, chosen, accounts, choosing)} onAct={(was) => {
       if (!begins) return approve(was);
       const itself = starting(was, chosen, choosing);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });
-    }}>{begins ? "Approve and start" : starts ? "Approve, start later" : `Approve r${revision}`}</Act>
+    }}>{begins ? <span>Approve and start{agent && <> with <Inert text={agent.name} /></>}</span> : starts ? "Approve, start later" : `Approve r${revision}`}</Act>
   );
   return (
     <section aria-label={`Approve r${revision}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">

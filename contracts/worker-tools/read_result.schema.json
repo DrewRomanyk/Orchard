@@ -3,7 +3,7 @@
   "title": "Orchard read_result input",
   "type": "object",
   "additionalProperties": false,
-  "required": ["resultId", "part"],
+  "required": ["resultId"],
   "properties": {
     "resultId": {
       "type": "string", "pattern": "\\S", "maxLength": 128,
@@ -11,7 +11,7 @@
     },
     "part": {
       "type": "integer", "minimum": 1, "maximum": 9007199254740991,
-      "description": "Which part, from 1 to the number in `parts`."
+      "description": "From 1 to `parts`. Omit for part 1."
     }
   }
 }

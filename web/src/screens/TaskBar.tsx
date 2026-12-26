@@ -14,7 +14,7 @@ import { Inert } from "../text/Text.tsx";
 import { isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
 import { go, href, withPanel } from "../ui/route.ts";
-import { DoneContext, useChange } from "../ui/use.ts";
+import { DoneContext, useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
 import { Add } from "./Artifacts.tsx";
@@ -25,6 +25,7 @@ import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop } from "./Drop.tsx";
 import { BringItBack, comesBack, GoOn, restOf } from "./LeftOut.tsx";
 import { useMerge } from "./Merge.tsx";
+import { Merged, saysMerged } from "./Merged.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { PriorityChoices, usePriorityKey } from "./Priority.tsx";
 import { Reopen } from "./Reopen.tsx";
@@ -35,12 +36,13 @@ import type { TaskView } from "./Task.tsx";
  * What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom.
  * With large text on a small phone there is no room for the second, and it stands in the menu. Nor is there for the arrow.
  */
-export function TaskBar({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
+export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; design: Reads | undefined }) {
+  const { task } = of;
   return (
     <BarEnd>
       <NextDecision id={task.id} />
       <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-[17rem]:hidden")}><SidePanel /></PanelLink>
-      <Menu task={task} view={view} phase={phase} />
+      <Menu {...of} />
     </BarEnd>
   );
 }
@@ -76,8 +78,11 @@ function NextDecision({ id }: { id: string }) {
 /** One without `draw` opens something of its own. */
 interface Item { key: string; name: string; title: string; wide?: true; bad?: true; draw?: (close: () => void) => ReactNode; ask?: () => void }
 
+/** How the design is read that is on the page, and the other way. */
+interface Reads { exact: boolean; turn: () => void }
+
 /** Whatever one does to a task now and then. Each opens in a window of its own above the page. */
-function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
+function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const initiatives = useBelongs(task);
   // Only which one. What stands in it is drawn from what the Host says now.
   const [chosen, choose] = useState<string>();
@@ -92,9 +97,12 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
   const without = task.stage === "dropped" ? undefined : restOf(task);
   const left = comesBack(task);
   const merge = useMerge(task);
+  // Whoever edits it has the exact text in the field.
+  const [edits] = useDraft(`design ${task.id}`);
   const { publication, edit } = task.design;
   const items: (Item | false | undefined)[][] = [
     [
+      design && !edits && { key: "exact", name: design.exact ? "Read the design as usual" : "Show the exact text of the design", title: "", ask: design.turn },
       ...running.map((one): Item => ({ key: `stop ${one.id}`, name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
       noted && { key: "note", name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
       phase?.status === "result" && phase.result && !phase.result.decision && { key: "tested", name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },
@@ -108,6 +116,7 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
     [
       // Once nothing stands in its way, it stands in the bar at the bottom.
       merge && !merge.ready && { key: "merge", name: "Merge…", title: "", ask: merge.ask },
+      saysMerged(task) && { key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", wide: true, draw: () => <Merged task={task} bare /> },
       left !== undefined && { key: "bring back", name: `Bring ${left} back…`, title: `Bring ${left} back?`, draw: () => <BringItBack task={task} left={task.leftOut!} /> },
       without !== undefined && { key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
       again && { key: "reopen", name: `Reopen ${again.name}…`, title: `Reopen ${again.name}?`, draw: () => <Reopen phase={again} task={task} resultId={again.result!.id} /> },

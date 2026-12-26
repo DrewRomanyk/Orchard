@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -25,10 +25,20 @@ export const Uncover = ({ of: { back, leave } }: { of: Covers }) => <Button onCl
 /** Where the page puts what belongs to it into the bar on top. */
 export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden" />;
 
-/** Stays at the bottom of the window while there is something to decide. It is the last thing of a page, also for a keyboard. */
-export const DockPlace = ({ className }: { className?: string }) => (
-  <div id={useContext(Dock)} className={cn("sticky bottom-0 z-5 mt-auto border-t border-border bg-background px-(--gutter) py-2.75 font-sans text-base empty:hidden", className)} />
-);
+/**
+ * Stays at the bottom of the window while there is something to decide. It is the last thing of a page, also for a keyboard.
+ * Whatever else keeps to the bottom of the window stands above it: `--dock` is how high it is now.
+ */
+export function DockPlace({ className }: { className?: string }) {
+  const own = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const [dock, page] = [own.current!, own.current!.parentElement!];
+    const size = new ResizeObserver(() => page.style.setProperty("--dock", `${dock.offsetHeight}px`));
+    size.observe(dock);
+    return () => size.disconnect();
+  }, []);
+  return <div ref={own} id={useContext(Dock)} className={cn("sticky bottom-0 z-5 mt-auto border-t border-border bg-background px-(--gutter) py-2.75 font-sans text-base empty:hidden", className)} />;
+}
 
 const never = () => () => {};
 /** The place is there once the frame is drawn, which can be right after the page. */

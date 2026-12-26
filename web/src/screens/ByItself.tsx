@@ -4,18 +4,14 @@ import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByIts
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange } from "../ui/use.ts";
+import { useChange, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
-import { Kept } from "./AskAgain.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
-import { Limit } from "./Limit.tsx";
 import { Unread } from "./OlderChecks.tsx";
-import { NotAccepted } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /** What the owner chose so far. */
@@ -40,10 +36,28 @@ export function usualAgent(task: Task, project: Project | undefined, phase?: Pha
   return last && { accountId: last.accountId, ...(last.asks && { asks: last.asks }) };
 }
 
+/**
+ * The same, and where neither the task nor its project has one: the agent that worked last in the project, or the only one
+ * that can start. It stays what it was at first, because tasks change all the time while others work, and what stands beside
+ * a tap must not. `sure` says that nothing more has to load for that.
+ */
+export function useUsual({ task, project, projectUnread, accounts }: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts">, whyNot: (account: Account) => ReactNode, phase?: Phase): { usual: Agent | undefined; sure: boolean } {
+  const own = usualAgent(task, project, phase);
+  const tasks = useRead(own ? undefined : paths.read.allTasks);
+  const [first, setFirst] = useState<{ accountId: Id | undefined }>();
+  if (!own && !first && accounts && (project || projectUnread) && (tasks.value || tasks.refusal)) {
+    const can = accounts.filter((a) => whyNot(a) === undefined);
+    const last = tasks.value?.filter((one) => one.projectId === task.projectId && accounts.some((a) => a.id === one.agent && (can.includes(a) || a.asking)))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.agent;
+    setFirst({ accountId: last ?? (can.length === 1 ? can[0]!.id : undefined) });
+  }
+  return { usual: own ?? (first?.accountId === undefined ? undefined : { accountId: first.accountId }), sure: own !== undefined || first !== undefined };
+}
+
 const NONE = { number: 0, holds: false };
 /** What is on screen beside the choice, for `useShown`. */
-export const startingFacts = (task: Task, project: Project | undefined, accounts: Account[] | undefined, phases = unfinished(task)) =>
-  ({ phases, agent: usualAgent(task, project), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
+export const startingFacts = (task: Task, project: Project | undefined, accounts: Account[] | undefined, agent: Agent | undefined, phases = unfinished(task)) =>
+  ({ phases, agent, before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
@@ -75,42 +89,28 @@ export function whyNotStarting(task: Task, project: Project | undefined, chosen:
 }
 
 /** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. */
-export function useStarting(task: Task, project: Project | undefined, phases = unfinished(task)) {
-  const agent = useAgent(`itself ${task.id}`, usualAgent(task, project), project);
+export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task)) {
+  const { task, project } = view;
+  const known = useUsual(view, (a) => whyNotItself(a, task.review?.whose));
+  const agent = useAgent(`itself ${task.id}`, known, project);
   const [not, leaveOut] = useState<Id[]>([]);
   const chosen: Chosen = { accountId: agent.accountId, phaseIds: phases.flatMap(({ id }) => (not.includes(id) ? [] : [id])) };
-  return { phases, chosen, agent, not, leaveOut };
+  return { phases, chosen, agent, ...known, not, leaveOut };
 }
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
-
-/** What the owner still has to decide about the money before anything starts. Their yes is kept until then. */
-export function Unspent({ account: { name, budget } }: { account: Account }) {
-  if (budget === "not_set") return <p className="note">Nothing starts before you <a href={href(["accounts"])}>decide what <Inert text={name} /> may spend</a>.</p>;
-  if (budget === "spent") return <p className="note"><Inert text={name} /> has used up what you allowed. Nothing starts before you <a href={href(["accounts"])}>allow it more</a>.</p>;
-  return null;
-}
 
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
 export function Starting({ id, task, accounts, held, of: { chosen, agent } }: {
   id: string; task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
 }) {
-  const account = accounts?.find((a) => a.id === chosen.accountId);
   return (
     <>
       <AgentLine alone id={id} accounts={accounts} of={agent} phase={task.phaseDetails.find((p) => p.id === chosen.phaseIds[0])} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
-      {account && chosen.phaseIds.length > 0 && (
-        <>
-          {held && <p className="note">Nothing starts before the project goes on.</p>}
-          {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
-            <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
-          ))}
-          <NotAccepted account={account} who="worker" />
-          <Limit account={account} />
-          <Kept account={account} />
-          <Unspent account={account} />
-        </>
-      )}
+      {held && <p className="note">Nothing starts before the project goes on.</p>}
+      {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
+        <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
+      ))}
     </>
   );
 }
@@ -149,12 +149,13 @@ export function AskMeFirst({ task, number, focus }: { task: Task; number: number
   );
 }
 
-export function Arrange({ view: { task, project, projectUnread, accounts } }: { view: TaskView }) {
+export function Arrange({ view }: { view: TaskView }) {
+  const { task, project, projectUnread, accounts } = view;
   const change = useChange();
   const phases = unstarted(task);
-  const itself = useStarting(task, project, phases);
-  const { chosen, agent: { choosing, picked }, not, leaveOut } = itself;
-  const shown = useShown(accounts && (project || projectUnread) ? { ...startingFacts(task, project, accounts, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
+  const itself = useStarting(view, phases);
+  const { chosen, agent: { choosing, picked }, usual, sure, not, leaveOut } = itself;
+  const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
     ...startingNames(chosen, picked), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
   });
   return (

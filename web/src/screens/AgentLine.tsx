@@ -3,10 +3,11 @@ import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
-import { AskAgain, RunsAs } from "./AskAgain.tsx";
+import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { type Choosing, PickAsks, useAsks } from "./Asks.tsx";
 import { LeftOn } from "./Left.tsx";
-import { FullAccess } from "./Plugins.tsx";
+import { Limit, Unspent } from "./Limit.tsx";
+import { type StartsWho, Through } from "./Plugins.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 const PLANS = { codex: "ChatGPT", claude: "Claude", antigravity: "Google" };
@@ -25,35 +26,103 @@ export function AgentWords({ account, asks: { model, effort } = {} }: { account:
   );
 }
 
+/**
+ * One line that says who works, and behind "Change" what the owner can take instead. It is the same at each start, at an
+ * answer and in the Lead's list of new tasks.
+ */
+export function Changeable({ children, open, setOpen, choices }: { children: ReactNode; open: boolean; setOpen: (open: boolean) => void; choices: () => ReactNode }) {
+  const id = useId();
+  return (
+    <>
+      <p className="text-muted-foreground">
+        {children} · <button type="button" className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
+      </p>
+      {open && <div id={id} className="grid grid-cols-[minmax(0,1fr)] gap-3">{choices()}</div>}
+    </>
+  );
+}
+
+/** Every agent with who pays for it, or why it cannot start now. `children` are other answers. */
+export function Agents({ group, accounts, chosen, whyNot, pick, disabled = false, mark, children }: {
+  /** Different for each place on the page. */
+  group: string;
+  accounts: Account[];
+  chosen: Id | undefined;
+  whyNot: (account: Account) => ReactNode;
+  pick: (id: Id) => void;
+  disabled?: boolean;
+  mark?: { id: Id; says: string };
+  children?: ReactNode;
+}) {
+  return (
+    <fieldset>
+      <legend className="font-semibold">Which agent?</legend>
+      <Choices>
+        {accounts.map((a) => {
+          const why = whyNot(a);
+          return (
+            <Choice key={a.id} group={group} checked={a.id === chosen} disabled={disabled || why !== undefined} onChoose={() => pick(a.id)}
+              title={<><Inert text={a.name} />{a.id === mark?.id && <span className="font-normal text-muted-foreground"> · {mark.says}</span>}</>}>
+              {why ?? <>Who pays: <Inert text={a.pays} /></>}
+            </Choice>
+          );
+        })}
+        {children}
+      </Choices>
+    </fieldset>
+  );
+}
+
+/** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */
+export function BeforeStart({ account, who, alone = false }: {
+  account: Account;
+  who: StartsWho;
+  /** It starts while nobody looks on, so it needs a budget. */
+  alone?: boolean;
+}) {
+  return (
+    <>
+      <RunsAs account={account} />
+      <Through account={account} who={who} />
+      <Limit account={account} />
+      <Kept account={account} />
+      {alone && <Unspent account={account} />}
+      {hasLimits(account) && <LeftOn key={account.id} account={account} />}
+    </>
+  );
+}
+
 /** Which agent starts: `usual` until the owner takes another one. */
 export interface AgentChoice {
+  /** Whether it is known who that is, or that nobody is. */
+  sure: boolean;
   accountId: Id | undefined;
   picked: boolean;
   pick: (id: Id) => void;
   choosing: Choosing;
   open: boolean;
   setOpen: (open: boolean) => void;
-  /** The project has no agent, and the owner sees that this one becomes it. */
+  /** The project has no agent, and the owner sees that the one they took becomes it. */
   keeps: boolean;
-  /** Absent if the project has one. */
+  /** Absent if the project has one, and until the owner took another agent. */
   keep?: { name: string; yes: boolean; set: (yes: boolean) => void };
 }
 
-export function useAgent(about: string, usual: Agent | undefined, project: Project | undefined): AgentChoice {
+export function useAgent(about: string, { usual, sure }: { usual: Agent | undefined; sure: boolean }, project: Project | undefined): AgentChoice {
   const [picked, pick] = useState<Id>();
   const [opened, setOpen] = useState<boolean>();
   const [yes, set] = useState(true);
   const choosing = useAsks(about, (id) => (id === usual?.accountId ? usual.asks : undefined));
   // Without a usual one the owner has to choose, so everything is there from the start.
-  const open = opened ?? usual === undefined;
-  const offers = project !== undefined && !project.agent;
+  const open = opened ?? (sure && usual === undefined);
+  const offers = project !== undefined && !project.agent && picked !== undefined && picked !== usual?.accountId;
   return {
-    accountId: picked ?? usual?.accountId, picked: picked !== undefined, pick, choosing, open, setOpen,
+    sure, accountId: picked ?? usual?.accountId, picked: picked !== undefined, pick, choosing, open, setOpen,
     keeps: offers && open && yes, ...(offers && { keep: { name: project.name, yes, set } }),
   };
 }
 
-/** One line that says which agent starts, and behind "Change" everything about it that the owner can choose. */
+/** Which agent starts, everything about it that the owner can choose, and what they have to know before the tap. */
 export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
   /** Different for each place on the page. */
   id: string;
@@ -62,46 +131,27 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
   whyNot: (account: Account) => ReactNode;
   /** Where the owner chose before. */
   phase?: Phase | undefined;
-  /** See `ChooseAsks`. */
+  /** See `ChooseAsks` and `BeforeStart`. */
   alone?: boolean;
 }) {
   const { accountId, pick, choosing, open, setOpen, keep } = of;
-  const choices = useId();
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <p className="text-muted-foreground">The accounts have not loaded.</p>;
   if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>;
+  const choices = () => (
+    <>
+      <Agents group={`account ${id}`} accounts={accounts} chosen={accountId} whyNot={whyNot} pick={pick} />
+      {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
+      {accounts.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
+      {account && <PickAsks key={account.id} alone={alone} group={id} phase={phase} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
+      {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Take this agent for new work in <Inert text={keep.name} /></span></Tick>}
+    </>
+  );
+  if (!account) return of.sure ? choices() : <p className="text-muted-foreground">Looking who worked here last…</p>;
   return (
     <>
-      {account && (
-        <p className="text-muted-foreground">
-          <AgentWords account={account} asks={choosing.of(account.id).asks} />.{" "}
-          <button type="button" className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? choices : undefined} onClick={() => setOpen(!open)}>Change</button>
-        </p>
-      )}
-      {account && <RunsAs account={account} />}
-      {account?.plugin !== undefined && <FullAccess reach={account.reach} />}
-      {(open || !account) && (
-        <div id={choices} className="grid grid-cols-[minmax(0,1fr)] gap-3">
-          <fieldset>
-            <legend className="font-semibold">Which agent?</legend>
-            <Choices>
-              {accounts.map((a) => {
-                const why = whyNot(a);
-                return (
-                  <Choice key={a.id} group={`account ${id}`} checked={a.id === accountId} disabled={why !== undefined} onChoose={() => pick(a.id)} title={<Inert text={a.name} />}>
-                    {why ?? <>Who pays: <Inert text={a.pays} /></>}
-                  </Choice>
-                );
-              })}
-            </Choices>
-          </fieldset>
-          {accounts.filter((a) => (a.available || a.limit) && hasLimits(a)).map((a) => <LeftOn key={a.id} account={a} />)}
-          {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
-          {accounts.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
-          {account && <PickAsks key={account.id} alone={alone} group={id} phase={phase} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
-          {keep && <Tick checked={keep.yes} onTick={keep.set}>Take this agent for new work in <Inert text={keep.name} /></Tick>}
-        </div>
-      )}
+      <Changeable open={open} setOpen={setOpen} choices={choices}><AgentWords account={account} asks={choosing.of(account.id).asks} /></Changeable>
+      <BeforeStart account={account} who="worker" alone={alone} />
     </>
   );
 }

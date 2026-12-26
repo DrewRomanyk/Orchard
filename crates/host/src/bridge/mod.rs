@@ -37,11 +37,10 @@ pub(crate) const LONGEST_MESSAGE: usize = 1024 * 1024;
 /// How long calls may still take once the client closed the input.
 const LAST_CALLS: Duration = Duration::from_secs(5);
 
-pub(crate) const INSTRUCTIONS: &str = "Orchard gives you one assignment and keeps your work. \
-    Start with get_brief, then take_messages. If the exact text of your brief is gone, for \
-    example after a summary of this conversation, call get_brief again before you go on. Only \
-    what you save or send through these tools survives you. request_help, finish_phase and finish \
-    end your run: after one of them succeeds, end your turn.";
+pub(crate) const INSTRUCTIONS: &str = "Start with get_brief, then take_messages. If the exact \
+    text of your brief is gone after a summary of the conversation or otherwise, call get_brief \
+    again. Only what you save or send through Orchard survives. End your turn after a successful \
+    request_help, wait_for, finish_phase or finish.";
 
 const TO_READ: &str = "Orchard runs coding agents for the owner. Here you can read what needs the \
     owner in all their projects and how each one stands. If the owner allows it, you can also leave \

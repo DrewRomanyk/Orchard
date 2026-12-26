@@ -12,13 +12,11 @@ import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
-import { AgentWords } from "./AgentLine.tsx";
-import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
+import { AgentWords, BeforeStart } from "./AgentLine.tsx";
+import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { accountsChanged, BRANCHES_CHANGED, branchesOf, chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
-import { Limit } from "./Limit.tsx";
 import { Unread } from "./OlderChecks.tsx";
-import { Through } from "./Plugins.tsx";
 import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
@@ -341,12 +339,9 @@ export function GoesOnWith({ account, phase, held }: { account: Account; phase: 
   return (
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} asks={phase.run?.asks} />.</p>
-      <RunsAs account={account} />
-      <Through account={account} who="worker" />
+      <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
-      <Limit account={account} />
-      <Kept account={account} />
       {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout.says} /></p>}
     </>
   );
@@ -379,8 +374,8 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
       <p className="text-muted-foreground">
         {starts
-          ? <>Asking starts it with <Inert text={account?.name ?? lead.accountId} />.</>
-          : "It is at work now and gets this question too. Nothing else starts."} {account && <>Who pays: <Inert text={account.pays} /></>}
+          ? <>Asking starts it with {account ? <AgentWords account={account} asks={lead.asks} /> : <Inert text={lead.accountId} />}.</>
+          : "It is at work now and gets this question too. Nothing else starts."}
       </p>
       {lead.waiting.length > 0 && (
         <>
@@ -388,10 +383,8 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {starts && account && <Limit account={account} />}
-      {starts && account && <Kept account={account} />}
+      {starts && account && <BeforeStart account={account} who="Lead" />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      {starts && account && <Through account={account} who="Lead" />}
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
