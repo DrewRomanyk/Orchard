@@ -419,6 +419,28 @@ test("what comes in a part of the page that is out of sight is named, with a way
   await expect(page.getByRole("region", { name: "Should an agent read this?" }).getByText("Is it for everybody?")).toBeInViewport();
 });
 
+test("a line that was shown stays when another comes, so nothing moves below it", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  const happened = page.locator("section", { has: page.locator("#happened") });
+  const lines = happened.locator("ol > li");
+  await expect(lines).toHaveCount(4);
+  // At the upper edge with any font. There the browser holds the page by it.
+  const last = await lines.last().elementHandle();
+  await last!.evaluate((line) => line.scrollIntoView({ block: "start" }));
+  const top = async () => (await last!.boundingBox())?.y;
+  const before = (await top())!;
+  writes(orchard.mock.artifacts, "Is it for everybody?");
+  await expect(happened).toContainText("Is it for everybody?");
+  await expect(lines).toHaveCount(5);
+  expect(Math.abs((await top())! - before)).toBeLessThan(10);
+  // Who opens the page again finds it short, and the others one tap away.
+  await page.reload();
+  await expect(lines).toHaveCount(4);
+  await happened.getByRole("button", { name: "Show 1 earlier" }).click();
+  await expect(lines).toHaveCount(5);
+  await expect(happened.getByRole("button", { name: /earlier$/ })).toHaveCount(0);
+});
+
 test("a panel that nobody tapped gets no question, only a word that the owner may look at", async ({ page, orchard }) => {
   orchard.mock.artifacts.files.set("orchard/flag-file", panel(`${READY} setInterval(() => { focus(); say("orchard/suggest", { action: "switch", input: { state: "off" } }, "s"); }, 300);`));
   await orchard.open(FLAG);
