@@ -572,6 +572,8 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
     const el = document.activeElement as HTMLElement;
     return new RegExp(source!).test([el.textContent, ...((el as HTMLInputElement).labels ?? [])].map((x) => (typeof x === "string" ? x : x?.textContent)).join(" "));
   }, [name.source]);
+  // The rows come once all that they read is there, and the keys do not wait for that.
+  await expect(page.getByRole("link", { name: /^Question: Keep unfinished edits/ })).toBeVisible();
   await press("Tab", at(/^Question: Keep unfinished edits/));
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement!, "::after").outlineStyle);
   expect(outline).toBe("solid");
