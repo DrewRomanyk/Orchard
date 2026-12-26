@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { NewProject, Project, Repository, TaskSummary } from "../api/types.ts";
-import { Glyph } from "../frame/Glyph.tsx";
+import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -134,7 +134,7 @@ function Initiatives({ project }: { project: string }) {
           {mine.map((one) => (
             <li key={one.id} className="item">
               <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
-              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign(one.state, asks.includes(one.id))} />{initiativeWord(one)}</p>
+              <p><Sign state={initiativeSign(one.state, asks.includes(one.id))}>{initiativeWord(one)}</Sign></p>
               <p className="quiet">{count(one.tasks.length, "task")}</p>
             </li>
           ))}

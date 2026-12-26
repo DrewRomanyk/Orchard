@@ -31,12 +31,10 @@
   --color-destructive: light-dark(#a4312a, #ffaca4);
   --color-destructive-soft: light-dark(#fcebe9, #40211f);
 
-  --color-needs: light-dark(#885218, #ffcb88);
+  /* One amber for all that needs the owner: its sign, its words, its frame and their number. frame/Glyph.tsx and frame/state.ts put it there. */
+  --color-needs: light-dark(#9a5200, #ffbd6b);
+  --color-needs-foreground: light-dark(#ffffff, #3a2200);
   --color-needs-soft: light-dark(#fff2da, #392c1e);
-  --color-needs-mark: light-dark(#be7018, #f5b462);
-  /* The number of things that need the owner is the loudest thing on the page, light and dark. */
-  --color-count: #ffcb88;
-  --color-count-foreground: #3f2500;
   --color-working: light-dark(#245fa3, #90bff5);
   --color-working-soft: light-dark(#e3eefa, #1d3048);
   --color-done: light-dark(#26704b, #83d3a8);
@@ -84,10 +82,12 @@
   :root[data-scheme="light"] { color-scheme: light; }
   :root[data-scheme="dark"] { color-scheme: dark; }
 
-  /* The frame: a sidebar beside the page, or a bar above it with the sidebar in a drawer. */
-  :root { --side: 0px; --bar: 3rem; }
+  /* The frame: a sidebar beside the page, which folds to a row of signs, or a bar above it with the sidebar in a drawer.
+     The panel at the right leaves the page at least the room that it has on the smallest screen with a sidebar. */
+  :root { --side: 0px; --bar: 3rem; --panel: clamp(20rem, var(--panel-chosen, 27rem), 100vw - var(--side) - 25rem); }
   @media (min-width: 40rem) { :root { --side: 14.125rem; --bar: 0px; } }
   @media (min-width: 67.5rem) { :root { --side: 16.75rem; } }
+  @media (min-width: 40rem) { :root[data-sidebar="folded"] { --side: 3.25rem; } }
 
   /* A theme tints every surface and keeps the contrasts of Orchard's own, which a test compares. The list
      counts for whatever carries its name, so a sample can show a theme that is not chosen. */

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
+import { PanelLink } from "../frame/SidePanel.tsx";
 import type { Account, Lead, Project, SetLead } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
@@ -13,6 +14,7 @@ import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
+import { ListsWait } from "./Proposal.tsx";
 import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
@@ -47,7 +49,6 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
   const accepts = useRead(paths.read.accepts(project.id)).value;
   const may = accepts && !accepts.onlyByTap ? standing(accepts.settings, lead) : [];
   const inFlows = may.filter((one) => one.since === "same").length;
-  const proposes = useRead(paths.read.inbox).value?.proposals.includes(project.id);
   return (
     <>
       <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design or give permission. It accepts results only where you let it.</p>
@@ -65,8 +66,8 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
           {run.detail && <>. <Inert text={run.detail} /></>}
         </>] as [string, ReactNode]] : []),
       ]} />
-      <p><a href={href(["projects", project.id, "lead"])}>Write to the Lead</a></p>
-      {proposes && <p><a href={href(["projects", project.id, "proposal"])}>Read its list of new tasks and decide</a></p>}
+      <p><PanelLink panel={`lead.${project.id}`}>Write to the Lead</PanelLink></p>
+      <ListsWait project={project.id} />
       {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
       {lead.status === "working" && run && (
         <>

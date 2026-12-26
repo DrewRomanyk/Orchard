@@ -45,7 +45,7 @@ export function CommandDialog({ open, onOpenChange, description, finalFocus, onP
   onOpenChange: (open: boolean) => void;
   description: string;
   /** What takes the focus afterwards. `from` had it before, if it is still there. Without this it goes back. */
-  finalFocus?: (from: HTMLElement | null) => HTMLElement | null;
+  finalFocus?: (from: HTMLElement | null) => HTMLElement | false | null;
 }) {
   // Each search starts empty, also if it is opened again while the last one is still fading out.
   const [{ was, round, from }, setRound] = useState({ was: open, round: 0, from: null as Element | null });

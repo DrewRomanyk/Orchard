@@ -12,6 +12,8 @@ export interface Settings extends Look {
   hours?: 12 | 24;
   /** Without it Orchard shows no notifications. */
   notify?: Notify;
+  /** How wide the panel at the right is, in pixels, once the owner dragged it. */
+  panel?: number;
 }
 
 /** Only values known here count. */
@@ -21,6 +23,8 @@ export function known(text: string | null): Settings {
     ...knownLook(all),
     ...(all.hours === 12 || all.hours === 24 ? { hours: all.hours } : {}),
     ...(all.notify === "all" || all.notify === "bare" ? { notify: all.notify } : {}),
+    // theme.css keeps it within the window.
+    ...(typeof all.panel === "number" && all.panel > 0 ? { panel: all.panel } : {}),
   };
 }
 

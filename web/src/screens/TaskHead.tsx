@@ -1,7 +1,7 @@
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
-import { Glyph } from "../frame/Glyph.tsx";
-import { isQuiet, needing, phaseColor, statesOf } from "../frame/state.ts";
+import { Sign } from "../frame/Glyph.tsx";
+import { needing, phaseColor, phaseWordColor, statesOf } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -35,9 +35,7 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
       <p className="flex min-h-5 flex-wrap items-start gap-x-2 leading-5">
         {state && (
-          <span className={`flex gap-1.5 font-semibold ${isQuiet(state) ? "" : "text-needs"}`}>
-            <span className="flex h-5 items-center"><Glyph state={state} /></span><span><AtNow task={task} state={state} about={about} /></span>
-          </span>
+          <Sign state={state}><AtNow task={task} state={state} about={about} /></Sign>
         )}
         {state && by && <span className="text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
       </p>
@@ -71,7 +69,7 @@ export function Phases({ task, chosen, choose }: { task: Task; chosen: string | 
               <span className={`h-1 forced-color-adjust-none ${phaseColor(phase, needs)}`} />
               <span className="px-1.5 pt-1 pb-1.5">
                 <span className="block text-base text-muted-foreground group-aria-expanded:font-semibold group-aria-expanded:text-foreground"><Inert text={phase.name} /></span>
-                <span className={`block text-xs ${needs.has(phase.id) ? "text-needs" : "text-muted-foreground"}`}>{wordOf(phase, task)}</span>
+                <span className={`block text-xs ${phaseWordColor(phase, needs)}`}>{wordOf(phase, task)}</span>
               </span>
             </button>
           </li>
