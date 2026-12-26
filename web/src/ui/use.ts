@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
-import { arrive, writesElsewhere } from "./focus.ts";
+import { arrive, title, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
@@ -225,7 +225,8 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
   try {
     while (await host.nextArrived()) {
       const now = document.activeElement;
-      if (wentOn || location.hash !== at || (now !== from && now !== document.body)) return;
+      // The title of a page takes the focus as it comes, which is no step of the owner.
+      if (wentOn || location.hash !== at || (now !== from && now !== document.body && now !== title())) return;
       const el = find();
       if (el) return arrive(el, {});
     }

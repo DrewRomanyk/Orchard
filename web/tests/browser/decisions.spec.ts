@@ -1171,6 +1171,7 @@ test("a folder that belongs to another repository needs a second yes, for exactl
   await other.getByRole("checkbox").check();
   await add.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
+  await page.goto(`${page.url()}/settings`);
   await expect(page.getByText("/Users/drew/work/other/.git")).toBeVisible();
   expect(orchard.sent().at(-1)!.body.git).toBe("/Users/drew/work/other/.git");
 });

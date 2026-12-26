@@ -41,6 +41,8 @@ test("the way to undo goes with the next click, and the project comes back from 
   const row = page.getByRole("region", { name: "Archived" }).getByRole("listitem").filter({ hasText: name });
   await expect(row).toContainText(/\d+ tasks?/);
   await audit(page);
+  // The page then comes long after the answer, with its title first.
+  orchard.mock.slow = 200;
   await row.getByRole("button", { name: "Bring back" }).click();
   await expect(page.locator("h1")).toHaveText(name);
   await expect(page.getByRole("heading", { name: "Paused" })).toBeFocused();
