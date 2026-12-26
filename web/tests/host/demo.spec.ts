@@ -110,10 +110,10 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
   await task(page, "Crumb", "Bake more than one loaf");
-  await tap(page, "Open a pull request…");
-  await tap(page, "Send it to tide/crumb");
-  await expect(main.getByText("#8 at tide/crumb")).toBeVisible();
-  await main.getByRole("link", { name: "Bake more than one loaf" }).click();
+  await expect(main.getByText(/ goes to tide\/crumb as /)).toBeVisible();
+  await tap(page, "Open the pull request");
+  await expect(main.getByRole("heading", { name: /#8$/ })).toBeVisible();
+  await main.getByRole("region", { name: "Beside this task" }).getByRole("link", { name: "Bake more than one loaf" }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.

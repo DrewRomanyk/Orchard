@@ -263,7 +263,8 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       {asked.recommendation && !(suggested >= 0 && asked.recommendation.trim() === asked.options[suggested]!.label.trim()) && <p className="max-w-184 text-muted-foreground"><b>{suggests(r.original !== undefined && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
       {!replaces && <p className="max-w-184 text-muted-foreground"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
       <OldWords words={words} set={set} />
-      {none ? text("Your answer in your own words", 2) : words.choice !== undefined && text("Add a note (optional)", 1)}
+      {/* It stays while the owner writes in it, also if other options took their choice away. */}
+      {none ? text("Your answer in your own words", 2) : (words.choice !== undefined || words.old !== undefined || words.text !== "") && text("Add a note (optional)", 1)}
       <Decide next={<Follows view={view} from={phase} />}>
         {replaces && <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>}
         <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan }) => {

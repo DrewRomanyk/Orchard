@@ -141,7 +141,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
   await page.getByRole("radio").first().check();
   await form(page).create.click();
-  await expect(page.getByText("First written by Claude Code, a connected tool.")).toBeVisible();
+  await expect(await aboutTask(page)).toContainText("First written byClaude Code, a connected tool");
   expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/projects/${other!.id}/tasks`, body: { draft: 2 } });
 });
 

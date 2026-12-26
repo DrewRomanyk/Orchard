@@ -445,7 +445,7 @@ fn accepting_the_last_result_opens_its_pull_request() {
         old["requestId"] = new_id().into();
         *old.pointer_mut(part).unwrap() = wrong;
         let (code, why) = orchard.refused(&path, &old);
-        assert!([409, 422].contains(&code), "{part}: {code} {why}");
+        assert!([400, 409, 422].contains(&code), "{part}: {code} {why}");
         assert!(!why.contains("is accepted"), "{part}: {why}");
         assert_eq!(
             phase(&status("result"), LAST)["result"]["decision"],

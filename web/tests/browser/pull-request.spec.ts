@@ -39,7 +39,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   let asked = 0;
   page.on("request", (request) => { if (request.method() === "GET" && request.url().endsWith(PATH)) asked++; });
   const part = await look(page, orchard);
-  await expect(part).toContainText("tide/timer at github.com. Everybody can read it.");
+  await expect(part).toContainText("goes to tide/timer as Drew <drew@example.com>. Everybody can read it.");
   await expect(part).toContainText("Drew <drew@example.com> as your git says, for everybody to read");
   await expect(part).toContainText("list-journeys.mjs2 added, 0 removed, can be run now");
   const names = part.getByRole("group").filter({ hasText: "2 more files changed" });
@@ -385,6 +385,7 @@ test("other words about a failure do not ask GitHub again", async ({ page, orcha
   await expect(part).toContainText("is sending it");
   mock.sent(task);
   await part.getByRole("button", { name: "Send it anew…" }).click();
+  await unfold(page);
   await expect(part).toContainText("It goes as one commit, as you on GitHub");
   let asked = 0;
   page.on("request", (request) => { if (request.method() === "GET" && request.url().endsWith(PATH)) asked++; });
@@ -433,8 +434,9 @@ test("what changed behind a refusal is still a change, and a new place or result
   later(task);
   mock.wouldSend = {};
   mock.changed([task.id], [task.projectId]);
-  await expect(part.getByLabel("Title")).toHaveValue("List every journey in one index");
   await expect(part.getByRole("blockquote")).toHaveText(["My title", "My text"]);
+  await unfold(page);
+  await expect(part.getByLabel("Title")).toHaveValue("List every journey in one index");
   // What they wrote meanwhile stays too.
   await part.getByLabel("Title").fill("New title,");
   await part.getByRole("button", { name: "Use it here" }).first().click();
@@ -556,7 +558,9 @@ test("one is opened as a draft by its kind, and stands on the card and under no 
   await expect(draft).not.toBeChecked();
   await draft.check();
   // It is part of what the owner wrote.
-  await page.reload();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(part).toHaveText(/need you/);
+  await page.goBack();
   await unfold(page);
   await expect(draft).toBeChecked();
   await expect(part.getByRole("button", SEND)).toHaveText("Open it as a draft");

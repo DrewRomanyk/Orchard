@@ -58,8 +58,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   }).toPass();
   await accept.click();
   await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, done$/);
-  // The last phase starts too, and its result waits under the owner's yes.
-  await expect(step(page, "Your OK")).toHaveAccessibleName(/^Your OK ?, now$/);
+  // The next phase started by itself, because the owner had said so.
+  await expect(step(page, "Verify")).toHaveAccessibleName(/^Verify ?, now$/);
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: orchard.repo, encoding: "utf8" }).trim();
   const added = () => git("branch", "--list", "--format=%(refname:short)", "orchard/*");

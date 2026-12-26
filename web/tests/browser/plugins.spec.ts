@@ -457,17 +457,17 @@ test("a run says which model worked, in the details and among the workers so far
   models();
   await expect(agent).toContainText("Model not known");
   models(["gpt-one", false]);
-  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
+  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered");
   models(["gpt-one", false], ["gpt-one", true], ["gpt-two", true]);
-  await expect(agent).toContainText("Model: gpt-one, then gpt-two.");
+  await expect(agent).toContainText("Model: gpt-one, then gpt-two");
   models(["gpt-one", false], ["<b>gpt-two</b>", true]);
-  await expect(agent).toContainText("Asked for the model gpt-one, but <b>gpt-two</b> answered.");
+  await expect(agent).toContainText("Asked for the model gpt-one, but <b>gpt-two</b> answered");
   await audit(page);
   // A tool of Orchard's own that does not say it.
   delete review.run!.models;
   review.run!.asks = { model: "gpt-one" };
   mock.changed([task.id]);
-  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
+  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered");
 
   const [build] = mock.phase("t-late-build");
   build.run!.models = [{ name: "gpt-one", answered: true }];

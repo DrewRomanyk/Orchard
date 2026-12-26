@@ -205,6 +205,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><Inert text={goesOn.says} /></h2>
         {held && <p>Not before the project or this task goes on.</p>}
+        <Waiting phase={phase} title="It gets this first" />
         <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />
       </section>
     );

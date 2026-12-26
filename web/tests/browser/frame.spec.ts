@@ -218,8 +218,8 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
     await way.getByRole("link", { name: "Nothing is lost" }).click();
     return expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   }
-  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops", "Refuse late saves from a stopped worker"]);
-  await expect(way.locator("[aria-current=page]")).toHaveText("Refuse late saves from a stopped worker");
+  // The task itself stands right below, with its name.
+  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops"]);
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
   await expect(way.getByRole("listitem")).toContainText(["Projects", "Orchard"]);

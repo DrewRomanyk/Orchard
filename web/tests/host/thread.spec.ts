@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { about } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("the owner asks something without any project, reads the answer and asks on", async ({ page, orchard }) => {
@@ -98,7 +99,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("link", { name: "Cache the export" }).first().click();
   await expect(page.locator("h1")).toHaveText("Cache the export");
-  await page.getByText(/^From the thread/).getByRole("link").click();
+  await (await about(page)).getByRole("link", { name: "Why is the export slow?" }).click();
   await expect(page.getByText(/^Became/)).toHaveText("Became Cache the export.");
   await expect(page.getByText(/^Handed to the Lead of Bells at/)).toBeVisible();
 });

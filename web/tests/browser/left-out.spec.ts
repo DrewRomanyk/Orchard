@@ -165,6 +165,6 @@ test("nobody accepts or tries what a phase that was left out had proposed", asyn
   await orchard.open(`tasks/t-index?phase=${review.id}`);
   const card = page.getByRole("region", { name: "Result of Review" });
   await expect(card).toContainText("You went on without this phase, so nobody decides about this any more.");
-  await expect(page.getByRole("button", { name: /^(Accept|Ask for changes|Try it)/ })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button", { name: /^(Accept|Ask for changes|Try it)/ })).toHaveCount(0);
   await expect(card.getByRole("region", { name: "Try it yourself" })).toHaveCount(0);
 });

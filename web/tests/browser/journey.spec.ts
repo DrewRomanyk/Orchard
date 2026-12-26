@@ -248,7 +248,7 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   await expect(approve).toContainText("Approving stops work that is running now:");
   await expect(approve).toContainText("Review on Claude Code.");
   await (await startLater(page)).click();
-  await expect(standing(page)).toContainText("Stopped");
+  await expect(standing(page)).toContainText("Ready to continue");
   await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ revision: 2, stops: [{ phaseId: "t-pays-review" }] });
 });
@@ -303,7 +303,7 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   await dock(page).getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByText("It has not saved anything yet.")).toBeVisible();
   await page.getByRole("button", { name: "Stop now" }).click();
-  await expect(standing(page)).toContainText("Ready to continue");
+  await expect(standing(page)).toContainText("Stopped");
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("You stopped it.");
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/phases/t-logs-build/stop", body: { generation: 1 } });
 });

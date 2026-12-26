@@ -964,7 +964,8 @@ test("one check that hangs can be stopped, and the others go on", async ({ page,
   await expect(list.getByText("Repository checks is not running any more, and Recovery journey is")).toBeVisible();
   await next.click({ force: true });
   expect(orchard.sent()).toHaveLength(1);
-  await list.getByRole("button", { name: "I read what changed" }).click();
+  // The bar below asks the same for the result.
+  await list.getByRole("button", { name: "I read what changed" }).first().click();
 
   // It ends just before the tap arrives. Nobody stopped it then.
   await page.route("**/checks/stop", async (route) => {
@@ -1009,7 +1010,7 @@ test("checks that never ran can run, and the owner's own tap is no change to rea
   for (const attempt of [1, 2]) {
     await list.getByRole("button", { name: "Run the checks again" }).click();
     await expect(list).toContainText(/Repository checks ?started at/);
-    await expect(list.getByText("Changed while you were here:")).toHaveCount(0);
+    await expect(list.locator("section").getByText("Changed while you were here:")).toHaveCount(0);
     // They had shown nothing before, so the result behind this tab has no news either.
     if (attempt === 1) await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
     for (const check of phase.checks) mock.endCheck(phase, check, { state: "pass", output: "" });
@@ -1525,7 +1526,7 @@ test("what starts by itself says when, can be taken back, and asks for the owner
 
   await more(page, "Let phases start by themselves…");
   // The agent of last time stands there already.
-  await expect(offer.getByText(/^With Codex/)).toBeVisible();
+  await expect(offer).toContainText("Build and Review start, one after the other, with Codex");
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
   mock.startApproved(task);

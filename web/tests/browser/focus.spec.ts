@@ -213,19 +213,21 @@ test("an answer and a refusal leave the field its focus in which the owner write
   refusal();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await page.keyboard.type("it breaks");
-  await expect(own).toHaveValue("Only if it breaks");
+  // The question reads differently by now. What was written for the one before stands beside the field, and nothing is lost.
+  await expect(own).toHaveValue("it breaks");
+  await expect(page.getByRole("blockquote").filter({ hasText: "Only if" })).toBeVisible();
   // The alert is heard where it is, so it is not said twice.
   await expect(said(page)).not.toContainText("Your answer was not recorded.");
 });
 
 test("a refusal out of sight of the field in which the owner writes is named, with a way there", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
-  await orchard.open("tasks/t-council");
-  await page.getByRole("radio", { name: /Yes, always/ }).check();
-  const own = page.getByLabel("Add a note (optional)");
+  // On the page of a task the decision and its refusal are always in sight.
+  await orchard.open("projects/prj-orchard/settings");
+  const own = page.getByLabel("Name", { exact: true });
+  await own.fill("Orchard two");
   const refusal = await refuses(page, "Somebody holds it.");
-  const record = page.getByRole("button", { name: "Answer and continue" });
-  await record.click();
+  await page.getByRole("button", { name: "Save the settings" }).click();
   await own.focus();
   await own.evaluate((field) => field.scrollIntoView({ block: "center" }));
   refusal();

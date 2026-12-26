@@ -204,7 +204,7 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
   const there = `#${number} on GitHub`;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3" aria-labelledby="stays-there">
-      <h4 id="stays-there" className="font-semibold">Title and text of #{number}</h4>
+      <h3 id="stays-there" className="font-semibold">Title and text of #{number}</h3>
       <p>
         <b>They stay as they are. Look if they still fit what you send now.</b> You can change them
         at {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{there}</a> : there}.

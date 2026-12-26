@@ -53,7 +53,8 @@ test("what stands beside a task fills the window, also below the message that Or
   const covered = () => beside.evaluate((el) => {
     const { top, bottom } = el.getBoundingClientRect();
     const tab = el.querySelector("button")!.getBoundingClientRect();
-    return { tab: !el.contains(document.elementFromPoint(tab.x + 5, tab.y + 5)), over: Math.max(0, bottom - innerHeight), top };
+    // The page can end between two pixels, and then it scrolls one further.
+    return { tab: !el.contains(document.elementFromPoint(tab.x + 5, tab.y + 5)), over: Math.max(0, bottom - innerHeight), top: Math.ceil(top / 4) * 4 };
   });
   for (const offline of [false, true]) {
     if (offline) {

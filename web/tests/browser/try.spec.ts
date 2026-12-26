@@ -25,7 +25,7 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   const how = structuredClone(project(orchard).howToTry!);
   const { result } = mock.phase("t-late-build")[0];
   await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer, and gives you a link. It is no check.");
-  await expect(part(page)).toContainText(`Runs sh -c '${how.command[2]}'`);
+  await expect(part(page)).toContainText(`with sh -c '${how.command[2]}'`);
   await audit(page);
   await go(page).click();
   await expect(part(page)).toContainText("It is not open yet.");
