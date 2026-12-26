@@ -15,6 +15,7 @@ import { ArtifactsPart, BesideArtifact, type Opens } from "./Artifacts.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
+import { goesOnWithOlder } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 import { begins } from "./Next.tsx";
 import { PausedTask } from "./Pause.tsx";
@@ -164,7 +165,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} accounts={view.accounts} />
               {above && task.design.edit && !dropped && (
-                <p className="note">r{task.design.latest.number} of the design waits for you. The work goes on with r{task.design.publication?.revision} until then. <a href={place("design")}>Read it</a></p>
+                <p className="note">{goesOnWithOlder(task)} <a href={place("design")}>Read it</a></p>
               )}
               <div key={key} className="grid grid-cols-[minmax(0,1fr)] gap-6">
                 {at === "design" ? <DesignView view={view} revision={Number(params.get("rev")) || undefined} exact={exact} />

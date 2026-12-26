@@ -23,6 +23,10 @@ export function designChanged(was: Approved | undefined, now: Approved | undefin
   return was.revision === now.revision ? `the design, approved again at r${now.revision}` : `the design, approved at r${was.revision} and now at r${now.revision}`;
 }
 
+/** A newer design waits for the owner, and what goes on meanwhile goes on with the approved one. */
+export const goesOnWithOlder = ({ design }: Pick<Task, "design">): string | undefined =>
+  design.edit && `r${design.latest.number} of the design waits for you. The work goes on with r${design.publication?.revision} until then.`;
+
 /** Whether the pause of its project counts for this task. It does not for one that the owner lets go on. */
 export const isHeld = ({ id, stage }: Pick<Task, "id" | "stage">, project: Project | undefined): boolean =>
   project?.paused !== undefined && stage !== "dropped" && !project.paused.goesOn.includes(id);

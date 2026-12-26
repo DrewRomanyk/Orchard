@@ -15,7 +15,7 @@ import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
 import { AgentWords, BeforeStart } from "./AgentLine.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { answering, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
-import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
+import { chosenAccount, goesOnWithOlder, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Unread } from "./OlderChecks.tsx";
 import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
@@ -270,7 +270,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       {receives && <p className="text-muted-foreground">The worker is at work and gets your answer.</p>}
       {next === "older" && !receives && <p className="text-muted-foreground">Another worker went on since this was asked. The next one gets your answer.</p>}
       {next === "asks" && <ContinueYourself phase={phase} account={account} when="when it asked" />}
-      {next === "continues" && account && <GoesOnWith account={account} phase={phase} held={isHeld(view.task, view.project)} />}
+      {next === "continues" && account && <GoesOnWith account={account} phase={phase} view={view} />}
       {canAskLead && <More title="Ask the Lead instead">{() => <AskLead request={r} view={view} lead={lead} />}</More>}
     </>
   );
@@ -282,11 +282,15 @@ export const ContinueYourself = ({ phase, account, when }: { phase: Phase; accou
 );
 
 /** Who goes on after the tap, and what is in the way. */
-export function GoesOnWith({ account, phase, held }: { account: Account; phase: Phase; held: boolean }) {
+export function GoesOnWith({ account, phase, view }: { account: Account; phase: Phase; view: TaskView }) {
   const why = notReady(account);
+  const held = isHeld(view.task, view.project);
+  // The page of the task says it at its top.
+  const older = view.beside && goesOnWithOlder(view.task);
   return (
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} asks={phase.run?.asks} />.</p>
+      {older && <p className="note">{older}</p>}
       <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}

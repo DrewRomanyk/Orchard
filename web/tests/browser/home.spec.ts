@@ -219,6 +219,31 @@ test("a question with more to read than fits is only opened, and a suggestion th
   await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
 });
 
+test("an answer that lets the worker go on says once that a newer design waits", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
+  const places = async (times: number) => {
+    await page.goto(`${orchard.url}#/home`);
+    const question = row(page, REPLAY);
+    await expect(question).toContainText(GOES_ON);
+    await expect(question.getByText(waits)).toHaveCount(times);
+    await expect(question.getByRole("button")).toHaveCount(2);
+    await question.getByRole("link").click();
+    await expect(panel.getByText(GOES_ON.replace("Then ", ""))).toBeVisible();
+    await expect(panel.getByText(waits)).toHaveCount(times);
+    await page.goto(`${orchard.url}#/tasks/t-replay`);
+    await expect(page.getByRole("article").getByRole("radio", { name: /No, five are enough/ })).toBeVisible();
+    await expect(page.getByText(GOES_ON.replace("Then ", ""))).toBeVisible();
+    await expect(page.getByText(waits)).toHaveCount(times);
+  };
+  await orchard.open();
+  await places(1);
+  delete mock.task("t-replay").design.edit;
+  mock.changed(["t-replay"]);
+  await places(0);
+});
+
 test("what takes the place of a list, a result or a question is not decided by a tap that was meant for the one before", async ({ page, orchard }) => {
   const { mock } = orchard;
   plain(mock);
