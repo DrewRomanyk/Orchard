@@ -4350,8 +4350,16 @@ fn three_tasks_can_start_with_an_independent_draft() {
         "workflow":BUILD_A_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
         "waits":[{"onNew":"button","why":"Invoke the button action."}]
     }));
+    let path = format!("/api/projects/{project}/proposals");
+    let why = call(&place, &lead, "propose_tasks", &list).unwrap_err();
+    assert!(
+        why.contains("tasks[0]") && why.contains(r#""waits": []"#),
+        "{why}"
+    );
+    assert_eq!(host.get(&path), json!([]));
+    list["tasks"][0]["waits"] = json!([]);
     send("propose_tasks", list);
-    let shown = host.get(&format!("/api/projects/{project}/proposals"));
+    let shown = host.get(&path);
     let tasks = &shown[0]["tasks"];
     assert_eq!(tasks[0]["waits"], json!([]), "{shown}");
     for (index, key) in [(1_usize, "format"), (2, "button")] {

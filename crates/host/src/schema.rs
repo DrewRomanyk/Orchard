@@ -82,7 +82,18 @@ impl Checker<'_> {
                     .iter()
                     .map(text)
                     .filter(|name| value.get(*name).is_none());
-                let names: Vec<_> = missing.map(|name| format!("`{name}`")).collect();
+                let names: Vec<_> = missing
+                    .map(|name| {
+                        if let Some(fields) = rules.get("properties")
+                            && fields[name]["type"] == "array"
+                            && fields[name].get("minItems").is_none()
+                        {
+                            format!(r#"`{name}` (send `"{name}": []` for none)"#)
+                        } else {
+                            format!("`{name}`")
+                        }
+                    })
+                    .collect();
                 if names.is_empty() {
                     Ok(())
                 } else {

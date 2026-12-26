@@ -1225,7 +1225,6 @@ taken! {
         initiative: Option<Id>,
         flag: Option<String>,
         thread: Option<Id>,
-        #[serde(default)]
         waits: Vec<ProposedWait>,
         design: ProposedDesign,
         starts: Option<ProposedStarts>,
