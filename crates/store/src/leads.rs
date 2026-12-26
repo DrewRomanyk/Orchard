@@ -21,7 +21,7 @@ use crate::{
     lead_accepts::{self, to_owner},
     pauses::{For, PauseShown, is_same, pace},
     projects::{dispatch, stored_policy},
-    read::limits,
+    read::{limits, settled},
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     reviews::asks_for_stranger,
     runs::{Ending, close_run},
@@ -785,16 +785,17 @@ impl Newest {
         account: &str,
     ) -> Result<Self> {
         type Run = (i64, String, bool, bool, Option<String>, bool, String, bool);
-        let run: Option<Run> = sqlx::query_as(
-            "SELECT generation, state,
-            stopped=1 AND (let_go=0 OR aside_files IS NOT NULL),
+        let run: Option<Run> = sqlx::query_as(concat!(
+            "SELECT generation, state, ",
+            settled!(),
+            ",
             own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account,
-            NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=workers.space
-                AND u.phase=workers.phase AND u.generation=workers.generation)
-            FROM workers JOIN runs USING(space,phase,generation)
+            NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space
+                AND u.phase=w.phase AND u.generation=w.generation)
+            FROM workers w JOIN runs r USING(space,phase,generation)
             JOIN ran_on USING(space,phase,generation)
-            WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
-        )
+            WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
+        ))
         .bind(space)
         .bind(phase)
         .fetch_optional(tx)

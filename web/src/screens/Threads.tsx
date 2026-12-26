@@ -22,7 +22,7 @@ import { Limit, useAccounts } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { Pays, usePayer } from "./Payer.tsx";
 import { Through } from "./Plugins.tsx";
-import { End, Messages, Send, useWritten, Write, type Partner } from "./Talk.tsx";
+import { CLEANS_UP, End, Messages, Send, useWritten, Write, type Partner } from "./Talk.tsx";
 
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
@@ -276,7 +276,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   return (
     <Write to={to} talk={talk} written={written} change={change} id={FIELD} label="Write back" done={done}>
       <Send to={to} talk={talk} payer={paying.payer} written={written} focus={FIELD} change={change}
-        off={isEnding ? "Orchard still cleans up after the last run. That takes a moment." : undefined}
+        off={isEnding ? CLEANS_UP : undefined}
         reads={thread.reads && FOLDER_SAYS} done={done}>
         <fieldset disabled={change.busy || written.told !== undefined} className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
           {thread.reads && <p id={FOLDER_SAYS}>It reads <code className="wrap-anywhere"><Inert text={thread.reads.folder} /></code> again: the last commit of whichever branch is checked out there by then. <Goes account={paying.payer.account} /></p>}
