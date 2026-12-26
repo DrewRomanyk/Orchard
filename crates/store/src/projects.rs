@@ -247,7 +247,10 @@ impl Store {
             (was.name, was.base, &had),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let now: Option<(String, String, String)> =
@@ -317,7 +320,10 @@ impl Store {
         };
         let what = json(&("upstream", project, words(new), words(was)));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let known: bool =
@@ -368,7 +374,10 @@ impl Store {
         let words = |one: Option<&HowToTry>| one.map(|h| json(&(&h.command, &h.opens, &h.note)));
         let what = json(&("how to try", project, words(new), words(was)));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let known: bool =
@@ -501,7 +510,10 @@ impl Store {
             false => json(&(what, &asks, &asked)),
         };
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         type Before = (Option<String>, bool, Option<String>, Option<String>);

@@ -26,6 +26,7 @@ mod proposals;
 mod read;
 mod readers;
 mod rebuild;
+mod removals;
 mod requests;
 mod requests_outside;
 mod results;
@@ -88,6 +89,7 @@ pub use proposals::{
 };
 pub use read::*;
 pub use readers::ReaderView;
+pub use removals::{OpenPullRequest, RemovedProject, Removing, SeenRemoving};
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
@@ -173,7 +175,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 50;
+pub const VERSION: i64 = 51;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

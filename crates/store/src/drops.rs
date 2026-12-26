@@ -107,7 +107,7 @@ impl Store {
             shown.opens,
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let board = Board::read(&mut tx, space).await?;

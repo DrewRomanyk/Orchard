@@ -26,6 +26,7 @@ use crate::{
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{budget_named, kind_named},
+    removals,
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, Finding},
     reviews::{ReviewView, review},
@@ -304,6 +305,8 @@ pub struct TaskLine {
     pub only_reads: bool,
     /// The account of the newest run of the last phase that anybody worked on.
     pub agent: Option<String>,
+    /// The owner removed its project from the list. Nobody can change it now.
+    pub removed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -705,6 +708,17 @@ pub(crate) async fn how_to_try(
     }))
 }
 
+/// How many tasks of project `j` have a phase that is not done, without those that were dropped.
+macro_rules! open_tasks {
+    () => {
+        "(SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
+                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND f.left_out=0
+                AND NOT EXISTS (SELECT 1
+                    FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL))"
+    };
+}
+pub(crate) use open_tasks;
+
 impl Store {
     /// What the owner chose last for the phases of a task: the newest run with a choice of its own,
     /// for each account, among all phases of the project with the same name.
@@ -771,16 +785,15 @@ impl Store {
             .collect())
     }
 
+    /// Without the ones that the owner removed, see [`Store::removed_projects`].
     pub async fn projects(&self, space: &str) -> Result<Vec<ProjectView>> {
         let mut tx = self.0.begin().await?;
-        let rows = sqlx::query(
-            "SELECT j.*, (SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
-                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND f.left_out=0
-                AND NOT EXISTS (SELECT 1
-                    FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL))
-                AS open_tasks
-            FROM projects j WHERE j.space=? ORDER BY j.rowid",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT j.*, ",
+            open_tasks!(),
+            " AS open_tasks FROM projects j WHERE j.space=?1
+            AND j.id NOT IN (SELECT project FROM removed_projects WHERE space=?1) ORDER BY j.rowid"
+        ))
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
@@ -827,12 +840,15 @@ impl Store {
         Ok(tasks)
     }
 
-    /// What can wait for the owner, all of it from one moment.
+    /// What can wait for the owner, all of it from one moment. Nothing in a removed project does.
     pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
-        let tasks = summaries(&mut tx, space, None).await?;
+        let mut tasks = summaries(&mut tx, space, None).await?;
+        let removed = removals::ids(&mut tx, space).await?;
+        tasks.retain(|task| !removed.contains(&task.project));
         let asking = asking(&mut tx, space, &tasks).await?;
-        let paused = pauses::paused(&mut tx, space).await?;
+        let mut paused = pauses::paused(&mut tx, space).await?;
+        paused.retain(|project| !removed.contains(project));
         let priorities = Priorities::read(&mut tx, space).await?;
         let projects: Vec<String> = sqlx::query_scalar("SELECT id FROM projects WHERE space=?")
             .bind(space)
@@ -1270,6 +1286,7 @@ pub(crate) async fn lines(
             flag: known.flag.clone(),
             only_reads: known.only_reads,
             agent: agents.remove(&id),
+            removed: known.removed,
             initiative,
             id,
         })
@@ -1373,6 +1390,7 @@ impl TaskSummary {
             agent: (self.phases.iter().rev())
                 .find_map(|phase| Some(phase.run.as_ref()?.account.clone())),
             ranked: self.ranked,
+            removed: self.plan.removed,
         }
     }
 }

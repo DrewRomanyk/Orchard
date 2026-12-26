@@ -48,6 +48,8 @@ pub struct PlanView {
     pub starts_shown: StartsShown,
     /// Its project is paused, and the owner did not choose this task to go on.
     pub held: bool,
+    /// The owner removed its project from the list, so nobody can change it now.
+    pub removed: bool,
     /// Goes up whenever the owner lets the task go on in a paused project or holds it again, and
     /// whenever such an approval is saved or ends. A tap that lets it go on names it.
     pub pace: i64,
@@ -266,6 +268,9 @@ impl Heard {
 
 pub(crate) struct Known {
     pub id: String,
+    pub project: String,
+    /// The owner removed its project from the list.
+    pub removed: bool,
     pub title: String,
     /// The newest approval, or 0.
     pub publication: i64,
@@ -400,7 +405,8 @@ impl Board {
         phases: Vec<PhaseRow>,
     ) -> Result<Self> {
         let rows = sqlx::query(
-            "SELECT t.title, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
+            "SELECT t.title, t.project, EXISTS (SELECT 1 FROM removed_projects j
+                WHERE j.space=t.space AND j.project=t.project) AS removed, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
                 WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped, d.by,
             d.note, s.pace, EXISTS (SELECT 1 FROM held_tasks h
                 WHERE h.space=t.space AND h.task=t.id) AS held,
@@ -419,6 +425,8 @@ impl Board {
             let step: Option<&str> = row.try_get("step")?;
             Ok(Known {
                 id: row.try_get("task")?,
+                project: row.try_get("project")?,
+                removed: row.try_get("removed")?,
                 title: row.try_get("title")?,
                 publication: row.try_get("publication")?,
                 dropped: match row.try_get("dropped")? {
@@ -632,10 +640,21 @@ impl<'a> Look<'a> {
         !holding(&known.list(), Step::Phase(position), reads).is_empty()
     }
 
-    /// The tasks that wait for this one and are not finished.
+    /// The tasks that wait for this one and are not finished, without those of a removed project.
     pub fn waiters(&self, task: &str) -> impl Iterator<Item = &'a Known> {
         let all = self.board.waiting_for(task);
-        all.filter(|known| self.step(known).is_some())
+        all.filter(|known| !known.removed && self.step(known).is_some())
+    }
+
+    /// The tasks of other projects that something in this one still holds back.
+    pub fn waiters_elsewhere(&self, project: &str) -> impl Iterator<Item = &'a Known> {
+        let others = self.board.tasks.iter();
+        let others = others.filter(move |known| known.project != project && !known.removed);
+        others.filter(move |known| {
+            let missing = self.missing(known);
+            let mut on = missing.iter().filter_map(|(on, ..)| self.board.find(on));
+            on.any(|other| other.project == project)
+        })
     }
 
     pub fn stage(&self, known: &Known) -> Stage {
@@ -665,9 +684,19 @@ impl<'a> Look<'a> {
         } else {
             &missing
         };
+        self.sentence(known.name_of(at.max(wait.step)), missing)
+    }
+
+    fn sentence(&self, step: &str, holding: &[(&Wait<String>, Reading)]) -> Option<String> {
         let sent = |wait: &Wait<String>| self.sent(wait);
-        let title = |id: &String| self.title(id);
-        sentence(known.name_of(at.max(wait.step)), missing, sent, title)
+        let mut says = sentence(step, holding, sent, |id| self.title(id))?;
+        let on: BTreeSet<_> = holding.iter().map(|(wait, _)| &wait.on).collect();
+        for other in on.into_iter().filter_map(|id| self.board.find(id)) {
+            if other.removed {
+                says += &format!(" The project of “{}” is archived.", other.title);
+            }
+        }
+        Some(says)
     }
 
     /// The other task, the point and the sentence of each wait whose point is not reached.
@@ -752,8 +781,7 @@ impl<'a> Look<'a> {
         let at = self.step(known);
         let says = at.and_then(|step| {
             let holding = holding(&list, step, |on, point| self.reads(on, point));
-            let sent = |wait: &Wait<String>| self.sent(wait);
-            sentence(known.name_of(step), &holding, sent, |id| self.title(id))
+            self.sentence(known.name_of(step), &holding)
         });
         let waits = known.waits.iter().map(|(listed, why)| {
             let wait = &listed.wait;
@@ -788,6 +816,7 @@ impl<'a> Look<'a> {
             starts_shown: (known.beforehand.as_ref())
                 .map_or_else(StartsShown::default, Beforehand::shown),
             held: known.held,
+            removed: known.removed,
             pace: known.pace,
             done: known.said.done,
             dropped: known.dropped.clone(),

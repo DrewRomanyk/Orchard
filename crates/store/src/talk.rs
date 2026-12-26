@@ -267,7 +267,10 @@ impl Store {
         let what = with_pause(what, order.pause);
         let space = tap.space;
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let known: bool =
@@ -523,7 +526,9 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let projects: Vec<(String, String)> = sqlx::query_as(
             "SELECT project, min(at) FROM lead_messages m
-            WHERE space=? AND speaker='owner' AND answer IS NULL AND NOT EXISTS
+            WHERE space=? AND speaker='owner' AND answer IS NULL
+            AND NOT EXISTS (SELECT 1 FROM removed_projects j
+                WHERE j.space=m.space AND j.project=m.project) AND NOT EXISTS
                 (SELECT 1 FROM lead_queue q WHERE q.space=m.space AND q.project=m.project
                 AND q.taken=0)
             GROUP BY project ORDER BY project",
