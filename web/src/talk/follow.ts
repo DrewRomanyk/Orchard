@@ -17,14 +17,17 @@ const NEAR = 48;
 export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HTMLElement | null>, begins: boolean) {
   const follows = useRef(begins);
   const [away, setAway] = useState(false);
-  const look = useCallback(() => {
+  const look = useCallback((event?: Event) => {
     const mark = end.current;
     if (!mark) return;
     const scrolls = whatScrolls(mark);
+    if (event && event.target !== (scrolls instanceof Window ? document : scrolls)) return;
     const bottom = scrolls instanceof Window ? innerHeight : scrolls.getBoundingClientRect().bottom;
-    follows.current = mark.getBoundingClientRect().bottom <= bottom + NEAR;
-    setAway(!follows.current);
-  }, [end]);
+    const there = mark.getBoundingClientRect().bottom <= bottom + NEAR;
+    // What opens at its beginning stays there while it loads, until the owner goes to the end.
+    if (event || begins) follows.current = there;
+    setAway(!there);
+  }, [end, begins]);
   const down = useCallback(() => {
     follows.current = true;
     end.current?.scrollIntoView({ block: "end" });

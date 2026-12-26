@@ -454,12 +454,11 @@ test("a message that waits for the Lead needs the owner, whose tap starts it for
   await expect(row).toContainText("You wrote: “Is the review skill still too long?”");
   await expect(row).toContainText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.");
   await audit(page);
-  // A second one arrives, so the tap would send more than the owner read.
+  // A second one arrives. Both are the owner's own words, so the tap still counts.
   mock.leftForLead("prj-pack", "And who uses it?");
   const button = row.getByRole("button", { name: "Send it now" });
-  await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
   await expect(row).toContainText("The last of 2 that wait: “And who uses it?”");
-  await row.getByRole("button", { name: "I read what changed" }).click();
+  await expect(button).toHaveAccessibleDescription("");
   await button.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
@@ -513,7 +512,7 @@ test("the row of a Lead waits for the project, says how the last run ended and w
   mock.changed();
   await row.getByRole("button", { name: "I read what changed" }).click();
   await expect(row).toContainText("is at its usage limit");
-  await row.getByRole("button", { name: "Try anyway with Claude Code" }).click();
+  await button.click();
   await expect(row).toHaveCount(0);
   expect(mock.project("prj-pack").lead!.run!.generation).toBe(4);
 });

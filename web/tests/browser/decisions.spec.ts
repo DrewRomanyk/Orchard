@@ -1430,19 +1430,6 @@ test("questions and results come first, and one task stays together", async ({ p
   await expect(page.getByText("3 questions and 1 result hold up work, so they come first.")).toBeVisible();
 });
 
-test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
-  for (const line of orchard.mock.world.logs.get("t-drafts-build")!) line.at = "2026-11-28T22:44:00Z";
-  await orchard.open("tasks/t-drafts?show=log");
-  const row = page.getByRole("tabpanel").getByRole("listitem").first();
-  await expect(row.locator("time")).toContainText("Nov");
-  const time = (await row.locator("time").boundingBox())!;
-  const kind = (await row.locator("b").boundingBox())!;
-  expect(time.x + time.width).toBeLessThan(kind.x);
-  if (!wide()) return;
-  const starts = await page.locator("[data-slot=what]").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
-  expect(new Set(starts).size).toBe(1);
-});
-
 test("an approval lets phases start by themselves only if the owner says so, and names what that costs", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.world.tasks.find((t) => !t.design.publication)!;

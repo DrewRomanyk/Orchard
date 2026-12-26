@@ -4,7 +4,7 @@ import { CLEANS_UP, Send, type Answers, type Payer } from "../talk/Composer.tsx"
 import { Inert } from "../text/Text.tsx";
 import { useChange } from "../ui/use.ts";
 import { accountsChanged, terms } from "./facts.ts";
-import { useAccounts } from "./Limit.tsx";
+import { Limit, useAccounts } from "./Limit.tsx";
 
 // The Lead of a project, as whom the owner writes to.
 
@@ -42,6 +42,7 @@ export function StartLead({ project, paused, lead, talk, focus }: { project: str
   return (
     <>
       {account && <Starts account={account} />}
+      {account && <Limit account={account} />}
       <Send to={theLead(project, lead)} talk={talk} focus={focus} change={change} {...toLead(paused, lead, account)} />
     </>
   );

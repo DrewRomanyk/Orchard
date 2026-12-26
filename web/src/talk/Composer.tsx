@@ -232,6 +232,7 @@ export function Tool({ account, asks, who, disabled = false, children }: { accou
         </DialogContent>
       </Dialog>
       {account?.byUse !== undefined && <span>Costs money: <Inert text={account.pays} /></span>}
+      {account?.runsAs !== undefined && <span><Inert text={account.runsAs} /></span>}
       {account?.limit && <span>Used up, probably until <When at={account.limit.until} />.</span>}
     </>
   );

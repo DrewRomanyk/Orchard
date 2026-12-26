@@ -504,7 +504,8 @@ fn a_full_log_still_takes_what_must_be_seen() {
     };
     assert_eq!(full.1, FULL);
     assert!(last.1.contains("secret"));
-    assert!(lines.len() < 1_000, "{}", lines.len());
+    // Each of the 1,100 is a bit longer than one line, so it goes on in a second one.
+    assert!(lines.len() < 2_000, "{}", lines.len());
 
     // That has an end too, and so has the run then, because nobody would see the rest.
     let script = "say secret\n".repeat(2_100) + "hang";

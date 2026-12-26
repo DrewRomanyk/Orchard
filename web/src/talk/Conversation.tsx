@@ -47,7 +47,7 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   const host = useHost();
   const [kept, keep] = useState(live);
   const [begins, setBegins] = useState(() => atBeginning(live));
-  const all = kept === live ? kept : joinMessages(kept, live);
+  const all = useMemo(() => (kept === live ? kept : joinMessages(kept, live)), [kept, live]);
   useEffect(() => {
     if (!overlaps(kept, live)) setBegins(atBeginning(live));
     keep((before) => joinMessages(before, live));
@@ -60,10 +60,15 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
     keep((before) => (before[0]?.n === first.n ? prepend(before, page) : before));
     return true;
   };
-  return { all, begins: begins || path === undefined, older };
+  // Only the newest messages say how they stand now. What an older one said may be over.
+  const said = useMemo(() => {
+    const now = new Set(live);
+    return all.map((one): Line => (now.has(one) || one.state === undefined ? one : { ...one, state: "answered" }));
+  }, [all, live]);
+  return { all: said, begins: begins || path === undefined, older };
 }
 
-/** `foot` is where the owner writes. What lies behind it has the color `--behind`, if it is not the page. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
+/** `foot` is where the owner writes. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
 export function Conversation({ to, talk = SILENT, accounts, project, opened = false, fromTop = opened, foot }: {
   to: Partner; talk?: Line[] | undefined; accounts: Account[] | undefined; project?: string | undefined; opened?: boolean; fromTop?: boolean; foot?: ReactNode;
 }) {
@@ -104,7 +109,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
             {from !== undefined && <Older key={`${lines[0]?.n} ${said.all[0]?.n}`} load={older} byItself={lines.length < BY_ITSELF} />}
             {loaded.refusal && <p className="note"><Inert text={loaded.refusal.message} /></p>}
             <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
-              <Stays keys={keys} box={box}>
+              <Stays keys={keys} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
                 <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
                   {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} />}
                 </Chunks>
@@ -122,7 +127,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
         ) : <p className="quiet" aria-busy="true">Loading what was said…</p>}
         {run && isOver(run) && ready && <Seen key={logOf(log, run)} run={logOf(log, run)} />}
       </div>
-      <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-[var(--behind,var(--ground))] px-1 pt-2 pb-4" : "sticky bottom-4 z-1 h-0"}>
+      <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-4 z-1 h-0"}>
         {away && <Button variant="outline" size="sm" className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-lg bg-popover shadow-pop" onClick={down}><ArrowDown />Latest</Button>}
         {foot && <Beside all={all} to={to} />}
         {foot}
@@ -134,12 +139,13 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
 
 const keyOf = ({ key }: Row<Line>) => key;
 
-/** What the owner looks at keeps its place when older rows come in above it. */
-class Stays extends Component<{ keys: string[]; box: RefObject<HTMLElement | null>; children: ReactNode }> {
+/** What the owner looks at keeps its place when older rows come in above it. Only whoever is at the beginning of a log stays there. */
+class Stays extends Component<{ keys: string[]; box: RefObject<HTMLElement | null>; opensAt: "beginning" | "end"; children: ReactNode }> {
   override getSnapshotBeforeUpdate(before: { keys: string[] }) {
-    if (before.keys[0] === this.props.keys[0]) return null;
-    const next = new Set(this.props.keys);
-    const row = [...this.props.box.current?.querySelectorAll("[data-row]") ?? []].find((one) => next.has(one.getAttribute("data-row")!) && one.getBoundingClientRect().bottom > 0);
+    const { box, keys, opensAt } = this.props;
+    if (before.keys[0] === keys[0] || opensAt === "beginning" && box.current!.getBoundingClientRect().top > 0) return null;
+    const next = new Set(keys);
+    const row = [...box.current?.querySelectorAll("[data-row]") ?? []].find((one) => next.has(one.getAttribute("data-row")!) && one.getBoundingClientRect().bottom > 0);
     return row ? { key: row.getAttribute("data-row")!, top: row.getBoundingClientRect().top } : null;
   }
   override componentDidUpdate(_: unknown, __: unknown, held: { key: string; top: number } | null) {
@@ -297,7 +303,7 @@ function Beside({ all, to: { run, atWork, log } }: { all: Did[]; to: Partner }) 
             <Button variant="outline" size="sm" className="min-h-8 w-full justify-start gap-2 px-2 font-normal" aria-expanded={did === open} {...(did === open && { "aria-controls": about })} onClick={() => choose(did === open ? undefined : did.key)}>
               {did.step.does === "helper" ? <span className="text-working"><Glyph state="working" /></span> : <Terminal className="text-working" />}
               {titleOf(did, true)}
-              <span className="ml-auto text-muted-foreground"><Since at={did.at} /></span>
+              <span className="ml-auto whitespace-nowrap text-muted-foreground"><Since at={did.at} /></span>
             </Button>
           </li>
         ))}

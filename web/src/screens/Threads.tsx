@@ -29,7 +29,7 @@ import { Pays, usePayer } from "./Payer.tsx";
 const PAGE = "grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6";
 const HEADING = "font-sans text-xl font-bold tracking-normal";
 /** As high as the window, so that the field stands at its end. */
-export const TALK = "mx-auto flex min-h-[calc(100dvh-var(--bar))] w-full max-w-[57rem] flex-col px-4 pt-5 font-sans text-base sm:px-6";
+export const TALK = "flex min-h-[calc(100dvh-var(--bar))] flex-col bg-background px-[max(1rem,(100%-54rem)/2)] pt-5 font-sans text-base sm:px-[max(1.5rem,(100%-54rem)/2)]";
 
 export function ThreadsPage() {
   return (
