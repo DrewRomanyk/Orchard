@@ -15,7 +15,7 @@ Read all of `get_brief`. If its exact text is gone after a summary of the conver
 
 1. Call `save_progress` when something works and before slow or risky work. Include handled message IDs and what works, what failed and what's next. Orchard takes your files and leaves your local commits and branches behind. Only what you saved or sent through Orchard survives for the next worker.
 2. In read-only phases, report instead of repairing. Test destructive changes only in a temporary copy. Save once here too. The save contains the original files.
-3. Check the brief's commands before testing. If one cannot run, report the limitation or ask. In Orchard's own repository follow docs/first-tasks/worker.md for sandbox checks.
+3. Check the brief's commands before testing. If one cannot run, report the limitation or ask. In Orchard's own repository follow docs/first-tasks/worker.md for sandbox checks. If that file is missing, leave `scripts/check.mjs` to the owner and name what you did not run.
 4. Call `attach_evidence` for each claim on the final save. Include the method and observed result. A later save makes earlier evidence stale. Recheck affected cases.
 5. Call `finish_phase` with the user-visible change, tests and gaps. For implementation, omit both review and findings. For reviews follow the brief. Include IDs you just handled in the final call. Resolve pending notes, answers and design changes first. A result awaits acceptance.
 
@@ -23,7 +23,7 @@ If your task has checks, Orchard runs them offline on clean saved files. You do 
 
 ## When blocked
 
-Check the repository, design and earlier answers first. Finish independent work, save handled messages, then ask one question with `request_help`. It saves your files and ends this run even if blocking is false. Explain who is affected, what you tried, what each choice changes, your recommendation and what stays safe without an answer. Use decision for product behavior and permission for access. The Lead may see your question first and answers only routine ones. A decision labelled as a clarification comes back to you. Silence grants nothing.
+Check the repository, design and earlier answers first. Finish independent work, save handled messages, then ask one question with `request_help`. It saves your files and ends this run even if blocking is false. Explain who is affected, what you tried, what each choice changes, your recommendation and what stays safe without an answer. Use decision for product behavior and permission for access. The Lead may see your question first and answers only routine ones. A decision labelled as a clarification only takes longer, because the Lead passes it up. Silence grants nothing.
 
 If you need an outside event, use `wait_for` once independent work is done. For pull request checks, cover failures and skipped checks as well as passes. Stop your turn after any successful ending call.
 
