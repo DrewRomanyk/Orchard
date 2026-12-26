@@ -176,7 +176,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines. With `entries` a text [names an entry](#an-input-that-names-an-entry). With `startsWith` its form begins with the present value of a field of the same type, such as the branch that a merge goes into. With `valuesFrom` a choice offers only those of its `values` that a field of the type `text` names now, with commas in between, such as the ways of merging that a repository allows. If that field is unknown or names none of them, all are there. Only what the owner sends counts. |
 | `changes` | One sentence about what is different afterwards. `{percent}` stands for that input. |
 | `protects` | One sentence about what cannot have changed since the version that was seen |
-| `risk` | What it cannot protect. The owner reads it in each question. |
+| `risk` | What it cannot protect. The owner reads it in each question. Only for Orchard's own kind of pull request the form that opens one leaves it out [in the usual case](../../docs/decisions/014-publishing.md#decision). |
 | `didIt` | The program answers `did_it` for it |
 | `canAsk` | `true` if somebody else can do something because of this action, such as a bot that reads a comment. Then the page says it where the owner lets an agent do it, and [what stands in for another action](#what-an-action-can-say) is guarded there too. |
 | `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |

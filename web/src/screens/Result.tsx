@@ -375,7 +375,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           <h3 id={id} className="sr-only">Before you decide</h3>
           <WhyYours offer={result.offer} returning={back} />
           {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
-          {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
+          {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} project={project} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
         </section>
       )}
       {dock}
