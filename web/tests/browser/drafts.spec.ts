@@ -335,7 +335,7 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await expect(tool).toContainText("a worker’s words can end up in a draft. Read all of it before you create the task.");
   await audit(page);
   await allow.click();
-  await expect(tool).toContainText("Can leave task drafts, which wait on Home.");
+  await expect(tool).toContainText("Can leave task drafts on Home.");
   await expect(tool.getByRole("heading", { name: "Claude Code" })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/readers/e1/drafts", body: { allow: true, choice: 0 } });
   leave(mock);

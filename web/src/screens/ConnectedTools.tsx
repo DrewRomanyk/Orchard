@@ -186,7 +186,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
     return (
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
         <p className="text-sm text-muted-foreground">
-          Can leave task drafts, which wait on <a href={NEEDS_YOU} className="text-primary">Home</a>.
+          Can leave task drafts on <a href={NEEDS_YOU} className="text-primary">Home</a>.
         </p>
         <Act change={change} shown={shown} onAct={set(false)}>
           <span>Stop drafts<span className="sr-only"> from <Inert text={name} /></span></span>
