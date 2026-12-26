@@ -316,12 +316,12 @@ test("updates say what is new in one line, and never news or only that something
   writes(orchard.mock.artifacts, "One line that never ends.\n".repeat(40));
   await expect(updates).toContainText("jonas: “One line that never ends.");
   expect(await line.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
-  // What nobody wrote has the words that its kind has for it.
-  for (const news of pull.news) delete news.entry;
+  // A draft that waits to be sent comes before them in the list of work.
+  pull.actions = [];
   orchard.mock.artifacts.changed(pull);
   await page.goto(`${orchard.url}#/work`);
-  const row = page.getByRole("listitem").filter({ hasText: "Show who pays before every start" });
-  await expect(row).toContainText("Updates: Somebody wrote about a line and 1 more");
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show who pays before every start" });
+  await expect(row).toContainText("Updates: jonas: “One line that never ends.");
   await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });
 
@@ -345,6 +345,8 @@ test("news about an artifact of a task that is done asks for nothing, and what f
   mock.artifacts.changed(pull);
   await orchard.open("");
   await expect(updates).toBeVisible();
+  // What nobody wrote has the words that its kind has for it.
+  await expect(page.getByRole("row").filter({ has: updates })).toContainText("The merge failed");
 });
 
 test("words of others wait until the owner sends them on", async ({ page, orchard }) => {

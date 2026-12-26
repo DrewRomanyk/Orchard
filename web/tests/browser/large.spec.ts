@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test";
-import { related } from "../../mock/related.ts";
 import { expect, test } from "./orchard.ts";
 
 // The browser's own text size, which also counts for the widths in the styles. Zoom only makes the window smaller.
@@ -37,7 +36,8 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
 test("on a small phone with text twice as large, the bar names the page, and a decision keeps its signs apart", async ({ page, orchard }) => {
   only("phone");
   await twice(page);
-  related(orchard.mock);
+  orchard.mock.artifacts.fill();
+  orchard.mock.task("t-guide").waits = [{ on: "t-late", until: "merged", says: "Build waits until “Refuse late saves from a stopped worker” is merged." }];
   await orchard.open();
   const name = page.locator("header[data-frame] > p");
   for (const [address, says] of [["work", "All work"], ["projects/new", "New project"], ["threads/new", "New thread"], ["projects/prj-orchard/new", "New task"], ["projects/prj-orchard/new-initiative", "New initiative"]] as const) {
@@ -50,15 +50,18 @@ test("on a small phone with text twice as large, the bar names the page, and a d
   await expect(page.getByRole("button", { name: "More about this thread" })).toBeVisible();
   expect((await name.boundingBox())!.width).toBeGreaterThan(150);
   await page.goto(`${orchard.url}#/home`);
-  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: /Blocks \d+ task/ }).first();
-  await expect(row).toBeVisible();
-  const [sign, bars] = await Promise.all([0, 3].map((n) => row.getByRole("cell").nth(n).evaluate((el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const { left, right } = range.getBoundingClientRect();
-    return { left, right };
-  })));
-  expect(sign!.right).toBeLessThan(bars!.left);
+  const rows = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ has: page.getByRole("link") });
+  await expect(rows.filter({ hasText: "Design" }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "Blocks 1 task" })).toHaveCount(1);
+  // The kind, the urgency and since when: none of them stands on another one.
+  const touching = await rows.evaluateAll((all) => all.flatMap((row) => {
+    // The word can stick out of its own box.
+    const kind = document.createRange();
+    kind.selectNodeContents(row.children[0]!);
+    const boxes = [kind, ...[3, 4].flatMap((n) => [...row.children[n]!.querySelectorAll(":scope > :not(.sr-only)")])].map((el) => el.getBoundingClientRect());
+    return boxes.some((a, i) => boxes.slice(i + 1).some((b) => a.left < b.right + 4 && b.left < a.right + 4 && a.top < b.bottom && b.top < a.bottom)) ? [row.textContent] : [];
+  }));
+  expect(touching).toEqual([]);
 });
 
 test("with text twice as large, nothing covers the title of the changes", async ({ page, orchard }) => {
