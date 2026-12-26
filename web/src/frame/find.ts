@@ -29,7 +29,7 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Sign out", "settings", "settings log out leave"],
   ["Accounts", "accounts", "settings budget limit agent"],
   ["Workflows", "packs", "settings skills packs bundles"],
-  ["Kinds of artifacts", "kinds", "settings artifact pull request flag panel program folder"],
+  ["Artifact types", "kinds", "settings kinds artifact pull request flag panel program folder"],
   ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation disconnect"],
   ["All projects", "projects", "settings list repositories"],
 ];
