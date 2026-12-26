@@ -847,6 +847,15 @@ impl Orchard {
         Ok(())
     }
 
+    /// Right before the commit leaves. Since the token was taken, the looks at the place can have taken
+    /// minutes. This asks only what this computer knows, so that nothing comes between it and the push.
+    pub(super) async fn may_push(&self, project: &str, one: &SendingView) -> Reply<()> {
+        fault::point("create pushes");
+        self.opener(project, &one.what).await?;
+        let may = self.store.may_push(SPACE, (&one.id, one.tries)).await?;
+        may.map_err(|why| blocked(stopped(why)))
+    }
+
     /// Right before Orchard asks for the pull request. The push before this can have taken minutes, and
     /// what the owner decided in that time counts. Their own tap goes on.
     pub(super) async fn may_ask_for(

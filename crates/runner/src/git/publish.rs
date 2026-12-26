@@ -309,10 +309,17 @@ impl Project {
 
     /// Brings the commit there, or finds the pull request of an earlier try. `got` is how far that
     /// one came. If there is none yet, write down that the branch arrived and then call
-    /// [`Project::ask_for`]. After a stop, a second one could be opened otherwise.
-    pub fn bring(&self, one: &Request, mut got: Got) -> std::result::Result<Option<Opened>, Half> {
+    /// [`Project::ask_for`]. After a stop, a second one could be opened otherwise. `may_push` is asked
+    /// after every look at the place and right before something leaves, because the looks can have taken
+    /// minutes. If it says why not, nothing leaves.
+    pub fn bring(
+        &self,
+        one: &Request,
+        mut got: Got,
+        may_push: impl FnOnce() -> std::result::Result<(), String>,
+    ) -> std::result::Result<Option<Opened>, Half> {
         if let Some(onto) = &one.onto {
-            return self.bring_onto(one, onto, got);
+            return self.bring_onto(one, onto, got, may_push);
         }
         // Until something new is known, what an earlier try left still counts.
         let half = |got, error: crate::Error| Half {
@@ -330,7 +337,7 @@ impl Project {
                 return Err(Half { got, why });
             }
         }
-        self.push(one, &mut got).map_err(|error| half(got, error))?;
+        (self.push(one, &mut got, may_push)).map_err(|error| half(got, error))?;
         Ok(None)
     }
 
@@ -341,6 +348,7 @@ impl Project {
         one: &Request,
         onto: &Onto,
         mut got: Got,
+        may_push: impl FnOnce() -> std::result::Result<(), String>,
     ) -> std::result::Result<Option<Opened>, Half> {
         let half = |got, error: crate::Error| Half {
             got,
@@ -355,7 +363,7 @@ impl Project {
             return Err(Half { got, why });
         }
         (one.still_takes(onto, &now)).map_err(|error| half(got, error))?;
-        self.push(one, &mut got).map_err(|error| half(got, error))?;
+        (self.push(one, &mut got, may_push)).map_err(|error| half(got, error))?;
         Ok(None)
     }
 
@@ -422,7 +430,12 @@ impl Project {
     /// Adds the branch if there is none of this name, or a commit on top of what was sent to an open
     /// pull request. Nothing that is there is ever changed or taken away, and what arrived once is
     /// not sent again: its pull request can be merged and its branch removed.
-    fn push(&self, one: &Request, got: &mut Got) -> Result<()> {
+    fn push(
+        &self,
+        one: &Request,
+        got: &mut Got,
+        may_push: impl FnOnce() -> std::result::Result<(), String>,
+    ) -> Result<()> {
         // An open pull request follows its branch by itself. So whatever may be on the branch may be
         // in it too, until it says so itself.
         let arrived = |got: &mut Got, branch| {
@@ -446,7 +459,7 @@ impl Project {
         }
         let branch = format!("refs/heads/{}", one.branch);
         let before = one.onto.as_ref().map_or("", |onto| onto.before.as_str());
-        let sent = self
+        let push = self
             .toward(&one.place, Some(&one.sign_in))
             .args(["push", "--quiet", "--no-verify", "--no-follow-tags"])
             .arg("--recurse-submodules=no")
@@ -454,9 +467,9 @@ impl Project {
             // at the commit below ours, and then this forces nothing.
             .arg(format!("--force-with-lease={branch}:{before}"))
             .args(["--", &one.place.address])
-            .arg(format!("{}:{branch}", one.commit))
-            .run_within(SENDING, b"");
-        let Err(error) = sent else {
+            .arg(format!("{}:{branch}", one.commit));
+        may_push().or_else(refused)?;
+        let Err(error) = push.run_within(SENDING, b"") else {
             arrived(got, Known::Yes);
             return Ok(());
         };

@@ -1539,7 +1539,7 @@ impl Orchard {
 
     /// The kind that opens a new one and what its program needs to know, or `None` for `gh`. Refused if
     /// anything of that is not as the owner agreed to it any more.
-    async fn opener(
+    pub(super) async fn opener(
         &self,
         project: &str,
         what: &NewSending,
@@ -1754,7 +1754,15 @@ impl Orchard {
         }
         let opener = self.opener(project, &one.what).await?;
         let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
-        match runner(move || Ok(there.bring(&asked, got))).await? {
+        let may_push = {
+            let (orchard, one, host) = (self.clone(), one.clone(), Handle::current());
+            let project = project.to_owned();
+            move || {
+                let may = host.block_on(orchard.may_push(&project, &one));
+                may.map_err(|refusal| refusal.message)
+            }
+        };
+        match runner(move || Ok(there.bring(&asked, got, may_push))).await? {
             Ok(Some(found)) => return Ok((opened(found), ALL)),
             Err(left) => return Ok((half(left.why), stored(left.got))),
             Ok(None) => {}

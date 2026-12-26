@@ -570,6 +570,34 @@ fn tried_again(old: SendingView) -> SendingView {
     }
 }
 
+/// The task of the one that Orchard is at, or why the right that sent it does not go on.
+async fn on_its_way(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (id, tries): (&str, i64),
+) -> Result<std::result::Result<String, Stops>> {
+    type By = (String, String, Option<i64>, Option<String>);
+    let by: Option<By> = sqlx::query_as(
+        "SELECT task, result, iif(rule_ended, NULL, allowed_by), wish FROM sendings
+        WHERE space=? AND id=? AND tries=? AND state='sending'",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(tries)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((task, result, rule, wish)) = by else {
+        return Ok(Err(Stops::Changed));
+    };
+    if let Some(rule) = rule {
+        let by = (rule, &*wish.unwrap_or_default());
+        if let Some(why) = wishes::stops(tx, space, (&task, &result), by).await? {
+            return Ok(Err(why));
+        }
+    }
+    Ok(Ok(task))
+}
+
 impl Store {
     /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen,
     /// see [`may_follow`], and `wish` what an agent asked for, if that was on screen. Gives what has to
@@ -786,6 +814,31 @@ impl Store {
         Ok(Some(tried_again(old)))
     }
 
+    /// The last question before the commit leaves, after looks at the place that can have taken minutes.
+    /// It keeps nothing, so a no of the owner still counts until [`Store::may_ask`]. As long as nothing is
+    /// there, their own tap counts only for what it was about too: a task that is not dropped, with this
+    /// result, and the same place.
+    pub async fn may_push(
+        &self,
+        space: &str,
+        shown: (&str, i64),
+    ) -> Result<std::result::Result<(), Stops>> {
+        let mut tx = self.0.begin().await?;
+        let task = match on_its_way(&mut tx, space, shown).await? {
+            Ok(task) => task,
+            Err(why) => return Ok(Err(why)),
+        };
+        let one = sending(&mut tx, space, &task).await?;
+        let project = project_of(&mut tx, space, &task).await?;
+        let (Some(one), Some(project)) = (one.filter(|one| one.id == shown.0), project) else {
+            return Ok(Err(Stops::Changed));
+        };
+        let touches = Touches::Accepted(&one.what.result);
+        let same = touches.refused(&mut tx, space).await?.is_none()
+            && still_so(&mut tx, space, (&project, &task), &one.what).await?;
+        Ok(if same { Ok(()) } else { Err(Stops::Changed) })
+    }
+
     /// The last question before Orchard asks for the pull request, after a push that can have taken
     /// minutes. Of one that a right sends it says why that goes no further, and from here on a no of the
     /// owner comes too late. Their own tap is never asked again.
@@ -795,24 +848,8 @@ impl Store {
         (id, tries): (&str, i64),
     ) -> Result<std::result::Result<(), Stops>> {
         let mut tx = self.write().await?;
-        type By = (String, String, Option<i64>, Option<String>);
-        let by: Option<By> = sqlx::query_as(
-            "SELECT task, result, iif(rule_ended, NULL, allowed_by), wish FROM sendings
-            WHERE space=? AND id=? AND tries=? AND state='sending'",
-        )
-        .bind(space)
-        .bind(id)
-        .bind(tries)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((task, result, rule, wish)) = by else {
-            return Ok(Err(Stops::Changed));
-        };
-        if let Some(rule) = rule {
-            let by = (rule, &*wish.unwrap_or_default());
-            if let Some(why) = wishes::stops(&mut tx, space, (&task, &result), by).await? {
-                return Ok(Err(why));
-            }
+        if let Err(why) = on_its_way(&mut tx, space, (id, tries)).await? {
+            return Ok(Err(why));
         }
         sqlx::query("UPDATE sendings SET asked=1 WHERE space=? AND id=?")
             .bind(space)
