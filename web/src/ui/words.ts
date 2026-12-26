@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -13,7 +13,7 @@ export const phaseWord: Record<PhaseStatus, string> = {
   result: "Result ready",
   done: "Done",
   left_out: "Left out by you",
-  waits: "Waits for news",
+  waits: "Waiting for updates",
 };
 
 /** Nothing more happens in it, unless the owner goes back. */
@@ -54,7 +54,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   pull_request: "Pull request not finished",
   wish: "Pull request asked for",
   action: "Something to send",
-  news: "News to read",
+  news: "Updates",
   dropped: "Dropped",
 };
 
@@ -100,13 +100,6 @@ export const checkWord: Record<Check["state"], string> = {
   unknown: "Result unknown",
 };
 
-/** How much something weighs that the review of a pull request found. */
-export const weightWord: Record<Weight, string> = {
-  blocks: "Blocks: it must not be taken like this",
-  matters: "Matters: it should be repaired",
-  small: "Small: it can stay",
-};
-
 /** Whose words a pack is made of. */
 export const packFrom: Record<Pack["from"], string> = {
   orchard: "Comes with Orchard",
@@ -121,7 +114,7 @@ export const messageWord: Record<Message["kind"], string> = {
   check: "Check result",
   design: "Design change",
   question: "A worker’s question",
-  artifact: "News of an artifact",
+  artifact: "Artifact update",
 };
 
 export const requestWord: Record<HelpRequest["kind"], string> = {

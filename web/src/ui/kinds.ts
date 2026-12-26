@@ -1,4 +1,4 @@
-import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Again, Condition, FieldType, How, FromYou, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
+import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Again, Condition, FieldType, How, FromYou, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, KindOverride, RuleHere, WhoMay } from "../api/types.ts";
 import { timeNow } from "./settings.ts";
 import { list } from "./words.ts";
 
@@ -11,7 +11,45 @@ type Value = string | number | boolean;
 export const versionSaid = (version: string | undefined): string | undefined => (version === undefined ? undefined : version.length > 12 ? version.slice(0, 7) : version);
 
 export const whoWord: Record<WhoMay, string> = { owner: "Only me", lead: "The Lead", worker: "The worker", by_itself: "By itself" };
+export const whoLabel: Record<WhoMay, string> = { owner: "Only you", lead: "You and the Lead", worker: "You and the worker", by_itself: "By itself" };
 export const howWord: Record<How, string> = { wake: "Ends a wait", batch: "With the next messages", observe: "Only on this page" };
+
+const TONE_RANK: Record<string, number> = { bad: 0, warn: 1, good: 2 };
+
+/** What needs attention comes first, then known facts, then empty ones. */
+export function orderedFields(fields: ArtifactField[]): ArtifactField[] {
+  return [...fields].sort((a, b) => {
+    const ra = a.tone !== undefined ? TONE_RANK[a.tone] ?? 3 : a.value === undefined || a.value === false ? 4 : 3;
+    const rb = b.tone !== undefined ? TONE_RANK[b.tone] ?? 3 : b.value === undefined || b.value === false ? 4 : 3;
+    return ra - rb;
+  });
+}
+
+/** Where it stands, in at most three facts: what stands on top of an artifact and in its line in a list. */
+export const firstFields = (fields: ArtifactField[]): ArtifactField[] => orderedFields(fields).filter(({ value }) => value !== undefined && value !== false).slice(0, 3);
+
+/** Plain-English description of what values a fact can hold, for someone who never saw JSON. */
+export function fieldTypeWord(field: Pick<KindField, "type" | "values" | "valueTitles">): string {
+  if (field.type === "yes_no") return "Yes or no";
+  if (field.type === "number") return "Number";
+  if (field.type === "time") return "Date and time";
+  if (field.type === "link") return "Link";
+  if (field.type === "choice" && field.values.length > 0) {
+    const words = field.values.map((one) => within(field, one));
+    return words.length <= 5 ? words.join(" · ") : `${words.slice(0, 4).join(" · ")} · +${words.length - 4} more`;
+  }
+  return "Text";
+}
+
+/** Replaces legacy "news" wording from the Host so the word never appears on the page. */
+export function updateWords(text: string): string {
+  return text
+    .replace(/^News from outside$/, "Update from outside")
+    .replace(/^News about /, "Update on ")
+    .replace(/^One piece of news waits for you\.$/, "One update waits for you.")
+    .replace(/^(\d+) pieces of news wait for you\.$/, "$1 updates wait for you.")
+    .replace(/(\d+) news\b/g, "$1 updates");
+}
 
 /** Who let an action happen. */
 export function allowedBy({ by, decidedBy, rule }: Pick<ArtifactAction, "by" | "decidedBy" | "rule">): string {
@@ -223,38 +261,242 @@ export function differs({ from, input, fixed }: Pick<KindAction, "from" | "input
 export const alsoOrders = ({ canAsk, input, title }: Pick<KindAction, "canAsk" | "input" | "title">, who: WhoMay): string | undefined =>
   (canAsk && (who === "lead" || who === "worker") && input.some(({ type }) => type === "text" || type === "long_text") ? `With “${title}” an agent can also give orders to bots that listen there.` : undefined);
 
-type Layer = { actions?: Record<string, Record<string, unknown> & { who?: Who }> } & Record<string, unknown>;
+export type OverrideAction = {
+  hide?: boolean;
+  title?: string;
+  says?: string;
+  does?: string;
+  with?: Record<string, Value>;
+  starts?: Record<string, Value>;
+  later?: { part?: string; minutes?: number };
+  who?: Who;
+};
+export type OverrideField = { title?: string; valueTitles?: Record<string, string> };
+export type OverrideLayer = {
+  actions?: Record<string, OverrideAction>;
+  fields?: Record<string, OverrideField>;
+  settings?: Record<string, Value>;
+} & Record<string, unknown>;
 /** In this text a part has a key of its own. */
 type SaidCondition = Omit<Condition, "field"> & ({ field: string } | { part: string });
 type Who = { may: WhoMay; when?: string; again?: Partial<Again>; conditions?: SaidCondition[]; input?: Record<string, Omit<InputLimit, "name">>; everyHours?: number };
-type Different = { defaults?: Layer; places?: Record<string, Layer> } & Record<string, unknown>;
+export type OverrideDoc = { defaults?: OverrideLayer; places?: Record<string, OverrideLayer> } & Record<string, unknown>;
 
-const read = ({ override }: Pick<Kind, "override">): Different => {
+/** All that the words of the owner are read from. */
+type Written = { override?: Pick<KindOverride, "text"> };
+
+export const parseOverride = ({ override }: Written): OverrideDoc => {
   try {
-    return JSON.parse(override?.text ?? "{}") as Different;
+    const parsed = JSON.parse(override?.text ?? "{}") as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as OverrideDoc) : {};
   } catch {
     // Then the Host lets every action of the kind rest, and says why.
     return {};
   }
 };
 /** The Host does not tell upper from lower case here either. */
-const keyOf = (places: Record<string, Layer>, place: string) => Object.keys(places).find((one) => one.toLowerCase() === place.toLowerCase()) ?? place;
+const keyOf = (places: Record<string, OverrideLayer>, place: string) => Object.keys(places).find((one) => one.toLowerCase() === place.toLowerCase()) ?? place;
+
+/** Whether an edit can keep all that the owner wrote there. What cannot be read would be gone with it. */
+export const canEdit = ({ override }: Pick<Kind, "override">): boolean => {
+  try {
+    const parsed = JSON.parse(override?.text ?? "{}") as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+};
+
+/** Every place that has its own overrides in this kind. */
+export const overridePlaces = (kind: Pick<Kind, "override">): string[] => Object.keys(parseOverride(kind).places ?? {});
+
+/** What the owner changed about one action, everywhere or at one place. */
+export function actionOverride(kind: Written, action: string, place?: string): OverrideAction | undefined {
+  const { defaults, places = {} } = parseOverride(kind);
+  return (place === undefined ? defaults : places[keyOf(places, place)])?.actions?.[action];
+}
+
+/** Every place that has an override for this action. */
+export function actionPlaces(kind: Pick<Kind, "override">, action: string): string[] {
+  const { places = {} } = parseOverride(kind);
+  return Object.keys(places).filter((place) => places[place]?.actions?.[action] !== undefined);
+}
+
+/** Actions hidden in defaults (omitted from `kind.actions` by the Host) so the owner can still see and restore them. */
+export function hiddenDefaultActions(kind: Pick<Kind, "actions" | "override">): string[] {
+  const { defaults } = parseOverride(kind);
+  return Object.entries(defaults?.actions ?? {})
+    .filter(([name, said]) => said.hide === true && !kind.actions.some((one) => one.name === name))
+    .map(([name]) => name);
+}
+
+/** Custom or place-only action names not present in `kind.actions` and not hidden in defaults. */
+export function extraOverrideActions(kind: Pick<Kind, "actions" | "override">): string[] {
+  const { places = {} } = parseOverride(kind);
+  const known = new Set([...kind.actions.map(({ name }) => name), ...hiddenDefaultActions(kind)]);
+  const extra = new Set<string>();
+  for (const layer of Object.values(places)) {
+    for (const name of Object.keys(layer.actions ?? {})) if (!known.has(name)) extra.add(name);
+  }
+  return [...extra];
+}
+
+/** Field overrides, everywhere or at one place. */
+export function fieldOverride(kind: Pick<Kind, "override">, field: string, place?: string): OverrideField | undefined {
+  const { defaults, places = {} } = parseOverride(kind);
+  return (place === undefined ? defaults : places[keyOf(places, place)])?.fields?.[field];
+}
 
 /** Who may trigger an action in the text of the owner, everywhere or at one place. */
-export function whoIn(kind: Pick<Kind, "override">, action: string, place?: string): Omit<Choosing, "scope"> | undefined {
-  const { defaults, places = {} } = read(kind);
-  const who = (place === undefined ? defaults : places[keyOf(places, place)])?.actions?.[action]?.who;
+export function whoIn(kind: Written, action: string, place?: string): Omit<Choosing, "scope"> | undefined {
+  const who = actionOverride(kind, action, place)?.who;
   return who && { who: who.may, ...(who.when !== undefined && { when: who.when }), ...(who.again && { again: { ...AGAIN, ...who.again } }), conditions: (who.conditions ?? []).map((one) => { if (!("part" in one)) return one; const { part, ...rest } = one; return { field: `${PART}${part}`, ...rest }; }), input: Object.entries(who.input ?? {}).map(([name, limit]) => ({ name, ...limit })), everyHours: who.everyHours };
+}
+
+/** Drops empty nested records and returns `undefined` when no overrides remain in the whole document. */
+function finalizeOverride(doc: OverrideDoc): string | undefined {
+  const cleanLayer = (layer: OverrideLayer | undefined): OverrideLayer | undefined => {
+    if (!layer) return undefined;
+    const next: OverrideLayer = { ...layer };
+    if (next.actions) {
+      const kept = Object.fromEntries(Object.entries(next.actions).filter(([, v]) => v && Object.keys(v).length > 0));
+      if (Object.keys(kept).length) next.actions = kept;
+      else delete next.actions;
+    }
+    if (next.fields) {
+      const kept = Object.fromEntries(Object.entries(next.fields).filter(([, v]) => v && Object.keys(v).length > 0));
+      if (Object.keys(kept).length) next.fields = kept;
+      else delete next.fields;
+    }
+    if (next.settings && !Object.keys(next.settings).length) delete next.settings;
+    return Object.keys(next).length ? next : undefined;
+  };
+  const out: OverrideDoc = { ...doc };
+  const defaults = cleanLayer(out.defaults);
+  if (defaults) out.defaults = defaults;
+  else delete out.defaults;
+  if (out.places) {
+    const places = Object.fromEntries(Object.entries(out.places).flatMap(([p, layer]) => {
+      const clean = cleanLayer(layer);
+      return clean ? [[p, clean] as const] : [];
+    }));
+    if (Object.keys(places).length) out.places = places;
+    else delete out.places;
+  }
+  const hasAnything = Object.keys(out).some((key) => key !== "format" && key !== "kind");
+  return hasAnything ? JSON.stringify(out, null, 2) : undefined;
+}
+
+/** Updates or removes one action's override, returning `undefined` if nothing differs from Orchard's version any more. */
+export function withActionOverride(kind: Pick<Kind, "id" | "override">, action: string, next: OverrideAction | undefined, place?: string): string | undefined {
+  const all: OverrideDoc = { format: 1, kind: kind.id, ...parseOverride(kind) };
+  const clean = next ? Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined && (typeof v !== "object" || v === null || Object.keys(v).length > 0))) as OverrideAction : undefined;
+  const put = (layer: OverrideLayer = {}): OverrideLayer => {
+    const actions = { ...layer.actions };
+    if (!clean || !Object.keys(clean).length) delete actions[action];
+    else actions[action] = clean;
+    return { ...layer, actions };
+  };
+  if (place === undefined) all.defaults = put(all.defaults);
+  else {
+    const key = keyOf(all.places ?? {}, place);
+    all.places = { ...all.places, [key]: put(all.places?.[key]) };
+  }
+  return finalizeOverride(all);
+}
+
+/** What the owner changed in a form, and nothing about what they did not touch. */
+export interface ActionEdit {
+  /** Begins from nothing, so what the form does not show goes too. */
+  original?: true;
+  hide?: boolean;
+  /** Empty for the one that counts without it. */
+  title?: string;
+  /** Without one, what counts in a wider layer. */
+  who?: WhoMay | "";
+  /** `null` for one that is not fixed any more. */
+  with?: Record<string, Value | null>;
+}
+
+/** What a place takes over from everywhere. An action that does something else there begins anew. */
+export function widerAction(kind: Pick<Kind, "override">, action: string, place: string | undefined): OverrideAction | undefined {
+  const wide = place === undefined ? undefined : actionOverride(kind, action);
+  const does = actionOverride(kind, action, place)?.does;
+  return wide && does !== undefined && does !== (wide.does ?? action) ? (wide.hide === undefined ? undefined : { hide: wide.hide }) : wide;
+}
+
+/** The rule whose limits another agent would take over. */
+export const limitsFrom = (own: Who | undefined, wider: Who | undefined): Who | undefined => (own && own.may !== "owner" ? own : wider);
+
+/** What the owner wrote for an action with this edit in it. All that the edit does not name stays as it is. */
+export function editedAction(saved: OverrideAction | undefined, wider: OverrideAction | undefined, { original, hide, title, who, with: fixed = {} }: ActionEdit): OverrideAction | undefined {
+  const next: OverrideAction = original ? {} : { ...saved };
+  if (hide !== undefined && hide !== (next.hide ?? wider?.hide ?? false)) {
+    if (hide) next.hide = true;
+    else if (wider?.hide) next.hide = false;
+    else delete next.hide;
+  }
+  if (title !== undefined) {
+    if (title.trim()) next.title = title.trim();
+    else delete next.title;
+  }
+  if (who === "") delete next.who;
+  else if (who !== undefined && who !== next.who?.may) {
+    // Limits hold for whoever acts, so another agent does not get rid of them, nor does an exception for a place.
+    const from = limitsFrom(next.who, wider?.who);
+    const { conditions, input, everyHours } = from ?? {};
+    // Those of a rule by itself mean nothing for an agent. So nobody gets it by this.
+    next.who = who === "owner" || from?.may === "by_itself" ? { may: "owner" } : { may: who, ...(conditions && { conditions }), ...(input && { input }), ...(everyHours !== undefined && { everyHours }) };
+  }
+  const values = Object.entries({ ...next.with, ...fixed }).flatMap(([name, value]) => (value === null ? [] : [[name, value] as const]));
+  if (values.length) next.with = Object.fromEntries(values);
+  else delete next.with;
+  return Object.keys(next).length ? next : undefined;
+}
+
+/** Removes all overrides for one action (both everywhere and every place), returning `undefined` if nothing else differs. */
+export function withoutActionOverrides(kind: Pick<Kind, "id" | "override">, action: string): string | undefined {
+  const all: OverrideDoc = { format: 1, kind: kind.id, ...parseOverride(kind) };
+  if (all.defaults?.actions) {
+    const actions = { ...all.defaults.actions };
+    delete actions[action];
+    all.defaults = { ...all.defaults, actions };
+  }
+  if (all.places) {
+    all.places = Object.fromEntries(Object.entries(all.places).map(([place, layer]) => {
+      if (!layer.actions) return [place, layer];
+      const actions = { ...layer.actions };
+      delete actions[action];
+      return [place, { ...layer, actions }];
+    }));
+  }
+  return finalizeOverride(all);
+}
+
+/** Removes one field's override, returning `undefined` if nothing differs from Orchard's version any more. */
+export function withFieldReset(kind: Pick<Kind, "id" | "override">, field: string, place?: string): string | undefined {
+  const all: OverrideDoc = { format: 1, kind: kind.id, ...parseOverride(kind) };
+  const drop = (layer: OverrideLayer = {}): OverrideLayer => {
+    const fields = { ...layer.fields };
+    delete fields[field];
+    return { ...layer, fields };
+  };
+  if (place === undefined) all.defaults = drop(all.defaults);
+  else {
+    const key = keyOf(all.places ?? {}, place);
+    all.places = { ...all.places, [key]: drop(all.places?.[key]) };
+  }
+  return finalizeOverride(all);
 }
 
 /** The same text with only this choice changed. */
 export function withWho(kind: Pick<Kind, "id" | "override">, action: string, { who, conditions, input, everyHours, when, again }: Omit<Choosing, "scope">, place?: string): string {
-  const all: Different = { format: 1, kind: kind.id, ...read(kind) };
+  const all: OverrideDoc = { format: 1, kind: kind.id, ...parseOverride(kind) };
   const said: Who = {
     may: who, ...(when !== undefined && { when }), ...(conditions.length && { conditions: conditions.map(({ field, ...rest }) => { const part = partOf(field); return part === undefined ? { field, ...rest } : { part, ...rest }; }) }), ...(again && { again }), ...(everyHours !== undefined && { everyHours }),
     ...(input.length && { input: Object.fromEntries(input.map(({ name, ...limit }) => [name, limit])) }),
   };
-  const put = (layer: Layer = {}): Layer => ({ ...layer, actions: { ...layer.actions, [action]: { ...layer.actions?.[action], who: said } } });
+  const put = (layer: OverrideLayer = {}): OverrideLayer => ({ ...layer, actions: { ...layer.actions, [action]: { ...layer.actions?.[action], who: said } } });
   if (place === undefined) all.defaults = put(all.defaults);
   else all.places = { ...all.places, [keyOf(all.places ?? {}, place)]: put(all.places?.[keyOf(all.places, place)]) };
   return JSON.stringify(all, null, 2);
