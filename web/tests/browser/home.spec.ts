@@ -350,6 +350,29 @@ test("a result with all checks passed is accepted in its row, and any other one 
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/phases/t-late-build/result", body: expect.objectContaining({ decision: "accept", commit: "a41f09c2be70" }) })]);
 });
 
+for (const refused of [false, true]) {
+  test(`all that needs the owner appears at once when the Lead's list ${refused ? "is refused" : "has loaded"}`, async ({ page, orchard }) => {
+    const { world } = orchard.mock;
+    world.proposals.push(newTasks(world.projects[0]!, world.packs[0]!));
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    await page.route("**/api/projects/prj-orchard/proposals", async (route) => {
+      await late;
+      await (refused ? route.fulfill({ status: 500, json: { error: "failed", message: "The list cannot be read." } }) : route.continue());
+    });
+    const asked = page.waitForRequest("**/api/projects/prj-orchard/proposals");
+    await orchard.open();
+    await asked;
+    await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+    // Not the work below it either, because it would move down.
+    await expect(page.getByRole("main").getByRole("table")).toHaveCount(0);
+    free();
+    await expect(row(page, REPLAY)).toBeVisible();
+    await expect(page.getByRole("table", { name: "Being worked on" })).toBeVisible();
+    await expect(row(page, refused ? "New tasks" : "3 new tasks")).toBeVisible();
+  });
+}
+
 test("a list that approves no design is accepted in its row", async ({ page, orchard }) => {
   const { world } = orchard.mock;
   const all = newTasks(world.projects[0]!, world.packs[0]!);
