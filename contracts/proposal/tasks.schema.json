@@ -54,7 +54,7 @@
             }
           },
           "starts": {
-            "description": "Which phases should start by themselves, and on which account. Left out, the owner starts each. Only for a design that this tap approves.",
+            "description": "Which phases should start by themselves, and on which account. Left out, the owner decides, and all phases can start with the project's usual agent. Only for a design that this tap approves.",
             "type": "object",
             "additionalProperties": false,
             "required": ["account", "phases"],

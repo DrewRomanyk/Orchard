@@ -50,8 +50,8 @@ test("a Lead's list says it at each design that the tap approves, and again besi
   await expect(page.getByText(words)).toHaveCount(2);
   const decide = page.getByRole("region", { name: "What happens if you accept" });
   await expect(decide.locator("#untouched")).toHaveText(`“${first!.title}”: ${words}`);
-  await expect(page.getByRole("button", { name: "Accept all 3" })).toHaveAccessibleDescription(`“${first!.title}”: ${words}`);
+  await expect(page.getByRole("button", { name: "Accept and start when ready" })).toHaveAccessibleDescription(`“${first!.title}”: ${words}`);
   await audit(page);
-  await page.getByRole("button", { name: "Accept all 3" }).click();
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
 });

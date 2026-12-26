@@ -10,7 +10,7 @@ test("the Lead's face stands beside its words, and its eyes are open only while 
   const why = page.getByRole("group", { name: /^The Lead, with/ });
   await expect(face(why)).toHaveAttribute("data-lead", "asks");
   await audit(page);
-  await page.getByRole("button", { name: "Accept all 3" }).click();
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   await expect(face(why)).toHaveAttribute("data-lead", "says");
 

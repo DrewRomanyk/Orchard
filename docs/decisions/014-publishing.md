@@ -11,7 +11,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 **The tap shows all that leaves this computer:** the repository, the branch, the base, title, text, the commit with its author, and the changed files. If anything but title and text changed since, it is refused. A newer commit on the base branch alone does not refuse it. The page also says, where it applies:
 
 - "Everybody can read this," for a public repository.
-- "Sending may start programs on GitHub with the secrets of this repository, before anybody merges." It names changed files below `.github/workflows`.
+- That it can start programs on GitHub with the secrets of this repository, and that mails about it cannot be taken back. Since 2026-12-26 this stands only where something is not usual: others can read the repository, a file below `.github/workflows` changed, which it names, the place or the base branch is not the one of the project, or a kind of somebody else opens it and names a risk of its own. In the usual case the line with the repository, who can read it and the author is enough. Drew found the pages "really clunky and over engineered and not easy" ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)), and that issue sums up why: they explain every rule of the Host.
 - Which checks failed or were missing at Accept, and which files can be run from now on.
 - Which files do not fit together with the newest base branch. That is a remark and refuses nothing. It is git's own answer without the project's attributes, so it can name a conflict that the project would not have, and miss one that it would. If git cannot tell in five seconds, the page says that nobody knows.
 

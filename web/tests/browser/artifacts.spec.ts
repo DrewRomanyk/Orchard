@@ -1307,6 +1307,23 @@ test("a flag has its share in one line, and one next action", async ({ page, orc
   await expect(page.getByLabel("How it is now")).not.toContainText("Share that gets");
 });
 
+test("the place in the head of an artifact ends a line only behind a slash", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  pull.place = "github.com/ridgelinefitness/orchard";
+  await orchard.open(PULL);
+  const place = page.getByRole("region", { name: "Artifact overview" }).getByText(pull.place);
+  // Most are too short for all of it, so it has to end a line somewhere.
+  for (const width of test.info().project.name === "phone" ? [320, 340, 360, 390, 412] : [1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    const parts = await place.evaluate((el) => [...el.childNodes].filter((one) => one instanceof Text).map((one) => {
+      const range = document.createRange();
+      range.selectNodeContents(one);
+      return [one.data, range.getClientRects().length];
+    }));
+    expect(parts, String(width)).toEqual([["github.com/", 1], ["ridgelinefitness/", 1], ["orchard", 1]]);
+  }
+});
+
 test("a prepared answer that needs a warning gets the whole question, not one tap", async ({ page, orchard }) => {
   const answer = orchard.mock.artifacts.kind("orchard/pull-request").actions.find(({ name }) => name === "answer")!;
   answer.canBeUndone = false;

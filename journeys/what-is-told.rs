@@ -1201,6 +1201,19 @@ hang
     let view = orchard.until_status(task, BUILD, "stopped");
     let failed = format!("Reads well: fail, on commit {}", commit(&view));
     assert_eq!(checks(&view), [failed]);
+    // The page names no commit in front, so it gets the parts too, with why it failed.
+    let built = phase(&view, BUILD);
+    let mut waiting = built["waiting"].as_array().unwrap().iter();
+    let ended = &waiting.find(|m| m["kind"] == "check").unwrap()["check"];
+    assert_eq!(
+        (&ended["name"], &ended["state"], &ended["commit"]),
+        (
+            &json!("Reads well"),
+            &json!("fail"),
+            &built["save"]["commit"]
+        )
+    );
+    assert!(text(&ended["output"]).starts_with("Broken"), "{ended}");
     orchard.resume(task, BUILD);
     orchard.until_status(task, BUILD, "result");
     let view = orchard.until_checked(task, BUILD);
@@ -1215,7 +1228,7 @@ hang
     let told = call(&place, phase(&view, BUILD), "take_messages", &json!({})).unwrap();
     let told = told["messages"].as_array().unwrap().iter();
     let told: Vec<_> = told
-        .filter(|m| m["kind"] == "check")
+        .filter(|m| m["kind"] == "check" && m.get("check").is_none())
         .map(|m| text(&m["text"]))
         .collect();
     let passed = format!("Reads well: pass, on commit {}", commit(&view));

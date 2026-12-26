@@ -176,7 +176,7 @@ function Proposal({ task, project, next, leave }: { task: Task; project: Project
   const { onto } = one.of.sends;
   return (
     <>
-      <WhatGoes task={task} one={one} busy={change.busy} />
+      <WhatGoes task={task} project={project} one={one} busy={change.busy} />
       <Decide next={next}>
         {cancel}
         <Act look="go" change={change} shown={shown} off={one.off} late="Still contacting GitHub…" onAct={(was) =>
@@ -225,15 +225,22 @@ export function goesPlainly(task: Task, { of, written, problem, title, text }: R
     && seen(title) === title && seen(text) === text && !text.includes("<!--");
 }
 
+/** What is usual needs no words: a private repository, the base that the project has for it, no program that comes along, and Orchard's own way to open it. See decision 014. */
+const isUsual = ({ sends, programsUnsure }: PullRequest, upstream: Project["upstream"]): boolean =>
+  !sends.public && !sends.internal && sends.programs.length === 0 && !programsUnsure
+  && (!sends.becomes?.opens || sends.becomes.kindId === "orchard/pull-request")
+  && upstream !== undefined && sends.host === upstream.host && sends.repository === upstream.repository && sends.base === upstream.branch;
+
 /**
  * Everything that would leave the computer. With `folded` it stands beside a decision about the work itself: one line says
  * where it goes and as whom, and opens to the form. What is in the way and what to know before it never folds.
  */
-export function WhatGoes({ task, one, busy, folded = false }: { task: Task; one: Ready; busy: boolean; folded?: boolean }) {
+export function WhatGoes({ task, project, one, busy, folded = false }: { task: Task; project: Project | undefined; one: Ready; busy: boolean; folded?: boolean }) {
   const { of, written, always, theirs, title, text, draft, problem, place, write } = one;
   const { sends, changes, leaves, instead, wish } = of;
   const { onto, becomes } = sends;
   const without = withoutOf(task.phaseDetails);
+  const untold = !onto && !text.includes("**Not done:**");
   const [locked, lockedText, lockedDraft] = [always("title"), always("text"), always("draft")];
   const fileCount = changes.files.length + changes.more.length;
   const customOpen = of.create && (of.create.from.title ?? of.create.from.says);
@@ -271,7 +278,7 @@ export function WhatGoes({ task, one, busy, folded = false }: { task: Task; one:
     </div>
   );
   const opening = customOpen && of.create && <p className="text-sm"><b><Inert text={of.create.title} />:</b> <Inert text={of.create.says} /> <span className="text-muted-foreground">({fromWord(customOpen, place)})</span></p>;
-  const outside = <p className="text-sm text-muted-foreground">Goes out as you on GitHub, where it can start programs with the repository’s secrets. {of.create?.risk ? <Inert text={of.create.risk} /> : "Mails about it cannot be taken back."}</p>;
+  const outside = !isUsual(of, project?.upstream) && <p className="text-sm text-muted-foreground">Goes out as you on GitHub, where it can start programs with the repository’s secrets. {of.create?.risk ? <Inert text={of.create.risk} /> : "Mails about it cannot be taken back."}</p>;
   const facts = (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
       <Facts rows={[
@@ -321,7 +328,8 @@ export function WhatGoes({ task, one, busy, folded = false }: { task: Task; one:
           {of.programsUnsure && <p>GitHub may refuse workflow file changes for this sign-in.</p>}
         </div>
       )}
-      {without && <p className="note"><b>Accepted<Inert text={without} />.</b>{!onto && !text.includes("**Not done:**") && " Not noted in the text."}</p>}
+      {/* The sign above the title says it once it is accepted. */}
+      {without && (folded || untold) && <p className="note"><b>Accepted<Inert text={without} />.</b>{untold && " Not noted in the text."}</p>}
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed at acceptance:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
       {of.mergedUnsure && <p className="note"><b>Base branch <Name of={sends.base} /> changed lines merged earlier.</b></p>}
       <Conflicts of={of} />

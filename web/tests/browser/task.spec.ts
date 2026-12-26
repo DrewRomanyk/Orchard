@@ -187,6 +187,22 @@ function plain({ mock }: Orchard) {
 const accepts = (page: Page) => dock(page).getByRole("button", { name: /^Accept/ });
 const sees = (page: Page) => dock(page).getByRole("button", { name: "See the result" });
 
+test("a check that failed says that and why, and which commit it was stands only under the details", async ({ page, orchard }) => {
+  const { phase, result } = plain(orchard);
+  const ended = (id: string, name: string, commit: string, output: string) =>
+    ({ id, kind: "check" as const, text: `${name}: fail, on commit ${commit}`, at: result.at, check: { name, state: "fail" as const, commit, output } });
+  phase.checks[1]!.state = "fail";
+  phase.waiting = [ended("m1", "Accessibility", result.commit, "2 fields without a label"), ended("m2", "Links", "77d0e1b4c9aa", "")];
+  await orchard.open("tasks/t-late");
+  const main = page.getByRole("main");
+  const told = main.locator("section").filter({ has: page.getByRole("heading", { name: "Waiting for the next worker" }) });
+  await expect(told.getByRole("listitem")).toHaveText([/^Accessibility: failed\s*Output\s*2 fields without a label$/, /^Links: failed, on an older version$/]);
+  await audit(page);
+  for (const commit of [result.commit, "77d0e1b4c9aa"]) await expect(main).not.toContainText(commit.slice(0, 7));
+  await page.getByText("Details", { exact: true }).click();
+  await expect(main).toContainText(result.commit.slice(0, 7));
+});
+
 test("the name of a branch stands only under the details of a result", async ({ page, orchard }) => {
   const { phase } = plain(orchard);
   await orchard.open("tasks/t-late");

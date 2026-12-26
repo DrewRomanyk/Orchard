@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
-import { Inert } from "../text/Text.tsx";
+import { Inert, Where } from "../text/Text.tsx";
 import { outcomeSaid, requestSaid } from "../ui/asked.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
@@ -187,7 +187,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             {Heading ? <Heading name={title} className="font-sans text-lg font-bold tracking-tight wrap-anywhere sm:text-xl">{name}</Heading> : <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>}
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <Inert text={artifact.kind} />
-              {artifact.place && !artifact.title.includes(artifact.place) && <span className="wrap-anywhere"><Inert text={artifact.place} /></span>}
+              {artifact.place && !artifact.title.includes(artifact.place) && <span className="min-w-0"><Where text={artifact.place} /></span>}
               {artifact.readAt && <span>read <When at={artifact.readAt} /></span>}
             </p>
           </div>

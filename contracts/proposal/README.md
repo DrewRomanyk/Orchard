@@ -11,7 +11,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `message` | The owner's message that the list is for, by its `n` in `take_messages`. A run that read what the owner wrote has to name one, also one that an earlier run answered. |
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
-| `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. |
+| `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. Without it the owner can still let the task start, see below. |
 | `waits`, `flag` | As in [waits](../waits/README.md). Always include `waits`. Send `"waits": []` if the task is independent. |
 | `priority` | `urgent`, `high`, `normal` or `low`, only if the owner said how important the task is. Without it, the task has that of its initiative or project. The page shows it beside the title, and the tap accepts it with the list. |
 | `thread` | The [thread that the task comes from](../../docs/decisions/017-threads.md#turning-it-into-a-task), by the `threadId` that `take_messages` gave |
@@ -31,16 +31,21 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
 
 ```json
 { "requestId": "r1", "proposal": 4, "base": "main", "flags": [],
-  "starts": [{ "key": "format", "accountId": "claude", "kind": "claude", "signedIn": "4f1c" }] }
+  "starts": [{ "key": "format", "accountId": "claude", "kind": "claude", "signedIn": "4f1c" }],
+  "usual": { "agent": { "accountId": "claude" } } }
 ```
 
-`signedIn` is a mark of who is signed in and shows nobody. `starts` has each line that starts by itself. One that is not in it says “Ask me first”. The owner can take another account or “Ask me first” without a new list, because that is no part of the work. Phases, texts and waits change only with a new list. A single line cannot be left out, because others may wait for it.
+**“Accept and start when ready”** has a start for each line whose design this tap approves, also where the Lead suggested none. **“Accept, start later”** has none. It pauses nothing: each task waits under Needs you once its design is approved and nothing holds it ([003](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand)).
+
+`signedIn` is a mark of who is signed in and shows nobody. `starts` has each line that starts by itself. One that is not in it asks the owner first. The account is the one that the owner chose for the line, or else the Lead's suggestion, or else the usual agent, as on the page of a task. `usual` is there if a line took that last one, with the project's agent on screen. `pause` has the number of the project's pause on screen, if it is paused and something starts. The owner can take another account or “Ask me first” without a new list, because that is no part of the work.
+
+Which phases start is no part of the tap. The Host takes those that the Lead named, or else all of them, and shows them in the list. Phases, texts and waits change only with a new list. A single line cannot be left out, because others may wait for it.
 
 **The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them once, with their commands.
 
 In one step the Host then
 
-1. looks whether this proposal is the newest for its message, is open and still passes every check above, and whether the workflows, the checks, the base branch, the awaited flags and the tool of each chosen account are the ones shown,
+1. looks whether this proposal is the newest for its message, is open and still passes every check above, and whether the workflows, the checks, the base branch, the awaited flags, the tool of each chosen account, with `usual` the project's agent and, if something starts, the project's pause are the ones shown,
 2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account can be used, and a tool that says who is signed in names somebody. A missing or spent budget only lets it wait,
 3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts.
 
@@ -54,7 +59,7 @@ Nothing is created, not even a line that starts nothing, and the list stays open
 
 | Problem | When | What the owner can do |
 |---|---|---|
-| `outdated` | A newer list, a decision elsewhere, or another base branch, flag, tool or person signed in | Look at the page again and tap |
+| `outdated` | A newer list, a decision elsewhere, or another base branch, flag, tool, usual agent, pause or person signed in | Look at the page again and tap |
 | `not_found`, `invalid` | A list, account or line that Orchard does not have, or a line named twice | |
 | `blocked`, about a start | The account cannot be used now, or does not say who is signed in | Repair it, or choose “Ask me first” |
 | `blocked`, about the list | A workflow or the project's checks changed, an initiative was completed, an awaited task was dropped, or the waits no longer fit | Ask the Lead for a new one |

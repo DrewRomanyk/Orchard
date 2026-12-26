@@ -235,6 +235,9 @@ export const inShell = (words: string[]) => words.map((word) => (/^[\w@%+=:,./-]
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+/** Every one of several. Nobody says "all 2". */
+export const every = (n: number) => (n === 2 ? "both" : `all ${n}`);
+
 /** What waits in a paused project. A worker with a question comes first, because only an answer lets it go on. */
 export function waitsThere({ questions, others }: Pick<WaitsThere, "questions" | "others">): string {
   const waits = (n: number, what: string) => `${count(n, what)} ${n === 1 ? "waits" : "wait"}`;

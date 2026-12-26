@@ -10,7 +10,7 @@ import { Inert, OneLine } from "../text/Text.tsx";
 import { Act, Field, Missing, Place, Title, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 import { oneWorker, Worker } from "./Pause.tsx";
 
@@ -51,28 +51,55 @@ function useArchive(project: Project) {
   return { change, send };
 }
 
-/** One tap is enough, because it can be undone. Only what cannot be undone, such as stopping a worker, is asked about: then `asked` is true. */
+/**
+ * One tap is enough, because it can be undone. Only what cannot be undone, such as stopping a worker, is asked about: then
+ * `step` is `asks`. What is under way has to be here for that, so a tap before that `waits` for it.
+ */
 export function useArchiving(project: Project) {
-  const [asked, setAsked] = useState(false);
-  const now = useRead(paths.read.archiving(project.id)).value;
+  const [step, setStep] = useState<"waits" | "failed" | "asks">();
+  const host = useHost();
+  const path = paths.read.archiving(project.id);
+  const now = useRead(path).value;
   const { send } = useArchive(project);
+  // Whoever left the page while it waits archives nothing any more.
+  const here = useRef<string>(undefined);
+  useEffect(() => { here.current = path; return () => { here.current = undefined; }; }, [path]);
+  const decide = (now: Archiving) => {
+    const asks = now.running.length || now.waitedForBy.length || now.halfSent.length;
+    setStep(asks ? "asks" : undefined);
+    if (asks) focusOn("archiving");
+    else send(now);
+  };
   return {
-    asked,
-    archive: () => {
-      if (now && !now.running.length && !now.waitedForBy.length && !now.halfSent.length) return send(now);
-      setAsked(true);
+    step,
+    archive: async () => {
+      if (now) return decide(now);
+      if (step === "waits") return;
+      setStep("waits");
+      await host.again(path);
+      if (here.current !== path) return;
+      const { value } = host.peek(path);
+      if (value) return decide(value);
+      setStep("failed");
       focusOn("archiving");
     },
-    cancel: (focus: string) => { setAsked(false); focusOn(focus); },
+    cancel: (focus: string) => { setStep(undefined); focusOn(focus); },
   };
 }
 
 /** `back` is what gets the focus if the owner lets it be. */
-export function ArchiveArea({ project, asked, cancel, back }: { project: Project; back: string } & Pick<ReturnType<typeof useArchiving>, "asked" | "cancel">) {
+export function ArchiveArea({ project, step, archive, cancel, back }: { project: Project; back: string } & ReturnType<typeof useArchiving>) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 empty:hidden">
       <Place id={PLACE} />
-      {asked && <ArchiveIt project={project} cancel={() => cancel(back)} />}
+      {step === "waits" && <p role="status">Looking what is under way in it…</p>}
+      {step === "failed" && (
+        <div className="note grid justify-items-start gap-2">
+          <p id="archiving" tabIndex={-1}><b>Nothing was archived.</b> Orchard could not read what is under way in <Inert text={project.name} />, and archiving can stop it.</p>
+          <Button variant="outline" onClick={archive}>Try again</Button>
+        </div>
+      )}
+      {step === "asks" && <ArchiveIt project={project} cancel={() => cancel(back)} />}
     </div>
   );
 }

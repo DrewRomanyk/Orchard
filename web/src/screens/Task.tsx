@@ -12,6 +12,7 @@ import { isLast, keyOf, placeIn, wayOf, type At, type Tab } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
 import { ArtifactPage, PhaseWaits } from "./Artifact.tsx";
 import { ArtifactsPart, BesideArtifact, type Opens } from "./Artifacts.tsx";
+import { AsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
@@ -147,7 +148,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     </>
   );
   return (
-    <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div className={`grid grow bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
           <TaskBar task={task} view={view} phase={phase} design={at === "design" ? { exact, turn: () => show("design", { rev: params.get("rev") ?? undefined, read: exact ? undefined : "exact" }) } : undefined} />
@@ -164,6 +165,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <Place id="task" />
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} accounts={view.accounts} />
+              <AsksThere task={task} free={typeof at !== "string" || at === "reviewers"} artifacts={artifacts} />
               {above && task.design.edit && !dropped && (
                 <p className="note">{goesOnWithOlder(task)} <a href={place("design")}>Read it</a></p>
               )}

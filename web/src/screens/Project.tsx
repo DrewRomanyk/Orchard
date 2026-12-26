@@ -54,7 +54,7 @@ function Whole({ project, work }: { project: Project; work: Work }) {
         <LeadButton project={id} asks={lines?.some(({ line }) => line.of === "lead" || line.of === "list") ?? false} />
       </BarEnd>
       <ArchiveArea project={project} back="more" {...archiving} />
-      <PauseArea project={project} tasks={tasks} {...pausing} asked={pausing.asked && !archiving.asked} />
+      <PauseArea project={project} tasks={tasks} {...pausing} asked={pausing.asked && !archiving.step} />
       {empty ? <First project={project} /> : <><WorkView work={work} of={{ project: id }} /><AskLead project={project} /></>}
     </Page>
   );

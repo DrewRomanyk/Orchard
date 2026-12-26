@@ -7,6 +7,13 @@ use orchard_store::{self as store, AccountView};
 use super::{Orchard, Reply, blocking};
 use crate::types::*;
 
+pub(super) fn agent(one: Agent) -> store::Agent {
+    store::Agent {
+        account: one.account_id,
+        asks: asked(one.asks.as_ref()),
+    }
+}
+
 /// As the store keeps it.
 pub(super) fn asked(asks: Option<&Asks>) -> store::Asks {
     asks.map_or(store::Asks::NOTHING, |asks| store::Asks {

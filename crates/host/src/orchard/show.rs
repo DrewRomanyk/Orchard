@@ -853,7 +853,7 @@ fn phase(
         chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
-            .map(message)
+            .map(waiting)
             .collect(),
         taken_up: full.taken_up.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
@@ -1065,6 +1065,21 @@ pub fn message(message: &store::MessageView) -> Message {
         kind,
         text,
         at: message.at.clone(),
+        check: None,
+    }
+}
+
+/// The same for the owner's page, where a check says how it ended without a commit in front.
+fn waiting(message: &store::MessageView) -> Message {
+    let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
+        name: message.about.clone(),
+        state: check_state(store::CheckState::named(&message.text)),
+        commit: message.commit.clone(),
+        output: message.output.clone(),
+    });
+    Message {
+        check,
+        ..self::message(message)
     }
 }
 
@@ -2433,6 +2448,32 @@ mod tests {
         };
         assert_eq!(phases[0].accept, Some(expected));
         assert_eq!((phases[1].review, &phases[1].accept), (Some(true), &None));
+    }
+
+    #[test]
+    fn the_page_gets_how_a_check_ended_and_an_agent_the_commit_too() {
+        let ended = store::MessageView {
+            id: 1,
+            kind: CHECK_CHANGED.into(),
+            about: "Accessibility".into(),
+            text: "fail".into(),
+            consequence: String::new(),
+            commit: "cd7405edda1234".into(),
+            output: "2 fields without a label".into(),
+            outdated: false,
+            author: "orchard".into(),
+            at: String::new(),
+        };
+        let agent = message(&ended);
+        assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
+        assert_eq!(agent.check, None);
+        let check = waiting(&ended).check.unwrap();
+        assert_eq!(
+            (&*check.name, check.state),
+            ("Accessibility", CheckState::Fail)
+        );
+        assert_eq!(check.commit, "cd7405edda1234");
+        assert_eq!(check.output, "2 fields without a label");
     }
 
     #[test]

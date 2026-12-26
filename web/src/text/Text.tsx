@@ -1,4 +1,4 @@
-import { memo, useId, useRef, type ReactNode } from "react";
+import { Fragment, memo, useId, useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { useCopy } from "../ui/copy.ts";
@@ -16,6 +16,11 @@ function Marks({ text, of = pieces }: { text: string; of?: (text: string) => Pie
 export const Inert = memo(function Inert({ text }: { text: string }) {
   return <span className="inert" dir="auto"><Marks text={text} /></span>;
 });
+
+/** Where something is, such as `github.com/tide/timer`. A line ends behind a slash, and within a name only if that is longer than a line. */
+export const Where = ({ text }: { text: string }) => (
+  <span className="inert wrap-break-word" dir="auto">{text.split(/(?<=\/)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}<Marks text={part} /></Fragment>)}</span>
+);
 
 /** The name of a file or of anything else that a stranger may have named. It is never more than one line of text. */
 export const OneName = ({ text }: { text: string }) => <span className="inert" dir="auto"><Marks text={text} of={inName} /></span>;

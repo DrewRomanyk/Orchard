@@ -57,7 +57,7 @@ export function PanelPage({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
   useEscape();
   return (
     <Whole value={true}>
-      <div className="font-sans text-base [--panel-top:var(--bar)]">
+      <div className="flex grow flex-col font-sans text-base *:shrink-0 [--panel-top:var(--bar)]">
         <Corner walk={walk} className="sticky top-[calc(var(--bar)+.5rem)] z-2 mr-2 -mb-8 h-8 touch:top-[calc(var(--bar)+2px)] touch:-mb-11 touch:h-touch" />
         {panel.body}
       </div>
@@ -72,7 +72,7 @@ export function SidePanel({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
     <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="fixed inset-y-0 right-0 w-(--panel) border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
       <Edge of={box} />
       <Corner walk={walk} className="absolute top-2 right-2 z-2 h-8" />
-      <div key={panel.at} className="h-full overflow-y-auto overscroll-contain">{panel.body}</div>
+      <div key={panel.at} className="flex h-full flex-col overflow-y-auto overscroll-contain *:shrink-0">{panel.body}</div>
     </aside>
   );
 }

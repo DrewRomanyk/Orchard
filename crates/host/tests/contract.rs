@@ -279,7 +279,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         proposal_wait(None, Some(s("format"))),
     ];
     add("ProposalWait", waits.iter().map(json).collect());
-    add("ProposalStarts", vec![json(&proposal_line(true).starts)]);
+    let suggested = proposal_line(true).starts.unwrap();
+    let usual = ProposalStarts {
+        phases: suggested.phases.clone(),
+        account_id: None,
+    };
+    add("ProposalStarts", vec![json(&suggested), json(&usual)]);
     let workflows = [true, false].map(|full| json(&proposal_line(full).workflow));
     add("ProposalWorkflow", workflows.into());
     let decision = proposal(ProposalState::Accepted).decision;
@@ -712,6 +717,7 @@ const PARTS: &[&str] = &[
     "Became",
     "CameFrom",
     "CheckThen",
+    "CheckNews",
     "ReviewThen",
     "Preparing",
     "Unseen",
@@ -859,6 +865,7 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
+            "UsualAgent" => reads::<UsualAgent>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),

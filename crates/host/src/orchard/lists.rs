@@ -290,14 +290,14 @@ impl<'a> Names<'a> {
             }
         });
         let became = view.decision.as_ref().filter(|decision| decision.accepted);
-        let starts = line.starts.as_ref().and_then(|starts| {
+        let starts = view.may_start(line).and_then(|phases| {
             let account = match became {
-                None => &starts.account,
-                Some(decision) => decision.starts.get(&line.key)?,
+                None => line.starts.as_ref().map(|starts| &starts.account),
+                Some(decision) => Some(decision.starts.get(&line.key)?),
             };
             Some(ProposalStarts {
-                account_id: account.clone(),
-                phases: starts.phases.clone(),
+                account_id: account.cloned(),
+                phases,
             })
         });
         ProposalLine {

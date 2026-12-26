@@ -1639,11 +1639,7 @@ impl OwnerDesk for Orchard {
 
     async fn set_agent(&self, owner: &str, project: &str, set: SetAgent) -> Reply<Project> {
         let tap = tap(owner, &set.request_id);
-        let agent = |one: Agent| store::Agent {
-            account: one.account_id,
-            asks: asks::asked(one.asks.as_ref()),
-        };
-        let (new, was) = (set.agent.map(agent), set.was.map(agent));
+        let (new, was) = (set.agent.map(asks::agent), set.was.map(asks::agent));
         if let Some(new) = &new
             && !self.store.was_made(tap).await?
         {
@@ -1840,6 +1836,7 @@ impl OwnerDesk for Orchard {
         let today = today.collect();
         let flags = accept.flags.into_iter();
         let flags = flags.map(|one| (one.task_id, one.flag)).collect();
+        let usual = accept.usual.map(|usual| usual.agent.map(asks::agent));
         let screen = Accept {
             number: accept.proposal,
             starts: &starts,
@@ -1848,6 +1845,8 @@ impl OwnerDesk for Orchard {
             base: &accept.base,
             starts_from: &accept.starts_from,
             flags: &flags,
+            usual: usual.as_ref().map(Option::as_ref),
+            pause: accept.pause,
         };
         let accepted = self.store.accept_proposal(tap, screen, &today);
         match accepted.await? {
