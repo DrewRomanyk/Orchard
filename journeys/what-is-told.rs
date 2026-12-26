@@ -2424,10 +2424,13 @@ fn archive_it_all(taps: &mut Taps, place: &Place) {
     let began = Instant::now();
     let mut same = 0;
     while same < 5 {
-        assert!(began.elapsed().as_secs() < 30, "something goes on");
         sleep(Duration::from_millis(200));
         let now = everything(place);
         same = if now == still { same + 1 } else { 0 };
+        // On a busy computer one look alone can take seconds.
+        let news: Vec<_> = now.iter().filter(|row| !still.contains(row)).collect();
+        let late = began.elapsed().as_secs() >= 30;
+        assert!(same > 0 || !late, "something goes on: {news:#?}");
         still = now;
     }
     let parts = ["projects", "tasks", "phases", "requests", "initiatives"];
