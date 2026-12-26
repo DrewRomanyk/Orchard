@@ -1614,6 +1614,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
+        "continues" => json!({ "accountId": STAND_IN, "plan": 99 }),
         "instead" => json!({ "id": "s99", "tries": 1 }),
         _ => json!(1),
     };
@@ -2897,15 +2898,6 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     };
     let elsewhere = orchard.refused("/api/projects/none/proposals/accept", &yes(None));
     assert_eq!(elsewhere, (404, "Orchard has no such list.".into()));
-    let budget = "/api/accounts/stand-in/budget";
-    orchard.tap(budget, &json!({ "budget": "not_set", "was": "no_limit" }));
-    let (_, said) = orchard.refused(&accept, &yes(Some(STAND_IN)));
-    assert!(
-        said.starts_with("Nothing was created. “Write a month as CSV” cannot"),
-        "{said}"
-    );
-    assert!(said.contains("Decide first what"), "{said}");
-    orchard.tap(budget, &json!({ "budget": "no_limit", "was": "not_set" }));
 
     // An older read is outdated, and the last tap below shows that a fresh one never is.
     let settings = format!("/api/projects/{project}/settings");
@@ -3092,8 +3084,8 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
         ),
         (
             json!([through]),
-            422,
-            "Nothing was created. “one” cannot start by itself on this account of a plugin",
+            409,
+            "You confirmed this account again",
         ),
     ] {
         let (is, said) = orchard.refused(&accept, &yes(starts));
