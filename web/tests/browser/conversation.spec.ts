@@ -104,7 +104,8 @@ test("what the owner opened in a run stays open and in its place while the older
   await orchard.open(`threads/${one.id}`);
   const log = page.getByRole("log");
   await log.getByText(/^Working for .* 500 commands/).click();
-  const step = log.getByText("step 905", { exact: true });
+  // Opened, its card shows the command once more.
+  const step = log.getByText("step 905", { exact: true }).first();
   await step.scrollIntoViewIfNeeded();
   await step.click();
   await expect(log.getByText("came 905")).toBeVisible();
@@ -135,8 +136,10 @@ test("words whose end nobody knows can be changed, and another session promises 
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue("The folder");
   await lost("The folder and the file");
-  // The page is loaded anew, and with it goes what made the second tap the same as the first one.
-  await page.reload();
+  // With the session goes what made the second tap the same as the first one.
+  mock.endSessions();
+  await page.getByLabel("One-time code").fill(mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
   await expect(field(page)).toBeEnabled();
   await expect(field(page)).toHaveValue("The folder and the file");
   await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
