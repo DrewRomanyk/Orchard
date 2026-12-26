@@ -29,8 +29,8 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
         const project = projects.find((one) => one.id === projectId);
         if (!project) return <Missing title="This project does not exist" />;
         return (
-          <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
-            <Title name="New task" focus={false} className="font-sans text-xl font-bold tracking-normal">New task</Title>
+          <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+            <Title name="New task" focus={false} className="sr-only">New task</Title>
             <Ask project={project} projects={projects} pick={(id) => go(href(["projects", id, "new"]), { replace: true })} />
           </div>
         );
@@ -52,7 +52,7 @@ export function Ask({ project, projects, pick, home = false, first = false }: { 
   useEffect(() => { if (!home) arrive(document.getElementById(WISH)); }, [home]);
   const theirs = () => (home ? openPanel(`lead.${id}`) : go(href(["projects", id], { panel: `lead.${id}` })));
   const where = (
-    <select aria-label="Project" className="min-h-8.5 w-auto max-w-full border-0 bg-transparent px-2 py-1 text-sm font-semibold text-muted-foreground hover:bg-hover touch:min-h-touch" disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
+    <select aria-label="Project" className="min-h-8.5 w-auto max-w-full rounded-md border-0 bg-transparent px-2 py-1 text-sm font-semibold text-muted-foreground hover:bg-hover touch:min-h-touch" disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
       {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
     </select>
   );

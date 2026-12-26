@@ -36,10 +36,10 @@ export function HomePage() {
   const inbox = work.inbox;
   const answered = inbox?.items.filter((item) => item.kind === "lead_answered").length ?? 0;
   return (
-    <div className="min-h-dvh bg-background px-4 pt-4 pb-16 font-sans text-base sm:px-8 sm:pt-7">
-      <div className="@container mx-auto grid max-w-288 grid-cols-[minmax(0,1fr)] content-start gap-7">
+    <div className="min-h-dvh bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+      <div className="@container grid max-w-(--col-table) grid-cols-[minmax(0,1fr)] content-start gap-7">
         <Title name="Home" className="sr-only">Home</Title>
-        {work.projects?.length ? <Field projects={work.projects} /> : null}
+        {work.projects?.length ? <div className="w-full max-w-(--col-reading)"><Field projects={work.projects} /></div> : null}
         <NeedsYou work={work} lines={lines} />
         <AtWork work={work} />
         {answered > 0 && (

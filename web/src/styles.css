@@ -14,6 +14,13 @@
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* One content column: same left edge (--gutter) and at most two widths: reading and table. */
+  --gutter: 1rem;
+  --col-reading: 54rem;
+  --col-table: 70rem;
+}
+@media (min-width: 40rem) {
+  :root { --gutter: 2rem; }
 }
 /* The other themes tint these screens too. theme.css has the values. */
 :root:is([data-theme="lake"], [data-theme="stone"]) {
@@ -67,14 +74,15 @@ time { white-space: nowrap; }
 /* Frame */
 .brand { font: 500 1.4375rem/1.2 var(--serif); letter-spacing: -.02em; color: var(--green); text-decoration: none; }
 .stage { min-width: 0; }
-.offline { min-height: 64px; padding: 9px 24px; background: var(--blush); border-bottom: 1px solid var(--red); }
-.demo { padding: 9px 32px; background: var(--muted); border-bottom: 1px solid var(--line); font-size: .9375rem; }
+.offline { min-height: 64px; padding: 9px var(--gutter); background: var(--blush); border-bottom: 1px solid var(--red); }
+.demo { padding: 9px var(--gutter); background: var(--muted); border-bottom: 1px solid var(--line); font-size: .9375rem; }
 .stage > div[role="status"] { position: sticky; top: var(--bar); z-index: 5; }
 .stage:has(.offline) { --over: calc(var(--bar) + 64px); }
 .warning { position: fixed; z-index: 12; left: var(--side); right: 0; top: 14px; display: grid; justify-items: center; pointer-events: none; padding: 0 16px; }
 .warning .note { pointer-events: auto; max-width: 620px; margin: 0; font-size: .9375rem; box-shadow: 0 10px 30px rgb(0 0 0 / .22); padding: 14px 18px; }
 .warning .link { padding: 4px 0; }
-.page { padding: 30px 32px 72px; max-width: 880px; display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+.page { padding: 16px var(--gutter) 64px; max-width: calc(var(--col-reading) + 2 * var(--gutter)); display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 40rem) { .page { padding-top: 28px; } }
 .page > section { display: grid; gap: 12px; justify-items: start; padding-top: 20px; border-top: 1px solid var(--line); }
 .page > section > * { max-width: 100%; }
 .page > section > :is(ul, dl, details, .panel) { width: 100%; }
@@ -111,7 +119,7 @@ input:checked::before { content: ""; width: 10px; height: 10px; border-radius: i
 input[type="checkbox"]:checked::before { border-radius: 2px; }
 input:disabled { opacity: .5; }
 .field { display: grid; gap: 6px; width: 100%; }
-.form { max-width: 720px; justify-items: start; }
+.form { max-width: calc(var(--col-reading) + 2 * var(--gutter)); justify-items: start; }
 .form fieldset { display: grid; gap: 12px; width: 100%; justify-items: start; }
 .options { width: 100%; }
 .options li { border-top: 1px solid var(--line); }
@@ -163,8 +171,8 @@ pre { white-space: pre-wrap; background: var(--ground); border: 1px solid var(--
 ins, del { text-decoration: none; }
 
 @media (max-width: 760px) {
-  .page { padding: 20px 16px 60px; gap: 16px; }
-  .offline { padding: 10px 16px; }
+  .page { padding: 16px var(--gutter) 60px; gap: 16px; }
+  .offline { padding: 10px var(--gutter); }
   .warning { top: auto; bottom: 14px; }
   /* Room to scroll the last button out from under the warning. */
   body:has(.warning .note) .page { padding-bottom: 280px; }

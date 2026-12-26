@@ -23,7 +23,7 @@ export function LeadTalkPage({ id }: { id: string }) {
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className={TALK}>
-            <Title name={`The Lead of ${project.name}`} className="pb-3 font-sans text-lg font-semibold tracking-normal">The Lead of <Inert text={project.name} /></Title>
+            <Title name={`The Lead of ${project.name}`} className="sr-only">The Lead of <Inert text={project.name} /></Title>
             <WithLead project={project} />
           </div>
         );
