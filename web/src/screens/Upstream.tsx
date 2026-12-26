@@ -38,7 +38,7 @@ export function UpstreamPart({ project }: { project: Project }) {
   const [draft] = useDraft(keyOf(project));
   return (
     <Fold id="upstream" name="On GitHub" called="where it is on GitHub" written={draft !== undefined}
-      says={!at ? "Not connected. Orchard looks only at your folder." : <><Inert text={`${at.host}/${at.repository}`} />, branch <Inert text={at.branch} />{at.problem && ". It cannot be read now."}</>}>
+      says={!at ? "Not connected. Orchard looks only at your folder." : <><Inert text={`${at.host}/${at.repository}`} />, branch <Inert text={at.branch} />{at.problemSince && ". It cannot be read now."}</>}>
       {() => (at ? <Connected key={saves} project={project} at={at} saved={() => count(saves + 1)} /> : <Connect project={project} />)}
     </Fold>
   );

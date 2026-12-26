@@ -183,7 +183,7 @@ const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${r
 /** A setting that is one line of words. */
 function Typed({ name, label, says, value, onChange }: { name: string; label: string; says?: string; value: string; onChange: (next: string) => void }) {
   const id = useId();
-  return <Setting id={id} name={name} says={says} end={<input aria-label={label} className="min-h-9! w-full! py-1.5! sm:w-72!" value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />} />;
+  return <Setting field id={id} name={name} says={says} end={<input aria-label={label} className="min-h-9! w-full! py-1.5! sm:w-72!" value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />} />;
 }
 
 /** A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */

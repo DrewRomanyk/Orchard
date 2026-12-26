@@ -29,7 +29,7 @@ test("one tap archives a quiet project, and Undo brings it back paused", async (
 
 test("the way to undo goes with the next click, and the project comes back from the list of projects", async ({ page, orchard }) => {
   const name = await archive(page, orchard);
-  await page.locator("h1").click();
+  await page.getByRole("heading", { name: "Needs you" }).click();
   await expect(undo(page)).toHaveCount(0);
   // An old link says what became of it.
   await page.goto(`${orchard.url}#/projects/prj-pack`);

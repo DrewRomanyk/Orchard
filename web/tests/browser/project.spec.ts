@@ -876,9 +876,9 @@ test("new work starts from the branch that the folder stands on, unless the owne
   mock.standsOn.set("/Users/drew/guide", "next");
   mock.standsOn.set("/Users/drew/loose", undefined);
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   // That folder stands on no branch, and nothing is guessed.
   await page.getByLabel("Repository folder").fill("/Users/drew/loose");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(base(page)).toHaveAccessibleDescription("Orchard cannot tell which branch this folder stands on, so enter one.");
   await expect(base(page)).toHaveValue("");
   await expect(add(page)).toHaveAccessibleDescription("Enter the branch new work starts from.");
@@ -973,7 +973,7 @@ test("a repository is chosen from the folders here, and comes with the checks th
 test("a folder that is a project already is opened instead, and never added twice for one branch", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [own] = mock.world.projects;
-  Object.assign(own!, { repo: "/Users/drew/code/guide", git: "/Users/drew/code/guide/.git" });
+  Object.assign(own!, { repo: "/Users/drew/code/guide", git: "/Users/drew/code/guide/.git", base: "main" });
   await orchard.open("projects/new");
   await expect(page.getByRole("link", { name: /^guide/ })).toContainText(`Added already as ${own!.name}`);
   await page.getByLabel("Repository folder").fill(own!.repo);

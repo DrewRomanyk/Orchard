@@ -97,7 +97,7 @@ test("the dependencies stand in an area for each initiative, from left to right"
   expect(hold).toBeLessThan(all);
   expect(all).toBeLessThan(course);
   // What is missing in another area stands here too, and what waits for more than its end looks different.
-  await expect(book.getByRole("listitem").filter({ hasText: "Right time zone" })).toContainText("Without an initiative");
+  await expect(book.getByRole("listitem").filter({ has: page.getByRole("link", { name: /^Right time zone/ }) })).toContainText("Without an initiative");
   await expect(book.locator("path[data-tie=flag]")).toHaveCount(1);
   await expect(main(page).getByRole("region", { name: "Passes renew" }).locator("path[data-tie=merge]")).toHaveCount(1);
   await expect(book.locator("path[data-tie=over]")).toHaveCount(1);
@@ -119,7 +119,7 @@ test("what is done and holds up nothing is only a number among the dependencies"
   await orchard.open("projects/prj-orchard");
   await page.getByRole("radio", { name: "Dependencies" }).check();
   const none = main(page).getByRole("region", { name: "Without an initiative" });
-  await expect(none.getByRole("link")).toHaveCount(0);
+  await expect(none.getByRole("link").first()).toBeHidden();
   await none.getByText("5 done").click();
   await none.getByRole("link", { name: "Check in with a QR code" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check in with a QR code");

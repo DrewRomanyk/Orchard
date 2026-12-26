@@ -28,7 +28,8 @@ const ADDRESSES: Record<string, Address[]> = {
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
     ["#/work", "All work", "All work"],
-    ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
+    // What was narrowed to a project is a page of its own now.
+    ["#/work?state=waiting&project=prj-orchard", "Orchard", "Orchard"],
   ],
   "from when a tool could read": [
     ["#/connected-tools", "Connected tools", "Settings"],

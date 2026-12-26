@@ -155,6 +155,7 @@ test("the panel is as wide as one drags it, within the window, and stays so", as
 test("news in the panel and its end never move the page", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   for (let i = 0; i < 12; i++) orchard.mock.leadReplies("prj-orchard", `Line ${i}\n\n${"More of it. ".repeat(20)}`);
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
   await expect(page.getByRole("link", { name: "Lead", exact: true })).toBeVisible();
   await page.mouse.wheel(0, 250);
@@ -172,6 +173,7 @@ test("news in the panel and its end never move the page", async ({ page, orchard
 });
 
 test("the page stays where it is while the focus goes through the frame", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
   if (!phone()) await page.getByRole("link", { name: "Lead", exact: true }).click();
   if (!phone()) await expect(field(page)).toBeFocused();

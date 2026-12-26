@@ -13,9 +13,9 @@ export const Group = ({ id, name, says, children }: { id: string; name: string; 
   </section>
 );
 
-/** `end` is what changes it, or what unfolds more of it in `children`. */
-export const Setting = ({ id, name, says, end, children }: { id: string; name: ReactNode; says?: ReactNode; end?: ReactNode; children?: ReactNode }) => (
-  <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-3 py-2.5">
+/** `end` is what changes it, or what unfolds more of it in `children`. One that is only a `field` is no area of its own. */
+export const Setting = ({ id, name, says, end, field = false, children }: { id: string; name: ReactNode; says?: ReactNode; end?: ReactNode; field?: boolean; children?: ReactNode }) => (
+  <section aria-labelledby={field ? undefined : id} className="grid grid-cols-[minmax(0,1fr)] gap-3 py-2.5">
     <div className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2">
       <div className="min-w-0 flex-[1_1_14rem]">
         <h3 id={id} tabIndex={-1} className="text-base font-semibold tracking-normal">{name}</h3>

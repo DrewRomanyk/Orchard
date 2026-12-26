@@ -1722,6 +1722,7 @@ export class Mock {
     if (folder.includes("without-git")) throw new Refused("not_found", no);
     const top = /^(.*)\/below(?:\/|$)/.exec(folder)?.[1];
     if (top !== undefined) throw new Refused("invalid", `${no} It is inside the one at ${top}. Enter that folder.`);
+    if ([...this.folders.values()].some(({ others }) => others.includes(folder.replace(/\/$/, "").split("/").at(-1)!))) throw new Refused("not_found", no);
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";

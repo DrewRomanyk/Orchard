@@ -75,8 +75,8 @@ function Choose({ thread }: { thread: string | undefined }) {
         {!value && <Folders path={repo} found={found} projects={projects} next={next} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
         {same?.map((one) => <p key={one.id}>Added already: <a className="text-primary" href={next(one)}>open <Inert text={one.name} /></a></p>)}
         {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <Inert text={one.name} />.</p><BringBack project={one} quiet /></div>)}
-        {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={[...same ?? [], ...archived]} next={next} />}
-      </fieldset>
+        </fieldset>
+      {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={unsure ? [] : [...same ?? [], ...archived]} next={next} unsure={unsure} />}
     </>
   );
 }
@@ -125,7 +125,7 @@ function Folders({ path, found, projects, next, choose }: { path: string; found:
 }
 
 /** Adds the project, for exactly the repository that is on screen. */
-function Found({ value, draft, set, change, taken, next }: { value: Repository; draft: Written; set: (next: Written) => void; change: Change; taken: { base: string }[]; next: (project: Project) => string }) {
+function Found({ value, draft, set, change, taken, next, unsure }: { value: Repository; draft: Written; set: (next: Written) => void; change: Change; taken: { base: string }[]; next: (project: Project) => string; unsure: boolean }) {
   const { git, inside, branch } = value;
   const shown = useShown({
     git, inside,
@@ -160,46 +160,48 @@ function Found({ value, draft, set, change, taken, next }: { value: Repository; 
   };
   return (
     <>
-      {!inside && (
-        <div role="group" aria-label="Another repository" className="grid gap-2 border-y border-border py-3">
-          <p><b>This folder belongs to a repository somewhere else:</b> <code><Inert text={git} /></code></p>
-          <p>
-            Orchard would read the branches there and add accepted work there. That is right for a second folder made
-            with <code>git worktree</code>. If you got this folder from someone else, do not connect it.
-          </p>
-          <Tick checked={confirmed} disabled={shown.changed.length > 0} onTick={setConfirmed}>Connect the repository at <Inert text={git} /></Tick>
-        </div>
-      )}
-      <div className="grid items-end gap-4 sm:grid-cols-2">
-        <Field label="Name">
-          {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(e) => set({ ...draft, name: e.target.value })} />}
-        </Field>
-        <Field label="Branch new work starts from" hint={branch === undefined ? "Orchard cannot tell which branch this folder stands on, so enter one." : <>This folder stands on <code><Inert text={branch} /></code>.</>}>
-          {(ids) => <input {...ids} value={base} spellCheck={false} autoComplete="off" onChange={(e) => set({ ...draft, base: e.target.value })} />}
-        </Field>
-      </div>
-      <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-9">
-        <Group id="checks" name="Checks" says={value.checks.length ? "Found in the repository. You can change all of this later." : "Orchard runs these on every saved commit. It found none here, and without one nothing backs up a result."}>
-          {checks.map((check, i) => (
-            <CheckRow key={check.id} n={i + 1} check={check} written={!value.checks.some((one) => alike([one], [commandOf(check)]))}
-              edit={(next) => write(checks.map((one) => (one.id === check.id ? { ...one, ...next } : one)))}
-              remove={() => { write(checks.filter((one) => one.id !== check.id)); focusOn("checks"); }} />
-          ))}
-          <div className="py-3">
-            <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => {
-              const id = nextId(checks);
-              write([...checks, { ...EMPTY, id }]);
-              focusOn(`check-${id}`);
-            }}>Add a check</Button>
+      <fieldset className="contents" disabled={change.busy || unsure}>
+        {!inside && (
+          <div role="group" aria-label="Another repository" className="grid gap-2 border-y border-border py-3">
+            <p><b>This folder belongs to a repository somewhere else:</b> <code><Inert text={git} /></code></p>
+            <p>
+              Orchard would read the branches there and add accepted work there. That is right for a second folder made
+              with <code>git worktree</code>. If you got this folder from someone else, do not connect it.
+            </p>
+            <Tick checked={confirmed} disabled={shown.changed.length > 0} onTick={setConfirmed}>Connect the repository at <Inert text={git} /></Tick>
           </div>
-        </Group>
-        {howToTry && (
-          <Group id="try" name="Trying a result">
-            <Setting id="serves" name="Program that serves the page" says={<code><Inert text={joinCommand(howToTry.command)} /></code>}
-              end={<Button variant="ghost" size="icon" aria-label="Leave it out" title="Leave it out" onClick={() => { set({ ...draft, howToTry: null }); focusOn("checks"); }}><Close /></Button>} />
-          </Group>
         )}
-      </div>
+        <div className="grid items-end gap-4 sm:grid-cols-2">
+          <Field label="Name">
+            {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(e) => set({ ...draft, name: e.target.value })} />}
+          </Field>
+          <Field label="Branch new work starts from" hint={branch === undefined ? "Orchard cannot tell which branch this folder stands on, so enter one." : <>This folder stands on <code><Inert text={branch} /></code>.</>}>
+            {(ids) => <input {...ids} value={base} spellCheck={false} autoComplete="off" onChange={(e) => set({ ...draft, base: e.target.value })} />}
+          </Field>
+        </div>
+        <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-9">
+          <Group id="checks" name="Checks" says={value.checks.length ? "Found in the repository. You can change all of this later." : "Orchard runs these on every saved commit. It found none here, and without one nothing backs up a result."}>
+            {checks.map((check, i) => (
+              <CheckRow key={check.id} n={i + 1} check={check} written={!value.checks.some((one) => alike([one], [commandOf(check)]))}
+                edit={(next) => write(checks.map((one) => (one.id === check.id ? { ...one, ...next } : one)))}
+                remove={() => { write(checks.filter((one) => one.id !== check.id)); focusOn("checks"); }} />
+            ))}
+            <div className="py-3">
+              <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => {
+                const id = nextId(checks);
+                write([...checks, { ...EMPTY, id }]);
+                focusOn(`check-${id}`);
+              }}>Add a check</Button>
+            </div>
+          </Group>
+          {howToTry && (
+            <Group id="try" name="Trying a result">
+              <Setting id="serves" name="Program that serves the page" says={<code><Inert text={joinCommand(howToTry.command)} /></code>}
+                end={<Button variant="ghost" size="icon" aria-label="Leave it out" title="Leave it out" onClick={() => { set({ ...draft, howToTry: null }); focusOn("checks"); }}><Close /></Button>} />
+            </Group>
+          )}
+        </div>
+      </fieldset>
       <div className="sticky bottom-0 z-2 mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-background py-3">
         <p className="text-sm text-muted-foreground">Orchard works in its own copy of it.</p>
         <Act look="go" change={change} shown={shown} off={off} onAct={(was) => save(was.git)}>Add project</Act>

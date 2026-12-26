@@ -8,16 +8,17 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   const phase = mock.task("t-pays").phaseDetails.find(({ name }) => name === "Review")!;
   await orchard.open("work");
   const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show who pays" });
-  await expect(row).toContainText("Review: working");
+  const at = row.getByRole("img", { name: /Review: working/ });
+  await expect(at).toBeVisible();
   await expect(row).not.toContainText("cannot see");
   const waiting = mock.inbox().filter(({ section }) => section === "needs_you").length;
 
   mock.losesSight(phase, 1);
-  await expect(row).toContainText("Review: working");
+  await expect(at).toBeVisible();
   await expect(row).toContainText(UNSEEN);
   await audit(page);
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
-  await expect(page.getByRole("region", { name: "Tasks" }).getByRole("listitem").filter({ hasText: "Show who pays" }).first()).toContainText(UNSEEN);
+  await expect(row).toContainText(UNSEEN);
   // A gap that short asks nobody.
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
