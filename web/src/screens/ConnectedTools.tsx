@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { AllowReader, LetDraft, Reader, TakeBackReader } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -122,7 +122,8 @@ function One({ reader, fresh }: { reader: Reader; fresh: ToolKind | undefined })
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(name)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>
-          <DropdownMenuContent align="end" finalFocus={() => document.getElementById(`leave-${id}`) ?? true}>
+          {/* The question took the focus itself. Base UI would give it to the first button in there. */}
+          <DropdownMenuContent align="end" finalFocus={() => !document.getElementById(`leave-${id}`)}>
             <DropdownMenuItem variant="destructive" onClick={() => leave(true)}>Disconnect</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -143,8 +144,10 @@ function One({ reader, fresh }: { reader: Reader; fresh: ToolKind | undefined })
 function TakeBack({ reader: { id, name, drafts }, cancel }: { reader: Reader; cancel: () => void }) {
   const change = useChange();
   const shown = useShown({ id, name, drafts }, { id: "the tool", name: "its name", drafts: "how many of its drafts wait" });
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
   return (
-    <div id={`leave-${id}`} role="group" aria-labelledby={`leaves-${id}`} tabIndex={-1} className="grid gap-2.5 rounded-md border border-border bg-muted p-3">
+    <div ref={box} id={`leave-${id}`} role="group" aria-labelledby={`leaves-${id}`} tabIndex={-1} className="grid gap-2.5 rounded-md border border-border bg-muted p-3">
       <p id={`leaves-${id}`} className="text-sm">Disconnect <Inert text={name} />?{drafts > 0 && ` Its ${count(drafts, "waiting draft")} will be thrown away.`}</p>
       <div className="flex flex-wrap items-end gap-2">
         <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send<Reader[], TakeBackReader>(`${paths.reader(was.id)}/take-back`, {}, {
