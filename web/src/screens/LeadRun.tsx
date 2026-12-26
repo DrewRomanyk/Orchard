@@ -24,12 +24,12 @@ export function Starts({ account }: { account: Account }) {
 }
 
 /** Sends a message to the Lead, or without a text only starts it for those that have no answer. */
-export function ToLead({ project, paused, lead, talk, written, focus, change, thread, next }: {
-  project: string; paused: Paused | undefined; lead: Lead; talk: LeadMessage[]; written?: Written; focus: string; change: Change; thread?: HandedOver; next?: () => void;
+export function ToLead({ project, paused, lead, talk, written, focus, change, thread, calm = false, next }: {
+  project: string; paused: Paused | undefined; lead: Lead; talk: LeadMessage[]; written?: Written; focus: string; change: Change; thread?: HandedOver; calm?: boolean; next?: () => void;
 }) {
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
-    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} {...(thread && { thread })} {...(next && { next })} off={lead.isEnding ? CLEANS_UP : undefined} payer={{
+    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} calm={calm} {...(thread && { thread })} {...(next && { next })} off={lead.isEnding ? CLEANS_UP : undefined} payer={{
       account,
       facts: { accounts: account ? [terms(account)] : [] },
       // What a start costs is nothing to a message that starts none. Another account is another reader.

@@ -12,14 +12,14 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
   orchard.mock.proposes();
   orchard.mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
   await orchard.open();
-  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/new", "projects/prj-orchard/proposal", "projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12"]) {
+  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/new", "projects/prj-orchard/write", "projects/prj-orchard?panel=lead.prj-orchard", "projects/prj-orchard/proposal", "projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12"]) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(page.locator("#main h1")).toBeVisible();
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), address).toBeLessThanOrEqual(0);
   }
   const bar = page.locator("header[data-frame]");
-  await expect(bar.getByRole("link", { name: "Orchard" })).toBeVisible();
+  await expect(bar.getByRole("button")).toHaveCount(3);
   for (const button of await bar.locator("a, button").all()) {
     const { x, width, height } = (await button.boundingBox())!;
     expect(x + width).toBeLessThanOrEqual(360);
@@ -61,6 +61,6 @@ test("what stands beside a task fills the window, also below the message that Or
     }
     await page.evaluate(() => scrollTo(0, 400));
     await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
-    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 64 : 0 });
+    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 116 : 52 });
   }
 });

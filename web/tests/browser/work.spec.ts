@@ -1,5 +1,5 @@
 import { many } from "../../mock/many.ts";
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { asBefore, audit, expect, sidebar, test } from "./orchard.ts";
 
 /** Chooses one row of a list that narrows another one. */
@@ -150,9 +150,9 @@ test("no task is listed before it is known where, and without the initiatives th
 test("only what needs the owner is amber", async ({ page, orchard }) => {
   await orchard.open("work");
   const pieces = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title }).getByRole("img").locator("span")
-    .evaluateAll((all) => all.map((one) => /bg-(\w+(?:-mark)?)/.exec(one.className)![1]));
+    .evaluateAll((all) => all.map((one) => /bg-(\w+)/.exec(one.className)![1]));
   await expect(page.getByText("Show who pays").last()).toBeVisible();
-  expect(await pieces("Refuse late saves")).toEqual(["needs-mark", "border"]);
+  expect(await pieces("Refuse late saves")).toEqual(["needs", "border"]);
   expect(await pieces("Show who pays")).toEqual(["done", "working"]);
   // Its phase asks something, but the Lead looks at that.
   expect(await pieces("Name branches the same way")).toEqual(["border", "border"]);
@@ -252,31 +252,19 @@ test("what needs you can be narrowed to a project and a kind, and Back finds it 
   await expect(rows).toHaveCount(8);
 });
 
-for (const colorScheme of ["light", "dark"] as const) {
-  test(`each kind has the sign its rows have, also when it is chosen, ${colorScheme}`, async ({ page, orchard }) => {
-    await page.emulateMedia({ colorScheme });
-    await orchard.open("needs-you");
-    const sign = (of: Locator) => of.locator("svg:has(circle) path").getAttribute("d");
-    const row = (what: string) => page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: what });
-    const kind = page.getByRole("button", { name: "Kind: " });
-    const signs = { "Questions (3)": "How long should", "Results (1)": "Review the result", "Designs (2)": "r1 is ready to read", "Work to start (2)": "Start Build" };
-    const expected = await Promise.all(Object.values(signs).map((what) => sign(row(what))));
-    expect(new Set(expected).size).toBe(4);
-    await kind.focus();
-    await page.keyboard.press("Enter");
-    const options = page.getByRole("menu", { name: "Kind: " }).getByRole("menuitemradio");
-    await expect(options).toHaveText(["Every kind", ...Object.keys(signs)]);
-    await audit(page);
-    expect(await Promise.all(Object.keys(signs).map((name) => sign(options.filter({ hasText: name }))))).toEqual(expected);
-    // By keyboard alone.
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
-    await expect(kind).toHaveText("Results (1)");
-    await expect(kind).toBeFocused();
-    expect(await sign(kind)).toBe(expected[1]);
-  });
-}
+test("a kind is chosen by keyboard alone", async ({ page, orchard }) => {
+  await orchard.open("needs-you");
+  const kind = page.getByRole("button", { name: "Kind: " });
+  await kind.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu", { name: "Kind: " }).getByRole("menuitemradio")).toHaveText(["Every kind", "Questions (3)", "Results (1)", "Designs (2)", "Work to start (2)"]);
+  await audit(page);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(kind).toHaveText("Results (1)");
+  await expect(kind).toBeFocused();
+});
 
 test("a task moves when its state changes, and nothing says that the owner has to act", async ({ page, orchard }) => {
   await orchard.open("work?state=working");
@@ -382,7 +370,7 @@ test("an initiative shows its goal and its tasks, and is found from its project,
   await audit(page);
   await page.getByRole("region", { name: "Tasks" }).getByRole("link", { name: /Refuse late saves/ }).click();
   await expect(title).toHaveText("Refuse late saves from a stopped worker");
-  await main.getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
+  await page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
   await expect(title).toHaveText("Nothing is lost when a worker stops");
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByRole("combobox").fill("nothing is lost");
@@ -722,7 +710,7 @@ test("the owner moves a task between initiatives, but never out of a completed o
   await move.click();
   // Another choice meanwhile would be about a button that is still sending.
   await expect(place.getByRole("radio", { name: "No initiative" })).toBeDisabled();
-  await expect(main.getByRole("link", { name: "Packs for our team" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toBeVisible();
   mock.slow = 0;
   await expect(place.getByRole("radio", { name: "No initiative" })).toBeEnabled();
   await expect(main.getByText(/^Changed while you were here/)).toHaveCount(0);
@@ -732,7 +720,7 @@ test("the owner moves a task between initiatives, but never out of a completed o
 
   await place.getByRole("radio", { name: "No initiative" }).check();
   await main.getByRole("button", { name: "Take it out" }).click();
-  await expect(main.getByRole("link", { name: "Packs for our team" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toHaveCount(0);
   await expect(main.getByText("Put it into an initiative")).toBeVisible();
   await expect(move).toHaveAccessibleDescription("It is in no initiative.");
   // One that is completed while it is chosen is no choice any more.

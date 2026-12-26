@@ -66,7 +66,7 @@ test("after an update of Orchard an open window goes on with the new page, in ev
 });
 
 test("words that were not sent are still there after an update, and the page waits with the new one", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   const title = page.getByRole("main").getByRole("textbox").first();
   await title.fill("Ring only by day");
   orchard.mock.build = (html) => html.replace("<html", '<html data-build="newer"');
