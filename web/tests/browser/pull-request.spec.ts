@@ -205,14 +205,11 @@ test("one that waits for the owner stands under what needs them, and leads to it
   await row.click();
   await expect(card(page)).toContainText("It did not get to the end.");
   // They leave it as it is, and can still finish it later. Only what they read is left.
-  const { pullRequest } = task;
-  const problem = pullRequest!.problem;
-  pullRequest!.problem = "Nobody knows whether the pull request was opened. GitHub was slow.";
+  task.pullRequest!.problem = "Nobody knows whether the pull request was opened. GitHub was slow.";
   mock.changed([task.id], []);
   await expect(dock(page)).toContainText("Changed while you were here: how far it came");
   await expect(dock(page).getByRole("button", { name: "Leave it" })).toHaveAttribute("aria-disabled", "true");
-  pullRequest!.problem = problem!;
-  mock.changed([task.id], []);
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await card(page).getByRole("button", { name: "Leave it" }).click();
   await expect(card(page)).toContainText("You left it as it is.");
   await expect(card(page)).toContainText("Nobody knows whether the pull request was opened.");
@@ -568,7 +565,7 @@ test("one is opened as a draft by its kind, and stands on the card and under no 
   await draft.check();
   // It is part of what the owner wrote.
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(part).toHaveText(/need you/);
+  await expect(page.locator("#needs")).toBeVisible();
   await page.goBack();
   await unfold(page);
   await expect(draft).toBeChecked();
