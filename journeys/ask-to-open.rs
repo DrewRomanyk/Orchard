@@ -1150,7 +1150,7 @@ fn own_tap_held(what: &str, point: &str, opener: &str) {
     let project = project(&orchard, &desk, PASSES);
     let is_gh = opener == "gh";
     if is_gh {
-        let at = orchard.get("/api/projects")[0]["upstream"].clone();
+        let at = goes_to(&orchard);
         opens(&orchard, &project, &at, "gh");
     } else {
         allow(&orchard, &project, ("worker", true, false));
@@ -1223,9 +1223,16 @@ fn own_tap_held(what: &str, point: &str, opener: &str) {
     assert_eq!(asked, before, "only the first try asked: {about}");
 }
 
+/// As the owner's tap sends it, so without when Orchard read it.
+fn goes_to(orchard: &Orchard) -> Value {
+    let mut at = orchard.get("/api/projects")[0]["upstream"].clone();
+    at.as_object_mut().unwrap().remove("readAt");
+    at
+}
+
 fn goes_to_next(orchard: &Orchard, desk: &Desk, project: &str) {
     git(&desk.there, &["branch", "next", "main"]);
-    let was = orchard.get("/api/projects")[0]["upstream"].clone();
+    let was = goes_to(orchard);
     let mut next = was.clone();
     next["branch"] = "next".into();
     let path = format!("/api/projects/{project}/upstream");

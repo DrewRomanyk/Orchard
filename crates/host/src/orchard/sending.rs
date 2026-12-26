@@ -1708,12 +1708,8 @@ impl Orchard {
         let (host_there, token) = (what.host.clone(), held.clone());
         let with = token.as_ref().map(|held| (&*host_there, held));
         let ran = self.ask_kind_with(known, with, move |kind, ask| {
-            // The push and the token before this can have taken minutes.
-            let now = host.block_on(orchard.opener(&project, &what));
-            let settings = now.map_err(|refusal| refusal.message)?;
-            let settings = settings.map(|(_, settings)| settings).unwrap_or_default();
             let may = orchard.may_ask_for(&project, &one, held.as_ref());
-            host.block_on(may).map_err(|no| no.message)?;
+            let settings = host.block_on(may).map_err(|no| no.message)?;
             let input = input_of(&what);
             let new = Create {
                 place: &place_of_kinds(&what.host, &what.repository),
@@ -1910,12 +1906,9 @@ impl Orchard {
         let opening = match opener {
             None => {
                 let may_open = move || {
-                    let may = async {
-                        orchard.opener(&project, &one.what).await?;
-                        // No right opens one with gh.
-                        orchard.may_ask_for(&project, &one, None).await
-                    };
-                    host.block_on(may).map_err(|refusal| refusal.message)
+                    // No right opens one with gh.
+                    let may = host.block_on(orchard.may_ask_for(&project, &one, None));
+                    may.map(drop).map_err(|refusal| refusal.message)
                 };
                 runner(move || Ok(copy.ask_for(&request, got, may_open))).await
             }

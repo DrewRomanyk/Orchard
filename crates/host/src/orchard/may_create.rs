@@ -872,20 +872,22 @@ impl Orchard {
     }
 
     /// The same right before Orchard asks for the pull request, because the push can have taken minutes too.
+    /// Gives what the owner set for the kind that opens it.
     pub(super) async fn may_ask_for(
         &self,
         project: &str,
         one: &SendingView,
         held: Option<&Held>,
-    ) -> Reply<()> {
+    ) -> Reply<Values> {
         fault::point("create opens");
+        let opener = self.opener(project, &one.what).await?;
         let turn = self.turn_of_right(project, one, held).await?;
         // This comes last, because from here on it is too late for a no.
         let may = self.store.may_ask(SPACE, (&one.id, one.tries)).await?;
         drop(turn);
         may.map_err(|why| blocked(stopped(why)))?;
         fault::point("create may open");
-        Ok(())
+        Ok(opener.map(|(_, settings)| settings).unwrap_or_default())
     }
 
     /// Of what a right sends. The owner's own tap goes on without one.
