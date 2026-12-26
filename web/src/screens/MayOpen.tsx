@@ -1,3 +1,4 @@
+import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { CreateChoice, MayCreate, Project, SetMayCreate, WhoMay } from "../api/types.ts";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
@@ -20,28 +21,33 @@ const TITLES: Record<WhoMay, [string, string]> = {
 export function MayOpen({ project }: { project: Project }) {
   const path = paths.read.mayCreate(project.id);
   const { value, refusal } = useRead(path);
+  // What the owner saved here is nothing that changed while they were reading.
+  const [saves, count] = useState(0);
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3" role="group" aria-labelledby="may-open">
       <h3 id="may-open" tabIndex={-1} className="font-semibold">Who may open one without your tap</h3>
-      {value ? <Form project={project} may={value} />
+      {value ? <Form key={saves} project={project} may={value} saved={() => count(saves + 1)} />
         : refusal ? <p className="note"><Inert text={refusal.message} /></p>
         : <p className="text-muted-foreground" role="status">Asking GitHub who can read it there. Nothing is sent.</p>}
     </div>
   );
 }
 
-function Form({ project, may }: { project: Project; may: MayCreate }) {
+/** The choice of the owner, as the Host offers it. What they fixed at the kind leaves only one of two. */
+const fitting = (choices: CreateChoice[], one: Chosen) => {
+  const all = choices.filter(({ who }) => who === one.who);
+  return all.find(({ draft, words }) => draft === one.draft && words === one.words) ?? all.find(({ words }) => words === one.words) ?? all[0];
+};
+
+function Form({ project, may, saved: done }: { project: Project; may: MayCreate; saved: () => void }) {
   const key = `may open ${project.id}`;
   const [draft, choose] = useDraft<Chosen>(key);
   const change = useChange();
   const { now, choices, why } = may;
   const saved: Chosen = now ? { who: now.who, draft: now.draft, words: now.words } : ME;
   const next = draft ?? saved;
-  const fitting = (one: Chosen) => choices.find(({ who, draft, words }) => who === one.who && draft === one.draft && words === one.words)
-    // What the owner fixed at the kind leaves only one of the two.
-    ?? choices.find(({ who, words }) => who === one.who && words === one.words) ?? choices.find(({ who }) => who === one.who);
-  const wanted = next.who === "owner" ? undefined : fitting(next);
-  const shown = useShown({ number: may.number, says: wanted?.says }, { number: "who may open one", says: "what this allows" });
+  const wanted = next.who === "owner" ? undefined : fitting(choices, next);
+  const shown = useShown({ number: may.number, choices }, { number: "who may open one", choices: "what this allows" });
   const pick = ({ who, draft, words }: Chosen) => choose({ who, draft, words });
   const whos = (["owner", "lead", "worker", "by_itself"] as const).filter((who) => who === "owner" || choices.some((one) => one.who === who));
   const can = (part: "draft" | "words") => new Set(choices.filter((one) => one.who === next.who).map((one) => one[part])).size > 1;
@@ -49,7 +55,7 @@ function Form({ project, may }: { project: Project; may: MayCreate }) {
   // The right can be about something else than the page would say now. Then the same choice is a new yes.
   const again = !differs && now?.rests !== undefined && wanted !== undefined && wanted.says !== now.says;
   const save = (body: Omit<SetMayCreate, "requestId">, say: string) =>
-    void change.send<MayCreate, SetMayCreate>(`${paths.project(project.id)}/may-create`, body, { say, shows: paths.read.mayCreate(project.id), sent: key, focus: "may-open", done: () => choose(undefined) });
+    void change.send<MayCreate, SetMayCreate>(`${paths.project(project.id)}/may-create`, body, { say, shows: paths.read.mayCreate(project.id), sent: key, focus: "may-open", done: () => { choose(undefined); done(); } });
   return (
     <>
       {now && (
@@ -75,9 +81,11 @@ function Form({ project, may }: { project: Project; may: MayCreate }) {
       )}
       {wanted && (differs || again) && <p className="note" aria-label="What you allow"><Inert text={wanted.says} /></p>}
       {(differs || again) && (
-        <Act change={change} shown={shown} look="go" late="Still asking GitHub…" onAct={(was) => (wanted && was.says !== undefined
-          ? save({ number: was.number, who: wanted.who, draft: wanted.draft, words: wanted.words, says: was.says }, "It counts from now on")
-          : save({ number: was.number }, "Only you open one now"))}>{wanted ? "Allow this" : "Only I open them"}</Act>
+        <Act change={change} shown={shown} look="go" late="Still asking GitHub…" onAct={(was) => {
+          const one = next.who === "owner" ? undefined : fitting(was.choices, next);
+          if (one) save({ number: was.number, ...one }, "It counts from now on");
+          else save({ number: was.number }, "Only you open one now");
+        }}>{wanted ? "Allow this" : "Only I open them"}</Act>
       )}
       {!differs && now && choices.length === 0 && <Act change={change} shown={shown} onAct={(was) => save({ number: was.number }, "Only you open one now")}>Take it back</Act>}
     </>

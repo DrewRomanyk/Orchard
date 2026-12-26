@@ -1140,7 +1140,7 @@ export class Mock {
   #mayCreate(id: string): T.MayCreate {
     const { upstream, lead } = this.project(id);
     const now = this.#rights.get(id);
-    const have = { number: now?.number ?? 0, ...(now && { now }) };
+    const have: Pick<T.MayCreate, "number" | "now"> = { number: now?.number ?? 0, ...(now && { now }) };
     if (!upstream) return { ...have, choices: [], why: "This project has no place on GitHub yet. Name one in its settings." };
     const by = this.artifacts.becomes(upstream, id, "");
     if (!by?.opens) return { ...have, choices: [], why: "No kind of artifact opens pull requests here. Only one that you agreed to can do it without your tap." };
@@ -1148,7 +1148,9 @@ export class Mock {
     const says = (one: keyof typeof who, draft: boolean, words: boolean) =>
       `${who[one]} without asking you, once you accepted every result of the task yourself and all checks passed. It goes to ${upstream.host}/${upstream.repository} for ${upstream.branch}. It is private. The author is Drew <drew@example.com>. ${draft ? "It is a draft" : words ? "It is no draft, unless the agent wants one" : "It is no draft"}. ${words ? "Its title and text can be words of the agent that you did not read" : "Its title and text are Orchard’s own: the task, its phases and the checks"}.${by.byItself.length ? ` Once it is open, “${by.byItself[0]}” can happen by itself, as you chose it.` : ""} Everything else waits for you.`;
     const all = (["lead", "worker", "by_itself"] as const).filter((one) => one !== "lead" || lead !== undefined);
-    return { ...have, choices: all.flatMap((one) => [true, false].flatMap((draft) => [false, true].map((words) => ({ who: one, draft, words, says: says(one, draft, words) })))) };
+    const choices = all.flatMap((one) => [true, false].flatMap((draft) => [false, true].map((words) => ({ who: one, draft, words, says: says(one, draft, words) }))));
+    if (now && !choices.some((one) => one.says === now.says)) have.now = { ...now, rests: "It is different there since you allowed this." };
+    return { ...have, choices };
   }
 
   #setMayCreate(id: string, { number, who, draft, words, says }: T.SetMayCreate): void {
