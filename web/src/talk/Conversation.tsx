@@ -38,6 +38,7 @@ export interface Partner {
 export const logOf = (path: Read<LogLine[]>, run: Run) => `${path} ${run.generation}`;
 
 const NOTHING: LogLine[] = [];
+const SILENT: Line[] = [];
 /** So many lines are read without a tap. */
 const BY_ITSELF = 5000;
 
@@ -62,13 +63,27 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   return { all, begins: begins || path === undefined, older };
 }
 
-/** `foot` is where the owner writes. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
-export function Conversation({ to, talk = [], accounts, project, opened = false, fromTop = opened, foot }: {
-  to: Partner; talk?: Line[] | undefined; accounts: Account[] | undefined; project?: string | undefined; opened?: boolean; fromTop?: boolean; foot?: ReactNode;
-}) {
+interface Shows {
+  to: Partner;
+  talk?: Line[] | undefined;
+  accounts: Account[] | undefined;
+  project?: string | undefined;
+  /** Shows at once what the newest run did. */
+  opened?: boolean;
+  /** Begins there and not at the end. */
+  fromTop?: boolean;
+  /** Where the owner writes. */
+  foot?: ReactNode;
+}
+
+export function Conversation(props: Shows) {
+  const loaded = useRead(props.to.log);
+  return loaded.value || loaded.refusal ? <All {...props} loaded={loaded} /> : <p className="quiet" aria-busy="true">Loading what was said…</p>;
+}
+
+function All({ to, talk = SILENT, accounts, project, opened = false, fromTop = opened, foot, loaded }: Shows & { loaded: ReturnType<typeof useRead<LogLine[]>> }) {
   const host = useHost();
   const { log, run, atWork } = to;
-  const loaded = useRead(log);
   // Without its log there is still the talk.
   const lines = loaded.value ?? NOTHING;
   const said = useHistory(to.talk, talk);
@@ -94,7 +109,6 @@ export function Conversation({ to, talk = [], accounts, project, opened = false,
     ]);
     return !done.includes(false) || done.includes(true);
   };
-  if (!loaded.value && !loaded.refusal) return <p className="quiet" aria-busy="true">Loading what was said…</p>;
   const ready = loaded.value !== undefined && !loaded.behind;
   return (
     <>

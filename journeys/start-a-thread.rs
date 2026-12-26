@@ -962,7 +962,10 @@ fn what_an_agent_did_is_kept_as_steps() {
     assert_eq!(states("t3"), ["running", "running", "done"], "behind it");
     assert_eq!(states("t7"), ["running", "failed"]);
     assert_eq!(of("t4")[0]["step"]["within"], "t2");
-    assert_eq!(of("t6")[0]["step"]["edits"][0]["was"], "export const rows = () => read();");
+    assert_eq!(
+        of("t6")[0]["step"]["edits"][0]["was"],
+        "export const rows = () => read();"
+    );
     assert!(lines.iter().all(|line| line["run"] == 1));
     let goes_on = |line: &&Value| line["goesOn"] == true;
     assert!(lines.iter().any(|line| goes_on(&line)), "words in parts");
@@ -971,13 +974,18 @@ fn what_an_agent_did_is_kept_as_steps() {
     let [line] = of("x")[..] else {
         panic!("{lines:#?}")
     };
-    assert_eq!((&line["step"]["more"], &line["step"]["got"]), (&json!(true), &Value::Null));
+    assert_eq!(
+        (&line["step"]["more"], &line["step"]["got"]),
+        (&json!(true), &Value::Null)
+    );
     let whole = |thread: &Value, n: &Value| orchard.try_get(&at(thread, &format!("/log/{n}")));
     let (status, step) = whole(&thread, &line["n"]).unwrap();
     assert_eq!((status, text(&step["got"])), (200, &*out));
     // Of another thread nobody gets it, and a line without a step has none.
     let other = started(&orchard, "Something else");
     assert_eq!(whole(&other, &line["n"]).unwrap().0, 404);
-    let words = lines.iter().find(|line| line["kind"] == "said" && line.get("step").is_none());
+    let words = lines
+        .iter()
+        .find(|line| line["kind"] == "said" && line.get("step").is_none());
     assert_eq!(whole(&thread, &words.unwrap()["n"]).unwrap().0, 404);
 }

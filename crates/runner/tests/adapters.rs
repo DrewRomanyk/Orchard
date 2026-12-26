@@ -1228,7 +1228,13 @@ fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
 fn told(tool: &dyn Adapter, sample: &str) -> Vec<String> {
     let (lines, ending) = all_lines(tool, sample);
     assert_eq!(ending, Ending::Finished);
-    let line = |LogLine { kind, text, step, path, .. }: LogLine| {
+    let line = |LogLine {
+                    kind,
+                    text,
+                    step,
+                    path,
+                    ..
+                }: LogLine| {
         let step = step.map_or(String::new(), |s| format!(" {:?} {:?}", s.does, s.state));
         let path = path.map_or(String::new(), |path| format!(" {path}"));
         format!("{kind:?}{step}: {text}{path}")
@@ -1354,7 +1360,9 @@ fn what_claude_code_does_beside_its_words() {
     let states = ["Running", "Running", "Done"];
     assert_eq!(
         load,
-        states.map(|state| format!("Ran Command {state}: npm run load -- --watch")).each_ref()
+        states
+            .map(|state| format!("Ran Command {state}: npm run load -- --watch"))
+            .each_ref()
     );
     assert_eq!(of("t3")["background"], true);
     assert_eq!(of("t4")["within"], "t2");
@@ -1380,9 +1388,8 @@ fn what_codex_does_beside_its_words() {
     let codex = Codex::installed("");
     const SAMPLE: &str = "codex-steps.documentation.jsonl";
     let lines = told(&codex, SAMPLE);
-    let helper = |state: &str| {
-        format!("Ran Helper {state}: Look for every place that uses the cache.")
-    };
+    let helper =
+        |state: &str| format!("Ran Helper {state}: Look for every place that uses the cache.");
     assert!(lines.contains(&helper("Running")) && lines.contains(&helper("Done")));
     assert!(lines.iter().any(|line| line.starts_with("Ran Search Done")));
     let of = |id: &str| whole_step(&codex, SAMPLE, id);

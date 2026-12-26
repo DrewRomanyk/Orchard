@@ -760,7 +760,11 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
         assert_eq!(kinds, [LogKind::Orchard, LogKind::Room]);
         // The earlier lines have no step, and a new one keeps its long texts apart.
-        assert!(lines.iter().all(|line| line.step.is_none() && !line.goes_on));
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.step.is_none() && !line.goes_on)
+        );
         let [short, whole] = [r#"{"id":"a"}"#, r#"{"id":"a","got":"long"}"#];
         let ran = NewLine {
             step: Some(short.into()),
