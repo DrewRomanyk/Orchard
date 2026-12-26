@@ -64,3 +64,10 @@ test("the mock makes every task of the list with its flag", async () => {
   assert.equal(error, undefined, says);
   assert.deepEqual(made.map((id) => mock.task(id).plan.flag), [undefined, undefined, "export"]);
 });
+
+test("the owner can choose an account of a plugin for a task of the list, as in the Host", async () => {
+  const { mock, error, says, made } = await tap((mock) => Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { plugin: "t3-code" }));
+  assert.equal(error, undefined, says);
+  assert.equal(made.length, 3);
+  assert.ok(made.some((id) => mock.task(id).startsItself?.accountId === "acc-codex"));
+});

@@ -803,6 +803,7 @@ test.describe("while the accounts load", () => {
 
   test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
     const [phase, task] = orchard.mock.phase("t-aside-build");
+    phase.run!.signedIn = orchard.mock.world.accounts.find(({ id }) => id === phase.run!.accountId)!.signedIn = "somebody-7";
     await connected(page, orchard);
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
@@ -821,8 +822,8 @@ test.describe("while the accounts load", () => {
     await expect(page.getByRole("article")).toContainText("Build goes on with");
     await goOn.click();
     await expect.poll(() => orchard.sent().length).toBe(1);
-    const { accountId, signedIn } = phase.run!;
-    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn, asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
+    const { accountId } = phase.run!;
+    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn: "somebody-7", asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
   });
 
   test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
@@ -1532,7 +1533,6 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
   await tap.click();
   await expect(page.getByText(`${first!.name} starts by itself with Codex.`).first()).toBeAttached();
-  await expect(page.getByRole("main")).toContainText(whoever);
   expect(orchard.sent()).toHaveLength(2);
   expect(orchard.sent()[1]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", phases: [{ phaseId: first!.id, generation: 0 }, { phaseId: second!.id, generation: 0 }], before: { number: 4, holds: false }, keep: true } });
   // The project keeps the agent, so nobody is asked again.

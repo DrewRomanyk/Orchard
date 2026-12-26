@@ -209,7 +209,7 @@ impl Desk {
                 signed_in,
                 before,
                 asks: &orchard_store::Asks::NOTHING,
-                pause: PauseShown::default(),
+                pause: self.sees(task).await?,
                 keep: false,
             },
             publication: 1,

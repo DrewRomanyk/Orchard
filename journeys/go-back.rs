@@ -227,7 +227,7 @@ fn after_going_back_and_updating_again_an_open_question_waits_for_the_owner() {
         orchard.tap(&path, &body);
         let ended = |phase: &Value| phase["goesOn"]["holds"] == false;
         let shown = orchard.until(&task, PART, ended);
-        assert_eq!(open_question(&shown)["state"], "answered");
+        assert_eq!(shown["requests"][0]["state"], "answered");
         std::thread::sleep(std::time::Duration::from_millis(600));
         let shown = orchard.task(&task);
         assert_eq!(phase(&shown, PART)["run"]["generation"], 1);

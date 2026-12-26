@@ -1298,6 +1298,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .await?;
     check("start", first == Tapped::Refused(NO)).await?;
     let said = store
+        .start_and_keep(tap(), &of_half, "base", &[], &[], order)
+        .await?;
+    check("start_and_keep", said == Tapped::Refused(NO)).await?;
+    let said = store
         .start_approved("home", &of_asks, "base", order, None)
         .await?;
     let no = Refusal::Handoff(Blocked::AskOwner);
