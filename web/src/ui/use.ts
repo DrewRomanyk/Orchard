@@ -327,3 +327,13 @@ export function useWide(query = "(min-width: 1000px)"): boolean {
     () => true,
   );
 }
+
+/** The time, once a minute. */
+export function useMinute(): number {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}

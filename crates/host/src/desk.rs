@@ -53,6 +53,8 @@ desk! {
     /// with the current state. The Host does not remember them.
     trait OwnerDesk {
         inbox() -> Inbox;
+        sort_inbox(owner: &str, sort: SortInbox) -> Inbox;
+        look_at_answers(owner: &str, looked: LookedAt) -> Inbox;
         /// The file of the panel at this address, as `PanelAt` has it. It is not closed yet.
         panel(address: &str) -> String;
         /// Sorts of artifacts, each from one folder. This runs nothing.
@@ -249,6 +251,9 @@ desk! {
         complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
         open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
         move_task(owner: &str, task: &str, to: MoveTask) -> Task;
+        set_project_priority(owner: &str, project: &str, set: SetPriority) -> Project;
+        set_initiative_priority(owner: &str, initiative: &str, set: SetPriority) -> Initiative;
+        set_task_priority(owner: &str, task: &str, set: SetPriority) -> Task;
         set_plan(owner: &str, task: &str, plan: SetPlan) -> Task;
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
@@ -877,7 +882,7 @@ told! {
 
     /// What needs the owner in every project, and how each one stands.
     struct NeedsMe {
-        /// In the order of the page: a question or a result first, because it holds up work.
+        /// In the order of the page, which the owner chose. At first that is what holds up more tasks.
         needs_you: Vec<Need>,
         #[serde(skip_serializing_if = "is_zero")]
         left_out: i64,
@@ -1220,6 +1225,7 @@ taken! {
         initiative: Option<Id>,
         flag: Option<String>,
         thread: Option<Id>,
+        priority: Option<Priority>,
         waits: Vec<ProposedWait>,
         design: ProposedDesign,
         starts: Option<ProposedStarts>,
