@@ -12,6 +12,8 @@ use orchard_store::{
     self as store, AccountView, ByItself, Order, Tap, TaskView, ToContinue, ToStart,
 };
 
+use tokio::time::Instant;
+
 use super::{
     Orchard, Reply, SPACE,
     asks::For,
@@ -19,20 +21,29 @@ use super::{
     first::StartedBy,
     lock,
     owner::{outdated, refused},
+    show,
 };
 use crate::types::*;
 
 /// A limit or a repository that comes back tells nobody.
 const AGAIN: Duration = Duration::from_secs(60);
 
+/// Orchard needs a moment after each worker, and nobody has to hear of that.
+const SETTLES: Duration = Duration::from_secs(15);
+
 impl Orchard {
     pub(super) async fn start_what_is_approved(self) {
         let mut closing = self.closing.subscribe();
         loop {
             self.start_approved().await;
+            let settles = |since: &Instant| since.elapsed() < SETTLES;
+            let again = match lock(&self.unconfirmed).values().any(settles) {
+                true => SETTLES,
+                false => AGAIN,
+            };
             tokio::select! {
                 () = self.maybe_free.notified() => {}
-                () = tokio::time::sleep(AGAIN) => {}
+                () = tokio::time::sleep(again) => {}
                 _ = closing.wait_for(|closing| *closing) => return,
             }
         }
@@ -47,6 +58,7 @@ impl Orchard {
             Ok(awaited) => awaited,
             Err(error) => return eprintln!("What may go on by itself is not known: {error}"),
         };
+        lock(&self.unconfirmed).retain(|phase, _| found.iter().any(|one| one.phase == *phase));
         let stuck = Arc::new(Mutex::new(BTreeMap::new()));
         // Side by side, so that one slow repository holds up no other task.
         let starts = found.into_iter().map(|one| {
@@ -91,7 +103,11 @@ impl Orchard {
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
         let account = self.account(&one.account).await?;
         may_use(one, &account)?;
-        let (view, _) = self.phase_in_task(&one.phase).await?;
+        let (view, position) = self.phase_in_task(&one.phase).await?;
+        // Before the tool, so that it is not asked for nothing again and again.
+        if !self.has_settled(&one.phase, view.phases[position].blocked)? {
+            return Ok(());
+        }
         self.may_go_on(&view, &one.account)?;
         if one.follows > 0 {
             return self.follow_one(one, &account).await;
@@ -119,6 +135,21 @@ impl Orchard {
             )
         };
         self.hand_to(one, &ready.base, order).await
+    }
+
+    /// False while Orchard still cleans up after the last worker. If that takes long, it is an error with
+    /// the reason, because then only the owner can end it.
+    fn has_settled(&self, phase: &str, blocked: Option<Blocked>) -> Reply<bool> {
+        let mut waits = lock(&self.unconfirmed);
+        let Some(why) = blocked else {
+            waits.remove(phase);
+            return Ok(true);
+        };
+        let since = *waits.entry(phase.to_owned()).or_insert_with(Instant::now);
+        match since.elapsed() < SETTLES {
+            true => Ok(false),
+            false => Err(Refusal::new(Problem::Blocked, show::blocked(why))),
+        }
     }
 
     /// The same for a phase that had a worker. It goes on from its save, on what the owner chose.
@@ -165,8 +196,8 @@ impl Orchard {
         let handed = (self.store).start_approved(SPACE, &one.phase, base, order, who.as_deref());
         let handed = match handed.await? {
             Ok(handed) => handed,
-            // The owner paused the project since this was found, or Orchard still cleans up after the
-            // last worker. It waits, and nothing is wrong.
+            // The owner paused the project since this was found, or a worker ended a moment ago. It
+            // waits, and the next look says if that takes long.
             Err(store::Refusal::Handoff(
                 Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
             )) => return Ok(()),

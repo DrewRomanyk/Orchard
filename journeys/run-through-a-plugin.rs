@@ -933,6 +933,62 @@ fn the_brief_of_a_run_through_a_plugin_says_where_the_programs_are() {
     shop.host.stop();
 }
 
+/// The worker asked and its thread is closed, but nobody can prove its end. The answer waits for that,
+/// and only the owner can end the wait.
+#[test]
+fn an_answer_says_that_it_waits_for_an_end_that_nobody_confirmed() {
+    let mut shop = Workshop::new("no", ASKS);
+    shop.host.stop();
+    shop.host = Orchard::start_as(&shop.place, REAL_LIMITS);
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.begin_in(&project);
+    let asks = shop.host.until_status(&task, "Implement", "asks");
+    shop.until_said(&task, "You can accept that once for its account");
+    let works = WORKS.replace(
+        "call finish_phase",
+        "call take_messages {}\ncall finish_phase",
+    );
+    shop.place.script("implement", &works);
+    let (path, mut body) = answer_and_go_on(&asks);
+    body["continues"]["signedIn"] = shop.host.signed_in(&shop.account);
+    let shown = shop.host.tap(&path, &body);
+    let stuck = |task: &Value| phase(task, "Implement")["goesOn"]["stuck"].clone();
+    assert_eq!(stuck(&shown), Value::Null, "Orchard may only need a moment");
+
+    let began = Instant::now();
+    while stuck(&shop.host.task(&task)).is_null() {
+        assert!(began.elapsed().as_secs() < 40, "it waits without a word");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let shown = shop.host.task(&task);
+    let why = stuck(&shown);
+    assert!(text(&why).contains("not confirmed yet"), "{why}");
+    let inbox = shop.host.get("/api/inbox")["items"].clone();
+    let mut inbox = inbox.as_array().unwrap().iter();
+    let row = inbox.find(|item| item["taskId"] == task).unwrap();
+    assert_eq!(
+        (&row["section"], &row["detail"]),
+        (&json!("needs_you"), &why)
+    );
+    // Every change lets Orchard try again. The tool can do nothing about it, so it hears of none.
+    shop.calls();
+    for _ in 0..4 {
+        shop.host.add_task(&project, "Something else");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let calls = shop.calls();
+    let asked = calls.iter().filter(|call| *call == "describe").count();
+    assert!(asked < 2, "{calls:?}");
+    assert_eq!(shop.starts(), 1);
+
+    shop.accept_risk(true);
+    let shown = shop.host.until_status(&task, "Implement", "result");
+    assert_eq!(phase(&shown, "Implement")["run"]["generation"], 2);
+    shop.host.stop();
+}
+
 /// As with T3 Code: its thread is closed, and nobody can prove that nothing got away.
 #[test]
 fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
