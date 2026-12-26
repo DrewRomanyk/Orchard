@@ -329,8 +329,13 @@ mod tests {
                     "{name}"
                 );
             }
-            // Orchard refuses it otherwise, and the demo would never be ready.
-            let mut clear = text.lines().filter(|line| line.contains("\"review\": \"clear\""));
+            // Orchard refuses both, and then the demo is never ready: gaps in a clear review, and a list of
+            // findings where no pull request is reviewed.
+            let own = !name.starts_with("agents/review-");
+            assert!(!(own && text.contains("\"findings\": [")), "{name}");
+            let mut clear = text
+                .lines()
+                .filter(|line| line.contains("\"review\": \"clear\""));
             assert!(clear.all(|line| line.contains("\"gaps\": []")), "{name}");
             for patch in text.lines().filter_map(|line| line.strip_prefix("apply ")) {
                 for one in patch.split(' ') {

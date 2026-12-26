@@ -312,15 +312,17 @@ impl Visitor {
         for project in projects.values() {
             self.set_lead(project).await?;
         }
-        let tasks = all.iter().map(async |(task, told)| {
-            for link in &told.links {
-                self.link(task, link).await?;
-            }
-            self.bring(task, told, told.to).await?;
+        let bring = async |task: &Task, told: &ToDo| {
+            let links = told.links.iter().map(|link| self.link(task, link));
+            tokio::try_join!(try_join_all(links), self.bring(task, told, told.to))?;
             match &told.ask {
                 Some(text) => self.ask_lead(&task.summary.project_id, text).await,
                 None => Ok(()),
             }
+        };
+        let tasks = all.iter().map(async |(task, told)| {
+            let done = bring(task, told).await;
+            done.map_err(|why| Refusal::new(why.error, format!("{}: {}", told.title, why.message)))
         });
         let questions = story.asked.iter();
         let questions = questions.map(|one| self.ask_lead(&projects[&*one.project], &one.text));
@@ -576,8 +578,20 @@ impl Visitor {
             pace: None,
             asks: None,
         };
-        self.orchard.start(&self.owner, &phase.id, start).await?;
-        Ok(())
+        let begin = async || {
+            self.orchard
+                .start(&self.owner, &phase.id, start.clone())
+                .await
+        };
+        let mut begun = begin().await;
+        // A busy computer can be too slow for the look at what is merged, and Orchard says to try again.
+        for _ in 0..5 {
+            match begun {
+                Err(refusal) if refusal.error == Problem::Blocked => begun = begin().await,
+                _ => break,
+            }
+        }
+        begun.map(drop)
     }
 
     /// The next worker takes the Lead's answer.
@@ -660,13 +674,14 @@ impl Visitor {
         let (Some(merge), Some(version)) = (merge, now.summary.version) else {
             return Err(Refusal::new(Problem::Failed, "Nobody can merge it."));
         };
+        let text = |name: &str, value: &str| InputValue {
+            name: name.into(),
+            value: Scalar::Text(value.into()),
+        };
         let act = ActOnArtifact {
             request_id: Self::tap(),
             action: merge.name.clone(),
-            input: vec![InputValue {
-                name: "method".into(),
-                value: Scalar::Text("squash".into()),
-            }],
+            input: vec![text("method", "squash"), text("base", "main")],
             version,
             reading: now.summary.reading,
             shown: merge.shown.clone(),
