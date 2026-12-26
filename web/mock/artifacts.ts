@@ -175,6 +175,7 @@ export class Artifacts {
   readonly #projectOf: (task: string) => string;
   /** For what would happen at a task. */
   titleOf: (task: string) => string = (task) => task;
+  isOver: (task: string) => boolean = () => false;
 
   constructor(refuse: Refuse, tell: (change: { tasks: string[]; projects: string[]; artifacts: string[] }) => void, projectOf: (task: string) => string) {
     this.#refuse = refuse;
@@ -231,7 +232,9 @@ export class Artifacts {
       const fresh = one.news.filter(({ id, actionId }) => actionId === undefined && !this.settled.has(`${link.id} ${id}`) && id > one.over).reverse();
       const kind = this.kind(one.kindId);
       const passes = (news: T.ArtifactNews) => !news.entry || kind.everyone || kind.people.some(({ id }) => id === news.entry!.byId) || this.settled.has(`${link.id} sent ${news.id}`);
-      return { linkId: link.id, artifact: this.#summary(one), held: fresh.filter((news) => !passes(news)), waiting: fresh.filter(passes), asksAgain: false };
+      // Once the task is over, only what failed still needs a person.
+      const asks = (news: T.ArtifactNews) => (this.isOver(taskId) ? news.event === "request.failed" : !passes(news));
+      return { linkId: link.id, artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
     }));
   }
   /** News that nobody needs any more, or that the owner sent. */

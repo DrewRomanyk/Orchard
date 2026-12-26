@@ -87,13 +87,13 @@ export function Decide({ next, above, here = false, children }: { next?: ReactNo
   );
 }
 
-/** Other ways to do what the filled button does. They change what that button says, and only it does something. */
-export function Ways<T extends string>({ of, value, onValue, children }: { of: Record<T, string>; value: T; onValue: (value: T) => void; children: ReactNode }) {
+/** Other ways to do what this button does, which is `plain` if it is not the filled one. They change what it says, and only it does something. */
+export function Ways<T extends string>({ of, value, onValue, plain = false, children }: { of: Record<T, string>; value: T; onValue: (value: T) => void; plain?: boolean; children: ReactNode }) {
   return (
     <div data-ways="" className="flex min-w-0 items-end gap-px @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
       {children}
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none [.act:has(>button[aria-disabled=true])+&]:border [.act:has(>button[aria-disabled=true])+&]:border-dashed [.act:has(>button[aria-disabled=true])+&]:border-input [.act:has(>button[aria-disabled=true])+&]:bg-transparent [.act:has(>button[aria-disabled=true])+&]:text-muted-foreground @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
+        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: plain ? "outline" : "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none [.act:has(>button[aria-disabled=true])+&]:border [.act:has(>button[aria-disabled=true])+&]:border-dashed [.act:has(>button[aria-disabled=true])+&]:border-input [.act:has(>button[aria-disabled=true])+&]:bg-transparent [.act:has(>button[aria-disabled=true])+&]:text-muted-foreground @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top">
           <DropdownMenuRadioGroup value={value} onValueChange={(next) => onValue(next as T)}>
             {(Object.entries(of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name}>{says}</DropdownMenuRadioItem>)}

@@ -18,8 +18,8 @@ for (const which of ["first", "second"]) {
     await main.getByRole("link", { name: "Result:" }).click();
     await page.getByRole("link", { name: "Open the whole task" }).click();
     // One check of the demo fails on purpose, so the page asks again.
-    await dock(page).getByRole("button", { name: "Accept…" }).click();
-    await dock(page).getByRole("button", { name: "Accept despite the checks" }).click();
+    await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
+    await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
     await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, done$/);
     await expect.poll(branches).toContainEqual(expect.stringMatching(/^orchard\/.*show-free-places-before-signing-in-implement$/));
 

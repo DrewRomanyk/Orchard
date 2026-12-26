@@ -216,7 +216,7 @@ function Starting({ line, group, accounts, starter, disabled, choose }: {
   return (
     <div ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2">
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
-        <Changeable open={open} setOpen={setOpen} choices={() => (
+        <Changeable changes={`the agent of “${line.title}”`} open={open} setOpen={setOpen} choices={() => (
           <Agents group={`starter ${group}`} accounts={accounts} chosen={starter ?? undefined} whyNot={whyNotItself} pick={choose} disabled={disabled} mark={{ id: starts.accountId, says: "The Lead suggests this" }}>
             <Choice group={`starter ${group}`} checked={starter === null} disabled={disabled} onChoose={() => choose(null)} title="Ask me first">You start each phase with a tap.</Choice>
           </Agents>
@@ -301,7 +301,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             <p><b>This starts {agents === 1 ? "an agent" : `${agents} agents`} on <Inert text={account.name} /> without another tap.</b></p>
             {account.kind === "stand_in" ? <p className="text-muted-foreground"><AgentWords account={account} />.</p> : (
-              <Changeable open={changing === id} setOpen={(open) => setChanging(open ? id : undefined)} choices={() => <PickAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />}>
+              <Changeable changes={`what ${account.name} is asked for`} open={changing === id} setOpen={(open) => setChanging(open ? id : undefined)} choices={() => <PickAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />}>
                 <AgentWords account={account} asks={choosing.of(id).asks} />
               </Changeable>
             )}
