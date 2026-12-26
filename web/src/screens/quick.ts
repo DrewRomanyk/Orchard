@@ -5,12 +5,14 @@ import { olderOf } from "./facts.ts";
 
 /** A label that fits on a button. */
 const SHORT = 28;
+/** What the Lead says about a question that it passes up. The row shows all of it. */
+const NOTE = 120;
 
 /** All that the owner has to know is in the question itself, and one of at most three short answers fits. */
 export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design">): boolean {
   const { options, state, with: who, original, requestedScope, leadNote, publication } = request;
   return state === "open" && who === "owner" && task.stage !== "dropped" && task.design.publication?.number === publication
-    && original === undefined && requestedScope === undefined && leadNote === undefined
+    && original === undefined && requestedScope === undefined && (leadNote?.length ?? 0) <= NOTE
     && options.length > 0 && options.length <= 3 && options.every(({ label }) => label.length <= SHORT);
 }
 

@@ -1391,14 +1391,16 @@ test("not now and Back return to the same row and position", async ({ page, orch
   for (const leave of ["not now", "back"]) {
     const row = page.getByRole("link", { name: "Question: Say when a council is worth it" });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    const before = await page.evaluate(() => scrollY);
+    // The list is narrower beside the panel, so what counts is where the row stands and not how far the page has scrolled.
+    const at = () => row.evaluate((el) => el.getBoundingClientRect().y);
+    const before = await at();
     await row.click();
     const card = page.getByRole("article", { name: /Is a change/ });
     await expect(card).toBeVisible();
     if (leave === "back") await page.goBack();
     else await card.getByRole("link", { name: "Not now" }).click();
     await expect(row).toBeFocused();
-    expect(Math.abs((await page.evaluate(() => scrollY)) - before), leave).toBeLessThan(3);
+    expect(Math.abs((await at()) - before), leave).toBeLessThan(3);
   }
 });
 

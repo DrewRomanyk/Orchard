@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, sidebar, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const needs = (page: Page) => page.getByRole("table", { name: "Needs you" });
@@ -120,13 +120,13 @@ test("a list that approves no design is accepted in its row", async ({ page, orc
 
 test("one opens a decision beside the list, takes it, and J leads to the next one", async ({ page, orchard }) => {
   await orchard.open();
-  const all = await needs(page).getByRole("row").count();
+  await needsYou(page, 8);
   await row(page, "Refuse late saves").getByRole("link").click();
   await expect(page).toHaveURL(/#\/(home)?\?panel=phase\.t-late\.t-late-build/);
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   await expect(panel.getByRole("heading", { name: "Refuse late saves from a stopped worker" })).toBeVisible();
   const next = panel.getByRole("button", { name: /^Next decision/ });
-  await expect(next).toHaveText(new RegExp(`^\\d / ${all}$`));
+  await expect(next).toHaveText(/^\d \/ 8$/);
   await audit(page);
   await panel.getByRole("button", { name: /^Send back/ }).click();
   await panel.getByLabel("What should change?").fill("Also say it in the log. J stands in here too.");
