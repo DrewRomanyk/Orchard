@@ -230,7 +230,10 @@ impl Orchard {
             Ok::<_, Refusal>(())
         };
         if let Err(why) = removed.await {
-            eprintln!("Some folders of a deleted project are still there: {}", why.message);
+            eprintln!(
+                "Some folders of a deleted project are still there: {}",
+                why.message
+            );
         }
     }
 

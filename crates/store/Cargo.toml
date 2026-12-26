@@ -86,3 +86,7 @@ path = "../../journeys/archive-a-project.rs"
 [[test]]
 name = "talk-in-a-thread"
 path = "../../journeys/talk-in-a-thread.rs"
+
+[[test]]
+name = "a-right-to-open"
+path = "../../journeys/a-right-to-open.rs"

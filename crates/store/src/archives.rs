@@ -324,10 +324,11 @@ impl Store {
 }
 
 pub(crate) async fn ids(tx: &mut SqliteConnection, space: &str) -> Result<BTreeSet<String>> {
-    let all: Vec<String> = sqlx::query_scalar("SELECT project FROM archived_projects WHERE space=?")
-        .bind(space)
-        .fetch_all(tx)
-        .await?;
+    let all: Vec<String> =
+        sqlx::query_scalar("SELECT project FROM archived_projects WHERE space=?")
+            .bind(space)
+            .fetch_all(tx)
+            .await?;
     Ok(all.into_iter().collect())
 }
 
@@ -428,6 +429,11 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
                 (SELECT seq FROM deliveries WHERE space=?1) AND seq IN ",
             &events,
         ),
+        // What Orchard itself told a worker or a Lead names its task, phase, question or result here.
+        (
+            "DELETE FROM events WHERE space=? AND connection IS NULL AND artifact IN ",
+            &ids,
+        ),
         (
             "DELETE FROM news WHERE space=? AND seq NOT IN (SELECT seq FROM lead_news) AND seq IN ",
             &news,
@@ -439,7 +445,10 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             &news,
         ),
         // The ID stays, so that a late tap is no new one.
-        ("UPDATE commands SET what='' WHERE space=? AND about IN ", &ids),
+        (
+            "UPDATE commands SET what='' WHERE space=? AND about IN ",
+            &ids,
+        ),
     ] {
         sqlx::query(&format!("{statement}(SELECT value FROM json_each(?2))"))
             .bind(space)

@@ -69,7 +69,11 @@ pub fn fits(folder: &Path) -> (Vec<CheckCommand>, Option<HowToTry>) {
     let mut checks: Vec<CheckCommand> = Vec::new();
     let mut add = |name: &str, tool: &str, command: Vec<String>| {
         let taken = checks.iter().any(|check| check.name == name);
-        let name = if taken { format!("{name} of {tool}") } else { name.into() };
+        let name = if taken {
+            format!("{name} of {tool}")
+        } else {
+            name.into()
+        };
         checks.push(CheckCommand {
             name,
             command,
@@ -172,14 +176,26 @@ mod tests {
         let npm = [("package.json", package), ("package-lock.json", "{}")];
         let found = lines(&npm);
         assert_eq!(found.len(), 2, "{found:?}");
-        assert_eq!(found[0], ("Tests".into(), "sh -c npm ci && npm run test".into()));
-        assert_eq!(found[1], ("Types".into(), "sh -c npm ci && npm run typecheck".into()));
+        assert_eq!(
+            found[0],
+            ("Tests".into(), "sh -c npm ci && npm run test".into())
+        );
+        assert_eq!(
+            found[1],
+            ("Types".into(), "sh -c npm ci && npm run typecheck".into())
+        );
         let how = fits(made(&npm).path()).1.unwrap();
         assert!(how.command[2].contains("vite --host 127.0.0.1 --port $PORT"));
 
         let new = r#"{"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}"#;
-        assert_eq!(lines(&[("package.json", new), ("package-lock.json", "{}")]), []);
-        assert_eq!(lines(&[("package.json", "{"), ("package-lock.json", "{}")]), []);
+        assert_eq!(
+            lines(&[("package.json", new), ("package-lock.json", "{}")]),
+            []
+        );
+        assert_eq!(
+            lines(&[("package.json", "{"), ("package-lock.json", "{}")]),
+            []
+        );
     }
 
     #[test]
@@ -196,6 +212,9 @@ mod tests {
             ("Tests of Go", "go test ./..."),
             ("Tests of Python", "uv run --offline --locked pytest"),
         ];
-        assert_eq!(found, expected.map(|(name, line)| (name.into(), line.into())));
+        assert_eq!(
+            found,
+            expected.map(|(name, line)| (name.into(), line.into()))
+        );
     }
 }

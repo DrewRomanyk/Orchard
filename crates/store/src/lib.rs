@@ -1,4 +1,5 @@
 mod action_rules;
+mod archives;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
@@ -26,7 +27,6 @@ mod proposals;
 mod read;
 mod readers;
 mod rebuild;
-mod archives;
 mod requests;
 mod requests_outside;
 mod results;
@@ -40,18 +40,20 @@ mod threads;
 mod values;
 mod waits;
 mod who_accepts;
+mod wishes;
 mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor,
+    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
 };
+pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
-    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
+    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink, NewsWaitView,
     TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifact_moments::{KindProposes, MomentView};
@@ -89,7 +91,6 @@ pub use proposals::{
 };
 pub use read::*;
 pub use readers::ReaderView;
-pub use archives::{OpenPullRequest, ArchivedProject, Archiving, SeenArchiving};
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
@@ -99,7 +100,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
-    Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
+    AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
     SendingView, Stood, There, Unlinked,
 };
 pub use sessions::Role;
@@ -116,6 +117,9 @@ pub use threads::{
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
+};
+pub use wishes::{
+    CreateRule, NewWish, NoView, Old, Stops, ToCreate, WishBy, WishState, WishView, Wished,
 };
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
@@ -191,6 +195,9 @@ const ROOMS: i64 = 34;
 
 /// The version that brought artifacts, in the place of a design that no Host ever used.
 const ARTIFACTS: i64 = 41;
+
+/// The version that brought the right to open something new.
+const CREATING: i64 = 45;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -545,6 +552,22 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1))",
         ),
         ("upstreams", "opens", "TEXT"),
+        ("action_rules", "binds", "TEXT CHECK (json_valid(binds))"),
+        ("sendings", "request_title", "TEXT"),
+        ("sendings", "allowed_by", "INTEGER"),
+        (
+            "sendings",
+            "rule_ended",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1))",
+        ),
+        ("sendings", "wish", "TEXT"),
+        (
+            "sendings",
+            "asked",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1))",
+        ),
+        ("action_rules", "turn", "INTEGER"),
+        ("result_decisions", "turn", "INTEGER"),
         (
             "proposals",
             "message",
@@ -567,6 +590,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 .await?;
             }
         }
+    }
+    if version < CREATING {
+        // An action of a kind can have the name of the right to open something.
+        tx.execute("DROP INDEX IF EXISTS one_action_rule").await?;
     }
     if version < REVIEWS {
         // Since then the start of the work can move, and a review starts at its own commit.

@@ -717,7 +717,9 @@ impl<'a> Look<'a> {
         let missing = self.missing(known);
         let waits = known.waits.iter().map(|(listed, _)| &listed.wait);
         let over = waits.filter(|wait| !missing.iter().any(|(on, ..)| *on == wait.on));
-        BTreeSet::from_iter(over.map(|wait| wait.on.clone())).into_iter().collect()
+        BTreeSet::from_iter(over.map(|wait| wait.on.clone()))
+            .into_iter()
+            .collect()
     }
 
     /// What the owner approved to start by itself, for the next phase that it is about.

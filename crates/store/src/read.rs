@@ -16,7 +16,7 @@ use orchard_core::{
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Named, PluginRun, Steered, Store,
+    Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
     home::{self, Priorities, Step},
@@ -26,7 +26,6 @@ use crate::{
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{budget_named, kind_named},
-    archives,
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, Finding},
     reviews::{ReviewView, review},

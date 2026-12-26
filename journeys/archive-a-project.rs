@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use desk::*;
 use orchard_core::{handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Ending, Finished, Left, NewDraft, NewSending, PauseShown, Progress, Refusal, Archiving, Running,
-    Saving, SeenArchiving, SendingState, Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView,
-    Worker,
+    Archiving, Ending, Finished, Left, NewDraft, NewSending, PauseShown, Progress, Receiver,
+    Refusal, Running, Saving, SeenArchiving, SendingState, Stood, Store, TakingUp, Tap, Tapped,
+    There, UpstreamView, Worker,
 };
 use sqlx::Result;
 
@@ -71,7 +71,9 @@ trait Archives {
 
 impl Archives for Desk {
     async fn card(&self) -> Result<Card> {
-        Ok(Card::of(&self.store.archiving("home", &self.project).await?))
+        Ok(Card::of(
+            &self.store.archiving("home", &self.project).await?,
+        ))
     }
 
     async fn archive_as(&self, tap: Tap<'_>, card: &Card) -> Result<Tapped<Vec<Worker>>> {
@@ -320,8 +322,14 @@ const STILL: &[(&str, &str)] = &[
     ("put_away", "a thread belongs to no project"),
     ("acted_before", "an artifact can belong to several projects"),
     ("begin_action", "an artifact can belong to several projects"),
-    ("settle_action", "an artifact can belong to several projects"),
-    ("decline_action", "an artifact can belong to several projects"),
+    (
+        "settle_action",
+        "an artifact can belong to several projects",
+    ),
+    (
+        "decline_action",
+        "an artifact can belong to several projects",
+    ),
     ("shown_link", "only if there is no such link"),
     ("sort_home", "about Home"),
     ("look_at_answers", "decides nothing"),
@@ -416,10 +424,7 @@ async fn a_card_that_is_out_of_date_archives_nothing() -> Result<()> {
     // The one that waits goes on waiting, says why, and the owner can take the wait away.
     let plan_now = desk.plan(&waiter).await?;
     let says = format!("{:?}", plan_now.waits);
-    assert!(
-        says.contains("“Alarms” is archived."),
-        "{says}"
-    );
+    assert!(says.contains("“Alarms” is archived."), "{says}");
     let free = plan(plan_now.version, &[]);
     done(desk.store.set_plan(tap(), &waiter, free).await?.unwrap());
     // GitHub is asked about the pull request again once the project is back.
@@ -689,6 +694,15 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     desk.accept(&task, 0).await?;
     let asks = desk.ready("Secret question").await?;
     desk.ask(&asks).await?;
+    // What the owner says goes to the worker as a message that knows only the ID of its phase.
+    let phase = desk.phases(&asks).await?[0].0.clone();
+    let receiver = Receiver {
+        generation: 1,
+        working: false,
+        outdates: None,
+    };
+    let note = desk.store.note(tap(), &phase, "Secret words", 1, receiver);
+    done(note.await?);
     let own = desk.project.clone();
     let delete = async |pause: i64, name: &str| {
         let delete = desk.store.delete_project(tap(), &own, pause, name);
@@ -718,15 +732,23 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     done(set.unwrap());
     let waited = Tapped::Refused(Refusal::WaitedFor("Elsewhere".into()));
     assert_eq!(delete(shown.pause, &name).await?, waited);
-    desk.in_project(&other, async |desk| desk.archive().await).await?;
+    desk.in_project(&other, async |desk| desk.archive().await)
+        .await?;
     assert_eq!(delete(shown.pause, &name).await?, waited);
-    desk.in_project(&other, async |desk| desk.bring_back().await).await?;
+    desk.in_project(&other, async |desk| desk.bring_back().await)
+        .await?;
     let version = desk.plan(&there).await?.version;
-    let set = desk.store.set_plan(tap(), &there, plan(version, &[])).await?;
+    let set = desk
+        .store
+        .set_plan(tap(), &there, plan(version, &[]))
+        .await?;
     done(set.unwrap());
 
     done(delete(shown.pause, &name).await?);
-    assert_eq!(delete(shown.pause, &name).await?, Tapped::Refused(Refusal::Missing));
+    assert_eq!(
+        delete(shown.pause, &name).await?,
+        Tapped::Refused(Refusal::Missing)
+    );
     assert_eq!(desk.lists().await?, (1, 0));
     let left = desk.store.deletions("home").await?;
     assert_eq!((&*left[0].0, left[0].1.len()), (&*own, 2));
@@ -741,15 +763,28 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
         .await?;
     assert!(!taps.iter().any(|what| what.contains("Secret")));
     // The other one has everything that it had, apart from what goes up with each change.
-    let moves = ["ids", "clock", "sqlite_sequence", "plans", "pauses", "archives", "workers", "projects"];
+    let moves = [
+        "ids",
+        "clock",
+        "sqlite_sequence",
+        "plans",
+        "pauses",
+        "archives",
+        "workers",
+        "projects",
+    ];
     for row in before {
-        if row.contains(&format!("'{own}'")) || moves.iter().any(|t| row.starts_with(&format!("{t} "))) {
+        if row.contains(&format!("'{own}'"))
+            || moves.iter().any(|t| row.starts_with(&format!("{t} ")))
+        {
             continue;
         }
         assert!(after.contains(&row), "{row} is gone");
     }
     let broken: Vec<(String, Option<i64>, String, i64)> =
-        sqlx::query_as("PRAGMA foreign_key_check").fetch_all(&desk.raw).await?;
+        sqlx::query_as("PRAGMA foreign_key_check")
+            .fetch_all(&desk.raw)
+            .await?;
     assert_eq!(broken, []);
     Ok(())
 }

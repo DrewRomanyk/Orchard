@@ -16,7 +16,7 @@ export const COVERS = "font-semibold text-foreground no-underline outline-none a
 export interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode }
 
 const KIND: Partial<Record<InboxItem["kind"], string>> = {
-  question: "Question", result: "Result", approve_design: "Design", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", action: "To send", news: "News",
+  question: "Question", result: "Result", approve_design: "Design", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", wish: "Pull request", action: "To send", news: "News",
 };
 
 export function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting, tasks: TaskSummary[] | undefined): Says {
@@ -31,6 +31,7 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
       : item.kind === "approve_design" ? "Read it and approve it"
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
       : item.kind === "pull_request" ? "It stopped halfway"
+      : item.kind === "wish" ? "Open one for this work?"
       : item.kind === "unseen" ? <>Orchard cannot see the worker of <Inert text={name} /></>
       : item.kind === "stopped" ? <><Inert text={name} /> stopped{item.detail && <>. <Inert text={item.detail} /></>}</>
       : item.kind === "continue" ? <>Continue <Inert text={name} /></> : <>Start <Inert text={name} /></>;

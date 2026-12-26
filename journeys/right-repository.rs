@@ -141,7 +141,9 @@ fn a_repository_is_chosen_from_the_folders_and_brings_its_checks() {
     assert_eq!(named("notes").unwrap()["isRepository"], false);
     assert!(named("a file").is_none());
     for (at, status) in [("code", 400), ("/no/such/folder", 404)] {
-        let (got, ..) = host.ask("GET", &format!("/api/folders?at={at}"), None).unwrap();
+        let (got, ..) = host
+            .ask("GET", &format!("/api/folders?at={at}"), None)
+            .unwrap();
         assert_eq!(got, status, "{at}");
     }
 
@@ -159,12 +161,18 @@ fn a_repository_is_chosen_from_the_folders_and_brings_its_checks() {
     assert_eq!(host.refused("/api/projects", &new).0, 400);
     new["howToTry"] = how.clone();
     let added = host.tap("/api/projects", &new);
-    assert_eq!((&added["checks"], &added["howToTry"]), (&seen["checks"], &how));
+    assert_eq!(
+        (&added["checks"], &added["howToTry"]),
+        (&seen["checks"], &how)
+    );
     assert_eq!(host.get("/api/projects")[0]["howToTry"], how);
 
     // Beside that one is where the next one most likely is.
     let beside = own.canonicalize().unwrap();
-    assert_eq!(host.get("/api/folders")["at"], json!(beside.parent().unwrap()));
+    assert_eq!(
+        host.get("/api/folders")["at"],
+        json!(beside.parent().unwrap())
+    );
 }
 
 /// The folder is swapped while a result waits for the owner.

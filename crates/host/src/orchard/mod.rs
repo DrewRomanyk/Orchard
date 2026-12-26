@@ -32,6 +32,7 @@ mod kinds_copied;
 mod kinds_different;
 mod lead;
 mod lists;
+mod may_create;
 mod merges;
 mod moments;
 mod named_entries;
@@ -174,6 +175,7 @@ pub struct Parts {
     settling: Mutex<HashMap<String, (i64, tokio::time::Instant)>>,
     /// The tries that ended half, and of which nobody could find out more after waiting long enough.
     unsure: Mutex<HashMap<String, i64>>,
+    creating: may_create::Tries,
     /// How often a kind did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.
@@ -379,6 +381,7 @@ impl Orchard {
             upstreams: Mutex::default(),
             settling: Mutex::default(),
             unsure: Mutex::default(),
+            creating: may_create::Tries::default(),
             linking: Mutex::default(),
             followed: Mutex::default(),
             looked: Mutex::default(),
