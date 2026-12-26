@@ -325,6 +325,28 @@ test("updates say what is new in one line, and never news or only that something
   await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });
 
+test("news about an artifact of a task that is done asks for nothing, and what failed still does", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.world.tasks.find(({ id }) => id === "t-pays")!;
+  const pull = mock.artifacts.all.get("art-pull")!;
+  const updates = page.getByRole("link", { name: "Updates: Show who pays before every start", exact: true });
+  await orchard.open("");
+  await expect(updates).toBeVisible();
+  task.stage = "done";
+  mock.changed([task.id], [task.projectId]);
+  await expect(updates).toHaveCount(0);
+
+  await orchard.open(PULL);
+  await expect(page.getByRole("region", { name: "Since you last looked" })).toContainText("Somebody wrote about a line");
+  await expect(page.getByRole("region", { name: "Should an agent read this?" })).toHaveCount(0);
+
+  const { entry: _, ...last } = pull.news[0]!;
+  pull.news.unshift({ ...last, id: last.id + 1, event: "request.failed", says: "The merge failed" });
+  mock.artifacts.changed(pull);
+  await orchard.open("");
+  await expect(updates).toBeVisible();
+});
+
 test("words of others wait until the owner sends them on", async ({ page, orchard }) => {
   await orchard.open(PULL);
   const held = page.getByRole("region", { name: "Should an agent read this?" });
@@ -350,7 +372,8 @@ test("the page stays where the owner answered, and the question that follows is 
   const draft = page.getByRole("region", { name: "The worker drafted a reply" });
   // What came is also a line further up, so the page is held by what stands between the two.
   const top = async () => (await page.getByRole("region", { name: "Reviewers" }).boundingBox())!.y;
-  await draft.scrollIntoViewIfNeeded();
+  // That line comes above the checks. Only what is out of sight up there can grow without moving the page.
+  await page.getByRole("region", { name: "Reviewers" }).evaluate((one) => one.scrollIntoView({ block: "start" }));
   const before = await top();
   await draft.getByRole("button", { name: "Send reply" }).click();
   await expect(draft).toBeHidden();
@@ -1258,8 +1281,11 @@ test("a pull request says in one line what it waits for, with its checks and rev
   const reviewers = overview.getByRole("region", { name: "Reviewers" });
   await expect(reviewers).toContainText("miraApproved");
   await expect(reviewers).toContainText("jonasWaiting for review");
-  // GitHub does not take it yet, so the merge is there and not the main button.
-  await expect(overview.getByRole("button", { name: "Merge…", exact: true })).toHaveClass(/border/);
+  // It is not what helps next, so the merge is in the menu.
+  await expect(overview.getByRole("button", { name: "Merge…", exact: true })).toHaveCount(0);
+  await overview.getByRole("button", { name: /^More actions for / }).click();
+  await expect(page.getByRole("menuitem", { name: "Merge…", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.getByLabel("How it is now")).toHaveCount(0);
   await audit(page);
   // On a wide screen the task beside it has some of its own.

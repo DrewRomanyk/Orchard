@@ -14,6 +14,13 @@ import { approved, designChanged, undecided } from "./facts.ts";
 /** The accepted result of the whole task, if every phase has one or was left out. */
 export const delivered = ({ phaseDetails }: Task) => (phaseDetails.every(isFinished) ? phaseDetails.findLast((p) => p.status === "done")?.result?.id : undefined);
 
+/** The phase whose accepted result is in the open pull request. More work there begins with opening it again. */
+export function inPull(task: Task) {
+  const sent = task.pullRequest;
+  if (sent?.state !== "opened" || sent.stands !== "open" || task.stage === "dropped" || (delivered(task) ?? sent.resultId) !== sent.resultId) return undefined;
+  return task.phaseDetails.find((phase) => phase.status === "done" && phase.result?.id === sent.resultId);
+}
+
 /** The titles of other tasks, once they are here. */
 function useTitles(ids: string[]): { id: string; title: string }[] | undefined {
   const tasks = useRead(ids.length ? paths.read.allTasks : undefined).value;

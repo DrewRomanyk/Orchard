@@ -7,7 +7,7 @@ import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
 import type { Artifact, ArtifactSummary, Changes, PhaseResult } from "../../src/api/types.ts";
 import { Mock } from "../../mock/server.ts";
-import { diffSnippet, flagSummary, onItsWay, parsePrData, prNextStep, prState, projectPullLink, reviewCommentParts } from "../../src/screens/pullRequestView.ts";
+import { diffSnippet, flagSummary, mergeHelps, onItsWay, parsePrData, prNextStep, prState, projectPullLink, reviewCommentParts } from "../../src/screens/pullRequestView.ts";
 import { pageLoader } from "./page.ts";
 import { tab } from "./tab.ts";
 
@@ -123,6 +123,17 @@ test("the line of a pull request never says more than what was read", () => {
   assert.equal(parsePrData("null"), undefined);
   assert.equal(parsePrData("[]"), undefined);
   assert.deepEqual(parsePrData('{"checks":[null,{"name":1}],"unapproved":[2,"jo"],"queue":null}'), { checks: [], reviews: [], awaited: [], unapproved: ["jo"], cut: [] });
+});
+
+test("a merge helps next only while nothing stands in red, whatever GitHub would take", () => {
+  const helps = (fields: Parameters<typeof prArtifact>[0], data?: object) => { const one = prArtifact({ state: "open", draft: false, merge: "ready", ...fields }, data); return mergeHelps(one, parsePrData(one.data)); };
+  assert.equal(helps({ checks: "passed", changes_requested: 0 }), true);
+  assert.equal(helps({ changes_requested: 1 }), false);
+  assert.equal(helps({ checks: "failed" }), false);
+  assert.equal(helps({}, { checks: [{ name: "Docs", state: "failed", required: false }] }), false);
+  assert.equal(helps({ merge: "ready_without_all_checks" }), false);
+  assert.equal(helps({ draft: true }), false);
+  assert.equal(helps({ state: "merged" }), false);
 });
 
 test("flagSummary shows live share and delta when known, and omits unknown state", () => {
