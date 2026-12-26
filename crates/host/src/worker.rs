@@ -442,6 +442,7 @@ mod tests {
             json!({"answers": 1, "text": "Two tasks are left."}),
         );
         let mut list = example("proposal/example.json");
+        list["message"] = 1.into();
         fits::<ProposeTasks>(Tool::ProposeTasks, list.clone());
         let line = &mut list["tasks"][0];
         line["initiative"] = "i-1".into();

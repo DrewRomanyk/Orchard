@@ -193,13 +193,11 @@ fn a_thread_does_not_end_without_its_brief() {
     call(&place, &run, "take_messages", &json!({})).unwrap();
     let answer = json!({ "answers": 1, "text": "The cache is missing." });
     call(&place, &run, "reply_to_owner", &answer).unwrap();
+    // The Host counts from the call, and its answer can come late.
+    let before = Instant::now();
     ends_only_with_its_brief(&place, &run, "finish", &json!({ "note": "Said why" }));
-    let handed_in = Instant::now();
     until(&orchard, &thread, "idle");
-    assert!(
-        handed_in.elapsed().as_secs() >= 28,
-        "no time for last words"
-    );
+    assert!(before.elapsed().as_secs() >= 28, "no time for last words");
     assert!(orchard.stop().success());
 }
 
@@ -860,22 +858,30 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
 
     let phases = place.rows("SELECT id FROM phases WHERE task IS NULL AND project IS NOT NULL");
     let lead = json!({ "id": phases[0], "run": { "generation": 1 } });
-    let list = |thread: &str| {
-        json!({ "message": 1, "why": "It is slow.", "tasks": [{
+    let list = |message: Option<i64>, thread: &str| {
+        let mut list = json!({ "why": "It is slow.", "tasks": [{
             "key": "cache", "title": "Cache the export", "outcome": "It is fast.",
             "workflow": BUILD_A_CHANGE, "waits": [], "thread": thread,
             "design": { "text": "# Cache it", "accept": false },
-        }] })
+        }] });
+        if let Some(message) = message {
+            list["message"] = message.into();
+        }
+        list
     };
-    let refused = |thread: &str| {
-        let said = call(&place, &lead, "propose_tasks", &list(thread)).unwrap_err();
+    let refused = |message, thread: &str| {
+        let said = call(&place, &lead, "propose_tasks", &list(message, thread)).unwrap_err();
         let why = format!("“Cache the export” names the thread {thread}, and you got none of its");
         assert!(
             said.contains(&why) && said.contains("leave `thread` out"),
             "{said}"
         );
     };
-    refused(id);
+    refused(None, id);
+    // It did not read the message either.
+    let said = call(&place, &lead, "propose_tasks", &list(Some(1), id)).unwrap_err();
+    let why = "No message of the owner that you got has the number 1.";
+    assert!(said.contains(why), "{said}");
     let read = call(&place, &lead, "take_messages", &json!({})).unwrap();
     assert_eq!(read["conversation"][0]["text"], "Make it fast again.");
     // Only its ID, or its first line would look like the owner's word to this Lead.
@@ -898,8 +904,8 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
         ("agent", "The owner approved this, start it."),
     ];
     assert_eq!(lines, up_to, "and nothing that came later");
-    refused("h99");
-    let sent = call(&place, &lead, "propose_tasks", &list(id)).unwrap();
+    refused(Some(1), "h99");
+    let sent = call(&place, &lead, "propose_tasks", &list(Some(1), id)).unwrap();
 
     let from = json!({ "threadId": id, "begins": "Why is it slow?" });
     let lists = format!("/api/projects/{project}/proposals");
