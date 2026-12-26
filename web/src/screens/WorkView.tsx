@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import { read } from "../api/paths.ts";
-import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
@@ -23,6 +23,7 @@ import { DependsView } from "./Depends.tsx";
 import { COVERS, Long, Now, saysOf } from "./InShort.tsx";
 import { AtNow } from "./OutOfSight.tsx";
 import { Bars } from "./Priority.tsx";
+import { onItsWay } from "./pullRequestView.ts";
 
 // The one view of work. All work, a project and an initiative show it, each with its own tasks. See docs/proposals/calm-pages.md.
 
@@ -90,6 +91,7 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
   })) : [];
   const box = useRef<HTMLDivElement>(null);
   useStay(box);
+  const artifacts = useRead(shown?.groups.get("on_its_way")?.length ? read.artifacts : undefined).value;
   const waits: Loaded<NonNullable<typeof shown>> = shown ? { value: shown } : { ...(work.all.refusal && { refusal: work.all.refusal }) };
   return (
     <div ref={box} className="@container grid grid-cols-[minmax(0,1fr)] content-start gap-4">
@@ -111,8 +113,8 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
               {more > 0 && <p><a href={href(path)} className="text-primary touch:inline-flex touch:min-h-touch touch:items-center">{more} more need{more === 1 && "s"} you</a></p>}
               {view !== "list" && others.length > 0 && <Section group="needs" name="Also needs you" many={others.length}>{others.map((one) => <Other key={one.key} one={one} tasks={tasks!} project={names?.get(one.project!.id)} />)}</Section>}
               {all.length + others.length === 0 ? <Nothing filtered={goal !== undefined && of.initiative === undefined} />
-                : view === "list" ? <List groups={groups} others={others} names={names} tasks={tasks!} place={path.join("/")} />
-                : view === "board" ? <Board groups={groups} names={names} tasks={tasks!} />
+                : view === "list" ? <List groups={groups} others={others} names={names} tasks={tasks!} artifacts={artifacts} place={path.join("/")} />
+                : view === "board" ? <Board groups={groups} names={names} tasks={tasks!} artifacts={artifacts} />
                 : <DependsView shown={all} tasks={tasks!} initiatives={ordered(its ?? [])} projects={(projects ?? []).filter(({ id }) => of.project === undefined || id === of.project)} many={byProject} one={of.initiative !== undefined} />}
             </>
           );
@@ -172,7 +174,7 @@ function Section({ group, name = GROUPS[group], many, children, after }: { group
   );
 }
 
-function List({ groups, others, names, tasks, place }: { groups: Map<Group, Shown[]>; others: Waiting[]; names: Map<string, string> | undefined; tasks: TaskSummary[]; place: string }) {
+function List({ groups, others, names, tasks, artifacts, place }: { groups: Map<Group, Shown[]>; others: Waiting[]; names: Map<string, string> | undefined; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined; place: string }) {
   // Whoever comes back from a task finds the list as they left it.
   const [open, unfold] = useDraft<boolean>(`all done ${place}`);
   return (Object.keys(GROUPS) as Group[]).map((group) => {
@@ -183,7 +185,7 @@ function List({ groups, others, names, tasks, place }: { groups: Map<Group, Show
     return (
       <Section key={group} group={group} many={all.length + more.length} after={rows.length < all.length && <Button variant="ghost" size="sm" className="mt-1 justify-self-start text-muted-foreground touch:min-h-touch" onClick={() => unfold(true)}>{all.length - rows.length} more</Button>}>
         {more.map((one) => <Other key={one.key} one={one} tasks={tasks} project={names?.get(one.project!.id)} />)}
-        {rows.map((one) => <Row key={one.task.id} one={one} tasks={tasks} project={names?.get(one.task.projectId)} />)}
+        {rows.map((one) => <Row key={one.task.id} one={one} tasks={tasks} artifacts={artifacts} project={names?.get(one.task.projectId)} />)}
       </Section>
     );
   });
@@ -193,7 +195,7 @@ const ROW = "oneline relative grid min-h-10.5 grid-cols-[1.25rem_minmax(0,1fr)_a
 const WHAT = "col-span-2 col-start-2 row-start-2 line-clamp-2 wrap-anywhere text-muted-foreground empty:hidden @xl:col-span-1 @xl:col-start-3 @xl:row-start-1 @xl:pr-3 @xl:empty:block";
 const SINCE = "col-start-3 row-start-1 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-4 @4xl:col-start-6";
 
-function Row({ one, tasks, project }: { one: Shown; tasks: TaskSummary[]; project: string | undefined }) {
+function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined; project: string | undefined }) {
   const { task, about, group, needs } = one;
   const { level } = task.priority;
   const since = needs?.line.since ?? about.find(({ section }) => section === "working" || section === "waiting")?.at ?? task.updatedAt;
@@ -204,7 +206,7 @@ function Row({ one, tasks, project }: { one: Shown; tasks: TaskSummary[]; projec
         <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, group === "done" && "font-medium")}><Inert text={task.title} /></a>
         {project !== undefined && <p className="truncate text-sm text-muted-foreground"><Inert text={project} /></p>}
       </div>
-      <p className={cn(WHAT, group === "needs" && "text-foreground")}><What one={one} tasks={tasks} /></p>
+      <p className={cn(WHAT, group === "needs" && "text-foreground")}><What one={one} tasks={tasks} artifacts={artifacts} /></p>
       <Dots one={one} className="hidden @4xl:col-start-4 @4xl:flex" />
       <Agent id={task.agent} />
       <p className={SINCE}><Long since={since} /></p>
@@ -243,18 +245,22 @@ function Agent({ id }: { id: string | undefined }) {
 const UNTIL: Partial<Record<TaskSummary["waits"][number]["until"], string>> = { merged: " is merged", flag_some: " is on for some", flag_everyone: " is on for everybody" };
 
 /** What it is at, beside the name of the group. */
-export function What({ one: { task, state, group, about, needs }, tasks }: { one: Shown; tasks: TaskSummary[] }): ReactNode {
+export function What({ one: { task, state, group, about, needs }, tasks, artifacts }: { one: Shown; tasks: TaskSummary[]; artifacts?: ArtifactSummary[] | undefined }): ReactNode {
   if (group === "needs") {
     if (!needs) return inWords(task, state, about);
-    const { kind, about: says } = saysOf(needs, tasks);
-    return says ? <>{kind}: {says}</> : kind;
+    const { kind, about: says, standalone } = saysOf(needs, tasks);
+    return says ? (standalone ? says : <>{kind}: {says}</>) : kind;
   }
   if (group === "working") {
     if (unseenIn(task, state, about).unseen.length) return <AtNow task={task} state={state} about={about} />;
     const now = about.filter(({ section }) => section === "working" || section === "waiting");
     return now.length > 1 ? <><Now item={now[0]!} /> <span className="whitespace-nowrap">and {now.length - 1} more</span></> : now[0] && <Now item={now[0]} />;
   }
-  if (group === "on_its_way" || group === "done") return state === "dropped" ? "Dropped" : group === "done" ? <Inert text={withoutOf(task.phases).replace(/^, w/, "W")} /> : <>Accepted<Inert text={withoutOf(task.phases)} /></>;
+  if (group === "on_its_way") {
+    const now = onItsWay(task.id, artifacts);
+    return now !== undefined ? <Inert text={now} /> : <>Accepted<Inert text={withoutOf(task.phases)} /></>;
+  }
+  if (group === "done") return state === "dropped" ? "Dropped" : <Inert text={withoutOf(task.phases).replace(/^, w/, "W")} />;
   if (about.some(({ section }) => section === "paused")) return "Its project is paused";
   const [first, ...more] = task.waits.filter((wait, i, all) => all.findIndex(({ on }) => on === wait.on) === i);
   if (!first) return task.phases.some(({ status }) => status === "waits") ? "For news" : null;
@@ -267,14 +273,18 @@ const DOT = "size-1.75 shrink-0 rounded-full border";
 /** One for each phase and one for the merge. Amber only if the Host says that it needs the owner. */
 export function Dots({ one: { task, state, about }, className }: { one: Shown; className?: string }) {
   const needs = needing(about);
-  const words = task.phases.map((phase) => `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`);
   // A design to approve is about no phase, but nothing begins before it.
   if (needs.has(undefined)) needs.add(task.phases.find(({ status }) => status !== "done")?.id);
-  if (!task.onlyReads) words.push(`Merged: ${state === "done" ? "done" : "not yet"}`);
+  const steps = task.phases.map((phase) => ({
+    key: phase.id,
+    label: `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`,
+    dot: phaseDot(phase, needs),
+  }));
+  const all = task.onlyReads ? steps : [...steps, { key: "merged", label: `Merged: ${state === "done" ? "done" : "not yet"}`, dot: mergedColor(state === "done") }];
+  const label = all.map((one) => one.label).join(", ");
   return (
-    <span role="img" aria-label={words.join(", ")} className={cn("flex h-5 items-center gap-0.75 forced-color-adjust-none", className)}>
-      {task.phases.map((phase) => <span key={phase.id} className={`${DOT} ${phaseDot(phase, needs)}`} />)}
-      {!task.onlyReads && <span className={`${DOT} ${mergedColor(state === "done")}`} />}
+    <span role="img" aria-label={label} title={label} className={cn("relative z-1 flex h-5 items-center gap-0.75 forced-color-adjust-none", className)}>
+      {all.map((one) => <span key={one.key} title={one.label} className={`${DOT} ${one.dot}`} />)}
     </span>
   );
 }
@@ -283,7 +293,7 @@ export function Dots({ one: { task, state, about }, className }: { one: Shown; c
 const MOST: Record<Group, number> = { needs: 30, working: 30, on_its_way: 30, waiting: 30, done: 10 };
 
 /** Only to look at: what a task is at follows from the work, and nobody drags it. */
-function Board({ groups, names, tasks }: { groups: Map<Group, Shown[]>; names: Map<string, string> | undefined; tasks: TaskSummary[] }) {
+function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]>; names: Map<string, string> | undefined; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined }) {
   const id = useId();
   return (
     <div className="relative grid snap-x snap-proximity grid-cols-[repeat(5,minmax(11.5rem,1fr))] items-start gap-3 overflow-x-auto pb-2">
@@ -298,7 +308,7 @@ function Board({ groups, names, tasks }: { groups: Map<Group, Shown[]>; names: M
                 return (
                   <li key={one.task.id} className="relative grid gap-1 rounded-md border border-border bg-background px-2.75 py-2.5 text-sm hover:border-input">
                     <a href={href(["tasks", one.task.id])} data-task={one.task.id} className={COVERS}><Inert text={one.task.title} /></a>
-                    <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground empty:hidden">{names ? <Inert text={names.get(one.task.projectId) ?? ""} /> : <What one={one} tasks={tasks} />}</p>
+                    <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground empty:hidden">{names ? <Inert text={names.get(one.task.projectId) ?? ""} /> : <What one={one} tasks={tasks} artifacts={artifacts} />}</p>
                     <span className="flex items-center justify-between text-muted-foreground"><Dots one={one} /><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>
                   </li>
                 );

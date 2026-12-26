@@ -7,7 +7,7 @@ import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
 import type { Artifact, Changes, PhaseResult } from "../../src/api/types.ts";
 import { Mock } from "../../mock/server.ts";
-import { diffSnippet, flagSummary, parsePrData, prNextStep, prState, projectPullLink, reviewCommentParts } from "../../src/screens/pullRequestView.ts";
+import { diffSnippet, flagSummary, onItsWay, parsePrData, prNextStep, prState, projectPullLink, reviewCommentParts } from "../../src/screens/pullRequestView.ts";
 import { pageLoader } from "./page.ts";
 import { tab } from "./tab.ts";
 
@@ -275,4 +275,29 @@ test("screens 13, 14, and 15 render calmly with real mock data and zero broken v
     { ...baseAnswers, [paths.read.artifact("art-flag")]: flagArt });
   assert.match(textOf(flagHtml), /15% live · up from 5%/);
   assert.doesNotMatch(flagHtml, /undefined|NaN|\[object/);
+});
+
+test("onItsWay reports live pull request or flag status when known, and nothing otherwise", () => {
+  const link = (taskId: string) => ({ id: "l1", taskId, role: "Pull request", wants: [], by: "owner" as const, confirmed: true, number: 1 });
+  const pr = (fields: { name: string; value: string | number | boolean }[], state: "known" | "unknown" = "known") => ({
+    id: "a1", kindId: "orchard/pull-request", kind: "Pull request", title: "PR", state, reading: 1, asks: 0, unseen: 0,
+    links: [link("t1")],
+    fields: fields.map((one) => ({ ...one, title: one.name, type: "text" as const })),
+  });
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), "Waits for its checks at GitHub");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "failed" }])]), "A check failed at GitHub");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "review", value: "needed" }])]), "Waits for review at GitHub");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }])]), "Draft pull request at GitHub");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), "Ready to merge at GitHub");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }], "unknown")]), undefined);
+  assert.equal(onItsWay("t2", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), undefined);
+  assert.equal(onItsWay("t1", [{
+    id: "a2", kindId: "orchard/flag-file", kind: "Flag", title: "f", state: "known", reading: 1, asks: 0, unseen: 0,
+    links: [link("t1")],
+    fields: [
+      { name: "state", title: "State", type: "text", value: "on" },
+      { name: "targeting", title: "Targeting", type: "text", value: "fractional" },
+      { name: "percent", title: "Percent", type: "number", value: 25 },
+    ],
+  }]), "25% live");
 });

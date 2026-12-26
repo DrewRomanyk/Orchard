@@ -14,12 +14,14 @@ import type { ReactNode } from "react";
 /** A link that covers its whole row or card. What is around it needs `relative`. */
 export const COVERS = "font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid";
 
-/** What the owner is asked for, in one word, and the words of the row. */
-export interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode }
+/** What the owner is asked for, in one word, and the words of the row. `standalone` means `about` already names the kind. */
+export interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode; standalone?: boolean }
 
 const KIND: Partial<Record<InboxItem["kind"], string>> = {
   question: "Question", result: "Result", approve_design: "Design", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", wish: "Pull request", action: "To send", news: "Updates",
 };
+
+const STANDALONE = new Set<InboxItem["kind"]>(["approve_design", "branch", "unseen", "stopped", "continue", "start"]);
 
 export function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting, tasks: TaskSummary[] | undefined): Says {
   if (item) {
@@ -31,14 +33,14 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
     const about = item.kind === "question" || item.kind === "action" ? <Inert text={item.title} />
       : item.kind === "news" ? <Inert text={updateWords(item.title)} />
       : item.kind === "result" ? <Inert text={item.detail} />
-      : item.kind === "approve_design" ? "Read it and approve it"
+      : item.kind === "approve_design" ? "Design to approve"
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
       : item.kind === "pull_request" ? "It stopped halfway"
       : item.kind === "wish" ? "Decide whether it is opened"
       : item.kind === "unseen" ? <>Orchard cannot see the worker of <Inert text={name} /></>
       : item.kind === "stopped" ? <><Inert text={name} /> stopped{item.detail && <>. <Inert text={item.detail} /></>}</>
       : item.kind === "continue" ? <>Continue <Inert text={name} /></> : <>Start <Inert text={name} /></>;
-    return { kind: KIND[item.kind] ?? "Task", state: item.kind as State, title, about };
+    return { kind: KIND[item.kind] ?? "Task", state: item.kind as State, title, about, ...(STANDALONE.has(item.kind) && { standalone: true }) };
   }
   if (line.of === "initiative") return { kind: "Initiative", state: "complete", title: <Inert text={initiative?.name ?? "An initiative"} />, about: "Is it complete?" };
   if (waits) return { kind: "New tasks", state: "approve_design", title: "New tasks from the Lead" };
