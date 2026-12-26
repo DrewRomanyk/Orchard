@@ -2477,7 +2477,8 @@ fn delete_it_all(taps: &mut Taps, place: &Place) {
         assert!(began.elapsed().as_secs() < 60, "{one:#} cannot be deleted");
         let id = text(&one["id"]).to_owned();
         let path = format!("/api/projects/{id}/delete");
-        let body = json!({ "pause": one["pause"], "name": one["name"] });
+        let body =
+            json!({ "pause": one["pause"], "name": one["name"], "onlyHere": one["onlyHere"] });
         let mut other = body.clone();
         other["name"] = "Another one".into();
         let (status, _) = orchard.try_tap(&path, &other).unwrap();

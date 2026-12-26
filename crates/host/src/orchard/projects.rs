@@ -223,9 +223,12 @@ impl Orchard {
                 folders.iter().for_each(|folder| drop(open.remove(folder)));
                 drop(open);
                 let gone = blocking(move || {
-                    folders
+                    let away = folders
                         .iter()
-                        .try_for_each(|folder| orchard_runner::remove(folder))
+                        .try_for_each(|one| orchard_runner::move_away(one));
+                    fault::point("deleted folders moved away");
+                    away?;
+                    (folders.iter()).try_for_each(|one| orchard_runner::remove_what_moved(one))
                 });
                 gone.await??;
                 self.store.deleted(SPACE, &project).await?;

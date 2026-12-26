@@ -70,11 +70,15 @@ test("whoever is at work is named before they are stopped", async ({ page, orcha
 
 test("an archived project is deleted only after its name is written", async ({ page, orchard }) => {
   const name = await archive(page, orchard);
+  const { shown } = orchard.mock.archived.get("prj-pack")!;
+  shown.onlyHere = 2;
   await page.goto(`${orchard.url}#/projects`);
+  await page.reload();
   const open = page.getByRole("button", { name: "Delete…" });
   await open.click();
   const dialog = page.getByRole("dialog", { name: `Delete ${name}?` });
   await expect(dialog).toContainText("Only a copy from before an upgrade still has them. Your repository stays as it is.");
+  await expect(dialog).toContainText("The work of 2 tasks is not in your repository, and is lost.");
   await audit(page);
   const sure = dialog.getByRole("button", { name: "Delete", exact: true });
   await dialog.getByRole("textbox").fill(name.slice(0, -1));
@@ -93,7 +97,7 @@ test("an archived project is deleted only after its name is written", async ({ p
   await sure.click();
   await expect(page.getByRole("region", { name: "Archived" })).toHaveCount(0);
   await expect(page.locator("h1")).toBeFocused();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/delete", body: { name } });
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/delete", body: { name, onlyHere: 2 } });
 });
 
 test("the folder of an archived project leads back to it", async ({ page, orchard }) => {

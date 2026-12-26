@@ -335,6 +335,8 @@ sent! {
         open_tasks: i64,
         /// All of its tasks. Deleting the project takes them along.
         tasks: i64,
+        /// Its tasks with work that is in no branch of the owner's repository. Deleting loses that.
+        only_here: i64,
         /// The pause that began with it. It goes on when the project is back.
         pause: i64,
         at: String,
@@ -2785,6 +2787,8 @@ received! {
         pause: i64,
         /// The name of the project, as the owner typed it.
         name: String,
+        /// `ArchivedProject.onlyHere` on screen.
+        only_here: i64,
     }
 
     /// The project goes on, and with it what starts by itself.

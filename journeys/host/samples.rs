@@ -719,6 +719,7 @@ pub fn archived_project() -> ArchivedProject {
         base: s("main"),
         open_tasks: 3,
         tasks: 5,
+        only_here: 2,
         pause: 4,
         at: s(AT),
         by: s("Drew"),
@@ -1703,7 +1704,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("BringProjectBack", json!({"requestId": "1", "pause": 1})),
         (
             "DeleteProject",
-            json!({"requestId": "1", "pause": 1, "name": "Tide"}),
+            json!({"requestId": "1", "pause": 1, "name": "Tide", "onlyHere": 2}),
         ),
         (
             "GoOn",

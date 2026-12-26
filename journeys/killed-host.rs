@@ -905,12 +905,21 @@ fn workers_that_a_pause_stopped_are_ended_by_the_next_host() {
 /// removes them, and the answer that got lost does no harm.
 #[test]
 fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
+    dies_while_deleting("project deleted");
+}
+
+#[test]
+fn what_was_only_moved_away_of_a_deleted_project_goes_too() {
+    dies_while_deleting("deleted folders moved away");
+}
+
+fn dies_while_deleting(at: &str) {
     let place = Place::new();
     place.script(
         "implement",
         "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
     );
-    let host = Orchard::start_and_die_at(&place, Some("project deleted"));
+    let host = Orchard::start_and_die_at(&place, Some(at));
     let project = host.add_project_with(&place, &json!([]));
     place.git(&["branch", "next"]);
     let other = json!({ "name": "Next", "repo": place.repo(), "git": place.repo().join(".git"),
@@ -926,7 +935,9 @@ fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
         let mut folders = vec![place.data()];
         while let Some(folder) = folders.pop() {
             for one in fs::read_dir(folder).unwrap().flatten() {
-                if one.file_name().to_string_lossy().starts_with(project) {
+                // What was moved away has a dot before its name.
+                let name = one.file_name().to_string_lossy().into_owned();
+                if name.trim_start_matches('.').starts_with(project) || name.ends_with(".old") {
                     found.push(one.path());
                 } else if one.file_type().unwrap().is_dir() {
                     folders.push(one.path());
@@ -941,8 +952,9 @@ fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
     let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
         "pullRequests": [], "waitedForBy": [] });
     let archived = host.tap(&path("archive"), &seen);
+    assert_eq!(archived[0]["onlyHere"], 1, "its result was not accepted");
     let body = json!({ "pause": archived[0]["pause"], "name": archived[0]["name"],
-        "requestId": new_id() });
+        "onlyHere": 1, "requestId": new_id() });
     // What was cut off with the archive takes a moment to end.
     let deadline = Instant::now() + LONG;
     while let Some((status, said)) = host.try_tap(&path("delete"), &body) {
@@ -951,7 +963,12 @@ fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
         sleep(SOON);
     }
     host.died();
-    assert!(!kept(&project).is_empty(), "nothing was removed yet");
+    let left = kept(&project);
+    assert!(!left.is_empty(), "nothing was removed yet");
+    let moved = left
+        .iter()
+        .any(|one| one.to_string_lossy().ends_with(".old"));
+    assert_eq!(moved, at != "project deleted", "{left:?}");
 
     let host = Orchard::start(&place);
     let deadline = Instant::now() + LONG;

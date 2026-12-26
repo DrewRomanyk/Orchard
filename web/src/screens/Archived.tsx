@@ -171,11 +171,11 @@ export function ArchivedProjects() {
 }
 
 function Delete({ project }: { project: ArchivedProject }) {
-  const { id, name, tasks, pause } = project;
+  const { id, name, tasks, onlyHere, pause } = project;
   const [open, setOpen] = useState(false);
   const [typed, set] = useState("");
   const change = useChange();
-  const shown = useShown({ pause, name, tasks }, { pause: "when it was archived", name: "its name", tasks: "how many tasks it has" });
+  const shown = useShown({ pause, name, tasks, onlyHere }, { pause: "when it was archived", name: "its name", tasks: "how many tasks it has", onlyHere: "how much of its work is not in your repository" });
   return (
     <Dialog open={open} onOpenChange={(next) => { setOpen(next); set(""); }}>
       <DialogTrigger render={<Button variant="ghost" size="sm" className="touch:min-h-touch" />}>Delete…</DialogTrigger>
@@ -185,6 +185,7 @@ function Delete({ project }: { project: ArchivedProject }) {
           <DialogDescription>
             {tasks > 0 ? `${count(tasks, "task")} and all conversations go` : "All conversations go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
           </DialogDescription>
+          {onlyHere > 0 && <p className="font-semibold">The work of {count(onlyHere, "task")} is not in your repository, and is lost.</p>}
         </DialogHeader>
         <Field label={`Write “${plain(name)}” to go on`}>
           {(ids) => <input {...ids} value={typed} autoComplete="off" spellCheck={false} onChange={(e) => set(e.target.value)} />}
@@ -192,7 +193,7 @@ function Delete({ project }: { project: ArchivedProject }) {
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Keep it</DialogClose>
           <Act look="stop" change={change} shown={shown} off={typed.trim() !== plain(name).trim() && "First write its name."} onAct={(was) =>
-            void change.send<ArchivedProject[], DeleteProject>(at(id, "delete"), { pause: was.pause, name: was.name }, {
+            void change.send<ArchivedProject[], DeleteProject>(at(id, "delete"), { pause: was.pause, name: was.name, onlyHere: was.onlyHere }, {
               say: `${name} is deleted`, shows: paths.read.archived, done: () => setOpen(false), focus: ["archived", "title"],
             })}>Delete</Act>
         </DialogFooter>

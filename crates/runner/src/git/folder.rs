@@ -1,4 +1,7 @@
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use super::{
     Commit, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique,
@@ -161,19 +164,50 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
 /// Of any type, and something else may have written to it. No link is followed, also not one that
 /// appears meanwhile. It is moved away first, so that a crash never leaves half of it in its place.
 pub fn remove(folder: &Path) -> Result<()> {
+    match move_away(folder)? {
+        Some(old) => remove_old(&old),
+        None => Ok(()),
+    }
+}
+
+/// The first half of [`remove`]. `None` if nothing is there.
+pub fn move_away(folder: &Path) -> Result<Option<PathBuf>> {
     let (parent, name) = split(folder)?;
     // One that was moved away before and is still there keeps its name.
-    let old = match name.starts_with('.') && name.ends_with(".old") {
-        true => folder.to_owned(),
-        false => parent.join(format!(".{name}.{}.old", unique())),
+    if name.starts_with('.') && name.ends_with(".old") {
+        return Ok(Some(folder.to_owned()));
+    }
+    let old = parent.join(format!(".{name}.{}.old", unique()));
+    match rename(folder, &old) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        moved => Ok(moved.map(|()| Some(old))?),
+    }
+}
+
+/// Everything that was ever moved away from there or half made for it, whoever did that. Only for a
+/// folder that nobody needs again.
+pub fn remove_what_moved(folder: &Path) -> Result<()> {
+    let (parent, name) = split(folder)?;
+    let entries = match fs::read_dir(parent) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
     };
-    if old != folder {
-        match rename(folder, &old) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            moved => moved?,
+    let start = format!(".{name}.");
+    for entry in entries {
+        let entry = entry?;
+        let file = entry.file_name();
+        let half = |file: &str| {
+            file.starts_with(&start) && (file.ends_with(".old") || file.ends_with(".new"))
+        };
+        if file.to_str().is_some_and(half) {
+            remove_old(&entry.path())?;
         }
     }
-    match clear(&old) {
+    Ok(())
+}
+
+fn remove_old(old: &Path) -> Result<()> {
+    match clear(old) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             failed(format!("{} is left over: {error}", old.display()))
         }

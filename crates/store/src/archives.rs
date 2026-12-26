@@ -68,11 +68,34 @@ pub struct ArchivedProject {
     pub open_tasks: i64,
     /// All of them, which is what a deletion takes.
     pub tasks: i64,
+    /// Those with work that is in no branch of the owner's repository. A deletion loses it.
+    pub only_here: i64,
     /// The pause that began with that tap. It goes on when the project is back.
     pub pause: i64,
     /// In Unix milliseconds.
     pub at: i64,
     pub by: String,
+}
+
+/// How many tasks of a project `j` have work of which Orchard's copy is the only one: a save, set-aside
+/// edits or a folder that was moved aside, later than what last got to the owner's repository.
+macro_rules! only_here {
+    () => {
+        "(SELECT count(*) FROM tasks t WHERE t.space=j.space AND t.project=j.id AND EXISTS (
+            SELECT 1 FROM phases p LEFT JOIN (SELECT r.space, r.phase, max(r.save) AS save,
+                    max(r.generation) AS generation FROM results r
+                JOIN given g ON g.space=r.space AND g.result=r.id AND g.at IS NOT NULL
+                GROUP BY r.space, r.phase) there ON there.space=p.space AND there.phase=p.id
+            WHERE p.space=t.space AND p.task=t.id AND p.read_only=0 AND (
+                EXISTS (SELECT 1 FROM saves s LEFT JOIN runs n ON n.space=s.space
+                        AND n.phase=s.phase AND n.generation=s.generation
+                    WHERE s.space=p.space AND s.phase=p.id AND s.files IS NOT n.base
+                    AND s.number>coalesce(there.save,0))
+                OR EXISTS (SELECT 1 FROM runs n WHERE n.space=p.space AND n.phase=p.id
+                    AND n.aside_ref IS NOT NULL AND n.generation>coalesce(there.generation,0))
+                OR EXISTS (SELECT 1 FROM kept k WHERE k.space=p.space AND k.phase=p.id
+                    AND k.generation>coalesce(there.generation,0)))))"
+    };
 }
 
 impl Store {
@@ -200,7 +223,9 @@ impl Store {
             "SELECT j.id, j.name, j.repo, j.git, j.base, r.pause, r.at, r.by, ",
             open_tasks!(),
             " AS open_tasks, (SELECT count(*) FROM tasks t WHERE t.space=j.space
-                AND t.project=j.id) AS tasks FROM archived_projects r
+                AND t.project=j.id) AS tasks, ",
+            only_here!(),
+            " AS only_here FROM archived_projects r
             JOIN projects j ON j.space=r.space AND j.id=r.project
             WHERE r.space=? ORDER BY r.pause DESC"
         ))
@@ -216,6 +241,7 @@ impl Store {
                 base: row.try_get("base")?,
                 open_tasks: row.try_get("open_tasks")?,
                 tasks: row.try_get("tasks")?,
+                only_here: row.try_get("only_here")?,
                 pause: row.try_get("pause")?,
                 at: row.try_get("at")?,
                 by: row.try_get("by")?,
@@ -225,7 +251,7 @@ impl Store {
     }
 
     /// Delete everything that Orchard knows of an archived project. `name` is what the owner typed,
-    /// and the Host still puts the folders of a run in order for each phase of `ending`.
+    /// `only_here` is [`ArchivedProject::only_here`] as it was on screen, and the Host still puts the folders of a run in order for each phase of `ending`.
     /// Afterwards the Host removes the folders in [`Store::deletions`], also after a crash.
     pub async fn delete_project(
         &self,
@@ -233,25 +259,28 @@ impl Store {
         project: &str,
         pause: i64,
         name: &str,
+        only_here: i64,
         ending: &[String],
     ) -> Result<Tapped<()>> {
         let space = tap.space;
-        let what = json(&("delete", project, pause));
+        let what = json(&("delete", project, pause, only_here));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let archived: Option<(i64, String)> = sqlx::query_as(
-            "SELECT r.pause, j.name FROM archived_projects r
-            JOIN projects j ON j.space=r.space AND j.id=r.project WHERE r.space=? AND r.project=?",
-        )
+        let archived: Option<(i64, String, i64)> = sqlx::query_as(concat!(
+            "SELECT r.pause, j.name, ",
+            only_here!(),
+            " FROM archived_projects r
+            JOIN projects j ON j.space=r.space AND j.id=r.project WHERE r.space=? AND r.project=?"
+        ))
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
         match archived {
             None if !exists(&mut tx, space, project).await? => return Ok(Refusal::Missing.into()),
-            Some((now, own)) if now == pause && own == name => {}
+            Some((now, own, lost)) if now == pause && own == name && lost == only_here => {}
             _ => return Ok(Refusal::Outdated.into()),
         }
         // Until a worker is proven to have stopped, its agent can still write.

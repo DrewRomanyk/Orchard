@@ -1437,11 +1437,13 @@ impl OwnerDesk for Orchard {
         }
         let name = delete.name.trim();
         let ending = self.live.phases();
-        let done = (self.store).delete_project(tap, project, delete.pause, name, &ending);
+        let lost = delete.only_here;
+        let done = (self.store).delete_project(tap, project, delete.pause, name, lost, &ending);
         match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(
-                    "This is not the name of the project, or it is back since. Nothing was deleted.",
+                    "This is not the name of the project, or something changed since. Nothing was \
+                     deleted. Look at it again.",
                 ));
             }
             done => did(done)?,

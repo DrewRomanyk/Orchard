@@ -313,6 +313,20 @@ impl Store {
         let Some((version, reading, gone, kind)) = found else {
             return Ok(Refusal::Missing.into());
         };
+        // A page from before the archive still shows the button.
+        let archived: bool = sqlx::query_scalar(
+            "SELECT count(*)>0 AND count(*)=count(j.project) FROM artifact_links l
+            JOIN tasks t ON t.space=l.space AND t.id=l.task
+            LEFT JOIN archived_projects j ON j.space=t.space AND j.project=t.project
+            WHERE l.space=? AND l.artifact=? AND l.ended IS NULL",
+        )
+        .bind(tap.space)
+        .bind(new.artifact)
+        .fetch_one(&mut *tx)
+        .await?;
+        if archived {
+            return Ok(Refusal::ProjectArchived.into());
+        }
         let over = counts(&mut tx, tap.space, &kind).await?.unwrap_or(0);
         if gone || version != new.version || new.reading > reading || over != new.kind.over {
             return Ok(Refusal::Outdated.into());

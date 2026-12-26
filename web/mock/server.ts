@@ -725,7 +725,8 @@ export class Mock {
     const project = take(w.projects, ({ id }) => id === projectId)[0]!;
     const tasks = take(w.tasks, (task) => task.projectId === projectId);
     const { name, repo, base, openTasks } = project;
-    const shown = { id: projectId, name, repo, base, openTasks, tasks: tasks.length, pause: project.paused!.number, at: iso(), by: w.owner };
+    const onlyHere = tasks.filter(({ onlyReads, phases }) => !onlyReads && phases.some(({ status }) => ["working", "asks", "stopped", "continue", "result", "waits"].includes(status))).length;
+    const shown = { id: projectId, name, repo, base, openTasks, tasks: tasks.length, onlyHere, pause: project.paused!.number, at: iso(), by: w.owner };
     this.archived.set(projectId, { shown, project, tasks, initiatives: take(w.initiatives, (one) => one.projectId === projectId) });
     this.changed(tasks.map(({ id }) => id), [projectId]);
   }
@@ -749,9 +750,10 @@ export class Mock {
   /** Something of it that has not ended yet, so it cannot be deleted. */
   stillRuns = false;
 
-  #delete(projectId: string, { pause, name }: T.DeleteProject): void {
+  #delete(projectId: string, { pause, name, onlyHere }: T.DeleteProject): void {
     if (this.stillRuns) throw new Refused("busy", "Something of this project is still stopping, so nothing was deleted. Try again in a moment.");
-    if (this.#ofArchive(projectId, pause).shown.name !== name) throw outdated("This is not the name of the project, or it is back since. Nothing was deleted. Look at it again.");
+    const { shown } = this.#ofArchive(projectId, pause);
+    if (shown.name !== name || shown.onlyHere !== onlyHere) throw outdated("This is not the name of the project, or something changed since. Nothing was deleted. Look at it again.");
     this.archived.delete(projectId);
     this.changed([], [projectId]);
   }

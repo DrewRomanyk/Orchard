@@ -13,11 +13,12 @@ use std::collections::BTreeSet;
 
 use cuts::cut_short;
 use desk::*;
-use orchard_core::{handoff::Blocked, lead::Skip, phase::Status};
+use orchard_core::{artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionEnd, ActionState, Archiving, Ending, Finished, Left, MadeArtifact, NewDraft, NewSending,
-    PauseShown, Progress, Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, Stood,
-    Store, TakingUp, Tap, Tapped, There, UpstreamView, Worker,
+    ActionEnd, ActionState, ActionWords, Archiving, Ending, Finished, Given, KindProposes, Left,
+    MadeArtifact, NewDraft, NewSending, PauseShown, Progress, Receiver, Refusal, Running, Saving,
+    SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
+    UpstreamView, Worker,
 };
 use sqlx::Result;
 
@@ -736,7 +737,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     done(note.await?);
     let own = desk.project.clone();
     let delete = async |store: &Store, pause: i64, name: &str| {
-        let delete = store.delete_project(tap(), &own, pause, name, &[]);
+        let delete = store.delete_project(tap(), &own, pause, name, 0, &[]);
         delete.await
     };
 
@@ -863,7 +864,8 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     let phase = made.await?;
     let shown = desk.store.archived_projects("home").await?.remove(0);
     let delete = async |ending: &[String]| {
-        let delete = (desk.store).delete_project(tap(), &project, shown.pause, &shown.name, ending);
+        let delete =
+            (desk.store).delete_project(tap(), &project, shown.pause, &shown.name, 0, ending);
         delete.await
     };
     // Something of it still goes on: an action outside, also one that the owner tapped without a task,
@@ -924,6 +926,121 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     Ok(())
 }
 
+/// The owner reads how many tasks have work of which Orchard's copy is the only one, and says yes to that.
+#[tokio::test]
+async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<()> {
+    let desk = Desk::open().await?;
+    let mut all = Vec::new();
+    for title in ["Given", "Aside", "Kept"] {
+        let task = desk.ready(title).await?;
+        let handed = done(desk.start(&task, 0).await?);
+        let result = desk.finish(&handed).await?;
+        all.push((handed.worker, result));
+    }
+    desk.archive().await?;
+    desk.all_stopped().await?;
+    let shown = async || {
+        let all = desk.store.archived_projects("home").await?;
+        Ok::<_, sqlx::Error>(all.into_iter().next().unwrap())
+    };
+    let counts = async |n: i64| {
+        let now = shown().await?.only_here;
+        assert_eq!(now, n);
+        Ok::<_, sqlx::Error>(())
+    };
+    // Nobody changed anything yet.
+    counts(0).await?;
+    let [(given, result), (aside, _), (kept, _)] = &*all else {
+        panic!("{all:?}")
+    };
+    let work = "UPDATE saves SET files='own' WHERE phase=?";
+    sqlx::query(work)
+        .bind(&given.phase)
+        .execute(&desk.raw)
+        .await?;
+    // Accepted, but it did not get to the repository.
+    counts(1).await?;
+    let store = &desk.store;
+    (store.record_given("home", result, "alarms", Given::Failed("It is locked."))).await?;
+    counts(1).await?;
+    (store.record_given("home", result, "alarms", Given::There)).await?;
+    counts(0).await?;
+    let edits = SetAside {
+        reference: "refs/aside".into(),
+        files: 2,
+    };
+    // What a worker left before a result that arrived is over.
+    assert!(store.set_aside(given, Some(&edits)).await?);
+    counts(0).await?;
+    assert!(store.set_aside(aside, Some(&edits)).await?);
+    counts(1).await?;
+    let on_screen = shown().await?;
+    assert!(store.record_kept(kept).await?);
+    counts(2).await?;
+    let delete = async |lost: i64| {
+        let (project, pause, name) = (&on_screen.id, on_screen.pause, &on_screen.name);
+        let delete = store.delete_project(tap(), project, pause, name, lost, &[]);
+        delete.await
+    };
+    let no = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(delete(on_screen.only_here).await?, no);
+    done(delete(2).await?);
+    Ok(())
+}
+
+/// What its artifacts do outside waits until it is back, and nobody is asked about them.
+#[tokio::test]
+async fn nobody_looks_outside_for_an_archived_project() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("Write to the baker").await?;
+    let ids = outside::link(&desk.store, "home", outside::letter("one", &task)).await?;
+    let letter = outside::Letter::default();
+    outside::see(&desk.store, "home", &ids.artifact, 1, &letter).await?;
+    let counts = async |desk: &Desk| {
+        let looks = desk.store.to_look("home", 0).await?.len();
+        let moments = desk.store.moments("home", i64::MAX).await?;
+        Ok::<_, sqlx::Error>((looks, moments.len()))
+    };
+    assert_eq!(counts(&desk).await?, (1, 1));
+    let moment = desk.store.moments("home", i64::MAX).await?.remove(0);
+    desk.archive().await?;
+    assert_eq!(counts(&desk).await?, (0, 0));
+    // Its program was asked right before that, and answers only now.
+    let proposes = KindProposes {
+        action: "send".into(),
+        input: Values::new(),
+        words: ActionWords {
+            title: "Send it".into(),
+            changes: "It is on its way.".into(),
+            protects: String::new(),
+            risk: None,
+            acts_as: None,
+            seen_by_others: true,
+            can_be_undone: false,
+        },
+        why: "It is ready.".into(),
+    };
+    let keep = (desk.store).keep_proposals("home", &moment, &[proposes], "files", 5);
+    keep.await?;
+    let drafts = desk.store.actions_of("home", &ids.artifact).await?;
+    assert!(drafts.is_empty(), "{drafts:?}");
+    // Another project still needs the same one, but what happens here is not told for that.
+    let other = desk.elsewhere().await?;
+    let there = desk.in_project(&other, async |desk| {
+        let task = desk.ready("There").await?;
+        outside::link(&desk.store, "home", outside::letter("one", &task)).await
+    });
+    let there = there.await?;
+    assert_eq!(counts(&desk).await?, (1, 1));
+    done(desk.store.unlink(tap(), &there.link, 1, 9).await?);
+    desk.bring_back().await?;
+    let names = desk.store.moments("home", i64::MAX).await?;
+    let names: Vec<_> = names.iter().map(|one| &*one.name).collect();
+    assert!(names.contains(&"linked"), "it is told now: {names:?}");
+    assert_eq!(counts(&desk).await?.0, 1);
+    Ok(())
+}
+
 /// It is one change, so a Host that dies in the middle of it left either all or nothing.
 #[tokio::test]
 async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
@@ -937,7 +1054,7 @@ async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
     for cuts in 0.. {
         let delete = desk
             .store
-            .delete_project(tap(), &project, shown.pause, &shown.name, &[]);
+            .delete_project(tap(), &project, shown.pause, &shown.name, 0, &[]);
         let _ = cut_short(cuts, delete).await;
         let next = Store::open(&desk.file).await?;
         std::mem::replace(&mut desk.store, next).close().await;
