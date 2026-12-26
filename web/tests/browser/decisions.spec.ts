@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
 import { audit, expect, NOTHING_SENT, opened, overview, sidebar, test } from "./orchard.ts";
@@ -795,13 +795,20 @@ test("words written for one wording wait as an old draft for the next", async ({
   expect(orchard.sent()[0]!.body).toMatchObject({ version: 3, note: "Yes." });
 });
 
+/** The question while its accounts are on their way. Orchard has answered before that, or every button would be off for another reason. */
+const withoutAccounts = async (page: Page, orchard: Orchard, answer: (route: Route) => unknown) => {
+  await orchard.open("kinds");
+  await expect(page.getByRole("button", { name: "Let Orchard run “Ticket”" })).toHaveAttribute("aria-disabled", "false");
+  await page.route("**/api/accounts", answer);
+  await page.goto(`${orchard.url}#/tasks/t-aside`);
+};
+
 test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
   const [phase, task] = orchard.mock.phase("t-aside-build");
   phase.run!.signedIn = orchard.mock.world.accounts.find(({ id }) => id === phase.run!.accountId)!.signedIn = "somebody-7";
   let free = () => undefined as void;
   const late = new Promise<void>((resolve) => { free = resolve; });
-  await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
-  await orchard.open("tasks/t-aside");
+  await withoutAccounts(page, orchard, async (route) => { await late; await route.continue(); });
   await page.getByRole("radio", { name: /For 30 days/ }).check();
   const goOn = page.getByRole("button", { name: "Answer and continue" });
   await expect(goOn).toHaveAttribute("aria-disabled", "true");
@@ -819,8 +826,7 @@ test("an answer lets work go on only once the page shows who pays", async ({ pag
 });
 
 test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
-  await page.route("**/api/accounts", () => undefined);
-  await orchard.open("tasks/t-aside");
+  await withoutAccounts(page, orchard, () => undefined);
   await page.getByRole("radio", { name: /For 30 days/ }).check();
   await page.getByRole("button", { name: "Answer", exact: true }).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
