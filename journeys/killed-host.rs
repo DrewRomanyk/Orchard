@@ -695,26 +695,36 @@ fn a_slow_check_never_outlives_what_it_is_for() {
     let commit = |task: &Value| phase(task, "Implement")["checks"][0]["commit"].clone();
     assert_ne!(commit(&before), commit(&after));
 
-    // Archiving stops it, and nothing is deleted before it has ended.
-    let third = naps();
+    // Archiving stops it.
     let path = |tap: &str| format!("/api/projects/{project}/{tap}");
-    let card = host.get(&path("archive"));
-    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
-        "pullRequests": [], "waitedForBy": [] });
-    let archived = host.tap(&path("archive"), &seen);
-    let one = json!({ "pause": archived[0]["pause"], "name": archived[0]["name"] });
-    let (_, why) = host.refused(&path("delete"), &one);
-    assert!(why.contains("is still stopping"), "{why}");
+    let archive = || {
+        let card = host.get(&path("archive"));
+        let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+            "pullRequests": [], "waitedForBy": [] });
+        host.tap(&path("archive"), &seen)[0].clone()
+    };
+    let bring_back = |archived: &Value| {
+        let pause = &archived["pause"];
+        host.tap(&path("bring-back"), &json!({ "pause": pause }));
+        host.tap(&path("go-on"), &json!({ "pause": pause, "starts": [] }));
+    };
+    let third = naps();
+    let archived = archive();
     gone(&third, "the project's time");
 
     // It is no result, so it starts over once the project is back.
-    let pause = &json!({ "pause": archived[0]["pause"] });
-    host.tap(&path("bring-back"), pause);
-    host.tap(
-        &path("go-on"),
-        &json!({ "pause": pause["pause"], "starts": [] }),
-    );
+    bring_back(&archived);
     runs(&host, 2);
+
+    // Nothing is deleted before it has ended. By now nothing else of the project goes on.
+    let fourth = naps();
+    let archived = archive();
+    let delete = json!({ "pause": archived["pause"], "name": archived["name"] });
+    let (_, why) = host.refused(&path("delete"), &delete);
+    assert!(why.contains("is still stopping"), "{why}");
+    gone(&fourth, "the project's time");
+    bring_back(&archived);
+    runs(&host, 3);
 
     let last = naps();
     assert!(host.stop().success());
