@@ -371,7 +371,8 @@ pub(crate) async fn sending(
             let of = (task, row.try_get("result")?);
             let by = (rule, &*wish.unwrap_or_default());
             let counts = by_rule && wishes::stops(tx, space, of, by).await?.is_none();
-            let goes_on = counts && row.try_get::<i64, _>("tries")? == 1;
+            let tries = row.try_get::<i64, _>("tries")? - row.try_get::<i64, _>("stopped")?;
+            let goes_on = counts && tries <= 1;
             // A no still stops it before it asks for the pull request, and before it goes on.
             let wish = match state.as_str() {
                 "sending" => counts && !row.try_get::<bool, _>("asked")?,
@@ -426,21 +427,41 @@ async fn still_so(
     (project, task): (&str, &str),
     what: &NewSending,
 ) -> Result<bool> {
+    Ok(
+        same_place(tx, space, project, what).await?
+            && still_accepted(tx, space, task, what).await?,
+    )
+}
+
+async fn still_accepted(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    what: &NewSending,
+) -> Result<bool> {
     let accepted: Option<String> =
         sqlx::query_scalar("SELECT files FROM task_results WHERE space=? AND task=? AND result=?")
             .bind(space)
             .bind(task)
             .bind(&what.result)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(tx)
             .await?;
+    Ok(accepted.as_ref() == Some(&what.files))
+}
+
+async fn same_place(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    what: &NewSending,
+) -> Result<bool> {
     let place = upstream(tx, space, project).await?;
-    let same_place = place.is_some_and(|place| {
+    Ok(place.is_some_and(|place| {
         (&place.host, &place.repository, &place.branch)
             == (&what.host, &what.repository, &what.base)
             // A later commit opens nothing.
             && (what.onto.is_some() || place.opens == what.chose)
-    });
-    Ok(same_place && accepted.as_ref() == Some(&what.files))
+    }))
 }
 
 /// Whether `new` can come after `old` without a second open pull request for the task. One that did
@@ -570,12 +591,13 @@ fn tried_again(old: SendingView) -> SendingView {
     }
 }
 
-/// The task of the one that Orchard is at, or why the right that sent it does not go on.
-async fn on_its_way(
+/// Why the one that Orchard is at goes no further, if anything stops it. The owner's own tap counts as
+/// long as it is about the same: a task that is not dropped, with this result, and the same place.
+async fn what_stops(
     tx: &mut SqliteConnection,
     space: &str,
     (id, tries): (&str, i64),
-) -> Result<std::result::Result<String, Stops>> {
+) -> Result<Option<Stops>> {
     type By = (String, String, Option<i64>, Option<String>);
     let by: Option<By> = sqlx::query_as(
         "SELECT task, result, iif(rule_ended, NULL, allowed_by), wish FROM sendings
@@ -587,15 +609,45 @@ async fn on_its_way(
     .fetch_optional(&mut *tx)
     .await?;
     let Some((task, result, rule, wish)) = by else {
-        return Ok(Err(Stops::Changed));
+        return Ok(Some(Stops::Changed));
     };
     if let Some(rule) = rule {
         let by = (rule, &*wish.unwrap_or_default());
         if let Some(why) = wishes::stops(tx, space, (&task, &result), by).await? {
-            return Ok(Err(why));
+            return Ok(Some(why));
         }
     }
-    Ok(Ok(task))
+    let one = sending(tx, space, &task).await?;
+    let project = project_of(tx, space, &task).await?;
+    let (Some(one), Some(project)) = (one.filter(|one| one.id == id), project) else {
+        return Ok(Some(Stops::Changed));
+    };
+    let dropped = Touches::Accepted(&result).refused(tx, space).await?;
+    if dropped.is_some() || !still_accepted(tx, space, &task, &one.what).await? {
+        return Ok(Some(Stops::Changed));
+    }
+    let same_place = same_place(tx, space, &project, &one.what).await?;
+    Ok((!same_place).then_some(Stops::Elsewhere))
+}
+
+/// A try that is stopped here is not the one that a right has, so it goes on once nothing stops it.
+async fn still_goes(
+    tx: &mut SqliteConnection,
+    space: &str,
+    shown: (&str, i64),
+) -> Result<std::result::Result<(), Stops>> {
+    let Some(why) = what_stops(tx, space, shown).await? else {
+        return Ok(Ok(()));
+    };
+    sqlx::query(
+        "UPDATE sendings SET stopped=stopped+1 WHERE space=? AND id=? AND tries=? AND state='sending'",
+    )
+    .bind(space)
+    .bind(shown.0)
+    .bind(shown.1)
+    .execute(tx)
+    .await?;
+    Ok(Err(why))
 }
 
 impl Store {
@@ -815,49 +867,36 @@ impl Store {
     }
 
     /// The last question before the commit leaves, after looks at the place that can have taken minutes.
-    /// It keeps nothing, so a no of the owner still counts until [`Store::may_ask`]. As long as nothing is
-    /// there, their own tap counts only for what it was about too: a task that is not dropped, with this
-    /// result, and the same place.
+    /// Nothing is there yet, so a no of the owner still counts until [`Store::may_ask`].
     pub async fn may_push(
         &self,
         space: &str,
         shown: (&str, i64),
     ) -> Result<std::result::Result<(), Stops>> {
-        let mut tx = self.0.begin().await?;
-        let task = match on_its_way(&mut tx, space, shown).await? {
-            Ok(task) => task,
-            Err(why) => return Ok(Err(why)),
-        };
-        let one = sending(&mut tx, space, &task).await?;
-        let project = project_of(&mut tx, space, &task).await?;
-        let (Some(one), Some(project)) = (one.filter(|one| one.id == shown.0), project) else {
-            return Ok(Err(Stops::Changed));
-        };
-        let touches = Touches::Accepted(&one.what.result);
-        let same = touches.refused(&mut tx, space).await?.is_none()
-            && still_so(&mut tx, space, (&project, &task), &one.what).await?;
-        Ok(if same { Ok(()) } else { Err(Stops::Changed) })
+        let mut tx = self.write().await?;
+        let may = still_goes(&mut tx, space, shown).await?;
+        tx.commit().await?;
+        Ok(may)
     }
 
-    /// The last question before Orchard asks for the pull request, after a push that can have taken
-    /// minutes. Of one that a right sends it says why that goes no further, and from here on a no of the
-    /// owner comes too late. Their own tap is never asked again.
+    /// The same before Orchard asks for the pull request, after a push that can have taken minutes. From
+    /// here on a no of the owner comes too late.
     pub async fn may_ask(
         &self,
         space: &str,
-        (id, tries): (&str, i64),
+        shown: (&str, i64),
     ) -> Result<std::result::Result<(), Stops>> {
         let mut tx = self.write().await?;
-        if let Err(why) = on_its_way(&mut tx, space, (id, tries)).await? {
-            return Ok(Err(why));
+        let may = still_goes(&mut tx, space, shown).await?;
+        if may.is_ok() {
+            sqlx::query("UPDATE sendings SET asked=1 WHERE space=? AND id=?")
+                .bind(space)
+                .bind(shown.0)
+                .execute(&mut *tx)
+                .await?;
         }
-        sqlx::query("UPDATE sendings SET asked=1 WHERE space=? AND id=?")
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
         tx.commit().await?;
-        Ok(Ok(()))
+        Ok(may)
     }
 
     /// Something speaks against going on with this one by the rule that sent it, so the owner decides.

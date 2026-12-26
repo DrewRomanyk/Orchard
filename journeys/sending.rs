@@ -142,8 +142,8 @@ pub fn send_all(would: &Value) -> Value {
     body
 }
 
-/// The owner reopens the work with a note, and accepts what comes of it.
-pub fn better(orchard: &Orchard, task: &str, note: &str) {
+/// The owner takes back what they accepted, with a note. Gives how the phases were.
+pub fn reopen(orchard: &Orchard, task: &str, note: &str) -> Vec<Value> {
     let was = orchard.task(task);
     let phases = was["phaseDetails"].as_array().unwrap();
     let undoes = phases[1..]
@@ -163,7 +163,12 @@ pub fn better(orchard: &Orchard, task: &str, note: &str) {
         &format!("/api/phases/{}/reopen", text(&phases[0]["id"])),
         &body,
     );
-    for phase in phases {
+    phases.clone()
+}
+
+/// The owner reopens the work with a note, and accepts what comes of it.
+pub fn better(orchard: &Orchard, task: &str, note: &str) {
+    for phase in reopen(orchard, task, note) {
         let name = text(&phase["name"]);
         orchard.resume(task, name);
         orchard.until_status(task, name, "result");

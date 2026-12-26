@@ -72,18 +72,18 @@ fn because(old: Old) -> &'static str {
     }
 }
 
-/// For a page that also says what is at GitHub already.
-fn stopped(why: Stops) -> &'static str {
-    match why {
-        Stops::Declined => "You said no to it, so Orchard did not open it.",
-        Stops::RuleEnded => {
-            "You took back the right that sent it, or gave another one. So Orchard did not open it."
+/// For a page that also says what is at GitHub already. `not` is what Orchard was about to do with it.
+fn stopped(why: Stops, not: &str) -> String {
+    let why = match why {
+        Stops::Declined => "You said no to it",
+        Stops::RuleEnded => "You took back the right that sent it, or gave another one",
+        Stops::Paused => "This project is paused",
+        Stops::Elsewhere => {
+            "This project's work goes somewhere else now than when this was to be sent"
         }
-        Stops::Paused => "This project is paused, so Orchard did not open it.",
-        Stops::Changed => {
-            "Something about this task changed on the way, so Orchard did not open it."
-        }
-    }
+        Stops::Changed => "Something about this task changed on the way",
+    };
+    format!("{why}, so Orchard did not {not} it.")
 }
 
 const OTHER_WAY: &str = "Where it goes or how it is opened there is different since.";
@@ -848,16 +848,22 @@ impl Orchard {
     }
 
     /// Right before the commit leaves. Since the token was taken, the looks at the place can have taken
-    /// minutes. This asks only what this computer knows, so that nothing comes between it and the push.
-    pub(super) async fn may_push(&self, project: &str, one: &SendingView) -> Reply<()> {
+    /// minutes, and what the owner decided in that time counts.
+    pub(super) async fn may_push(
+        &self,
+        project: &str,
+        one: &SendingView,
+        held: Option<&Held>,
+    ) -> Reply<()> {
         fault::point("create pushes");
         self.opener(project, &one.what).await?;
+        let turn = self.turn_of_right(project, one, held).await?;
         let may = self.store.may_push(SPACE, (&one.id, one.tries)).await?;
-        may.map_err(|why| blocked(stopped(why)))
+        drop(turn);
+        may.map_err(|why| blocked(stopped(why, "send")))
     }
 
-    /// Right before Orchard asks for the pull request. The push before this can have taken minutes, and
-    /// what the owner decided in that time counts. Their own tap goes on.
+    /// The same right before Orchard asks for the pull request, because the push can have taken minutes too.
     pub(super) async fn may_ask_for(
         &self,
         project: &str,
@@ -865,16 +871,26 @@ impl Orchard {
         held: Option<&Held>,
     ) -> Reply<()> {
         fault::point("create opens");
-        let turn = match held {
-            Some(_) => Some(self.still_allowed(project, &one.task, held).await?),
-            None => None,
-        };
+        let turn = self.turn_of_right(project, one, held).await?;
         // This comes last, because from here on it is too late for a no.
         let may = self.store.may_ask(SPACE, (&one.id, one.tries)).await?;
         drop(turn);
-        may.map_err(|why| blocked(stopped(why)))?;
+        may.map_err(|why| blocked(stopped(why, "open")))?;
         fault::point("create may open");
         Ok(())
+    }
+
+    /// Of what a right sends. The owner's own tap goes on without one.
+    async fn turn_of_right(
+        &self,
+        project: &str,
+        one: &SendingView,
+        held: Option<&Held>,
+    ) -> Reply<Option<tokio::sync::OwnedMutexGuard<()>>> {
+        Ok(match held {
+            Some(_) => Some(self.still_allowed(project, &one.task, held).await?),
+            None => None,
+        })
     }
 
     /// The right is still about the same place, readers, author, account and what then happens by itself.

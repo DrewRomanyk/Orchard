@@ -1883,7 +1883,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- owner takes that off the task, so nothing links it a second time.
 -- `request_title` is the title of the pull request if the commit has another one. `allowed_by` is the
 -- number of the action rule that sent it without a tap, and `sent_by` then who set that rule. Orchard
--- goes on with such a one once by itself, and after `rule_ended` only the owner does.
+-- goes on with such a one once by itself, and after `rule_ended` only the owner does. `stopped` is how many
+-- of the `tries` ended because of what the owner did meanwhile, such as a pause. They are not that once.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1935,6 +1936,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     rule_ended INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1)),
     wish TEXT,
     asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
+    stopped INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

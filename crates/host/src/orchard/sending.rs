@@ -1756,9 +1756,9 @@ impl Orchard {
         let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
         let may_push = {
             let (orchard, one, host) = (self.clone(), one.clone(), Handle::current());
-            let project = project.to_owned();
+            let (project, held) = (project.to_owned(), held.clone());
             move || {
-                let may = host.block_on(orchard.may_push(&project, &one));
+                let may = host.block_on(orchard.may_push(&project, &one, held.as_ref()));
                 may.map_err(|refusal| refusal.message)
             }
         };
@@ -1786,9 +1786,12 @@ impl Orchard {
         let opening = match opener {
             None => {
                 let may_open = move || {
-                    // No right opens one with gh, so nothing else is asked here.
-                    let still = host.block_on(orchard.opener(&project, &one.what));
-                    still.map(drop).map_err(|refusal| refusal.message)
+                    let may = async {
+                        orchard.opener(&project, &one.what).await?;
+                        // No right opens one with gh.
+                        orchard.may_ask_for(&project, &one, None).await
+                    };
+                    host.block_on(may).map_err(|refusal| refusal.message)
                 };
                 runner(move || Ok(copy.ask_for(&request, got, may_open))).await
             }
