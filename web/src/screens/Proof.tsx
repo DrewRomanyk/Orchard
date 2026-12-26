@@ -64,7 +64,7 @@ function Card({ one, tryIt, onLarge }: { one: Shows; tryIt: ReactNode; onLarge: 
           <div className="grid h-full place-content-center"><Button variant="outline" aria-describedby={id} onClick={() => onLarge(true)}>Open the page</Button></div>
         ) : file.sort === "picture" ? (
           <button type="button" {...open} className="block size-full cursor-zoom-in -outline-offset-2" onClick={() => onLarge()}>
-            {one.before ? <Compare now={file} before={one.before} cover /> : <Shown file={file} alt="" className="size-full object-cover object-top" />}
+            {one.before ? <Compare now={file} before={one.before} cover /> : <Shown file={file} alt="" className="size-full object-cover object-left-top" />}
           </button>
         ) : <Inside one={one} />}
       </div>
@@ -125,12 +125,12 @@ function Compare({ now, before, cover = false, alt = "" }: { now: EvidenceFile; 
   const [at, move] = useState(50);
   // The policy of the page allows no style in the markup.
   useLayoutEffect(() => box.current!.style.setProperty("--at", `${at}%`), [at]);
-  const look = cover ? "size-full object-cover object-top" : "max-h-[calc(100dvh-13rem)] w-auto max-w-full object-contain";
+  const look = cover ? "size-full object-cover object-left-top" : "max-h-[calc(100dvh-13rem)] w-auto max-w-full object-contain";
   return (
     <div ref={box} className={cn("relative has-focus-visible:outline-2 has-focus-visible:outline-ring", cover ? "size-full" : "w-fit max-w-full")}>
       <Shown file={now} alt={alt} className={cn("block", look)} />
       <div className="absolute inset-0 [clip-path:inset(0_calc(100%-var(--at))_0_0)] bg-muted">
-        <Shown file={before} alt="" className={cn("size-full object-top", cover ? "object-cover" : "object-contain object-left-top")} />
+        <Shown file={before} alt="" className={cn("size-full object-left-top", cover ? "object-cover" : "object-contain")} />
       </div>
       <div className="pointer-events-none absolute inset-y-0 left-(--at) w-0.5 -translate-x-1/2 bg-primary" />
       <span className={cn(TAG, "left-2", at < 12 && "invisible")}>Before</span><span className={cn(TAG, "right-2", at > 88 && "invisible")}>Now</span>

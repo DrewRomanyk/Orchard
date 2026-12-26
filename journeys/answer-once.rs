@@ -1149,7 +1149,7 @@ async fn one_save_holds_only_so_much_evidence() -> Result<()> {
     assert_eq!(attach(0).await?, Attached::Done, "a repeat is no more");
     team.one.save(&worker, saving(1, "c1")).await?;
     assert_eq!(attach(0).await?, Attached::Done, "the next save has none");
-    let shows = async |claim, size| {
+    let shows = async |claim: &'static str, size| {
         let file = FileShown {
             name: "now.mp4".into(),
             format: "mp4".into(),

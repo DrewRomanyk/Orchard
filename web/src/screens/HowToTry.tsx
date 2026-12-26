@@ -38,6 +38,7 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
         If this project has a page, you can open it as a result changes it, before you accept that result. For that, Orchard needs
         the program that serves the page. Saving it here starts nothing, and it is no check.
       </p>
+      {!howToTry && project.proposedToTry && <Proposed proposed={project.proposedToTry} onTake={(howToTry) => send(change, { howToTry }, "Saved. Now you can try a result.")} change={change} />}
       <p>
         Trying a result runs code that an agent wrote. It is closed off from your files and from the internet.
       </p>
@@ -58,7 +59,6 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
         itself needs no shell.
       </p>
       {arrived && <p role="status" className="note">What you wrote is saved.</p>}
-      {!howToTry && project.proposedToTry && <Proposed proposed={project.proposedToTry} onTake={(howToTry) => send(change, { howToTry }, "Saved. Now you can try a result.")} change={change} />}
       {newer && <Newer saved={howToTry} keep={() => { goOn(); focusOn("save-try"); }} drop={() => { drop(); focusOn("save-try"); }} />}
       <Fields change={remove.busy ? remove : change} className="gap-3">
         <Field label="Command that serves the page">

@@ -28,8 +28,8 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   await opens(page).click();
   const how = structuredClone(project(orchard).howToTry!);
   const { result } = mock.phase("t-late-build")[0];
-  await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer. It proves nothing and is no check.");
-  await expect(part(page)).toContainText(`Runs sh -c '${how.command[2]}'`);
+  await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer. It is no check.");
+  await expect(part(page)).toContainText(`sh -c '${how.command[2]}'`);
   await audit(page);
   await go(page).click();
   await expect(part(page)).toContainText("It is not open yet.");
@@ -254,7 +254,7 @@ test("what a worker proposes is taken over with one tap, and an open question is
   project(orchard).proposedToTry = { howToTry, taskId: "t-late", title: "Refuse late saves from a stopped worker" };
   mock.changed([], ["prj-orchard"]);
   await opens(page).click();
-  await expect(part(page)).toContainText("A worker says how the page of this project is served.");
+  await expect(part(page)).toContainText("A worker proposes how. You can agree in the settings of the project.");
   await expect(go(page), "and nothing runs before the owner agreed").toHaveCount(0);
   await audit(page);
   await part(page).getByRole("link", { name: "the settings of the project" }).click();

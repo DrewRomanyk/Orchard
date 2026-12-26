@@ -49,7 +49,7 @@
     {"schema": "worker-tools/finish_phase.schema.json", "field": "gaps", "kind": "texts", "most": 50},
     {"schema": "worker-tools/finish_phase.schema.json", "field": "findings", "kind": "findings", "most": 50},
     {"schema": "worker-tools/finish_phase.schema.json", "field": "handled", "kind": "refs", "most": 200},
-    {"schema": "worker-tools/finish_phase.schema.json", "field": "howToTry.command", "kind": "texts", "least": 1, "most": 50},
+    {"schema": "worker-tools/finish_phase.schema.json", "field": "howToTry.command", "kind": "texts", "least": 1, "most": 20},
     {"schema": "worker-tools/finish_phase.schema.json", "field": "howToTry.opens", "kind": "text", "most": 500},
     {"schema": "worker-tools/finish_phase.schema.json", "field": "howToTry.note", "kind": "text", "most": 200},
     {"schema": "worker-tools/answer_question.schema.json", "field": "requestId", "kind": "ref", "most": 128},

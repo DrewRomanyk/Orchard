@@ -24,7 +24,7 @@ test("the first thing in a result is what the worker shows, apart from the check
   await expect(part(page).getByRole("listitem")).toHaveCount(2);
   await expect.poll(() => widths(page)).toEqual([1120, 1120]);
   await expect(part(page).getByRole("img", { name: "Before, Now by Late by" })).toBeVisible();
-  await expect(part(page).getByText("41", { exact: true })).toBeVisible();
+  await expect(part(page).getByText("Late by", { exact: true })).toBeVisible();
   // Only words, so they stand where they stood: with the output of the checks.
   await expect(part(page)).not.toContainText("A late save changes nothing.");
   await audit(page);
@@ -80,10 +80,10 @@ test("a picture opens large, the arrow keys go on to the next one, and a slider 
   await page.keyboard.press("ArrowLeft");
   await expect(large(page)).toContainText("1 of 2");
   await page.keyboard.press("ArrowRight");
-  await expect(large(page)).toHaveAccessibleName("Late saves that got through, of 100");
-  await expect(large(page)).toContainText("None gets through any more.");
+  await expect(large(page)).toHaveAccessibleName("How long a late save holds up the next one, in milliseconds");
+  await expect(large(page)).toContainText("About 30 ms, however late it is.");
   // The numbers of a chart stand below it.
-  await expect(large(page).getByRole("row", { name: "10 s 38 0" })).toBeVisible();
+  await expect(large(page).getByRole("row", { name: "10 s 380 30" })).toBeVisible();
   await audit(page);
   await large(page).getByRole("button", { name: "As it is in the file" }).click();
   await expect(large(page).locator("pre")).toContainText("Late by,Before,Now");

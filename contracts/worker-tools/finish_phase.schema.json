@@ -47,7 +47,7 @@
       "additionalProperties": false,
       "required": ["command", "opens"],
       "properties": {
-        "command": { "description": "The program and its arguments, one in each entry, as they work at the top of a fresh copy. It listens at 127.0.0.1 on the port that the variable PORT names, and stays in the foreground.", "type": "array", "items": { "$ref": "#/$defs/text" }, "minItems": 1, "maxItems": 50 },
+        "command": { "description": "The program and its arguments, one in each entry, as they work at the top of a fresh copy. It listens at 127.0.0.1 on the port that the variable PORT names, and stays in the foreground.", "type": "array", "items": { "type": "string", "pattern": "\\S", "maxLength": 500 }, "minItems": 1, "maxItems": 20 },
         "opens": { "description": "The address to open there, from its first slash.", "type": "string", "pattern": "\\S", "maxLength": 500 },
         "note": { "description": "One line for the owner, such as what this does not show.", "type": "string", "pattern": "\\S", "maxLength": 200 }
       }

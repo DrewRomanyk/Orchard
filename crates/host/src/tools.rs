@@ -634,7 +634,7 @@ mod tests {
         };
         let finish = said(Tool::FinishPhase);
         let texts = "At most 1200 characters (about 150 words): `findings.evidence`, \
-            `findings.text`, each entry of `gaps`, each entry of `howToTry.command`, `summary`.";
+            `findings.text`, each entry of `gaps`, `summary`.";
         assert!(finish.contains(texts), "{finish}");
         assert!(said(Tool::PassUp).contains("`reworded.situation`"));
         for tool in Tool::ALL {

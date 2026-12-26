@@ -45,7 +45,7 @@ export function useTryIt({ result, phase, view, waits }: { result: PhaseResult; 
             {!own && one && busy && <Elsewhere one={one} phase={phase} task={task} />}
             {how && <Tap how={how} newest={value && { id: one?.id }} result={result} phase={phase} busy={busy} again={own !== undefined && !earlier} />}
             {!own && !how && project && (
-              <p>A worker says how the page of this project is served. Look at it in <a className="font-semibold text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a> and take it over there. Then you can open the page here.</p>
+              <p>A worker proposes how. You can agree in <a className="font-semibold text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>.</p>
             )}
             <Place id={placeOf(phase)} />
           </Part>
@@ -78,11 +78,8 @@ function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newes
   if (busy) return null;
   return (
     <ForNow phase={phase}>
-      <p>
-        Orchard starts the project’s program from commit <code>{short(result.commit)}</code> and gives you a link.
-        {" "}<b>This runs code that an agent wrote, on this computer.</b> It proves nothing and is no check.
-      </p>
-      <p className="text-sm text-muted-foreground">Runs <code><Inert text={joinCommand(how.command)} /></code></p>
+      <p><b>This runs code that an agent wrote, on this computer.</b> It is no check.</p>
+      <p className="text-sm text-muted-foreground"><code><Inert text={joinCommand(how.command)} /></code> at commit <code>{short(result.commit)}</code></p>
       <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
         void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
           say: "It is starting", shows: paths.read.previews, focus: idOf(phase),

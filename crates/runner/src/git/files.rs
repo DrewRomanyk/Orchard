@@ -242,7 +242,9 @@ impl Project {
         let listed = self.list(folder, &index, &which);
         let _ = fs::remove_file(&index);
         let (listed, closed) = listed?;
-        let paths = split(&listed);
+        // What is made only to be shown is no loss.
+        let shown_only = b".orchard-proof/";
+        let paths = split(&listed).filter(|path| path != shown_only);
         Ok(LeftOut {
             ignored: paths.clone().take(LISTED).map(shown).collect(),
             more_ignored: paths.count().saturating_sub(LISTED),
