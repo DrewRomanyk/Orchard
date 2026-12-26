@@ -78,7 +78,7 @@ function Would({ id, of: { problems, changes, atOnce }, none }: { id: string; of
 function Yes({ kind, text, look, sent, say, done, children }: { kind: Kind; text: string | undefined; look: OverrideLook; sent: string; say: string; done: (() => void) | undefined; children: ReactNode }) {
   const change = useChange();
   const shown = useShown({ text, look, files: kind.shown, after: kind.override?.number ?? 0 }, { text: "the text", look: "what it would change", files: "the files of its kind", after: "what is different for you" });
-  const then = { say, shows: paths.read.kinds, sent, ...(done && { done }), focus: `kind-${kind.id}` };
+  const then = { say, shows: paths.read.kinds, sent, ...(done && { done }), focus: "title" };
   const early = useEarly(true);
   return (
     <Act look={text === undefined ? "stop" : "go"} change={change} shown={shown} off={early} onAct={({ text: its, after, files }) => void (its === undefined

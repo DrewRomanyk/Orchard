@@ -7,6 +7,7 @@ import { Glyph } from "../frame/Glyph.tsx";
 import { useWork } from "../frame/Sidebar.tsx";
 import type { State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
+import { updateWords } from "../ui/kinds.ts";
 import { placeOf } from "../ui/notices.ts";
 import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -35,7 +36,7 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", unseen: "Workers not seen", action: "Something to send", news: "News to read", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
+const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", unseen: "Workers not seen", action: "Something to send", news: "Updates", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
@@ -165,7 +166,8 @@ function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
   if (item.kind === "approve_design") return "Read and approve the design";
   if (item.kind === "pull_request") return "Look at the pull request that stopped halfway";
   if (item.kind === "wish") return "Decide about a pull request for this work";
-  if (item.kind === "action" || item.kind === "news") return <Inert text={item.title} />;
+  if (item.kind === "action") return <Inert text={item.title} />;
+  if (item.kind === "news") return <Inert text={updateWords(item.title)} />;
   if (!task) return stateWord[item.kind];
   const phase = task.phases.find((one) => one.id === item.phaseId)?.name;
   if (phase === undefined) return <>{stateWord[item.kind]}: <Inert text={item.title} /></>;
@@ -186,7 +188,7 @@ function NeedsRow({ item, task }: { item: InboxItem; task: TaskSummary | undefin
     <Row item={item} task={task} state={item.kind as State} title={asked(item, task)}>
       {item.kind === "branch" ? <BranchMissing item={item} />
         : item.kind === "result" ? <p className="line-clamp-3 text-sm text-muted-foreground">The worker says: <Quote text={item.detail} /></p>
-        : item.kind !== "question" && item.detail && <p className="oneline line-clamp-3 text-sm text-muted-foreground"><Inert text={item.detail} /></p>}
+        : item.kind !== "question" && item.detail && <p className="oneline line-clamp-3 text-sm text-muted-foreground"><Inert text={item.kind === "news" ? updateWords(item.detail) : item.detail} /></p>}
       {item.why && <p className="line-clamp-3 text-sm text-muted-foreground">The reason given: <Quote text={item.why} /></p>}
     </Row>
   );

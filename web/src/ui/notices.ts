@@ -1,5 +1,6 @@
 import type { Inbox, InboxItem, InitiativeSummary, Project } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
+import { updateWords } from "./kinds.ts";
 import { href, NEEDS_YOU } from "./route.ts";
 import { stateWord } from "./words.ts";
 
@@ -57,7 +58,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       thing: thingOf(item),
       title: `${stateWord[item.kind]} · ${line(item.project)}`,
       // The words of a question are a worker's, or the Lead's. They stand in quotes and never in the title.
-      body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.title),
+      body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.kind === "news" ? updateWords(item.title) : item.title),
       to: placeOf(item),
     })),
     ...proposals.map(({ projectId, message }) => ({
@@ -87,9 +88,9 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
     })),
     ...kinds.map((id) => ({
       thing: JSON.stringify(["kind", id]),
-      title: "Kind of artifacts",
+      title: "Artifact type",
       body: "Its files changed, so its program waits for your yes",
-      to: href(["kinds"]),
+      to: href(["kinds", id]),
     })),
     ...initiatives.filter(({ id }) => asks.includes(id)).map(({ id, name, projectId }) => ({
       thing: JSON.stringify(["initiative", id]),
