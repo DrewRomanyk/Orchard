@@ -12,12 +12,13 @@ import { both, same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
+import { goesOn, wentOn } from "./answer.ts";
 import { Delivery } from "./Delivery.tsx";
-import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
+import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
-import { ContinueYourself, goesOn, GoesOnWith, wentOn } from "./Question.tsx";
+import { ContinueYourself, GoesOnWith } from "./Question.tsx";
 import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
 import { FindingCard } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -319,7 +320,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
             {(ids) => <Textarea {...ids} id={ids.id} autoFocus rows={repair ? 5 : 3} value={note} onChange={(e) => { setEdited(result.id); set({ text: e.target.value }); }} />}
           </Field>
           {follows === "asks" && <ContinueYourself phase={phase} account={account} when="when it made this" />}
-          {follows === "continues" && account && <GoesOnWith account={account} phase={phase} held={isHeld(task, project)} />}
+          {follows === "continues" && account && <GoesOnWith account={account} phase={phase} view={view} />}
         </>
       )}>
         {goBack}

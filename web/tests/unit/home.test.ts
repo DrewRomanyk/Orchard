@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Mock } from "../../mock/server.ts";
 import type { Inbox } from "../../src/api/types.ts";
 import { keepPlaces, linesOf, nextOf } from "../../src/frame/lines.ts";
-import { inRow, ownPriority, plainList, plainResult, reasoned, suggested } from "../../src/screens/quick.ts";
+import { inRow, ownPriority, plainList, plainResult, plainStart, reasoned, suggested } from "../../src/screens/quick.ts";
 import { howLong } from "../../src/ui/words.ts";
 
 test("what was decided keeps its place, so nothing else comes under the finger", () => {
@@ -55,6 +55,21 @@ test("only a question that is short with all that belongs to it is answered in t
   assert.equal(inRow({ ...short, with: "lead" }, task), false);
   assert.equal(inRow({ ...short, publication: request.publication - 1 }, task), false, "the design was approved again");
   assert.equal(inRow(short, { ...task, stage: "dropped" }), false);
+});
+
+test("a start is told in one line only if there is nothing else to say about it", () => {
+  const mock = new Mock();
+  const [phase, task] = mock.phase("t-replay-build");
+  const [project, codex] = [mock.project(task.projectId), mock.world.accounts[0]!];
+  const [at, says] = ["2026-12-21T09:00:00Z", "Something."];
+  assert.equal(plainStart(phase, project, codex), true);
+  assert.equal(plainStart(phase, project, { ...codex, budget: "not_set" }), true, "an answer needs no budget");
+  assert.equal(plainStart(phase, undefined, codex), false);
+  assert.equal(plainStart(phase, { ...project, paused: { number: 1, at, by: "Drew", goesOn: [task.id] } }, codex), false);
+  assert.equal(plainStart({ ...phase, startsWithout: { says, asksFirst: false } }, project, codex), false);
+  for (const change of [
+    { available: false }, { asking: true }, { limit: { until: at, guessed: true } }, { kept: { at, why: says } }, { plugin: "away" }, { byUse: { mark: "m", number: 1 } }, { budget: "spent" },
+  ] as const) assert.equal(plainStart(phase, project, { ...codex, ...change } as typeof codex), false, JSON.stringify(change));
 });
 
 test("an answer is suggested only if the suggestion is exactly that, and else its own words are shown", () => {

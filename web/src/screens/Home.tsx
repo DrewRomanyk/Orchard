@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, Answer, Inbox, InboxItem, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
+import type { AcceptProposal, Inbox, InboxItem, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronDown, ChevronRight } from "../components/icons.tsx";
@@ -10,7 +10,6 @@ import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
-import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
@@ -18,14 +17,14 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
+import { useAnswerInRow } from "./AnswerInRow.tsx";
 import { Ask } from "./Ask.tsx";
-import { approved, BRANCHES_CHANGED, designChanged, worker, workerChanged } from "./facts.ts";
+import { approved, BRANCHES_CHANGED, designChanged } from "./facts.ts";
 import { COVERS, Long, Now, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
 import { Bars, Level } from "./Priority.tsx";
-import { questionChanged, wording } from "./Question.tsx";
 import { inRow, ownPriority, plainList, plainResult, reasoned, suggested, TITLES } from "./quick.ts";
 import { checksChanged, onlyPassed } from "./Result.tsx";
 
@@ -217,9 +216,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const result = phase?.result;
   const asks = task && phase && request && inRow(request, task) ? request : undefined;
   const ready = task && phase && result && plainResult(phase, task, project) ? result : undefined;
-  const answer = useChange();
-  const receiver = phase && worker(phase);
-  const question = useShown(asks && receiver && { question: { id: asks.id, ...wording(asks) }, receiver }, { question: questionChanged, receiver: workerChanged });
+  const answer = useAnswerInRow(asks && phase && task && { request: asks, phase, task }, project, decides);
   const accept = useChange();
   const checks = phase?.checks.map(({ name, state, attempt }) => ({ name, state, attempt })) ?? [];
   const decision = useShown(ready && task && {
@@ -227,16 +224,10 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   }, {
     result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
   });
-  if (asks && task) {
+  if (asks && answer.offered) {
     const [best, why] = [suggested(asks), reasoned(asks)];
     const options = best ? [best, ...asks.options.filter((one) => one !== best)] : asks.options;
-    const send = (was: NonNullable<typeof question.facts>, option: (typeof options)[number]) => {
-      decides.hold();
-      void answer.send<Task, Answer>(`${paths.request(was.question.id)}/answer`, { version: was.question.version, publication: was.question.publication, responseId: option.responseId, ...was.receiver }, {
-        say: `Answered: ${plain(option.label)}`, shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says(`“${option.label}”`),
-      }).then(decides.over);
-    };
-    const [first, ...others] = options.map((option) => ({ name: <><Inert text={option.label} />{option === best && <span className="sr-only">, suggested</span>}</>, ...(option === best && { look: "first" as const }), onAct: (was: NonNullable<typeof question.facts>) => send(was, option) }));
+    const [first, ...others] = options.map((option) => ({ name: <><Inert text={option.label} />{option === best && <span className="sr-only">, suggested</span>}</>, ...(option === best && { look: "first" as const }), onAct: (was: NonNullable<typeof answer.shown.facts>) => answer.send(was, option) }));
     return draw(
       <>
         <p><span className="text-foreground"><Inert text={asks.ask} /></span> <Quote text={asks.situation} /></p>
@@ -245,8 +236,9 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {options.map(({ responseId, label, consequence }) => consequence && <p key={responseId}><b className="font-semibold"><Inert text={label} />:</b> <Inert text={consequence} /></p>)}
         {why !== undefined && <p>The worker suggests: <Quote text={why} /></p>}
         <p>If nobody answers: <Quote text={asks.safeDefault} /></p>
+        {answer.line}
       </>,
-      <Above><Act size="sm" about={decides.focus} change={answer} shown={question} {...first!} also={others}>{first!.name}</Act></Above>,
+      <Above><Act size="sm" about={decides.focus} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,
     );
   }
   if (ready && task && phase) {
@@ -261,7 +253,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     );
   }
   // What was refused may have changed so much that it is only opened now. The reason stays in the row.
-  return draw(<>{plainly}<Place id={answer.place} /><Place id={accept.place} /></>, OPENS);
+  return draw(<>{plainly}<Place id={answer.change.place} /><Place id={accept.place} /></>, OPENS);
 }
 
 function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {

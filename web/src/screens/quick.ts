@@ -1,4 +1,4 @@
-import type { HelpOption, HelpRequest, Phase, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
+import type { Account, HelpOption, HelpRequest, Phase, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
 import { olderOf } from "./facts.ts";
 
 // Which decisions are short enough for a row of Home. The row draws every word that they rest on, and none of it is cut. Whatever
@@ -19,6 +19,14 @@ export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design">
     && original === undefined && requestedScope === undefined && words.join("").length <= WORDS
     && options.length > 0 && options.length <= 3 && options.every(({ label }) => label.length <= SHORT);
 }
+
+/**
+ * The start that an answer leads to is like any other, so one line says all that the owner has to know. Whatever the page of
+ * the question says a word about is read there first: a pause, a merge that is missing, and an account that costs money for
+ * each use, runs through a plugin, or may not be ready.
+ */
+export const plainStart = ({ startsWithout }: Pick<Phase, "startsWithout">, project: Pick<Project, "paused"> | undefined, { available, asking, limit, kept, plugin, byUse, budget }: Account): boolean =>
+  project !== undefined && !project.paused && startsWithout === undefined && available && !asking && !limit && !kept && plugin === undefined && byUse === undefined && budget !== "spent";
 
 const bare = (text: string) => text.trim().replace(/\.$/, "").trimEnd().toLowerCase();
 

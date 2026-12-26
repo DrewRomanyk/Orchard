@@ -13,10 +13,10 @@ const LOOK = 60_000;
  * What is left of an account's limits, by the Host's clock. Nothing says that a reading gets older or that a limit
  * starts again, so this looks at the clock by itself, and asks the Host once more after a limit started again.
  */
-function useLeft(account: Account) {
+function useLeft(account: Account | undefined) {
   const host = useHost();
   const { online } = useStatus();
-  const path = paths.read.left(account.id);
+  const path = account && paths.read.left(account.id);
   const { value, refusal } = useRead(path);
   const [, look] = useReducer((times: number) => times + 1, 0);
   const askedAfter = useRef<string>(undefined);
@@ -33,7 +33,7 @@ function useLeft(account: Account) {
     const older = LOOK + 50 - (Math.max(0, now - Date.parse(readAt)) % LOOK);
     const timer = setTimeout(() => {
       const at = host.time();
-      if (again !== undefined && at !== undefined && at >= again) {
+      if (path && again !== undefined && at !== undefined && at >= again) {
         askedAfter.current = readAt;
         void host.again(path);
       }
@@ -62,20 +62,22 @@ const Unknown = ({ value }: { value: WhatIsLeft }) => (
 
 const MORE = "Its tool says something else about its limits that Orchard does not know.";
 
+/** What is known of an account's limits, and those of which little is left. */
+export function useLittle(account: Account | undefined) {
+  const { value, refusal, now } = useLeft(account);
+  const readAt = value?.readAt;
+  const all = value && readAt !== undefined ? stillLeft(value, now ?? Date.parse(readAt)) : [];
+  return { known: all.length > 0, asking: value ? value.reading : !refusal, few: lowest(all).filter(({ left }) => left <= LITTLE), readAt, now };
+}
+
 /**
  * One line beside Start, which never waits for it, and only once little is left or nobody knows. Start says itself if an
  * account is not ready, and one that is paid by use has no such limits.
  */
 export function LeftOn({ account }: { account: Account }) {
-  const { value, refusal, now } = useLeft(account);
-  const readAt = value?.readAt;
-  const all = readAt === undefined ? [] : stillLeft(value!, now ?? Date.parse(readAt));
-  if (readAt === undefined || all.length === 0) {
-    const knows = value ? value.reading : !refusal;
-    return !knows && account.available && account.byUse === undefined && <p className="text-sm text-muted-foreground">Orchard does not know what is left on <b><Inert text={account.name} /></b>.</p>;
-  }
-  const few = lowest(all).filter(({ left }) => left <= LITTLE);
-  return few.length > 0 && (
+  const { known, asking, few, readAt, now } = useLittle(account);
+  if (!known) return !asking && account.available && account.byUse === undefined && <p className="text-sm text-muted-foreground">Orchard does not know what is left on <b><Inert text={account.name} /></b>.</p>;
+  return readAt !== undefined && few.length > 0 && (
     <p className="text-sm text-muted-foreground">
       Little is left on <b><Inert text={account.name} /></b>: {few.map((one, i) => (
         <Fragment key={one.of ?? ""}>{i > 0 && "; "}{one.of !== undefined && <><Inert text={one.of} />, </>}<Share limit={one} /></Fragment>
