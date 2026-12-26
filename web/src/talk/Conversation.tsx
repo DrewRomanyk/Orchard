@@ -217,7 +217,7 @@ function OneRow({ row, to, accounts, project, opened }: { row: Row<Line>; to: Pa
 function Owner({ message, waits }: { message: Line; waits?: string }) {
   return (
     <div role="group" aria-label="You" className="flex justify-end pt-5 pb-3">
-      <div className={`grid max-w-4/5 gap-1 rounded-[14px] rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
+      <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
         <p><Inert text={message.text} /></p>
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
         {waits !== undefined && <p className="text-sm text-muted-foreground">{waits}</p>}

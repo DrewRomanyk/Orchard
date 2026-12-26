@@ -137,7 +137,7 @@ function Form({ project }: { project: Project }) {
       {!nothing && (
         <SaveBar>
             {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose design you approve for the first time from now on.</p>}
-            {!outdated && <Button variant="ghost" onClick={() => { set(undefined); focusOn("main"); }}>Drop my changes</Button>}
+            {!outdated && <Button variant="ghost" onClick={() => { set(undefined); focusOn("main"); }}>Discard changes</Button>}
             <Act look="go" change={change} shown={shown} off={off} onAct={() => {
               edit({ sent: { settings: wanted, checks: now.checks } });
               void change.send<Project, ChangeProject>(paths.project(project.id) + "/settings", { ...wanted, was: now.was }, {
@@ -296,7 +296,7 @@ function StopTry({ project, trial, focus }: { project: string; trial: Trial; foc
   return (
     <Act change={change} shown={shown} onAct={({ trialId }) =>
       void change.send<Trial[], StopTrial>(paths.project(project) + "/trials/stop", { trialId }, { say: "Stopping it", shows: paths.read.trials(project), focus })}>
-      <span>Stop trying <Inert text={trial.check.name} /></span>
+      <span>Stop <Inert text={trial.check.name} /></span>
     </Act>
   );
 }

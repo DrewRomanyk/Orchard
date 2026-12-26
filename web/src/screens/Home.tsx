@@ -291,7 +291,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
       void change.send<Proposal[], AcceptProposal>(`${paths.project(projectId)}/proposals/accept`, { proposal: was.list.number, base: was.base, flags: was.flags, starts: [] }, {
         say: `${count(many, "task")} created`, shows: paths.read.proposals(projectId), focus: decides.focus, done: () => decides.says(`${count(many, "task")} created`),
       }).then(decides.over);
-    }}>{many === 1 ? "Accept it" : `Accept all ${many}`}</Act></Above>,
+    }}>{many === 1 ? "Accept" : `Accept all ${many}`}</Act></Above>,
   );
 }
 

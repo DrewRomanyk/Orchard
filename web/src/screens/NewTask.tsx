@@ -93,7 +93,7 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
               <blockquote className="border-l-3 border-input pl-3.5 whitespace-pre-wrap wrap-anywhere"><Inert text={text!} /></blockquote>
             </div>
           ))}
-          <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); focusOn("title"); }}>Discard my text</Button>
+          <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); focusOn("title"); }}>Discard changes</Button>
         </section>
       )}
     </Missing>
@@ -291,7 +291,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
               <Button variant="outline" onClick={() => {
                 keep(draft.workflow === undefined ? undefined : { ...tools, workflow: draft.workflow });
                 fields[changed[0]!].current?.focus();
-              }}>Drop my changes</Button>
+              }}>Discard changes</Button>
             </AsksFirst>
           )}
           {chosen && draft.design !== undefined && draft.design !== untouched && (
@@ -313,9 +313,9 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
           <p className="quiet">This starts nothing. You approve the design next.</p>
         </>
       )}
-      {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard my text</Button>}
+      {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard changes</Button>}
       {begun && !begun.gone && (
-        <AsksFirst asks={changed.length > 0} what="Throw away" says="Then your changes are gone too, and nothing is created.">
+        <AsksFirst asks={changed.length > 0} what="Dismiss" says="Then your changes are gone too, and nothing is created.">
           <ThrowAway draft={begun.draft} words={key} />
         </AsksFirst>
       )}

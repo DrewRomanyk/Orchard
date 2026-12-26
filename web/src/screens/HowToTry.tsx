@@ -86,7 +86,7 @@ function Form({ project }: { project: Project }) {
           onAct={() => send(change, { howToTry: howOf(wanted), ...(howToTry && { was: howToTry }) }, "Saved. Nothing has started.", key)}>Save how to try it</Act>
       </div>
       {written && !outdated && (
-        <Button variant="link" className="justify-self-start px-0" onClick={() => { drop(); focusOn("save-try"); }}>Drop what I wrote here</Button>
+        <Button variant="link" className="justify-self-start px-0" onClick={() => { drop(); focusOn("save-try"); }}>Discard changes</Button>
       )}
       {howToTry && !outdated && (!written || !command.length) && (
         <Remove was={howToTry} change={remove} onRemove={(was) => send(remove, { was }, "Removed. Nothing can be tried now.", key)} />

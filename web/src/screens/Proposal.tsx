@@ -163,7 +163,7 @@ function Task({ line, list, project, initiative, children }: { line: ProposalLin
               {waits.map((wait, i) => (
                 <li key={i}>
                   <Inert text={wait.says} />{wait.why && <> <span className="text-muted-foreground">Why: <Quote text={wait.why} /></span></>}{" "}
-                  {wait.on !== undefined ? <><a className="text-primary" href={href(["tasks", wait.on])}>Open that task</a><Awaited flag={list.flags.find(({ taskId }) => taskId === wait.on)?.flag} /></>
+                  {wait.on !== undefined ? <><a className="text-primary" href={href(["tasks", wait.on])}>Open task</a><Awaited flag={list.flags.find(({ taskId }) => taskId === wait.on)?.flag} /></>
                     : list.tasks.some((one) => one.key === wait.onNew) && <span className="text-muted-foreground">It is in this list too.</span>}
                 </li>
               ))}
@@ -285,7 +285,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
     const why = account ? whyNotItself(account) ?? notNamed(choosing.of(accountId)) : "Its account is not here any more.";
     return why === undefined ? [] : [`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`];
   })[0];
-  const all = tasks.length === 1 ? "Accept this task" : `Accept all ${tasks.length} tasks`;
+  const all = tasks.length === 1 ? "Accept" : `Accept all ${tasks.length}`;
   return (
     <section ref={box} className={cardVariants({ tone: "needs" })} aria-labelledby="decide">
       <h2 id="decide" tabIndex={-1} className="text-lg font-semibold">What happens if you accept</h2>
@@ -318,22 +318,23 @@ function Decide({ list, project, accounts, starter, unread, change }: {
           </div>
         );
       })}
-      {used.length === 0 ? <p>Nothing starts. Each task asks you first.</p>
-        : <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
+      {used.length > 0 && <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
       {approved.some(({ untouched }) => untouched) && (
         <div id="untouched" className="grid gap-1">
           {approved.map(({ key, title, untouched }) => untouched && <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched)} /></p>)}
         </div>
       )}
-      <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
-        void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
-          proposal: was.list.number, base: was.base, flags: was.flags,
-          starts: lines.flatMap(({ line, accountId }) => {
-            const on = was.accounts.find((a) => a.id === accountId);
-            return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
-          }),
-        }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{all}</Act>
-      <Decline list={list} draft={choosing.draft} change={declining} off={change.busy && "Off while the list is being accepted."} />
+      <div className="flex flex-wrap items-start justify-end gap-2">
+        <Decline list={list} draft={choosing.draft} change={declining} off={change.busy && "Off while the list is being accepted."} />
+        <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being dismissed." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
+          void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
+            proposal: was.list.number, base: was.base, flags: was.flags,
+            starts: lines.flatMap(({ line, accountId }) => {
+              const on = was.accounts.find((a) => a.id === accountId);
+              return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
+            }),
+          }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{all}</Act>
+      </div>
     </section>
   );
 }
@@ -341,12 +342,9 @@ function Decide({ list, project, accounts, starter, unread, change }: {
 function Decline({ list, draft, change, off }: { list: Proposal; draft: string; change: ReturnType<typeof useChange>; off: string | false }) {
   const shown = useShown({ number: list.number }, { number: "the list, because the Lead sent a new one" });
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3">
-      <p>You take all of it or nothing. If something should be different, decline the list and <ToTheLead project={list.projectId}>write to the Lead</ToTheLead>. It can send a new one.</p>
-      <Act change={change} shown={shown} off={off} onAct={(was) =>
-        void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
-          say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
-        })}>Decline the list</Act>
-    </div>
+    <Act change={change} shown={shown} off={off} onAct={(was) =>
+      void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
+        say: "Dismissed. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
+      })}>Dismiss</Act>
   );
 }

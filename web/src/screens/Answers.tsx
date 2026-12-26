@@ -60,7 +60,7 @@ function Through({ answered }: { answered: InboxItem[] }) {
         <span className="mr-1">{at + 1} of {all.length}</span>
         <Button variant="ghost" size="icon" aria-label="The one before" title="The one before (←)" disabled={at === 0} focusableWhenDisabled onClick={() => step(at - 1)}><ArrowLeft /></Button>
         <Button variant="ghost" size="icon" aria-label="The next one" title="The next one (→)" onClick={() => step(at + 1)}><ArrowRight /></Button>
-        <a className="ml-auto truncate text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId })}>Open its task</a>
+        <a className="ml-auto truncate text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId })}>Open task</a>
       </div>
       <Title key={item.id} name="The Lead’s answers" className="font-sans text-xl font-bold tracking-normal"><Inert text={item.title} /></Title>
       <One key={`one ${item.id}`} item={item} correcting={correcting === item.id} correct={(on) => correct(on ? item.id : undefined)} next={() => step(at + 1)}>
@@ -108,8 +108,8 @@ function One({ item, correcting, correct, next, children }: { item: InboxItem; c
               : correcting && !final ? <Correct request={request} phase={phase} task={task} close={() => correct(false)} next={next} />
               : (
                 <div className="flex flex-wrap items-start gap-2 pt-5">
-                  {children}
                   {!final && <Button id="correct" variant="outline" title="C" aria-keyshortcuts="C" onClick={() => correct(true)}>Correct…</Button>}
+                  {children}
                 </div>
               )}
             {final && <p className="text-sm text-muted-foreground"><Inert text={final} /></p>}
@@ -134,10 +134,10 @@ function Correct({ request, phase, task, close, next }: { request: HelpRequest; 
       <Textarea id="right" autoFocus rows={2} value={words.text} onChange={(event) => set({ text: event.target.value })} />
       {outdates && <Outdates />}
       <div className="flex flex-wrap items-start gap-2">
+        <Button variant="outline" onClick={() => { drop(); close(); }}>Keep the Lead’s answer</Button>
         <Act look="go" change={change} shown={shown} off={!note && "Write your answer first."} onAct={({ question, receiver, outdates }) => void change.send<Task, Answer>(`${paths.request(request.id)}/answer`, {
           version: question.version, publication: question.publication, note, ...receiver, ...(outdates && { outdates: outdates.id }),
         }, { say: "Corrected", shows: paths.read.task(task.id), sent: key, done: next })}>Correct it</Act>
-        <Button variant="outline" onClick={() => { drop(); close(); }}>Keep the Lead’s answer</Button>
       </div>
     </div>
   );

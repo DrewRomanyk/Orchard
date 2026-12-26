@@ -149,13 +149,13 @@ function TakeBack({ reader: { id, name, drafts }, cancel }: { reader: Reader; ca
   return (
     <div ref={box} id={`leave-${id}`} role="group" aria-labelledby={`leaves-${id}`} tabIndex={-1} className="grid gap-2.5 rounded-md border border-border bg-muted p-3">
       <p id={`leaves-${id}`} className="text-sm">Disconnect <Inert text={name} />?{drafts > 0 && ` Its ${count(drafts, "waiting draft")} will be thrown away.`}</p>
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-end justify-end gap-2">
+        <Button variant="outline" onClick={cancel}>Cancel</Button>
         <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send<Reader[], TakeBackReader>(`${paths.reader(was.id)}/take-back`, {}, {
           say: `${was.name} disconnected.`, shows: paths.read.readers, focus: "connected",
         })}>
           <span>Disconnect <Inert text={name} /></span>
         </Act>
-        <Button variant="outline" onClick={cancel}>Cancel</Button>
       </div>
     </div>
   );

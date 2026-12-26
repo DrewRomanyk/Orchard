@@ -74,8 +74,7 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
             : tasks.length === 0 ? "It has no tasks yet. You can open it again."
             : "Nothing in it is open. You can open it again."}</p>
           {(state === "asks" || state === "open_again") && <Delivered tasks={tasks} />}
-          <CompleteIt initiative={initiative} all={all} />
-          {state !== "asks" && <Button variant="ghost" className="justify-self-start" onClick={() => { ask(false); focusOn("more"); }}>Not now</Button>}
+          <CompleteIt initiative={initiative} all={all} cancel={state === "asks" ? undefined : () => { ask(false); focusOn("more"); }} />
         </section>
       )}
       {stopping.length > 0 && (
@@ -107,7 +106,7 @@ function Says({ tasks, all }: { tasks: WarnedTask[]; all: TaskSummary[] }) {
 }
 
 /** Completes it with exactly what is on screen. Open work is dropped, so it is named and confirmed first. */
-function CompleteIt({ initiative, all }: { initiative: Initiative; all: TaskSummary[] }) {
+function CompleteIt({ initiative, all, cancel }: { initiative: Initiative; all: TaskSummary[]; cancel?: (() => void) | undefined }) {
   const { id, version, state, warning } = initiative;
   const change = useChange();
   const title = (one: Id) => all.find((task) => task.id === one)?.title ?? "A task that is not here any more";
@@ -129,12 +128,15 @@ function CompleteIt({ initiative, all }: { initiative: Initiative; all: TaskSumm
       {warning.waitedForBy.length > 0 && <div className="note"><p><b>Elsewhere, these would wait in vain:</b></p><ul className="pl-4.5">{warning.waitedForBy.map((one) => <li key={one}><Inert text={title(one)} /></li>)}</ul></div>}
       {warning.unchecked.length > 0 && <div className="note"><p><b>Orchard cannot check this now:</b></p><Says tasks={warning.unchecked} all={all} /></div>}
       {open > 0 && <Tick checked={confirmed} disabled={shown.changed.length > 0} onTick={confirm}>Drop {open === 1 ? "this task" : `these ${open} tasks`}</Tick>}
-      <Act look={open ? "stop" : state === "asks" ? "go" : "plain"} change={change} shown={shown} off={open > 0 && !confirmed && "First confirm that the open work is dropped."} onAct={(was) =>
-        void change.send<Initiative, Complete>(paths.initiative(id) + "/complete", {
-          version: was.version, results: was.results, open: seen(was.open), unchecked: seen(was.unchecked), waitedForBy: was.waitedForBy,
-        }, { say: "The initiative is complete", shows: paths.read.initiative(id), focus: "over" })}>
-        {open ? `Complete it and drop ${count(open, "task")}` : "Complete it"}
-      </Act>
+      <div className="flex flex-wrap items-start justify-end gap-2">
+        {cancel && <Button variant="ghost" onClick={cancel}>Not now</Button>}
+        <Act look={open ? "stop" : state === "asks" ? "go" : "plain"} change={change} shown={shown} off={open > 0 && !confirmed && "First confirm that the open work is dropped."} onAct={(was) =>
+          void change.send<Initiative, Complete>(paths.initiative(id) + "/complete", {
+            version: was.version, results: was.results, open: seen(was.open), unchecked: seen(was.unchecked), waitedForBy: was.waitedForBy,
+          }, { say: "The initiative is complete", shows: paths.read.initiative(id), focus: "over" })}>
+          {open ? `Complete it and drop ${count(open, "task")}` : "Complete it"}
+        </Act>
+      </div>
       {!open && <p className="text-sm text-muted-foreground">You can open it again at any time.</p>}
     </>
   );

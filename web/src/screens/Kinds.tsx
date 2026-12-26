@@ -596,7 +596,7 @@ function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: st
         {nowhere && draft !== undefined && <p className="text-sm text-muted-foreground">Say first for which <Inert text={kind.place?.title.toLowerCase() ?? "place"} />.</p>}
         {!dirty && !old && <Button className="justify-self-end" disabled>Save</Button>}
         <div className="flex flex-wrap justify-end gap-2 empty:hidden">
-          {draft !== undefined && <Button variant="ghost" onClick={() => keep(undefined)}>Drop my changes</Button>}
+          {draft !== undefined && <Button variant="ghost" onClick={() => keep(undefined)}>Discard changes</Button>}
           {saved && !edit.original && canEdit(kind) && <Button variant="outline" onClick={() => keep({ about, original: true, ...(edit.place !== undefined && { place: edit.place }) })}>{place === undefined ? "Back to original" : "As everywhere"}</Button>}
         </div>
       </div>
@@ -656,9 +656,9 @@ function Newer({ id, newer }: { id: string; newer: Kind }) {
       {hasPanel && <p className="text-sm text-muted-foreground">{PANEL}</p>}
       {newer.override && <DifferentNow of={newer.override} />}
       <p className="text-sm text-muted-foreground">After your yes, your rules for its actions rest until you save each of them again.</p>
-      <div className="flex flex-wrap items-start gap-2.5">
-        <Agree key={newer.shown} kind={newer} update />
+      <div className="flex flex-wrap items-start justify-end gap-2">
         <LeaveNewer id={id} title={title} newer={newer} />
+        <Agree key={newer.shown} kind={newer} update />
       </div>
     </section>
   );

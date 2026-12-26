@@ -107,7 +107,7 @@ export function ThrowAway({ draft: { number }, words }: { draft: Draft; words: s
   const shown = useShown({ number }, { number: "the draft" });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Draft[], ThrowAwayDraft>(`${paths.draft(was.number)}/throw-away`, {}, {
-      say: "Thrown away. Nothing was created.", shows: paths.read.drafts, sent: words, next: () => go(NEEDS_YOU),
-    })}>Throw away</Act>
+      say: "Dismissed. Nothing was created.", shows: paths.read.drafts, sent: words, next: () => go(NEEDS_YOU),
+    })}>Dismiss</Act>
   );
 }
