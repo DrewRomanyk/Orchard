@@ -340,11 +340,18 @@ const STILL: &[(&str, &str)] = &[
         "decline_action",
         "an artifact can belong to several projects",
     ),
-    ("shown_link", "only if there is no such link"),
     ("sort_home", "about Home"),
     ("look_at_answers", "decides nothing"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
+    ("agree_to_kind", "about a kind of artifact"),
+    ("take_back_kind", "about a kind of artifact"),
+    ("set_override", "about a kind of artifact"),
+    ("choose_person", "about a kind of artifact"),
+    (
+        "confirm_place",
+        "an artifact can belong to several projects",
+    ),
     ("set_starts", "about an account"),
 ];
 
@@ -706,6 +713,8 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     desk.accept(&task, 0).await?;
     let asks = desk.ready("Secret question").await?;
     desk.ask(&asks).await?;
+    let works = desk.ready("Secret work").await?;
+    done(desk.start(&works, 0).await?);
     // What the owner says goes to the worker as a message that knows only the ID of its phase.
     let phase = desk.phases(&asks).await?[0].0.clone();
     let receiver = Receiver {
@@ -727,7 +736,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     assert_eq!(delete(&desk.store, 1, &name).await?, no);
     desk.archive().await?;
     let shown = desk.store.archived_projects("home").await?.remove(0);
-    assert_eq!((shown.tasks, &*shown.name), (2, &*name));
+    assert_eq!((shown.tasks, &*shown.name), (3, &*name));
     assert_eq!(delete(&desk.store, shown.pause + 1, &name).await?, no);
     assert_eq!(delete(&desk.store, shown.pause, "Another").await?, no);
 
@@ -763,7 +772,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     );
     assert_eq!(desk.lists().await?, (1, 0));
     let left = desk.store.deletions("home").await?;
-    assert_eq!((&*left[0].0, left[0].1.len()), (&*own, 2));
+    assert_eq!((&*left[0].0, left[0].1.len()), (&*own, 3));
     desk.store.deleted("home", &own).await?;
     let after = rows(&desk).await?;
     for word in ["Secret", &format!("'{own}'"), &format!("'{task}'")] {

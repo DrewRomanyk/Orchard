@@ -386,6 +386,8 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     for (statement, which) in [
         ("DELETE FROM drafts WHERE space=? AND project IN ", &ids),
         ("DELETE FROM projects WHERE space=? AND id IN ", &ids),
+        // One that no worker took names none.
+        ("DELETE FROM deliveries WHERE space=? AND phase IN ", &ids),
         ("DELETE FROM artifacts WHERE space=? AND id IN ", &artifacts),
     ] {
         sqlx::query(&format!("{statement}(SELECT value FROM json_each(?))"))
