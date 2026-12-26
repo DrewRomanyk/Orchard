@@ -732,7 +732,8 @@ async fn keep_made(
     let tasks: Vec<String> = sqlx::query_scalar(
         "SELECT l.task FROM artifact_actions x JOIN artifact_links l
             ON l.space=x.space AND l.artifact=x.artifact AND l.ended IS NULL
-        WHERE x.space=? AND x.id=? AND (x.task IS NULL OR x.task=l.task) ORDER BY l.at, l.id",
+        WHERE x.space=? AND x.id=? AND x.task_gone=0 AND (x.task IS NULL OR x.task=l.task)
+        ORDER BY l.at, l.id",
     )
     .bind(space)
     .bind(action)

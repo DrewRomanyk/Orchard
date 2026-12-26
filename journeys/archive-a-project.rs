@@ -13,9 +13,9 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionState, Archiving, Ending, Finished, Left, NewDraft, NewSending, PauseShown, Progress,
-    Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, Stood, Store, TakingUp, Tap,
-    Tapped, There, UpstreamView, Worker,
+    ActionEnd, ActionState, Archiving, Ending, Finished, Left, MadeArtifact, NewDraft, NewSending,
+    PauseShown, Progress, Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, Stood,
+    Store, TakingUp, Tap, Tapped, There, UpstreamView, Worker,
 };
 use sqlx::Result;
 
@@ -888,11 +888,32 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     assert_eq!(left, ["shared"]);
     // Nobody can say yes to its draft any more, and the agents of the other project never read it.
     let kept = desk.store.actions_of("home", &ids.artifact).await?;
-    let [act] = &*kept else { panic!("{kept:?}") };
-    assert_eq!((&act.task, &act.why), (&None, &None));
-    assert_eq!(act.state, ActionState::Outdated);
-    assert_eq!(act.for_task.as_ref(), Some(&own));
-    assert!(!act.is_for(&own));
+    let [one] = &*kept else { panic!("{kept:?}") };
+    assert_eq!((&one.task, &one.why), (&None, &None));
+    assert_eq!(one.state, ActionState::Outdated);
+    assert_eq!(one.for_task.as_ref(), Some(&own));
+    assert!(!one.is_for(&own));
+    // Nor do they get what it made, if its answer comes only now.
+    act("act", "unsure").await?;
+    let made = MadeArtifact {
+        theirs: "late",
+        place: None,
+        title: "Late",
+        link: None,
+    };
+    let end = ActionEnd {
+        state: ActionState::Did,
+        says: "",
+        version: None,
+        entry: None,
+        made: Some(made),
+    };
+    assert!(desk.store.end_action("home", "act", end, 2).await?);
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM artifact_links WHERE task=?")
+        .bind(&own)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(links, 1);
     let review: Vec<(String, Option<String>)> = sqlx::query_as("SELECT task, follows FROM reviews")
         .fetch_all(&desk.raw)
         .await?;
