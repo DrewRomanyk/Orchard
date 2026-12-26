@@ -39,6 +39,9 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 - **Beside it stands one line** with the title, the repository, the author and who can read it. It opens to everything that the tap of a pull request shows. What is in the way of it, such as a changed workflow, stands in front.
 - **First everything is compared, then it is accepted, then it is sent.** If something would refuse the pull request, nothing is accepted either.
+- **What an agent asked for counts here too.** Its words stand there before the tap, and the tap names the wish. A wish that only waits for this acceptance is one of them.
+- **A right to open comes after the owner.** It looks again only once the owner's own sending is on record, so it never sends its words in place of theirs.
+- **After the owner said no to a pull request, the filled button only accepts.** They can choose the other way again in the menu.
 - **What is accepted stays accepted,** also if sending fails or the Host dies in between. Then the page says how far it came, as after any other tap.
 
 ## Nothing twice
