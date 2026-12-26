@@ -45,27 +45,30 @@ test("the owner adds what a bot has to merge, and reads why it failed and what c
   const { main, task, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/41");
   await expect(main.getByRole("heading", { name: "Open the door ten minutes before a class" })).toBeVisible();
+  await main.getByText(/^What happened/).click();
   await lookUntil(/It looks like a fault of the machines/);
-  await expect(main.getByText(/Orchard asks again/).first()).toBeVisible();
+  await expect(main.getByText(/Next retry/).first()).toBeVisible();
 
   await page.goto(task);
   await add(page, "https://github.com/ridgeline/doors/pull/42");
   await expect(main.getByRole("heading", { name: "Let the desk pause a pass" })).toBeVisible();
+  await main.getByText(/^What happened/).click();
   await lookUntil(/Another try would fail as well/);
-  await expect(main.getByText(/Orchard asks again/)).toHaveCount(0);
+  await expect(main.getByText(/Next retry/)).toHaveCount(0);
 });
 
 test("a job that is missing is asked for first, and then the bot merges at the first try", async ({ page, start }) => {
   const { main, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/43");
   await expect(main.getByRole("heading", { name: "Read a pass without a network" })).toBeVisible();
-  const happened = main.getByRole("listitem");
+  await main.getByText(/^What happened/).click();
+  const happened = main.locator("details", { has: page.locator("#happened") }).getByRole("listitem");
   await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);
   await expect(happened.filter({ hasText: /Merge with the bot was asked for/ })).toHaveCount(0);
   await lookUntil(/Merge with the bot was asked for, and it happened/);
   await expect(happened.filter({ hasText: /Run CI was asked for, and it happened/ })).toHaveCount(1);
   await expect(happened.filter({ hasText: /^Merge with the bot was asked for/ })).toHaveCount(1);
-  await expect(page.frameLocator("iframe[data-shown]").getByText("Merged into main")).toBeVisible();
+  await expect(main.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
 });
 
 test("a reviewer who only commented is waited for by name, until they approve", async ({ page, start }) => {
@@ -73,11 +76,15 @@ test("a reviewer who only commented is waited for by name, until they approve", 
   await add(page, "https://github.com/ridgeline/doors/pull/44");
   await expect(main.getByRole("heading", { name: "Write the name of the gym on the reader" })).toBeVisible();
   // GitHub would merge it, and Jo is on no list of GitHub's any more.
+  await expect(main.getByRole("region", { name: "Reviewers" })).toContainText("Commented · approval needed");
+  await main.getByText("Conversations and files", { exact: true }).click();
   const jo = page.frameLocator("iframe[data-shown]").getByRole("listitem").filter({ hasText: "jo" });
   await expect(jo).toContainText("commented. Was asked and did not approve what it is now");
+  await main.getByText(/^All actions & permissions/).click();
   await expect(main.getByText(/“Asked for a review and did not approve what it is now” is at most 0 \(now: 1\)/)).toBeVisible();
   await expect(main.getByText(/Can it be merged” is “yes”/).first()).toBeVisible();
   await main.getByRole("button", { name: "Look again" }).click();
+  await main.getByText(/^What happened/).click();
   await expect(main.getByText(/Merge with the bot was asked for/)).toHaveCount(0);
 
   // A minute later. The demo counts from the time of this file.
@@ -86,5 +93,5 @@ test("a reviewer who only commented is waited for by name, until they approve", 
   utimesSync(join(dir, demo, "reviewers-count"), earlier, earlier);
   await lookUntil(/Merge with the bot was asked for, and it happened/);
   await expect(jo).toHaveText(/^jo\s*approved$/);
-  await expect(page.frameLocator("iframe[data-shown]").getByText("Merged into main")).toBeVisible();
+  await expect(main.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
 });

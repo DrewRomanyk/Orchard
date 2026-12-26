@@ -116,10 +116,10 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
   await task(page, "ridgeline-web", "Sell day passes to guests");
-  await tap(page, "Open a pull request…");
-  await tap(page, "Send it to ridgeline/web");
+  await tap(page, "Open pull request");
   await expect(main.getByText("#213 at ridgeline/web")).toBeVisible();
   await main.getByRole("link", { name: "Sell day passes to guests" }).click();
+  await main.getByText("Conversations and files", { exact: true }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.
@@ -140,7 +140,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(tried.getByText(/^Pass 1 for Noor is good for all three gyms on .*Door code: \w{3}-\w{3}$/)).toBeVisible();
   await tried.close();
   // The agent asked for a pull request on its way. That is no row before all of it is accepted.
-  await expect(main.getByRole("group", { name: "Asked for" })).toContainText("You decide once everything of the task is accepted.");
+  await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("Waits for your tap once the task is accepted.");
   const accept = async () => {
     // A check can end while the result is on screen, and then the page asks to read that first.
     const [yes, read] = [page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ }), page.getByRole("button", { name: "I read what changed" })];
@@ -160,9 +160,8 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   }
   await go("needs-you");
   await main.getByRole("link", { name: /^Pull request: / }).click();
-  await tap(page, "Open a pull request…");
   await expect(page.getByLabel("Title")).toHaveValue("Show the day pass as a code for the door");
-  await tap(page, "Send it to ridgeline/web");
+  await tap(page, "Open pull request");
   await expect(main.getByText("#214 at ridgeline/web")).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
@@ -173,9 +172,8 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "ridgeline-web" }).click();
   await main.getByRole("link", { name: "Review a pull request" }).click();
-  await page.getByLabel("Link to the pull request").fill("https://github.com/ridgeline/web/pull/205");
-  await tap(page, "Look at it");
+  await page.getByLabel("Pull request link").fill("https://github.com/ridgeline/web/pull/205");
   await page.getByRole("radio", { name: /^Codex/ }).check();
-  await tap(page, "Start the review of #205 with Codex");
+  await tap(page, "Review #205 with Codex");
   await expect(main.getByText("It rounds to whole euros, so €15.50 shows as €16")).toBeVisible();
 });
