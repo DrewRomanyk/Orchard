@@ -89,12 +89,10 @@ impl Outside {
 }
 
 pub fn shown(host: &Orchard) -> Value {
-    host.get("/api/kinds")["attached"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|kind| kind["id"] == "example/switch-file")
-        .expect("it is attached")
+    let kinds = host.get("/api/kinds");
+    let mut all = kinds["attached"].as_array().unwrap().iter();
+    let one = all.find(|kind| kind["id"] == "example/switch-file");
+    one.unwrap_or_else(|| panic!("{}", kinds["refused"]))
         .clone()
 }
 

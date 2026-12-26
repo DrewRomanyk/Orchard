@@ -80,17 +80,19 @@ impl Letter {
             },
             signed: self.remarks.iter().map(signed).collect(),
             data: "null".into(),
+            parts: None,
             place: self.place.map(Into::into),
         }
     }
 }
 
-fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
+pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
     CanAct {
         digest: digest.into(),
         runs: action.into(),
         fixed: vec![],
         who: None,
+        later: None,
         may_differ: false,
     }
 }

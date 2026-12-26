@@ -1341,7 +1341,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "kindId": "example/switch-file", "action": "set_percent", "taskId": "t-1",
             "artifactId": "artifact-1", "who": "by_itself", "conditions": [{"field": "test", "is": "passed"}],
             "input": [{"name": "percent", "from": "percent", "step": 10, "atMost": 50}], "everyHours": 24,
-            "shown": "f1", "number": 0}),
+            "when": "when_tested", "again": {"tries": 3, "minutes": 5}, "shown": "f1", "number": 0}),
         ),
         ("EndRules", json!({"requestId": "1"})),
         ("DeclineAction", json!({"requestId": "1"})),
@@ -2021,6 +2021,10 @@ pub fn kind() -> Kind {
             by: s("Drew"),
             at: s(AT),
         }),
+        parts: Some(KindParts {
+            title: s("Check"),
+            outcomes: [(s("timed_out"), s("ran out of time"))].into(),
+        }),
         place: Some(KindPlace {
             title: s("Folder"),
             example: s("shop/menu"),
@@ -2059,6 +2063,12 @@ pub fn kind_action() -> KindAction {
         possible_if: vec![passed()],
         seen_by_others: true,
         can_be_undone: true,
+        choices: vec![KindChoice {
+            name: s("when_tested"),
+            title: s("When it is tested"),
+            says: s("Once the test passed."),
+            conditions: vec![passed()],
+        }],
         shown: s("f1"),
         fixed: vec![FixedInput {
             name: s("why"),
@@ -2083,6 +2093,10 @@ pub fn kind_action() -> KindAction {
         )),
         rests: Some(s("The kind has no action `set_percent`.")),
         risk: Some(s("If another program writes the file, one change is lost.")),
+        later: Some(KindLater {
+            minutes: 60,
+            part: Some(s("roll-out")),
+        }),
     }
 }
 
@@ -2196,6 +2210,17 @@ pub fn artifact_news() -> ArtifactNews {
         is: Some(Scalar::Text(s("failed"))),
         entry: Some(artifact_entry()),
         action_id: Some(s("x-1")),
+        request: Some(AskedNews {
+            action_id: s("action-1"),
+            title: s("Change how many people get it"),
+            state: AskedState::Failed,
+            also: vec![s("smoke")],
+            why: Some(s("last_try")),
+            part: Some(s("roll-out")),
+            outcome: Some(s("timed_out")),
+            link: Some(s("https://shop.test/jobs/2")),
+            asked_for: Some(s("8b0c")),
+        }),
     }
 }
 
@@ -2218,6 +2243,11 @@ pub fn artifact() -> Artifact {
             conditions: vec![ConditionHere {
                 says: s("“Test” is “passed”"),
                 holds: Some(true),
+            }],
+            waits_for: vec![NeededHere {
+                title: s("Test"),
+                needs: s("“passed”"),
+                is: Some(s("failed")),
             }],
             from: Some(FromYou::Place),
             rests: Some(s("The project is paused.")),
@@ -2266,7 +2296,32 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         says: Some(s("25 % of the people get it now.")),
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
+        request: Some(asked_outside(AskedState::Failed)),
         same_as: Some(s("Give it to everybody")),
+    }
+}
+
+pub fn asked_outside(state: AskedState) -> AskedOutside {
+    AskedOutside {
+        state,
+        also: vec![s("smoke")],
+        tries: vec![AskedOnce {
+            action_id: s("action-1"),
+            at: s(AT),
+            state,
+            why: Some(AskedWhy::Flaky),
+            outcome: Some(s("timed_out")),
+            link: Some(s("https://shop.test/jobs/1")),
+        }],
+        why: Some(AskedWhy::Flaky),
+        part: Some(s("roll-out")),
+        outcome: Some(s("timed_out")),
+        link: Some(s("https://shop.test/jobs/1")),
+        since: Some(s(AT)),
+        until: Some(s(AT)),
+        next_at: Some(s(AT)),
+        stopped: Some(AskedStop::LastTry),
+        happened_to: Some(s("9c1e")),
     }
 }
 
@@ -2294,6 +2349,11 @@ pub fn action_rule() -> ActionRule {
         task_id: Some(s("t-1")),
         artifact_id: Some(s("artifact-1")),
         every_hours: Some(24),
+        when: Some(s("when_tested")),
+        again: Some(Again {
+            tries: 3,
+            minutes: 5,
+        }),
         rests: Some(s("The files of its kind have changed.")),
     }
 }

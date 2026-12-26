@@ -1716,6 +1716,26 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 store::ActionState::Unsure => {
                     format!("Nobody knows whether this happened: {title}")
                 }
+                store::ActionState::Asked => {
+                    use orchard_core::request::{State, Why};
+                    let request = one.request.as_ref();
+                    let is = request.and_then(|request| request.state);
+                    let why = request.and_then(|request| request.why);
+                    let what = if same {
+                        "This"
+                    } else {
+                        &format!("“{title}”")
+                    };
+                    match (is, why) {
+                        (Some(State::Failed), _) => {
+                            format!("{what} failed, and there is no try left.")
+                        }
+                        (_, Some(Why::Unknown)) => {
+                            format!("{what} was asked for, and nobody can tell what became of it.")
+                        }
+                        _ => format!("{what} was asked for, and nobody answered in time."),
+                    }
+                }
                 _ if same => "This waits for your yes.".into(),
                 _ => format!("{title}?"),
             },

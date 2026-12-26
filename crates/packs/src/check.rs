@@ -14,7 +14,10 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::{
     Invalid, ensure,
-    kind::{Acted, Ask, Find, Kind, Line, MOST_ASKED, Moment, Seen, values_of},
+    kind::{
+        Acted, Ask, Find, Follow, Kind, Line, MOST_ASKED, MOST_FOLLOWED, Moment, Seen, ToLook,
+        values_of,
+    },
     outside::{Exchange, Outside},
     program::inert,
 };
@@ -87,6 +90,17 @@ enum Question {
 struct Asked {
     id: String,
     settings: Option<Json>,
+    #[serde(default)]
+    follow: Vec<Followed>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Followed {
+    name: String,
+    version: String,
+    #[serde(default)]
+    own: bool,
 }
 
 #[derive(Deserialize)]
@@ -199,7 +213,9 @@ struct Shown {
     reading: bool,
     unknown: bool,
     events: BTreeSet<String>,
+    parts: bool,
     did: BTreeSet<String>,
+    asked: BTreeSet<String>,
     refused: BTreeSet<String>,
     did_it: BTreeSet<String>,
     did_not: BTreeSet<String>,
@@ -221,8 +237,14 @@ impl Shown {
             let name = &event.event.name;
             need(self.events.contains(name), format!("the event {name}"));
         }
+        if kind.parts.is_some() {
+            need(self.parts, "a part that it was asked about".into());
+        }
         for action in &kind.actions {
             let name = &action.name;
+            if action.later.is_some() {
+                need(self.asked.contains(name), format!("that {name} only asked"));
+            }
             need(self.did.contains(name), format!("that {name} did it"));
             let refused = format!("that {name} is refused for an older version");
             need(self.refused.contains(name), refused);
@@ -392,6 +414,11 @@ impl<'a> Play<'a> {
                     && artifacts.iter().all(|one| ids.insert(&one.id));
                 ensure(fits, || {
                     format!("ask needs 1 to {MOST_ASKED} different artifacts")
+                })?;
+                let most = artifacts.iter().map(|one| one.follow.len()).max();
+                let can = self.kind.parts.is_some() || most == Some(0);
+                ensure(can && most <= Some(MOST_FOLLOWED), || {
+                    format!("follow needs parts in kind.json, and has {MOST_FOLLOWED} at most")
                 })
             }
             Question::Act(act) | Question::DidIt(act) => {
@@ -447,15 +474,24 @@ impl<'a> Play<'a> {
             }
             Question::Act(act) => {
                 let name = act.action.clone();
-                match self.kind.acted_as("act", lines).map_err(refused)? {
-                    Acted::Did { .. } => shown.did.insert(name),
+                match self.kind.acted_as(&name, "act", lines).map_err(refused)? {
+                    Acted::Did { asked, .. } => {
+                        if asked {
+                            shown.asked.insert(name.clone());
+                        }
+                        shown.did.insert(name)
+                    }
                     Acted::Refused(_) => shown.refused.insert(name),
                     Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::DidIt(act) => {
                 let name = act.action.clone();
-                match self.kind.acted_as("did_it", lines).map_err(refused)? {
+                match self
+                    .kind
+                    .acted_as(&name, "did_it", lines)
+                    .map_err(refused)?
+                {
                     Acted::Did { .. } => shown.did_it.insert(name),
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
@@ -482,11 +518,27 @@ impl<'a> Play<'a> {
         lines: Vec<Line>,
         shown: &mut Shown,
     ) -> Result<Vec<String>, String> {
-        let ids: Vec<_> = artifacts.iter().map(|one| one.id.clone()).collect();
+        let all: Vec<_> = artifacts
+            .iter()
+            .map(|one| ToLook {
+                id: one.id.clone(),
+                // They were in the question already.
+                settings: Values::new(),
+                follow: one
+                    .follow
+                    .iter()
+                    .map(|part| Follow {
+                        name: part.name.clone(),
+                        version: part.version.clone(),
+                        own: part.own,
+                    })
+                    .collect(),
+            })
+            .collect();
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
         let unknown = lines.iter().filter(|line| line.contains_key("unknown"));
         let unknown = unknown.count();
-        let seen = self.kind.looked(&ids, lines)?;
+        let seen = self.kind.looked(&all, lines)?;
         let mut events = vec![];
         let mut unread = vec![];
         for (id, seen) in seen {
@@ -500,6 +552,7 @@ impl<'a> Play<'a> {
                     let entries = look.reading.entries.iter();
                     there.extend(entries.map(|one| (one.id.clone(), one.sort.clone())));
                     shown.reading = true;
+                    shown.parts |= look.parts.is_some_and(|parts| !parts.runs.is_empty());
                     let before = known.as_ref();
                     let (next, news) =
                         Known::compare(before, false, &self.fields, &self.events, &look.reading);

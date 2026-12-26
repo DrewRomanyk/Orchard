@@ -325,7 +325,7 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
 -- it. `none_of_more` is 1 if that reading had no entry and said that there are more. `place` is what
 -- that reading said, and `place_before` another one that counted, until the owner confirms the new one.
--- All times are Unix milliseconds.
+-- `parts` is there if that reading said something about named parts. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -356,6 +356,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     in_a_row INTEGER NOT NULL DEFAULT 0,
     place TEXT,
     place_before TEXT,
+    parts TEXT CHECK (json_valid(parts)),
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -387,6 +388,7 @@ CREATE TABLE IF NOT EXISTS artifact_entries (
 -- it goes to an agent like every other message. `closed` means that no words of others are in it. What
 -- an entry said and who wrote it stays as it was in that reading, because it can be edited later.
 -- `action` is what Orchard did itself and what this came of, so it is no news from a stranger.
+-- `request` is there if this says how one ended, and `link` is then that of its run.
 CREATE TABLE IF NOT EXISTS artifact_news (
     space TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -413,6 +415,7 @@ CREATE TABLE IF NOT EXISTS artifact_news (
     -- The entry is about an older version, so it ends no wait.
     older INTEGER NOT NULL CHECK (older IN (0, 1)),
     action TEXT,
+    request TEXT CHECK (json_valid(request)),
     PRIMARY KEY (space, seq),
     CHECK ((entry IS NULL) = (sort IS NULL) AND (entry IS NULL) = (text IS NULL)),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
@@ -454,7 +457,8 @@ CREATE INDEX IF NOT EXISTS links_by_task ON artifact_links (space, task);
 -- kind, are what the yes was about, and `words` is how that read then. It is `running` before the
 -- program starts, so after a crash it is `unsure`. `operation` lets the source recognize it. `after`
 -- is the version that came of it, `entry` what it wrote there and `made` another artifact. `reading` is
--- the one that a draft was decided on, and `done` the one that the action itself made. `read` says that
+-- the one that a draft was decided on, and `done` the one that the action itself made. One that only
+-- asked is `asked` for good, and `action_requests` has what came of it. `read` says that
 -- a reading came since it ended.
 CREATE TABLE IF NOT EXISTS artifact_actions (
     space TEXT NOT NULL,
@@ -467,7 +471,7 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     words TEXT NOT NULL CHECK (json_valid(words)),
     operation TEXT UNIQUE,
     state TEXT NOT NULL CHECK (state IN
-        ('asks', 'declined', 'outdated', 'running', 'did', 'refused', 'unsure', 'did_not')),
+        ('asks', 'declined', 'outdated', 'running', 'did', 'asked', 'refused', 'unsure', 'did_not')),
     by TEXT NOT NULL CHECK (by IN ('owner', 'agent', 'lead', 'kind', 'rule')),
     -- The call of the run that proposed it, or the moment.
     proposed_by TEXT,
@@ -525,17 +529,78 @@ END;
 -- What was done is a new reading, also if its source shows no difference. So whoever decided on an
 -- earlier one did not know of it.
 CREATE TRIGGER IF NOT EXISTS action_did AFTER UPDATE OF state ON artifact_actions
-WHEN new.state = 'did' AND old.state <> 'did' BEGIN
+WHEN new.state IN ('did', 'asked') AND old.state NOT IN ('did', 'asked') BEGIN
     UPDATE artifacts SET reading = reading + 1 WHERE space = new.space AND id = new.artifact;
     UPDATE artifact_actions SET done = (SELECT reading FROM artifacts
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.id;
+END;
+
+-- An action that only asks for something, and what came of it. It is `sending` from the step on that
+-- lets its program start, and `seen` has the runs that its kind showed before. `later` says how to
+-- tell the outcome. `also` are other parts that failed. `bound` is what let it happen, and a next try
+-- needs the same. `stopped` says why Orchard does not ask again by itself. `replaced` says that there
+-- is a newer one. A later commit waits for one that `holds`. All times are Unix milliseconds.
+CREATE TABLE IF NOT EXISTS action_requests (
+    space TEXT NOT NULL,
+    action TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    later TEXT NOT NULL CHECK (json_valid(later)),
+    holds INTEGER NOT NULL CHECK (holds IN (0, 1)),
+    seen TEXT NOT NULL CHECK (json_valid(seen)),
+    state TEXT NOT NULL CHECK (state IN
+        ('sending', 'asked', 'running', 'happened', 'failed', 'no_answer')),
+    run TEXT,
+    outcome TEXT,
+    link TEXT,
+    also TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(also)),
+    why TEXT,
+    stopped TEXT,
+    bound TEXT NOT NULL CHECK (json_valid(bound)),
+    asked_at INTEGER,
+    until INTEGER,
+    ended_at INTEGER,
+    next_at INTEGER,
+    -- A tap of the owner began to count anew with it.
+    new_count INTEGER NOT NULL CHECK (new_count IN (0, 1)),
+    -- The agent knows that the next try waits for something else.
+    told INTEGER NOT NULL DEFAULT 0 CHECK (told IN (0, 1)),
+    replaced INTEGER NOT NULL DEFAULT 0 CHECK (replaced IN (0, 1)),
+    PRIMARY KEY (space, action),
+    FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    CHECK (next_at IS NULL OR (state = 'failed' AND stopped IS NULL)),
+    CHECK (state NOT IN ('asked', 'running', 'no_answer') OR (asked_at IS NOT NULL AND until IS NOT NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_request ON action_requests (space, artifact, name)
+    WHERE replaced = 0;
+
+-- Its end is a reading of its own too, or an agent could wait for one that it saw before.
+CREATE TRIGGER IF NOT EXISTS request_ended AFTER UPDATE OF state ON action_requests
+WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sending', new.state) BEGIN
+    UPDATE artifacts SET reading = reading + 1 WHERE space = new.space AND id = new.artifact;
+    UPDATE artifact_actions SET done = (SELECT reading FROM artifacts
+        WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.action;
 END;
 
 -- Those that are not over. An unsure one is over once it was tried again.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
 WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
-    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id));
+    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id))
+OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
+    AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
+
+-- Those that only the owner can bring on.
+CREATE VIEW IF NOT EXISTS actions_for_owner AS
+SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
+UNION ALL
+SELECT r.space, r.action, r.artifact FROM action_requests r
+JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
+WHERE r.replaced = 0 AND (r.state = 'no_answer'
+    OR (r.state = 'failed' AND r.stopped = 'last_try' AND a.gone = 0 AND a.version = r.version));
 
 -- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the
@@ -1338,6 +1403,12 @@ CREATE TRIGGER IF NOT EXISTS actions_insert AFTER INSERT ON artifact_actions BEG
 END;
 
 CREATE TRIGGER IF NOT EXISTS actions_update AFTER UPDATE ON artifact_actions BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
+    INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
+        WHERE space = new.space AND artifact = new.artifact AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS requests_update AFTER UPDATE ON action_requests BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
     INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
         WHERE space = new.space AND artifact = new.artifact AND ended IS NULL;

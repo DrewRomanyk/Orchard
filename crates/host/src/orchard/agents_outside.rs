@@ -1,7 +1,10 @@
 //! What agents get to know of things outside, and what they may do about them: link one to their task
 //! and wait for it. What others wrote stays apart from the facts.
 
-use orchard_core::artifact::{Asker, Input, Type};
+use orchard_core::{
+    artifact::{Asker, Input, Type},
+    request::State,
+};
 use orchard_store::{
     self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, OwnAction, Waiting,
     WaitsFor, WantedAction,
@@ -15,6 +18,7 @@ use super::{
     kinds::{AllKinds, actions, how},
     nothing_here,
     runs::now,
+    show::moment,
     worker::{Extra, holder, lost, not_saved, over, project_of},
 };
 use crate::{Tool, desk::*, types::*};
@@ -136,12 +140,12 @@ impl Orchard {
                 })
                 .collect(),
             events: known.map_or_else(Vec::new, |known| {
-                let own = known.kind.events.iter().map(|one| EventToExpect {
-                    event: one.event.name.clone(),
-                    says: one.says.clone(),
-                    suggests: how(one.suggests),
+                let all = known.events().into_iter().map(|one| EventToExpect {
+                    event: one.name,
+                    says: one.says,
+                    suggests: one.suggests,
                 });
-                own.collect()
+                all.collect()
             }),
             actions: known.map_or_else(Vec::new, |known| {
                 let all = actions(known, known.actions_at(&whole.artifact));
@@ -459,7 +463,18 @@ impl Orchard {
                 at: news.at,
                 was,
                 is,
+                action: shown.request.as_ref().map(|(one, _)| one.name.clone()),
+                request: shown.request.as_ref().map(|(one, _)| RequestThere {
+                    state: one.state.clone(),
+                    why: one.why.clone(),
+                    part: one.part.clone(),
+                    also: one.also.clone(),
+                    outcome: one.outcome.clone(),
+                    next_at: None,
+                    asked_for: one.asked_for.clone(),
+                }),
                 others_wrote: WroteOutside {
+                    link: shown.request.as_ref().and_then(|(_, link)| link.clone()),
                     title: artifact.title.clone(),
                     was: theirs.0,
                     is: theirs.1,
@@ -501,6 +516,15 @@ impl Orchard {
 }
 
 fn proposed(view: store::ActionView) -> ActionProposed {
+    let request = view.request.as_ref().map(|one| RequestThere {
+        state: one.state.map_or("sending", State::name).into(),
+        why: one.why.map(|why| why.name().into()),
+        part: one.part.clone(),
+        also: one.also.clone(),
+        outcome: one.outcome.clone(),
+        next_at: one.next_at.map(moment),
+        asked_for: None,
+    });
     let one = shown(view);
     ActionProposed {
         id: one.id,
@@ -508,6 +532,7 @@ fn proposed(view: store::ActionView) -> ActionProposed {
         changes: one.changes,
         state: one.state,
         at: one.at,
+        request,
         program_said: None,
     }
 }

@@ -17,6 +17,7 @@ pub mod point;
 pub mod question;
 #[cfg(test)]
 mod random;
+pub mod request;
 pub mod review;
 mod run_for;
 pub mod stack;

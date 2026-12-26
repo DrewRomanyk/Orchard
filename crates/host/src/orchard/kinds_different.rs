@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use orchard_core::{
-    artifact::{Asker, Choice, Reach, Values, Who, shown},
+    artifact::{Asker, Reach, Values, Who, shown},
     effective::{Effective, Layer, Override, Place, Resolved, resolve},
 };
 use orchard_packs::{self as packs, NoFit, json_of, parse_override, read_override};
@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     Orchard, Reply, SPACE,
-    kinds::{Known, scalar},
+    kinds::{Known, condition, scalar},
     nothing_here,
     owner::{did, outdated, tap},
     runs::now,
@@ -84,6 +84,12 @@ pub(super) fn stands_for(files: &str, action: &Effective) -> String {
         said(&action.starts),
         said(&action.settings),
         action.may_differ,
+        action.later.as_ref().map(|later| {
+            let said = [&later.happened, &later.instead, &later.failed];
+            let said = said.map(|all| all.iter().map(condition).collect::<Vec<_>>());
+            let ends = [&later.also, &later.flaky, &later.real];
+            json!([&later.part, later.minutes, ends, said])
+        }),
     ]);
     secret::hex(&Sha256::digest(all.to_string()))
 }
@@ -231,6 +237,19 @@ fn itself(
     if was.or(of_kind) != Some(&action.says) {
         say(format!("“{title}” says: {}", action.says));
     }
+    if action.from.contains_key("later")
+        && let Some(later) = &action.later
+        && same.is_none_or(|same| same.later.as_ref() != Some(later))
+    {
+        let tells = match &later.part {
+            Some(part) => format!("“{part}” tells how it went"),
+            None => "What Orchard reads there tells how it went".into(),
+        };
+        say(format!(
+            "“{title}” only asks for it. {tells}, and after {} minutes there is no answer.",
+            later.minutes
+        ));
+    }
 }
 
 fn reach(place: Place<'_>) -> Reach<'_> {
@@ -243,16 +262,18 @@ fn reach(place: Place<'_>) -> Reach<'_> {
 impl Known {
     /// Whether something would happen without a tap at a task of this artifact now.
     async fn at_once(&self, orchard: &Orchard, there: &ArtifactView) -> Reply<Vec<RuleHere>> {
+        let none = Values::new();
         let of_kind = self.of_kind(there);
         let here = orchard.store.rules_here(SPACE, &there.id, &of_kind, now());
         let mut here = here.await?;
         here.retain(|one| {
-            let may = |choice: &Choice| {
-                choice.allows(Asker::Orchard, &Values::new(), &one.fields, one.standing)
-            };
+            let act = of_kind.acts.get(&one.rule.action);
+            let later = act.and_then(|act| act.later.as_ref());
+            let part = later.and_then(|one| one.later.part.as_deref());
+            let choice = &one.rule.choice;
+            let may = choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part);
             let action = self.action_at(there, &one.rule.action);
-            may(&one.rule.choice).is_ok()
-                && action.is_some_and(|action| self.impossible(there, &action).is_none())
+            may.is_ok() && action.is_some_and(|action| self.impossible(there, &action).is_none())
         });
         Ok(here)
     }

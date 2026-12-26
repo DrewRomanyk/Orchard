@@ -8,6 +8,7 @@ use crate::{
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
+    requests_outside::holds,
     tasks::project_of,
     values::json,
 };
@@ -397,6 +398,11 @@ impl Store {
         if !follows || !still_so(&mut tx, space, (&project, task), new).await? {
             return Ok(Refusal::Outdated.into());
         }
+        if let Some(onto) = new.onto
+            && holds(&mut tx, space, (&new.host, &new.repository, onto)).await?
+        {
+            return Ok(Refusal::AskedFor.into());
+        }
         let left = earlier.as_ref().map(|old| {
             let new = (&*new.host, &*new.repository, &*new.branch);
             old.leaves(new)
@@ -500,6 +506,11 @@ impl Store {
         };
         if !still_so(&mut tx, space, (&project, task), &old.what).await? {
             return Ok(Refusal::Outdated.into());
+        }
+        if let Some(onto) = old.what.onto
+            && holds(&mut tx, space, (&old.what.host, &old.what.repository, onto)).await?
+        {
+            return Ok(Refusal::AskedFor.into());
         }
         sqlx::query(
             "UPDATE sendings SET state='sending', tries=tries+1, problem='', seen='', let_be=0

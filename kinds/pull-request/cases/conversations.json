@@ -193,6 +193,7 @@
                     }
                   ]
                 },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -224,6 +225,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "checks_ended_well": false,
               "not_passed": null,
               "merge": "ready",
               "review": "not_needed",
@@ -231,6 +233,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 2,
               "conflicts": false,
               "behind": 0,
@@ -521,6 +524,7 @@
                     }
                   ]
                 },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -552,6 +556,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "checks_ended_well": false,
               "not_passed": null,
               "merge": "ready",
               "review": "not_needed",
@@ -559,6 +564,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 2,
               "conflicts": false,
               "behind": 0,
@@ -861,6 +867,7 @@
                     }
                   ]
                 },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
@@ -892,6 +899,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "checks_ended_well": false,
               "not_passed": null,
               "merge": "ready",
               "review": "not_needed",
@@ -899,6 +907,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 2,
               "conflicts": false,
               "behind": 0,

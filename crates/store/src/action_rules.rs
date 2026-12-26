@@ -9,6 +9,7 @@ use orchard_core::{
         Values, Who,
     },
     effective::Again,
+    request::Unmet,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -21,6 +22,7 @@ use crate::{
     leads::may_act,
     overrides::{self, BY_ITSELF},
     pauses::{For, pace},
+    requests_outside::{self, Bound, Held},
     tasks::project_of,
     values::{from_json, json, new_id},
 };
@@ -74,6 +76,8 @@ pub struct RuleHere {
     pub standing: Standing,
     /// What is known now, so nothing if nobody could read it.
     pub fields: Values,
+    /// The request that failed and is due for its next try by this rule.
+    pub next_try: Option<String>,
 }
 
 /// Something that nobody taps now.
@@ -139,14 +143,28 @@ pub enum NotNow {
     DoneMeanwhile,
     /// Nobody knows yet whether the last one happened.
     Unsure,
+    /// It can only ask, and nobody may now.
+    Held(Held),
     /// The kind does not take this input.
     Input(String),
     Rule(No),
 }
 
+impl NotNow {
+    /// It can be over without anybody deciding anew.
+    fn passes(&self) -> bool {
+        match self {
+            Self::Unknown | Self::Held(_) | Self::Input(_) => true,
+            // The reading that a rule is compared with next says whether a condition passes.
+            Self::Rule(no) => !matches!(no, No::NotTheirs | No::Condition(_)),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum StoredTest {
+pub(crate) enum StoredTest {
     Is(serde_json::Value),
     AtLeast(f64),
     AtMost(f64),
@@ -200,8 +218,8 @@ fn name(who: Who) -> &'static str {
         .map_or("owner", |(_, name)| name)
 }
 
-fn stored(choice: &Choice) -> String {
-    let conditions = choice.conditions.iter().map(|one| {
+pub(crate) fn tests(conditions: &[Condition]) -> Vec<(String, StoredTest)> {
+    let all = conditions.iter().map(|one| {
         let test = match &one.test {
             Test::Is(value) => StoredTest::Is(to_json(value)),
             Test::AtLeast(n) => StoredTest::AtLeast(*n),
@@ -209,6 +227,25 @@ fn stored(choice: &Choice) -> String {
         };
         (one.of.key().into_owned(), test)
     });
+    all.collect()
+}
+
+pub(crate) fn conditions(stored: Vec<(String, StoredTest)>) -> Result<Vec<Condition>> {
+    let all = stored.into_iter().map(|(key, test)| {
+        let test = match test {
+            StoredTest::Is(value) => Test::Is(value_of(value)?),
+            StoredTest::AtLeast(n) => Test::AtLeast(n),
+            StoredTest::AtMost(n) => Test::AtMost(n),
+        };
+        Ok(Condition {
+            of: Of::at(&key),
+            test,
+        })
+    });
+    all.collect()
+}
+
+fn stored(choice: &Choice) -> String {
     let input = choice.input.iter().map(|(name, limit)| {
         let limit = match limit.clone() {
             Limit::Is(value) => StoredLimit::Is(to_json(&value)),
@@ -229,7 +266,7 @@ fn stored(choice: &Choice) -> String {
         (name.clone(), limit)
     });
     json(&Stored {
-        conditions: conditions.collect(),
+        conditions: tests(&choice.conditions),
         input: input.collect(),
         every_hours: choice.every_hours,
         ready: choice.ready.clone(),
@@ -242,23 +279,12 @@ fn choice(who: &str, text: &str) -> Result<Choice> {
     let known = WHO.into_iter().find(|(_, name)| *name == who);
     let (who, _) = known.ok_or_else(|| Error::Decode(format!("nobody acts as {who}").into()))?;
     let Stored {
-        conditions,
+        conditions: tests,
         input,
         every_hours,
         ready,
         again,
     } = from_json(text)?;
-    let conditions = conditions.into_iter().map(|(key, test)| {
-        let test = match test {
-            StoredTest::Is(value) => Test::Is(value_of(value)?),
-            StoredTest::AtLeast(n) => Test::AtLeast(n),
-            StoredTest::AtMost(n) => Test::AtMost(n),
-        };
-        Ok(Condition {
-            of: Of::at(&key),
-            test,
-        })
-    });
     let input = input.into_iter().map(|(name, limit)| {
         let limit = match limit {
             StoredLimit::Is(value) => Limit::Is(value_of(value)?),
@@ -280,7 +306,7 @@ fn choice(who: &str, text: &str) -> Result<Choice> {
     });
     Ok(Choice {
         who,
-        conditions: conditions.collect::<Result<_>>()?,
+        conditions: conditions(tests)?,
         input: input.collect::<Result<_>>()?,
         every_hours,
         ready,
@@ -569,7 +595,12 @@ impl Store {
                 continue;
             }
             let standing = standing(&mut tx, place, &rule, &there, kind, now).await?;
+            let next_try = match standing.last.and_then(|last| last.next_in) {
+                Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
+                _ => None,
+            };
             all.push(RuleHere {
+                next_try,
                 rule,
                 task: task.clone(),
                 standing,
@@ -595,15 +626,26 @@ impl Store {
             return Ok(Allowed::No(NotNow::Fenced));
         }
         let found = allowed(&mut tx, space, wanted, now).await?;
-        let (rule, there, input) = match found {
+        let found = found.and_then(|(rule, there, input)| {
+            let said = (wanted.words)(&input, &there.reading.version);
+            said.map(|said| (rule, there, said)).map_err(NotNow::Input)
+        });
+        let (rule, there, (input, words)) = match found {
             Ok(found) => found,
-            Err(why) => return Ok(Allowed::No(why)),
+            Err(why) => {
+                if wanted.what.draft.is_none() && why.passes() {
+                    let place = (space, wanted.what.artifact, wanted.what.action);
+                    if let Some(one) = requests_outside::due(&mut tx, place, now).await? {
+                        let here = (space, wanted.what.artifact);
+                        requests_outside::cannot_ask(&mut tx, here, &one, Unmet::Passes, now)
+                            .await?;
+                    }
+                }
+                tx.commit().await?;
+                return Ok(Allowed::No(why));
+            }
         };
         let version = there.reading.version.clone();
-        let (input, words) = match (wanted.words)(&input, &version) {
-            Ok(said) => said,
-            Err(why) => return Ok(Allowed::No(NotNow::Input(why))),
-        };
         let runs = (wanted.kind.acts.get(wanted.what.action)).map(|act| &act.runs);
         let settings = values_json(&wanted.kind.settings);
         let artifact = wanted.what.artifact;
@@ -664,9 +706,86 @@ impl Store {
                 id
             }
         };
+        if let Some(outcome) = wanted.kind.later(wanted.what.action) {
+            let here = (space, artifact, wanted.what.action);
+            let by_itself = match rule.choice.who {
+                Who::ByItself => Some(rule),
+                _ => rule_by_itself(&mut tx, here, wanted.kind).await?,
+            };
+            let bound = Bound::to(&mut tx, here, wanted.kind, by_itself.as_ref()).await?;
+            requests_outside::begin(&mut tx, space, &id, outcome, &bound, false).await?;
+        }
         tx.commit().await?;
         Ok(Allowed::Now { id, version, input })
     }
+
+    /// Its next try is due, and this is in its way. That passes, or it is the end. Says whether
+    /// anything is different now, so not if somebody else said it or another request took its place.
+    pub async fn next_try_waits(
+        &self,
+        space: &str,
+        here: &RuleHere,
+        artifact: &str,
+        unmet: Unmet,
+        now: i64,
+    ) -> Result<bool> {
+        let Some(request) = &here.next_try else {
+            return Ok(false);
+        };
+        let mut tx = self.write().await?;
+        let there = known(&mut tx, space, artifact).await?;
+        // Whatever is different since then, the next look sees it.
+        let is_same = there.is_some_and(|there| there.reading.fields == here.fields);
+        let place = (space, artifact);
+        let changed =
+            is_same && requests_outside::cannot_ask(&mut tx, place, request, unmet, now).await?;
+        tx.commit().await?;
+        Ok(changed)
+    }
+}
+
+/// Every rule that lets this action happen here by itself, for any of the tasks.
+pub(crate) async fn rules_by_itself(
+    tx: &mut SqliteConnection,
+    (space, artifact, action): (&str, &str, &str),
+    of_kind: &OfKind,
+) -> Result<Vec<RuleView>> {
+    let tasks: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT l.task, t.project, a.kind FROM artifact_links l
+        JOIN tasks t ON t.space=l.space AND t.id=l.task
+        JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL AND l.confirmed=1 ORDER BY l.at, l.id",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = Vec::new();
+    for (task, project, kind) in tasks {
+        let place = Place {
+            space,
+            project: &project,
+            task: &task,
+            artifact,
+            action,
+        };
+        let rule = counts(tx, place, &kind, of_kind).await?;
+        if let Some(rule) = rule.filter(|rule| rule.choice.who == Who::ByItself)
+            && !is_over(tx, space, &task, Who::ByItself).await?
+        {
+            all.push(rule);
+        }
+    }
+    Ok(all)
+}
+
+pub(crate) async fn rule_by_itself(
+    tx: &mut SqliteConnection,
+    here: (&str, &str, &str),
+    kind: &OfKind,
+) -> Result<Option<RuleView>> {
+    let all = rules_by_itself(tx, here, kind).await?;
+    Ok(all.into_iter().next())
 }
 
 /// One action at one artifact, for one of its tasks.
@@ -719,7 +838,7 @@ async fn allowed(
     };
     let unsure: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM open_actions WHERE space=? AND artifact=? AND action=?
-            AND state IN ('running','unsure'))",
+            AND state IN ('running','unsure','asked'))",
     )
     .bind(space)
     .bind(wanted.what.artifact)
@@ -760,13 +879,19 @@ async fn allowed(
         }
     };
     let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
-    let input = rule
-        .choice
-        .allows(asker, &wants, &there.reading.fields, standing);
-    Ok(match input {
-        Ok(input) => Ok((rule, there, input)),
-        Err(no) => Err(NotNow::Rule(no)),
-    })
+    let outcome = wanted.kind.later(place.action);
+    let part = outcome.and_then(|one| one.later.part.as_deref());
+    let fields = &there.reading.fields;
+    let input = match rule.choice.allows(asker, &wants, fields, standing, part) {
+        Ok(input) => input,
+        Err(no) => return Ok(Err(NotNow::Rule(no))),
+    };
+    if let Some(outcome) = outcome
+        && let Some(held) = requests_outside::held(tx, space, place.artifact, outcome).await?
+    {
+        return Ok(Err(NotNow::Held(held)));
+    }
+    Ok(Ok((rule, there, input)))
 }
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole
@@ -880,7 +1005,7 @@ async fn standing(
     .fetch_one(&mut *tx)
     .await?;
     let paused = pace(tx, space, For::Lead(project)).await? == orchard_core::Pace::Paused;
-    let (acted_on_version, last, in_a_row): (bool, Option<i64>, i64) = sqlx::query_as(
+    let (acted_on_version, before, in_a_row): (bool, Option<i64>, i64) = sqlx::query_as(
         "WITH here AS (SELECT * FROM artifact_actions WHERE space=?1 AND artifact=?2)
         SELECT EXISTS (SELECT 1 FROM here WHERE action=?3 AND version=?4
                 AND state NOT IN ('asks','declined','outdated')),
@@ -893,14 +1018,23 @@ async fn standing(
     .bind(&there.reading.version)
     .fetch_one(&mut *tx)
     .await?;
+    let here = (space, artifact, action);
+    let bound = Bound::to(tx, here, kind, Some(rule)).await?;
+    let last = requests_outside::last(tx, here, &there.reading.version, &bound, now).await?;
+    let at_work = match kind.later(action) {
+        Some(one) => requests_outside::at_work(tx, space, artifact, &one.later).await?,
+        None => None,
+    };
     Ok(Standing {
+        last,
+        at_work: at_work.is_some(),
         confirmed,
         paused,
         rests: (kind.acts.get(action)).is_none_or(|act| act.digest != rule.digest),
         unplaced: (kind.acts.get(action)).is_some_and(|act| act.may_differ),
         acted_on_version,
         same_grounds: same_grounds(tx, place, rule, there, kind).await?,
-        last_ago: last.map(|last| now - last),
+        last_ago: before.map(|before| now - before),
         in_a_row,
     })
 }

@@ -6,15 +6,17 @@ use std::sync::Arc;
 use orchard_core::{
     artifact::{Values, filled},
     effective::Effective,
+    request::{State, Why},
 };
 use orchard_packs::{Act, Acted};
 use orchard_store::{
-    self as store, ActionEnd, ActionView, ActionWords, MadeArtifact, NewAction, SentYes,
+    self as store, ActionEnd, ActionView, ActionWords, AskedView, MadeArtifact, NewAction, SentYes,
+    Stopped,
 };
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use super::{
-    Orchard, Reply, SPACE,
+    Orchard, Reply, SPACE, fault,
     kinds::{self, Known, scalar},
     nothing_here,
     owner::{Did, did, outdated, tap},
@@ -31,6 +33,8 @@ pub(super) struct Asked {
     /// The action of the kind that its program gets.
     pub runs: String,
     pub did_it: bool,
+    /// See [`Effective::only_asks`].
+    pub only_asks: bool,
     pub input: Values,
     pub settings: Values,
     pub operation: String,
@@ -84,19 +88,30 @@ impl Orchard {
         }
         let all = self.all_kinds().await?;
         let there = self.store.artifact(SPACE, artifact).await?;
-        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let mut there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&there.kind)?;
-        let action = known.action_at(&there, &new.action);
-        let action = action.ok_or_else(|| nothing_here("action"))?;
-        if new.shown != known.shown(&action) {
-            return Err(outdated("What this does has changed since."));
-        }
-        can_happen(&action)?;
-        if let Some(why) = known.impossible(&there, &action) {
-            return Err(cannot(&action, &why));
-        }
+        let as_shown = |there: &store::ArtifactView| {
+            let action = known.action_at(there, &new.action);
+            let action = action.ok_or_else(|| nothing_here("action"))?;
+            if new.shown != known.shown(&action) {
+                return Err(outdated("What this does has changed since."));
+            }
+            can_happen(&action)?;
+            match known.impossible(there, &action) {
+                Some(why) => Err(cannot(&action, &why)),
+                None => Ok(action),
+            }
+        };
+        let mut action = as_shown(&there)?;
         let input = sent(&action, &given, &new.version)?;
         self.still_named(artifact, &action, &given).await?;
+        // Only a run that is there before the ask is known to belong to somebody else.
+        if (action.later.iter()).any(|later| later.parts().next().is_some()) {
+            self.look_with(&turn, &all, artifact).await?;
+            let now = self.store.artifact(SPACE, artifact).await?;
+            there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
+            action = as_shown(&there)?;
+        }
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
         let of_kind = known.of_kind(&there);
@@ -127,6 +142,7 @@ impl Orchard {
             id: id.clone(),
             theirs: there.theirs,
             version: new.version,
+            only_asks: action.only_asks(),
             runs: action.runs,
             did_it: action.did_it,
             input,
@@ -175,7 +191,7 @@ impl Orchard {
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
     /// artifact that came of it.
     async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Option<String>> {
-        let id = asked.id.clone();
+        let (id, only_asks) = (asked.id.clone(), asked.only_asks);
         let ran = self.ask_kind(known, move |kind, ask| {
             let (acted, _) = kind.act(ask, &asked.of());
             match acted {
@@ -191,11 +207,15 @@ impl Orchard {
         });
         // Then its program did not start.
         let acted = ran.await.unwrap_or_else(Acted::Refused);
-        self.keep_end(&id, acted).await
+        fault::point("a kind did it");
+        self.keep_end(&id, acted, only_asks).await
     }
 
-    async fn keep_end(&self, id: &str, acted: Acted) -> Reply<Option<String>> {
+    async fn keep_end(&self, id: &str, acted: Acted, only_asks: bool) -> Reply<Option<String>> {
         let (state, says) = match &acted {
+            Acted::Did { says, asked, .. } if *asked || only_asks => {
+                (store::ActionState::Asked, says)
+            }
             Acted::Did { says, .. } => (store::ActionState::Did, says),
             Acted::Refused(why) => (store::ActionState::Refused, why),
             Acted::Unsure(why) => (store::ActionState::Unsure, why),
@@ -243,28 +263,31 @@ impl Orchard {
         for one in open {
             let known = all.named(&one.kind).filter(|known| known.may_run());
             let action = known.and_then(|known| known.kind.action(&one.runs));
-            let (Some(known), Some(operation)) = (known, one.operation) else {
+            let (Some((known, action)), Some(operation)) = (known.zip(action), one.operation)
+            else {
                 continue;
             };
             // Another version of the kind can mean something else with the same words.
-            let did_it = action.is_some_and(|action| action.did_it);
-            if known.digest != one.digest || !did_it {
+            if known.digest != one.digest || !action.did_it {
                 continue;
             }
+            // Its program knows nothing of what the owner made of it.
+            let only_asks = one.request.is_some() && action.later.is_none();
             let _turn = self.artifacts.turn(&one.artifact).await;
             let asked = Asked {
                 id: one.id.clone(),
                 theirs: one.theirs,
                 version: one.version,
                 runs: one.runs,
-                did_it,
+                did_it: true,
+                only_asks,
                 input: one.input,
                 settings: one.settings,
                 operation,
             };
             let said = self.ask_kind(known, move |kind, ask| kind.did_it(ask, &asked.of()).0);
             if let Ok(acted @ (Acted::Did { .. } | Acted::DidNot(_))) = said.await {
-                self.keep_end(&one.id, acted).await?;
+                self.keep_end(&one.id, acted, only_asks).await?;
                 self.changed();
             }
         }
@@ -290,14 +313,23 @@ impl Orchard {
         said: SettleAction,
     ) -> Reply<ArtifactAction> {
         let tap = tap(owner, &said.request_id);
-        did(self.store.settle_action(tap, id, said.happened).await?)?;
+        did(self
+            .store
+            .settle_action(tap, id, said.happened, now())
+            .await?)?;
         self.changed();
         self.show_action(id).await
     }
 
     async fn show_action(&self, id: &str) -> Reply<ArtifactAction> {
         let there = self.store.action(SPACE, id).await?;
-        there.map(shown).ok_or_else(|| nothing_here("action"))
+        let there = there.ok_or_else(|| nothing_here("action"))?;
+        let whole = self.store.artifact(SPACE, &there.artifact).await?;
+        let whole = whole.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let kinds = self.all_kinds().await?;
+        let all = self.actions_here(kinds.named(&whole.kind), &whole).await?;
+        let one = all.into_iter().find(|one| one.id == id);
+        Ok(one.unwrap_or_else(|| shown(there)))
     }
 
     pub(super) async fn actions_here(
@@ -305,8 +337,9 @@ impl Orchard {
         known: Option<&Arc<Known>>,
         there: &store::ArtifactView,
     ) -> Reply<Vec<ArtifactAction>> {
-        let all = self.store.actions_of(SPACE, &there.id).await?.into_iter();
-        let all = all.map(|view| {
+        let all = self.store.actions_of(SPACE, &there.id).await?;
+        let tries = all.iter().map(|one| tries(one, &all)).collect::<Vec<_>>();
+        let shown = all.into_iter().zip(tries).map(|(view, tries)| {
             let same_as = known
                 .filter(|_| view.state == store::ActionState::Asks)
                 .and_then(|known| {
@@ -314,12 +347,16 @@ impl Orchard {
                     let given = action.given(&view.input);
                     known.same_as(there, (&action, &given))
                 });
-            ArtifactAction {
+            let mut one = ArtifactAction {
                 same_as,
                 ..shown(view)
+            };
+            if let Some(request) = &mut one.request {
+                request.tries = tries;
             }
+            one
         });
-        Ok(all.collect())
+        Ok(shown.collect())
     }
 }
 
@@ -369,7 +406,87 @@ pub(super) fn read_values(given: Vec<InputValue>) -> Reply<Values> {
     Ok(input)
 }
 
+/// Everything that was asked for with this one since the count began, out of `all`, which begins with
+/// the newest.
+fn tries(one: &ActionView, all: &[ActionView]) -> Vec<AskedOnce> {
+    if one.request.as_ref().is_none_or(|request| request.replaced) {
+        return vec![];
+    }
+    let same = all.iter().filter(|other| {
+        other.action == one.action && other.version == one.version && other.at <= one.at
+    });
+    let mut tries = vec![];
+    for other in same {
+        let Some(request) = &other.request else {
+            continue;
+        };
+        tries.push(AskedOnce {
+            action_id: other.id.clone(),
+            at: moment(request.asked_at.or(other.decided_at).unwrap_or(other.at)),
+            state: asked_state(request.state),
+            why: request.why.map(asked_why),
+            outcome: request.outcome.clone(),
+            link: request.link.clone(),
+        });
+        if request.new_count {
+            break;
+        }
+    }
+    tries.reverse();
+    tries
+}
+
+pub(super) fn asked_state(state: Option<State>) -> AskedState {
+    match state {
+        None => AskedState::Sending,
+        Some(State::Asked) => AskedState::Asked,
+        Some(State::Running) => AskedState::Running,
+        Some(State::Happened) => AskedState::Happened,
+        Some(State::Failed) => AskedState::Failed,
+        Some(State::NoAnswer) => AskedState::NoAnswer,
+    }
+}
+
+fn asked_why(why: Why) -> AskedWhy {
+    match why {
+        Why::Real => AskedWhy::Real,
+        Why::Flaky => AskedWhy::Flaky,
+        Why::Unknown => AskedWhy::Unknown,
+        Why::Silent => AskedWhy::Silent,
+        Why::Unended => AskedWhy::Unended,
+        Why::Passed => AskedWhy::Passed,
+    }
+}
+
+fn request(view: AskedView, happened_to: Option<String>) -> AskedOutside {
+    AskedOutside {
+        state: asked_state(view.state),
+        also: view.also,
+        tries: vec![],
+        why: view.why.map(asked_why),
+        part: view.part,
+        outcome: view.outcome,
+        link: view.link,
+        since: view.asked_at.map(moment),
+        until: view.until.map(moment),
+        next_at: view.next_at.map(moment),
+        stopped: view.stopped.map(|stopped| match stopped {
+            Stopped::NewVersion => AskedStop::NewVersion,
+            Stopped::Real => AskedStop::Real,
+            Stopped::Condition => AskedStop::Condition,
+            Stopped::NoRule => AskedStop::NoRule,
+            Stopped::LastTry => AskedStop::LastTry,
+            Stopped::Kind => AskedStop::Kind,
+            Stopped::Place => AskedStop::Place,
+            Stopped::Rule => AskedStop::Rule,
+            Stopped::Settled => AskedStop::Settled,
+        }),
+        happened_to,
+    }
+}
+
 pub(super) fn shown(view: ActionView) -> ArtifactAction {
+    let happened_to = view.after.filter(|after| *after != view.version);
     let input = view.input.iter().map(|(name, value)| InputValue {
         name: name.clone(),
         value: scalar(value),
@@ -390,6 +507,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
             store::ActionState::Declined => ActionState::Declined,
             store::ActionState::Outdated => ActionState::Outdated,
             store::ActionState::Running => ActionState::Running,
+            store::ActionState::Asked => ActionState::Asked,
             store::ActionState::Did => ActionState::Did,
             store::ActionState::Refused => ActionState::Refused,
             store::ActionState::Unsure => ActionState::Unsure,
@@ -410,6 +528,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
         says: view.says,
         made: view.made,
         again_of: view.again_of,
+        request: view.request.map(|one| request(one, happened_to)),
         same_as: None,
     }
 }

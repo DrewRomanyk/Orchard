@@ -2,7 +2,8 @@
 //! has the same three phases. Everything around the store is a stand-in.
 
 use std::{
-    path::PathBuf,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -19,7 +20,7 @@ use orchard_store::{
     Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes,
     Verdict, Wording, Worker,
 };
-use sqlx::Result;
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 pub const PHASES: [&str; 3] = ["Implement", "Verify", "Review"];
 pub const FLAGS: Source<'static> = Source::Connector("flags");
@@ -514,4 +515,39 @@ pub fn repository<'a>(task: &'a str, result: &'a str, reached: bool) -> Report<'
         proof: "main at c2 has c1",
         first: false,
     }
+}
+
+/// Everything in a database: the number of its data, what is in it and what makes it.
+pub type Whole = (i64, BTreeMap<String, Vec<String>>, BTreeMap<String, String>);
+
+pub async fn whole(file: &Path) -> Result<Whole> {
+    let mut one = SqliteConnectOptions::new().filename(file).connect().await?;
+    let number = sqlx::query_scalar("PRAGMA user_version").fetch_one(&mut one);
+    let number = number.await?;
+    let made = "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL";
+    let made: Vec<(String, String)> = sqlx::query_as(made).fetch_all(&mut one).await?;
+    let mut rows = BTreeMap::new();
+    for (table, _) in made
+        .iter()
+        .filter(|(_, sql)| sql.starts_with("CREATE TABLE"))
+    {
+        let columns = "SELECT group_concat('\"' || name || '\"') FROM pragma_table_info(?)";
+        let columns: String = sqlx::query_scalar(columns)
+            .bind(table)
+            .fetch_one(&mut one)
+            .await?;
+        let all = format!("SELECT json_array({columns}) FROM \"{table}\" ORDER BY rowid");
+        rows.insert(
+            table.clone(),
+            sqlx::query_scalar(&all).fetch_all(&mut one).await?,
+        );
+    }
+    let sound: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(&mut one)
+        .await?;
+    assert_eq!(sound, "ok");
+    let broken = sqlx::query("PRAGMA foreign_key_check").fetch_all(&mut one);
+    assert_eq!(broken.await?.len(), 0);
+    one.close().await?;
+    Ok((number, rows, made.into_iter().collect()))
 }
