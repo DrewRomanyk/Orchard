@@ -14,7 +14,7 @@
           }
         }
       ],
-      "answers": [{ "found": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "title": "New menu", "link": "https://github.com/cafe/shop/pull/12" } }]
+      "answers": [{ "found": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "title": "New menu", "link": "https://github.com/cafe/shop/pull/12", "place": "github.com/cafe/shop" } }]
     },
     {
       "ask": { "question": "find", "text": "github.com/kitchen/old-name/pull/12/files#diff-1" },
@@ -29,7 +29,7 @@
           }
         }
       ],
-      "answers": [{ "found": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "title": "New menu", "link": "https://github.com/cafe/shop/pull/12" } }]
+      "answers": [{ "found": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "title": "New menu", "link": "https://github.com/cafe/shop/pull/12", "place": "github.com/cafe/shop" } }]
     },
     {
       "ask": { "question": "find", "text": "https://git.cafe.example/kitchen/menu/pull/3" },
@@ -42,7 +42,7 @@
           "body": { "data": { "repository": { "pullRequest": { "id": "PR_kwAD", "title": "Soup", "url": "https://git.cafe.example/kitchen/menu/pull/3" } } } }
         }
       ],
-      "answers": [{ "found": { "id": "git.cafe.example/PR_kwAD", "title": "Soup", "link": "https://git.cafe.example/kitchen/menu/pull/3" } }]
+      "answers": [{ "found": { "id": "git.cafe.example/PR_kwAD", "title": "Soup", "link": "https://git.cafe.example/kitchen/menu/pull/3", "place": "git.cafe.example/kitchen/menu" } }]
     },
     {
       "ask": { "question": "find", "text": "https://github.com.strange.example/cafe/shop/pull/12" },

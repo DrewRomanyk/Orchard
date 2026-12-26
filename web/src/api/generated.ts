@@ -1173,6 +1173,8 @@ export type FoundArtifact = {
   theirs: string,
   title: string,
   link?: string,
+  /** Where it is, if the kind knows that. As in `ArtifactSummary.place`. */
+  place?: string,
   /** If Orchard has it already. */
   artifactId?: string,
 };
@@ -1861,6 +1863,11 @@ export type LinkArtifact = {
   requestId: string,
   kindId: string,
   theirs: string,
+  /**
+   * `FoundArtifact.place` as on screen. If the first reading says another one, what is different
+   * there waits for the owner's `ConfirmPlace`.
+   */
+  place?: string,
   taskId: string,
   role: string,
   /** The events that are not here come as the kind suggests. */

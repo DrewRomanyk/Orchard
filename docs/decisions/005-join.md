@@ -86,7 +86,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/kinds/:kind/override` | `after` `files` | `text` |
 | `POST /api/kinds/:kind/override/remove` | `after` `files` | |
 | `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
-| `POST /api/artifacts` | `byItself` | `kindId` `theirs` `taskId` `role` `wants` `phaseId` |
+| `POST /api/artifacts` | `byItself` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` | |

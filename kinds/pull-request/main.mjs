@@ -22,7 +22,9 @@ async function find(text) {
     );
     const { id, title, url } = found.repository.pullRequest ?? {};
     if (!id) return { failed: "The repository has no such pull request." };
-    return { found: { id: `${host}/${id}`, title, link: url } };
+    // GitHub's own link has the names of now, and the text can have those from before a renaming.
+    const [, ownerNow, nameNow] = new URL(url).pathname.split("/");
+    return { found: { id: `${host}/${id}`, title, link: url, place: `${host}/${ownerNow}/${nameNow}` } };
   } catch (error) {
     return { failed: error.message };
   }

@@ -664,11 +664,18 @@ impl OwnerDesk for Orchard {
         self.find(&self.all_kinds().await?, text).await
     }
 
-    async fn would_act(&self, task: &str, kind: &str, theirs: &str) -> Reply<WouldAct> {
+    async fn would_act(
+        &self,
+        task: &str,
+        kind: &str,
+        theirs: &str,
+        place: &str,
+    ) -> Reply<WouldAct> {
+        let place = Some(place).filter(|place| !place.is_empty());
         self.task_view(task).await?;
         let all = self.all_kinds().await?;
         let known = all.usable(kind)?;
-        let by_itself = self.acts_once_linked(known, theirs, task).await?;
+        let by_itself = self.acts_once_linked(known, (theirs, place), task).await?;
         Ok(WouldAct { by_itself })
     }
 

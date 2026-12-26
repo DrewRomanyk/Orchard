@@ -504,6 +504,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let actions = all(ActionState::ALL, |state| json(&artifact_action(state)));
     let found_new = FoundArtifact {
         link: None,
+        place: None,
         artifact_id: None,
         ..found_artifact()
     };

@@ -178,8 +178,8 @@ function Link({ one, kind, task, pasted, keep, open }: { one: FoundArtifact; kin
 /** The rules of the owner count for it at once. So the tap is also a yes to what they let happen. */
 function AddIt({ one, task, role, open }: { one: FoundArtifact; task: Task; role: string; open: (id: string) => void }) {
   const change = useChange();
-  const { value, refusal } = useRead(paths.read.would(task.id, one.kindId, one.theirs));
-  const shown = useShown(value && { kindId: one.kindId, theirs: one.theirs, byItself: value.byItself }, { kindId: "its kind", theirs: "what was found", byItself: actsChanged });
+  const { value, refusal } = useRead(paths.read.would(task.id, one));
+  const shown = useShown(value && { kindId: one.kindId, theirs: one.theirs, ...(one.place !== undefined && { place: one.place }), byItself: value.byItself }, { kindId: "its kind", theirs: "what was found", place: "where it is", byItself: actsChanged });
   return (
     <>
       {!value && refusal && <p className="note"><Inert text={refusal.message} /></p>}

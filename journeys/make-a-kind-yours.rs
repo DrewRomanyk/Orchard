@@ -158,13 +158,25 @@ impl Desk {
     }
 
     fn link(&self, name: &str) -> Value {
-        let (file, task) = (self.file(name), &self.task);
-        let theirs = file.display();
-        let of = format!("task={task}&kind=acme%2Fticket&theirs={theirs}");
-        let would = self.host.get(&format!("/api/artifacts/would?{of}"));
-        let new = json!({"kindId": "acme/ticket", "theirs": file, "taskId": task,
-            "role": "What it is about", "wants": [], "byItself": would["byItself"]});
-        self.host.tap("/api/artifacts", &new)
+        self.host.tap("/api/artifacts", &self.to_link(name, true))
+    }
+
+    /// What the page sends for that, after it looked what this is and named what rules let happen.
+    fn to_link(&self, name: &str, with_place: bool) -> Value {
+        let file = self.file(name);
+        let file = file.display();
+        let found = self.host.get(&format!("/api/artifacts/find?text={file}"));
+        let one = &found["found"][0];
+        let mut new = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": self.task,
+            "role": "What it is about", "wants": []});
+        let mut of = format!("task={}&kind=acme%2Fticket&theirs={file}", self.task);
+        if let Some(place) = one["place"].as_str().filter(|_| with_place) {
+            new["place"] = place.into();
+            of += &format!("&place={place}");
+        }
+        let mut would = self.host.get(&format!("/api/artifacts/would?{of}"));
+        new["byItself"] = would["byItself"].take();
+        new
     }
 
     fn look(&self, ticket: &Value) -> Value {
@@ -214,6 +226,105 @@ fn yes(ticket: &Value, name: &str, input: Value) -> Value {
 
 fn no_more() -> Value {
     json!({})
+}
+
+/// A kind can say with what it found where that is. Then the page names only what counts there, and the
+/// first reading has to say the same.
+#[test]
+fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
+    let desk = Desk::open(Orchard::start);
+    let who = json!({"may": "by_itself", "conditions": [{"field": "agreed", "is": true}]});
+    let comments = |title: &str, says: &str| {
+        let one = json!({"title": title, "says": "Writes it there.", "does": "comment",
+            "with": {"text": says}, "who": who});
+        json!({"actions": {"tell": one}})
+    };
+    let places = json!({"acme/shop": comments("Tell the shop", "/shop"),
+        "acme/kitchen": comments("Tell the kitchen", "/kitchen")});
+    desk.set(&over(json!({}), places));
+    desk.agree();
+    for (name, board) in [
+        ("menu", "acme/shop"),
+        ("soup", "acme/kitchen"),
+        ("salad", "acme/garden"),
+        ("moved", "acme/shop"),
+        ("secret", "acme/garden"),
+    ] {
+        desk.write(name, json!({"board": board, "agreed": true}));
+    }
+    let titles = |new: &Value| -> Vec<String> {
+        let all = new["byItself"].as_array().unwrap().iter();
+        all.map(|one| text(&one["title"]).to_owned()).collect()
+    };
+    let to_link = |name: &str| desk.to_link(name, true);
+    assert_eq!(titles(&to_link("menu")), ["Tell the shop"]);
+    assert_eq!(titles(&to_link("soup")), ["Tell the kitchen"]);
+    assert_eq!(titles(&to_link("salad")), [""; 0]);
+    let all = ["Tell the kitchen", "Tell the shop"];
+    assert_eq!(titles(&desk.to_link("salad", false)), all);
+
+    // What the page named is what the Host compares, also for one that nobody read yet.
+    let mut less = to_link("menu");
+    less["byItself"] = json!([]);
+    assert_eq!(desk.host.refused("/api/artifacts", &less).0, 409);
+    less["place"] = "acme\nshop".into();
+    assert_eq!(desk.host.refused("/api/artifacts", &less).0, 404);
+    let soup = desk.link("soup");
+    assert_eq!(soup.get("placeBefore"), None, "{soup}");
+    until("the kitchen heard of it", || {
+        (desk.comments("soup") == ["/kitchen"]).then_some(())
+    });
+
+    // The board got another name after the page had looked. The owner's yes was not for what counts there.
+    let new = to_link("moved");
+    desk.change("moved", json!({"board": "acme/kitchen"}));
+    let moved = desk.host.tap("/api/artifacts", &new);
+    let shown = desk.waits(&moved);
+    assert_eq!(
+        (&shown["place"], &shown["placeBefore"]),
+        (&json!("acme/kitchen"), &json!("acme/shop")),
+        "{shown}"
+    );
+    assert_eq!(desk.comments("moved"), [""; 0], "{shown}");
+    let there = json!({"place": "acme/kitchen"});
+    desk.host.tap(&at(&moved, "/place"), &there);
+    until("the kitchen heard of this one", || {
+        (desk.comments("moved") == ["/kitchen"]).then_some(())
+    });
+
+    // Nobody could read this one yet, and what the link said still counts.
+    desk.write("lost", json!({"board": "acme/shop", "agreed": false}));
+    let new = to_link("lost");
+    let there = fs::read(desk.file("lost")).unwrap();
+    fs::write(desk.file("lost"), "{").unwrap();
+    let lost = desk.host.tap("/api/artifacts", &new);
+    assert_eq!(lost["reading"], 0, "{lost}");
+    fs::write(desk.file("lost"), there).unwrap();
+    assert_eq!(titles(&desk.to_link("lost", false)), ["Tell the shop"]);
+
+    // The same for a link of an agent, before the owner confirms it.
+    desk.write(
+        "theirs",
+        json!({"board": "acme/kitchen", "found": "acme/shop", "agreed": true}),
+    );
+    let run = desk.host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let link = json!({"names": desk.file("theirs"), "role": "Another one"});
+    let theirs = call(&desk.place, run, "link_artifact", &link).unwrap();
+    let theirs = format!("/api/artifacts/{}", text(&theirs["artifact"]));
+    let shown = desk.host.get(&theirs);
+    assert_eq!(shown["placeBefore"], "acme/shop", "{shown}");
+    assert_eq!(shown["links"][0].get("byItself"), None, "{shown}");
+
+    // Without a place in the link the page named all, so the first reading decides at once.
+    desk.change("secret", json!({"board": "acme/shop"}));
+    let secret = desk
+        .host
+        .tap("/api/artifacts", &desk.to_link("secret", false));
+    assert_eq!(secret.get("placeBefore"), None, "{secret}");
+    until("the shop heard of it", || {
+        (desk.comments("secret") == ["/shop"]).then_some(())
+    });
 }
 
 #[test]
@@ -678,8 +789,10 @@ fn each_look_gets_the_values_of_its_place() {
         "other",
         json!({"board": "acme/other", "column": "Code Review"}),
     );
-    // Where it is comes only with the first look, so there is a second one before anything is kept.
-    let shop = desk.link("shop");
+    // If the link does not say where it is, that comes only with the first look, so there is a second
+    // one before anything is kept.
+    let new = desk.to_link("shop", false);
+    let shop = desk.host.tap("/api/artifacts", &new);
     assert_eq!(
         (&shop["fields"][0]["value"], &shop["reading"]),
         (&json!("in_review"), &json!(1))
@@ -698,6 +811,10 @@ fn each_look_gets_the_values_of_its_place() {
     let to = json!([{"name": "to", "value": "in_review"}]);
     desk.act(&shop, "move", to);
     assert_eq!(desk.says("shop")["column"], "QA");
+    desk.write("said", json!({"column": "QA"}));
+    let before = desk.asked("look").len();
+    assert_eq!(desk.link("said")["fields"][0]["value"], "in_review");
+    assert_eq!(sent(&desk.asked("look"))[before..], ["QA"]);
     desk.host.stop();
 }
 

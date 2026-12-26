@@ -284,26 +284,31 @@ export class Artifacts {
     return text === undefined ? undefined : asPanel(text);
   }
 
+  /** Whether a kind says already with what it found where that is. */
+  knowsPlace = true;
+  /** Where the first reading of a new one says it is, if that is somewhere else. */
+  readAt: string | undefined;
+
   find(text: string): T.Found {
-    const pull = /^https:\/\/[\w.-]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(text.trim());
+    const pull = /^https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(text.trim());
     const named = /^\/[^#]+\.json#(.+)$/.exec(text.trim());
     if (/^https:\/\/tracker\.example\.com\//.test(text.trim())) return { found: [], problems: ["“Ticket” may know this. It waits for your yes in Settings, under Kinds."], hints: [] };
-    const [kindId, theirs, title] = pull ? [PULL, `${pull[1]}#${pull[2]}`, `${pull[1]} #${pull[2]}`] : named ? [FLAG, text.trim(), named[1]!] : [];
+    const [kindId, theirs, title] = pull ? [PULL, `${pull[2]}#${pull[3]}`, `${pull[2]} #${pull[3]}`] : named ? [FLAG, text.trim(), named[1]!] : [];
     if (kindId === undefined) return { found: [], problems: [], hints: /^~?\//.test(text) ? ["Local flagd flag: A flag needs the path of its file, then # and its name, such as /home/kim/flags.json#menu."] : [] };
     if (!this.kind(kindId).agreedAt) return { found: [], problems: [`“${this.kind(kindId).title}” may know this. It waits for your yes in Settings, under Kinds.`], hints: [] };
     const there = [...this.all.values()].find((one) => one.kindId === kindId && (one.id === `art ${theirs}` || one.link === text.trim()));
-    return { found: [{ kindId, theirs: theirs!, title: there?.title ?? title!, ...(pull && { link: text.trim() }), ...(there && { artifactId: there.id }) }], problems: [], hints: [] };
+    return { found: [{ kindId, theirs: theirs!, title: there?.title ?? title!, ...(pull && { link: text.trim() }), ...(this.knowsPlace && { place: pull ? `${pull[1]}/${pull[2]}` : theirs!.split("#")[0]! }), ...(there && { artifactId: there.id }) }], problems: [], hints: [] };
   }
 
   #known = ({ kindId, theirs }: Pick<T.LinkArtifact, "kindId" | "theirs">): Kept | undefined =>
     [...this.all.values()].find((one) => one.kindId === kindId && (one.id === `art ${theirs}` || one.link?.replace("/pull/", "#").endsWith(`/${theirs}`)));
 
-  /** What could happen by itself at it as soon as it is linked to this task. Of a new one nobody knows the place yet. */
-  would(taskId: string, kindId: string, theirs: string): T.WouldAct {
+  /** What could happen by itself at it as soon as it is linked to this task. */
+  would(taskId: string, kindId: string, theirs: string, place?: string): T.WouldAct {
     const kind = this.kind(kindId);
     const text = kind.override?.text;
     const there = this.#known({ kindId, theirs });
-    const all = there ? [this.#here(there)] : [undefined, ...placesOf(text)].map((place) => differentAt(kind, text, place));
+    const all = there ? [this.#here(there)] : (place === undefined ? [undefined, ...placesOf(text)] : [place]).map((at) => differentAt(kind, text, at));
     return { byItself: this.#then(taskId, kind, all, there) };
   }
 
@@ -323,13 +328,13 @@ export class Artifacts {
   }
 
   link(body: T.LinkArtifact): string {
-    this.read(body.byItself, this.would(body.taskId, body.kindId, body.theirs).byItself);
+    this.read(body.byItself, this.would(body.taskId, body.kindId, body.theirs, body.place).byItself);
     return this.#link(body);
   }
 
   #link(body: T.LinkArtifact): string {
     const base = body.kindId === PULL ? pullRequest() : flag();
-    const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, title: body.kindId === PULL ? body.theirs : body.theirs.split("#").at(-1)!, news: [], actions: [], entries: [], links: [], seen: 0 };
+    const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, title: body.kindId === PULL ? body.theirs : body.theirs.split("#").at(-1)!, news: [], actions: [], entries: [], links: [], seen: 0, ...(body.place !== undefined && { place: this.readAt ?? body.place, ...(this.readAt !== undefined && { placeBefore: body.place }) }) };
     if (one.links.some(({ taskId }) => taskId === body.taskId)) throw this.#refuse("blocked", "It is linked to this task already.");
     one.links.push({ id: `link-${randomUUID()}`, taskId: body.taskId, role: body.role, wants: body.wants, by: "owner", confirmed: true, number: 1, ...(body.phaseId !== undefined && { phaseId: body.phaseId }) });
     this.all.set(one.id, one);

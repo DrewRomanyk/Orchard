@@ -76,6 +76,8 @@ pub struct LinkView {
 pub struct NewLink<'a> {
     pub kind: &'a str,
     pub theirs: &'a str,
+    /// Where it was found. Only for a new one, and its first reading is compared with that.
+    pub place: Option<&'a str>,
     pub title: &'a str,
     pub link: Option<&'a str>,
     pub task: &'a str,
@@ -983,8 +985,8 @@ pub(crate) async fn link(
         None => {
             let id = new_id(&mut *tx, "a").await?;
             sqlx::query(
-                "INSERT INTO artifacts(space,id,kind,theirs,title,link,changed_at)
-                VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO artifacts(space,id,kind,theirs,title,link,place,changed_at)
+                VALUES (?,?,?,?,?,?,?,?)",
             )
             .bind(space)
             .bind(&id)
@@ -992,6 +994,7 @@ pub(crate) async fn link(
             .bind(new.theirs)
             .bind(new.title)
             .bind(new.link)
+            .bind(new.place)
             .bind(now)
             .execute(&mut *tx)
             .await?;

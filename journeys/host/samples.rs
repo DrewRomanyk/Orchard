@@ -1324,7 +1324,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "LinkArtifact",
-            json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json",
+            json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
             "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
@@ -2155,6 +2155,7 @@ pub fn found_artifact() -> FoundArtifact {
         theirs: s("/home/kim/shop/new-menu.switch.json"),
         title: s("New menu"),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/menu")),
         artifact_id: Some(s("artifact-1")),
     }
 }

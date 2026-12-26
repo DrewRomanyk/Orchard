@@ -821,7 +821,7 @@ export class Mock {
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies T.Changes;
     }
     if (kind === "kinds") return this.artifacts.allKinds();
-    if (kind === "artifacts") return !id ? this.artifacts.list() : id === "find" ? this.artifacts.find(query.get("text") ?? "") : id === "would" ? this.artifacts.would(query.get("task") ?? "", query.get("kind") ?? "", query.get("theirs") ?? "") : this.artifacts.shown(id);
+    if (kind === "artifacts") return !id ? this.artifacts.list() : id === "find" ? this.artifacts.find(query.get("text") ?? "") : id === "would" ? this.artifacts.would(query.get("task") ?? "", query.get("kind") ?? "", query.get("theirs") ?? "", query.get("place") ?? undefined) : this.artifacts.shown(id);
     if (kind === "tasks") {
       if (!id) return this.#summaries(w.tasks);
       const task = this.task(id);

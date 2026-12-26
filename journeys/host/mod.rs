@@ -228,7 +228,7 @@ impl OwnerDesk for Desk {
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
         read find_artifact(text: &str) -> Found = samples::found();
-        read would_act(task: &str, kind: &str, theirs: &str) -> WouldAct = samples::would_act();
+        read would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct = samples::would_act();
         read artifact(artifact: &str) -> Artifact = samples::artifact();
         read models(account: &str) -> Models = samples::models();
         read what_is_left(account: &str) -> WhatIsLeft = samples::what_is_left();

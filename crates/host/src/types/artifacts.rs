@@ -408,6 +408,8 @@ sent! {
         title: String,
         ;
         link: String,
+        /// Where it is, if the kind knows that. As in `ArtifactSummary.place`.
+        place: String,
         /// If Orchard has it already.
         artifact_id: Id,
     }
@@ -840,6 +842,9 @@ received! {
         request_id: RequestId,
         kind_id: Id,
         theirs: Id,
+        /// `FoundArtifact.place` as on screen. If the first reading says another one, what is different
+        /// there waits for the owner's `ConfirmPlace`.
+        place: Option<String>,
         task_id: Id,
         role: String,
         /// The events that are not here come as the kind suggests.

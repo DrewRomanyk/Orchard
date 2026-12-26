@@ -1049,3 +1049,44 @@ test("the yes to a link of somebody else names the same, and is held back the sa
   const taps = orchard.sent().filter(({ path }) => path === "/api/links/link-pull");
   expect(taps.at(-1)).toMatchObject({ body: { byItself: [{ action: "merge" }, { action: "comment" }] } });
 });
+
+const at_acme = {
+  format: 1, kind: "orchard/pull-request", defaults: {},
+  places: {
+    "github.com/acme/site": { actions: { merge: { title: "Merge with the bot", does: "comment", with: { text: "/merge" }, who: { may: "by_itself", conditions: [{ field: "state", is: "open" }] } } } },
+    "github.com/tide/timer": { actions: { close: { who: { may: "by_itself", conditions: [{ field: "state", is: "open" }] } } } },
+  },
+};
+
+test("only what counts where it is stands before the tap, and all of it if the kind does not say where", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  artifacts.change(["kinds", "orchard/pull-request", "override"], { text: JSON.stringify(at_acme), after: 0, files: "files-of-pull-request" } as never);
+  const own = async (link: string, says: string) => {
+    await orchard.open("tasks/t-pays");
+    await find(page, link);
+    await expect(page.getByText(/can then happen by/)).toHaveText(says);
+  };
+  await own("https://github.com/tide/timer/pull/41", "Close without a merge can then happen by itself, by your rule, also right away.");
+  await audit(page);
+  await own("https://github.com/acme/site/pull/41", "Merge with the bot can then happen by itself, by your rule, also right away.");
+  artifacts.knowsPlace = false;
+  await own("https://github.com/tide/timer/pull/42", "Close without a merge and Merge with the bot can then happen by themselves, by your rules, also right away.");
+  await page.getByRole("button", { name: "Add it to this task" }).click();
+  await expect(page.getByRole("heading", { name: "tide/timer#42" })).toBeVisible();
+  const added = orchard.sent().findLast(({ path }) => path === "/api/artifacts")!.body as { place?: string };
+  expect(added.place).toBeUndefined();
+});
+
+test("one whose first reading says another place than the link waits for the owner's word", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  artifacts.change(["kinds", "orchard/pull-request", "override"], { text: JSON.stringify(at_acme), after: 0, files: "files-of-pull-request" } as never);
+  artifacts.readAt = "github.com/acme/site";
+  await orchard.open("tasks/t-pays");
+  const add = await find(page, "https://github.com/acme/old/pull/41");
+  await expect(add).toBeEnabled();
+  await expect(page.getByText(/can then happen by/)).toHaveCount(0);
+  await add.click();
+  await expect(page.getByRole("region", { name: "It is somewhere else now" })).toContainText("It was in github.com/acme/old, and now it is in github.com/acme/site.");
+  expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { place: "github.com/acme/old", byItself: [] } });
+  await audit(page);
+});

@@ -240,6 +240,7 @@ impl Orchard {
         let link = NewLink {
             kind: &one.kind_id,
             theirs: &one.theirs,
+            place: one.place.as_deref(),
             title: &one.title,
             link: one.link.as_deref(),
             task: &task,

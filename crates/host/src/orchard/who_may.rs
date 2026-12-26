@@ -294,17 +294,22 @@ impl Orchard {
         Ok(all)
     }
 
-    /// The same for one that a kind found, whether Orchard has it already or not.
+    /// The same for one that a kind found, whether Orchard has it already or not. `place` is where the
+    /// kind said that it is.
     pub(super) async fn acts_once_linked(
         &self,
         known: &Known,
-        theirs: &str,
+        (theirs, place): (&str, Option<&str>),
         task: &str,
     ) -> Reply<Vec<ActsThen>> {
         let mut there = self.store.artifacts(SPACE).await?.into_iter();
         let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
+        let places = match (&there, place) {
+            (None, Some(place)) => vec![Place::At(place)],
+            (there, _) => known.places(there.as_ref()),
+        };
         let id = there.as_ref().map(|one| &*one.id);
-        (self.acts_then(known, known.places(there.as_ref()), (task, id))).await
+        self.acts_then(known, places, (task, id)).await
     }
 
     /// What a new rule waits for can be there already, and the last look may be from before.

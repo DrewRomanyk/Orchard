@@ -995,6 +995,7 @@ impl Store {
                 let new = NewLink {
                     kind,
                     theirs,
+                    place: None,
                     title,
                     link: address,
                     task: &task,

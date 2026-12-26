@@ -113,10 +113,10 @@ impl Known {
         }
     }
 
-    /// Where rules can count for one as soon as it is linked. Without a reading that is any place,
-    /// because the first look right after that says which one it is.
+    /// Where rules can count for one as soon as it is linked. If nobody said where it is, that is any
+    /// place, because the first look right after that says it.
     pub fn places<'a>(&'a self, there: Option<&'a ArtifactView>) -> Vec<Place<'a>> {
-        if let Some(there) = there.filter(|there| there.reading > 0) {
+        if let Some(there) = there.filter(|one| one.reading > 0 || one.place.place.is_some()) {
             return vec![self.place(there)];
         }
         let named = (self.different.iter()).flat_map(super::kinds_different::Different::places);

@@ -39,6 +39,8 @@ use crate::types::*;
 
 const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
+/// As in the contract for kinds.
+const LONGEST_PLACE: usize = 300;
 const LONGEST_ROLE: usize = 300;
 
 /// What the Host itself knows about its looks. All of it may be forgotten.
@@ -490,6 +492,7 @@ impl Orchard {
                         theirs: named.id,
                         title: named.title,
                         link: named.link,
+                        place: named.place,
                         artifact_id,
                     });
                 }
@@ -516,9 +519,19 @@ impl Orchard {
         if new.theirs.trim().is_empty() || new.theirs.len() > LONGEST_ID {
             return Err(nothing_here("artifact"));
         }
+        let place = new.place.as_deref();
+        let is_one = |place: &str| {
+            let count = place.chars().count();
+            let fits = !place.trim().is_empty() && count <= LONGEST_PLACE;
+            known.kind.place.is_some() && fits && !place.contains(char::is_control)
+        };
+        if !place.is_none_or(is_one) {
+            return Err(nothing_here("place"));
+        }
         let link = NewLink {
             kind: &new.kind_id,
             theirs: &new.theirs,
+            place,
             // Its first reading says what it is called.
             title: &new.theirs,
             link: None,
@@ -532,7 +545,7 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         let turn = self.owner_turn.lock().await;
         if !self.store.was_made(tap).await? {
-            let then = self.acts_once_linked(known, &new.theirs, &new.task_id);
+            let then = self.acts_once_linked(known, (&new.theirs, place), &new.task_id);
             read_all(new.by_itself.as_deref(), &then.await?)?;
         }
         fault::point("link compared");

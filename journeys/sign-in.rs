@@ -743,7 +743,7 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("GET /api/artifacts", ""),
     ("GET /api/artifacts/find", "find_artifact c1"),
-    ("GET /api/artifacts/would", "would_act c1 c1 c1"),
+    ("GET /api/artifacts/would", "would_act c1 c1 c1 c1"),
     ("POST /api/artifacts", "Drew link_artifact 1"),
     ("GET /api/artifacts/:id", "artifact x"),
     ("POST /api/artifacts/:id/seen", "Drew see_news x 1"),

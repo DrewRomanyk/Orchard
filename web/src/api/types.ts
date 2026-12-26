@@ -127,7 +127,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/kinds/:kind/people ChoosePerson → Kinds   What this person writes goes to agents without a tap, or not any more
  * GET    /api/artifacts                    ArtifactSummary[]   The one that changed last comes first
  * GET    /api/artifacts/find?text=x        Found       Asks the kinds about a pasted link or path, which can take a minute. Keeps nothing
- * GET    /api/artifacts/would?task=x&kind=x&theirs=x WouldAct   What the owner's rules let happen by itself at it once it is linked to this task
+ * GET    /api/artifacts/would?task=x&kind=x&theirs=x&place=x WouldAct   What the owner's rules let happen by itself at it once it is linked to this task
  * POST   /api/artifacts          LinkArtifact → Artifact   Links it to a task, and reads it for the first time
  * GET    /api/artifacts/:id                Artifact
  * POST   /api/artifacts/:id/seen SeeNews → Artifact   The page showed its news up to this one
