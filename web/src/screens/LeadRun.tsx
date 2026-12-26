@@ -16,9 +16,9 @@ export const theLead = (project: Project["id"], lead: Lead | undefined): Answers
   atWork: lead?.status === "working", run: lead?.run, stop: { path: `${paths.project(project)}/lead/stop` },
 });
 
-/** One sentence for each button that starts the Lead. */
+/** Who pays for the Lead, shown inside the account dialog. */
 export function Starts({ account }: { account: Account }) {
-  return <p className="text-muted-foreground">This starts an agent, the Lead, on the account <Inert text={account.name} />. Who pays: <Inert text={account.pays} /></p>;
+  return <p className="text-muted-foreground">Paid by: <Inert text={account.pays} /></p>;
 }
 
 /** What sending to the Lead rests on, wherever that is. */

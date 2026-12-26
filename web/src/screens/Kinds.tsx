@@ -144,7 +144,7 @@ function KindDetail({ kind }: { kind: Kind }) {
   const extras = extraOverrideActions(kind);
   const hasActions = kind.actions.length > 0 || hidden.length > 0 || extras.length > 0;
   return (
-    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 pt-5 pb-16 font-sans text-base sm:px-7">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       {/* Header: name, version, and what this artifact type is for. */}
       <header className="grid gap-2">
         <div className="flex items-start gap-3">
@@ -596,7 +596,7 @@ function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: st
         {nowhere && draft !== undefined && <p className="text-sm text-muted-foreground">Say first for which <Inert text={kind.place?.title.toLowerCase() ?? "place"} />.</p>}
         {!dirty && !old && <Button className="justify-self-end" disabled>Save</Button>}
         <div className="flex flex-wrap justify-end gap-2 empty:hidden">
-          {draft !== undefined && <Button variant="ghost" onClick={() => keep(undefined)}>Drop my changes</Button>}
+          {draft !== undefined && <Button variant="ghost" onClick={() => keep(undefined)}>Discard changes</Button>}
           {saved && !edit.original && canEdit(kind) && <Button variant="outline" onClick={() => keep({ about, original: true, ...(edit.place !== undefined && { place: edit.place }) })}>{place === undefined ? "Back to original" : "As everywhere"}</Button>}
         </div>
       </div>
@@ -656,9 +656,9 @@ function Newer({ id, newer }: { id: string; newer: Kind }) {
       {hasPanel && <p className="text-sm text-muted-foreground">{PANEL}</p>}
       {newer.override && <DifferentNow of={newer.override} />}
       <p className="text-sm text-muted-foreground">After your yes, your rules for its actions rest until you save each of them again.</p>
-      <div className="flex flex-wrap items-start gap-2.5">
-        <Agree key={newer.shown} kind={newer} update />
+      <div className="flex flex-wrap items-start justify-end gap-2">
         <LeaveNewer id={id} title={title} newer={newer} />
+        <Agree key={newer.shown} kind={newer} update />
       </div>
     </section>
   );

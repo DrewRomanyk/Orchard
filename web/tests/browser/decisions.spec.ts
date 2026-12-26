@@ -297,7 +297,7 @@ const CASES: Record<string, Case> = {
     says: /whether the Lead is at work/, sends: { working: true, generation: 1 },
   },
   "stop the Lead": {
-    at: "projects/prj-orchard/settings", button: "Stop the Lead", change: (o) => o.mock.project("prj-orchard").lead!.run!.generation++, says: /run/, sends: { generation: 5 },
+    at: "projects/prj-orchard/settings", button: "Stop", change: (o) => o.mock.project("prj-orchard").lead!.run!.generation++, says: /run/, sends: { generation: 5 },
   },
   "turn a Lead off, when it begins to work": {
     at: "projects/prj-pack/settings", ready: async (page) => {
@@ -537,7 +537,7 @@ test("a change that was undone again still has to be read", async ({ page, orcha
 for (const [name, { at, button, last, next = { available: false, why: "Signed out." } }] of Object.entries({
   "a start": { at: "tasks/t-drafts", button: "Continue with Codex", last: true },
   "asking the Lead": { at: "tasks/t-council", ready: askLead, button: "Ask the Lead", last: false },
-  "a budget": { at: "accounts", button: "Remove “no limit”", last: false, next: { pays: "Your own card." } },
+  "a budget": { at: "accounts", button: "Turn off automatic starts", last: false, next: { pays: "Your own card." } },
   "the choice of a Lead": { at: "projects/prj-pack/settings", button: "Save without a Lead", last: false },
 })) {
   test(`${name}: the first answer of a tool is not a change, and the next one is`, async ({ page, orchard }) => {

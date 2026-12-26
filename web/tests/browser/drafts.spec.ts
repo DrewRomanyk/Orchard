@@ -69,7 +69,7 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await expect(back).toBeFocused();
   await expect(title).toHaveValue("Say why a check was skipped");
   await back.click();
-  await page.getByRole("button", { name: "Drop my changes" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(title).toHaveValue("Say in the log why a check was skipped");
   await expect(title).toBeFocused();
   await expect(back).toHaveCount(0);
@@ -165,7 +165,7 @@ test("a draft that goes while the owner writes keeps their words on the page and
   await expect(page.locator("h1")).toHaveText("This draft is not here any more");
   await expect(page.getByRole("region", { name: "What stood in your form" })).toContainText("My own words");
   await audit(page);
-  await page.getByRole("button", { name: "Discard my text" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(page.getByText("My own words")).toHaveCount(0);
   await expect(page.locator("h1")).toBeFocused();
 });
@@ -201,7 +201,7 @@ test("a lost answer to “Create task” says one thing once the draft is gone",
   await page.goBack();
   await expect(page.locator("h1")).toHaveText("This draft is not here any more");
   await expect(lost).toBeVisible();
-  await page.getByRole("button", { name: "Discard my text" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(lost).toHaveCount(0);
   await expect(page.getByText(/You used it or threw it away/)).toBeVisible();
 });

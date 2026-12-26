@@ -1,4 +1,4 @@
-import type { Artifact, ArtifactAction, Changes, Finding, PhaseResult, ReviewPart } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactSummary, Changes, Finding, PhaseResult, ReviewPart } from "../api/types.ts";
 import { count, list } from "../ui/words.ts";
 
 /** One line of code around a review finding, parsed from a unified diff patch. */
@@ -210,7 +210,7 @@ export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rule
   const reviewState = fieldOf(artifact, "review");
   if (awaitingNames.length > 0 && (reviewState === "needed" || askedWithout > 0 || reviewsAwaited > 0)) {
     parts.push(awaitingNames.length === 1 ? `Waiting for ${awaitingNames[0]}'s approval` : `Waiting for ${list(awaitingNames)}`);
-  } else if (reviewState === "needed") {
+  } else if (reviewState === "needed" || askedWithout > 0 || reviewsAwaited > 0) {
     parts.push("Waiting for approval");
   }
 
@@ -256,3 +256,24 @@ export function flagSummary(artifact: Pick<Artifact, "fields" | "news" | "rules"
 /** The facts of a flag that its line has. */
 export const saidOfFlag = (artifact: Pick<Artifact, "fields">, name: string): boolean =>
   name === "state" || (name === "percent" && fieldOf(artifact, "targeting") === "fractional");
+
+/**
+ * One-line live status for an accepted task that is on its way, using `prNextStep` and `flagSummary` as the single source of wording.
+ * Nothing where one line could say something false: with several of a kind, one that cannot be read, or one that nobody confirmed.
+ */
+export function onItsWay(taskId: string, artifacts: ArtifactSummary[] | undefined): string | undefined {
+  const linked = artifacts?.filter((one) => one.links.some((link) => link.taskId === taskId && link.confirmed)) ?? [];
+  const [pr, ...others] = linked.filter((one) => one.kindId === "orchard/pull-request");
+  if (others.length > 0) return undefined;
+  const state = pr?.state === "known" ? prState(pr) : undefined;
+  if (state === "closed") return "Closed without merging";
+  if (pr && state !== "merged") {
+    if (state === undefined) return undefined;
+    // A summary has no actions, so a merge can be under way already.
+    const ready = pr.fields.some(({ name, value }) => name === "merge" && value === "ready");
+    const step = prNextStep({ fields: ready ? pr.fields.filter(({ name }) => name !== "merge") : pr.fields, actions: [], rules: [] }, undefined);
+    return step?.replace(/\.$/, "") ?? (ready ? "Checks passed, not merged" : "Open pull request");
+  }
+  const [flag, ...more] = linked.filter((one) => one.kindId === "orchard/flag-file");
+  return flag?.state === "known" && more.length === 0 ? flagSummary({ fields: flag.fields, news: [], rules: [] }) : undefined;
+}

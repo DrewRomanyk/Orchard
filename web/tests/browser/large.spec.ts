@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { related } from "../../mock/related.ts";
 import { expect, test } from "./orchard.ts";
 
 // The browser's own text size, which also counts for the widths in the styles. Zoom only makes the window smaller.
@@ -31,6 +32,33 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
     expect(x + width).toBeLessThanOrEqual(360);
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
   }
+});
+
+test("on a small phone with text twice as large, the bar names the page, and a decision keeps its signs apart", async ({ page, orchard }) => {
+  only("phone");
+  await twice(page);
+  related(orchard.mock);
+  await orchard.open();
+  const name = page.locator("header[data-frame] > p");
+  for (const [address, says] of [["work", "All work"], ["projects/new", "New project"], ["threads/new", "New thread"], ["projects/prj-orchard/new", "New task"], ["projects/prj-orchard/new-initiative", "New initiative"]] as const) {
+    await page.goto(`${orchard.url}#/${address}`);
+    await expect(name).toHaveText(says);
+    expect(await name.locator("span").first().evaluate((el) => Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight)), says).toBeLessThanOrEqual(1);
+  }
+  // The title of a thread has no end, but more of it is in sight than a letter.
+  await page.goto(`${orchard.url}#/threads/h1`);
+  await expect(page.getByRole("button", { name: "More about this thread" })).toBeVisible();
+  expect((await name.boundingBox())!.width).toBeGreaterThan(150);
+  await page.goto(`${orchard.url}#/home`);
+  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: /Blocks \d+ task/ }).first();
+  await expect(row).toBeVisible();
+  const [sign, bars] = await Promise.all([0, 3].map((n) => row.getByRole("cell").nth(n).evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const { left, right } = range.getBoundingClientRect();
+    return { left, right };
+  })));
+  expect(sign!.right).toBeLessThan(bars!.left);
 });
 
 test("with text twice as large, nothing covers the title of the changes", async ({ page, orchard }) => {

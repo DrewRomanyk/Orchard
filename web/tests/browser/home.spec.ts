@@ -122,9 +122,9 @@ test("what takes the place of a list, a result or a question is not decided by a
   plain(mock);
   plainTasks(mock, "Ring by day");
   await orchard.open();
-  await expect(row(page, "Ring by day").getByRole("button", { name: "Accept it" })).toBeEnabled();
+  await expect(row(page, "Ring by day").getByRole("button", { name: "Accept", exact: true })).toBeEnabled();
   plainTasks(mock, "Ring by night");
-  await tapAsSoonAs(page, "Ring by night", "Accept it");
+  await tapAsSoonAs(page, "Ring by night", "Accept");
   await expect(row(page, "Ring by night")).toContainText("Changed while you were here: the list.");
 
   await expect(row(page, "Late saves are refused").getByRole("button", { name: "Accept" })).toBeEnabled();
@@ -155,10 +155,10 @@ test("a decided row hides no new decision about the same thing", async ({ page, 
   const { mock } = orchard;
   plainTasks(mock, "Ring by day");
   await orchard.open();
-  await row(page, "Ring by day").getByRole("button", { name: "Accept it" }).click();
+  await row(page, "Ring by day").getByRole("button", { name: "Accept", exact: true }).click();
   await expect(row(page, "1 task created")).toBeVisible();
   plainTasks(mock, "Ring by night");
-  await expect(row(page, "Ring by night").getByRole("button", { name: "Accept it" })).toBeVisible();
+  await expect(row(page, "Ring by night").getByRole("button", { name: "Accept", exact: true })).toBeVisible();
   await expect(row(page, "1 task created")).toBeVisible();
 });
 
@@ -189,7 +189,7 @@ test("a list that approves no design is accepted in its row", async ({ page, orc
   const all = newTasks(world.projects[0]!, world.packs[0]!);
   world.proposals.push(all);
   await orchard.open();
-  const list = row(page, "New tasks from the Lead");
+  const list = row(page, "3 new tasks");
   await expect(list).toContainText("“Write a month as CSV”");
   await expect(list.getByRole("button")).toHaveCount(0);
   for (const task of all.tasks) {
@@ -216,7 +216,7 @@ test("one opens a decision beside the list, takes it, and J leads to the next on
   await expect(panel.getByRole("heading", { name: "Refuse late saves from a stopped worker" })).toBeVisible();
   const next = panel.getByRole("button", { name: /^Next decision/ });
   // The link beside the title is not under what lies over it.
-  const whole = panel.getByRole("link", { name: "Open the whole task" });
+  const whole = panel.getByRole("link", { name: "Open task" });
   await whole.click({ trial: true });
   const [link, over] = [(await whole.boundingBox())!, (await next.boundingBox())!];
   expect(link.x + link.width).toBeLessThanOrEqual(over.x);
