@@ -83,6 +83,7 @@
   "stage": "open",
   "pace": 0,
   "waits": [],
+  "followed": [],
   "waitedForBy": [],
   "onlyReads": false,
   "plan": {

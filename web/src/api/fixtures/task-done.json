@@ -225,6 +225,7 @@
   "stage": "on_its_way",
   "pace": 0,
   "waits": [],
+  "followed": [],
   "waitedForBy": [],
   "onlyReads": false,
   "plan": {
