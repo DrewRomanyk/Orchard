@@ -45,4 +45,5 @@ again with_lead
 again clarification
 again decision
 call finish {"note": "Did what was waiting."}
+again refused
 finish

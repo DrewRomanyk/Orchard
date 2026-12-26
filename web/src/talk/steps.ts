@@ -37,8 +37,16 @@ export function read(lines: LogLine[]): { all: Did[]; room: LogLine[] } {
   const room: LogLine[] = [];
   const steps = new Map<string, StepDid>();
   const words = new Map<string, Extract<Did, { text: string }>>();
+  // The last line of each kind, if it was a step that only its words tell. The rest of a long one belongs to it.
+  const told = new Map<string, StepDid>();
   for (const line of lines) {
     if (line.kind === "room") { room.push(line); continue; }
+    const longer = line.goesOn && !line.step ? told.get(`${line.run} ${line.kind}`) : undefined;
+    if (longer) {
+      longer.step = { ...longer.step, given: (longer.step.given ?? "") + line.text };
+      longer.until = line.at;
+      continue;
+    }
     const id = line.step?.id ? `${line.run} ${line.step.id}` : undefined;
     // The first line of a step may come only with what is older, so that line cannot name it.
     const base = { key: id ?? `${line.n}`, run: line.run, at: line.at, until: line.at };
@@ -55,9 +63,11 @@ export function read(lines: LogLine[]): { all: Did[]; room: LogLine[] } {
       const text = line.step ? line.text : line.text.replace(/^(orchard \w+): [\s\S]*$/, "$1");
       const did: StepDid = { ...base, kind: "step", text, step: { id: `${line.n}`, ...step }, whole: step.more ? [line.n] : [] };
       if (id !== undefined) steps.set(id, did);
+      else told.set(`${line.run} ${line.kind}`, did);
       all.push(did);
       continue;
     }
+    told.delete(`${line.run} ${line.kind}`);
     const kind = line.kind === "said" ? "said" : line.kind === "problem" ? "problem" : "note";
     const before = words.get(`${line.run} ${kind}`);
     if (line.goesOn && before) {

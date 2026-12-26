@@ -1322,15 +1322,16 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
                 let thread = orchard.tap("/api/threads", &begin);
                 let id = text(&thread["id"]);
                 let began = Instant::now();
-                loop {
+                // The numbers go on from the thread that the demo begins with.
+                let newest = loop {
                     let thread = orchard.get(&format!("/api/threads/{id}"));
-                    if thread["newest"] == 2 {
-                        break;
+                    if thread["run"]["ending"] == "finished" {
+                        break thread["newest"].clone();
                     }
                     assert!(began.elapsed().as_secs() < 60, "{order:?}: {thread:#}");
                     sleep(Duration::from_millis(100));
-                }
-                let thread = json!({ "threadId": id, "newest": 2 });
+                };
+                let thread = json!({ "threadId": id, "newest": newest });
                 ask(
                     "Do it.",
                     "I left you a list with one new task",
@@ -1469,7 +1470,8 @@ fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str)
 
 fn next_phase(task: &Value) -> Option<String> {
     let phases = task["phaseDetails"].as_array().unwrap();
-    let next = phases.iter().find(|phase| phase["status"] != "done")?;
+    let next =
+        (phases.iter()).find(|phase| phase["status"] != "done" && phase["status"] != "left_out")?;
     Some(text(&next["name"]).into())
 }
 

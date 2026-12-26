@@ -21,7 +21,7 @@
 //! | `wish KIND STEP` | Does the step only if the oldest message of the owner that waits, as `take_messages` last had it, is of this kind: `handed` came with a thread, `question` ends with a question mark, `short` has fewer than four words, and `clear` is any other. |
 //! | `about WORDS STEP` | Does the step only if that message has one of these words, such as `late\|cancel` |
 //! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer |
-//! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever |
+//! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever. A call that Orchard refused has the word `refused`. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `apply PATCHES` | Changes the folder as these files beside the script say, such as `rule page` for `rule.patch` and `page.patch`. Each one builds on the one before, and those that are in already are left out. |
 //! | `run PROGRAM ARGS` | Runs a program |
@@ -294,6 +294,7 @@ impl Actor<'_> {
         let result = self.ask(tool, &input)?;
         let text = result["content"][0]["text"].as_str().unwrap_or("");
         self.answer = match &result["structuredContent"] {
+            _ if result["isError"] == true => json!({ "refused": text }),
             // Orchard adds a sentence for the model after the answer.
             Value::Null => {
                 let mut values = serde_json::Deserializer::from_str(text).into_iter();
@@ -653,6 +654,46 @@ mod tests {
         fs::write(&file, "theirs\n").unwrap();
         assert!(actor.apply_in(folder.path(), &["one", "two"]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "theirs\n");
+    }
+
+    /// The owner can write between the last look for messages and the end, and then Orchard says no.
+    #[test]
+    fn a_lead_or_a_thread_of_the_demo_goes_on_when_it_may_not_finish_yet() {
+        let refuses_once = r#"
+            while read -r line; do
+              case $line in
+                *'"id":'*) n=$((n + 1)) ;;
+                *) continue ;;
+              esac
+              is_error=false
+              case $line in
+                *'"name":"finish"'*)
+                  test -e "$0" || is_error=true
+                  echo finish >> "$0" ;;
+              esac
+              echo '{"id":'$n',"result":{"isError":'$is_error',"content":[{"text":"{}"}]}}'
+            done"#;
+        for script in ["lead", "thread"] {
+            let folder = tempfile::tempdir().unwrap();
+            let log = folder.path().join("log");
+            let script = format!(
+                "{}/../host/demo/agents/{script}.txt",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let log_path = log.to_str().unwrap();
+            let args = [
+                "--script",
+                &script,
+                "--mcp",
+                "sh",
+                "-c",
+                refuses_once,
+                log_path,
+            ];
+            assert_eq!(follow(&args.map(String::from)).unwrap(), 0, "{script}");
+            let calls = fs::read_to_string(&log).unwrap();
+            assert_eq!(calls, "finish\nfinish\n", "{script}");
+        }
     }
 
     #[test]

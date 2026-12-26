@@ -82,9 +82,6 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await open(page, start, "threads/new");
   const main = page.getByRole("main");
   await page.getByLabel("What do you want to think over?").fill("How do I begin?");
-  await tap(page, "Choose who answers");
-  await page.getByRole("radio", { name: /^Claude Code/ }).check();
-  await page.keyboard.press("Escape");
   await tap(page, "Send");
   await expect(main.getByText("make a task of it")).toBeVisible();
   await tap(page, "More about this thread");

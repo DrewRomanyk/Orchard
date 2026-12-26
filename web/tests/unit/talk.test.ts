@@ -51,6 +51,17 @@ test("lines without a step say what they are by their kind, and what the closed 
   assert.deepEqual(room.map(({ text }) => text), ["warning"]);
 });
 
+test("the rest of a long call belongs to the call and not to the note before it", () => {
+  const { all } = read([
+    line(1, "orchard", "Connected."), line(1, "orchard", "orchard get_brief: {\"text\":"), line(2, "orchard", "\"long\"}", undefined, { goesOn: true }),
+    line(3, "orchard", "Save 3: "), line(3, "orchard", "Bells", undefined, { goesOn: true }),
+  ]);
+  assert.deepEqual(all.map((did) => did.text), ["Connected.", "orchard get_brief", "Save 3: Bells"]);
+  const [, call] = all;
+  assert.ok(call?.kind === "step");
+  assert.deepEqual([call.step.given, call.until], ["{\"text\":\"long\"}", at(2)]);
+});
+
 test("a run that is over is one line and its answers, between the words of the owner", () => {
   const { all } = read([
     line(1, "said", "I look."), line(2, "ran", "ls", {}), line(9, "ran", "late", {}),
