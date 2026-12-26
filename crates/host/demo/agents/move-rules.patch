@@ -1,0 +1,40 @@
+diff --git a/src/moves.js b/src/moves.js
+new file mode 100644
+index 0000000..7c3ce7b
+--- /dev/null
++++ b/src/moves.js
+@@ -0,0 +1,10 @@
++import { freePlaces } from "./bookings.js";
++
++/** Takes the new place first, so nobody ends up with none. */
++export function move(bookings, from, to, member) {
++  const mine = bookings.find(({ classId, member: who }) => classId === from.id && who === member);
++  if (!mine) throw new Error("You have no place in the class that you want to leave.");
++  if (freePlaces(to, bookings) < 1) throw new Error(`${to.title} is full. You keep your place in ${from.title}.`);
++  mine.classId = to.id;
++  return mine;
++}
+diff --git a/tests/moves.test.js b/tests/moves.test.js
+new file mode 100644
+index 0000000..82c51e7
+--- /dev/null
++++ b/tests/moves.test.js
+@@ -0,0 +1,18 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { move } from "../src/moves.js";
++
++const MONDAY = { id: "monday", title: "First time on the wall", places: 1 };
++const SUNDAY = { id: "sunday", title: "First time on the wall", places: 1 };
++
++test("the booking is in the other class, and the old place is free", () => {
++  const bookings = [{ classId: "monday", member: "ana" }];
++  move(bookings, MONDAY, SUNDAY, "ana");
++  assert.deepEqual(bookings, [{ classId: "sunday", member: "ana" }]);
++});
++
++test("if the other class is full, everything stays as it was", () => {
++  const bookings = [{ classId: "monday", member: "ana" }, { classId: "sunday", member: "ben" }];
++  assert.throws(() => move(bookings, MONDAY, SUNDAY, "ana"), /You keep your place/);
++  assert.deepEqual(bookings[0], { classId: "monday", member: "ana" });
++});

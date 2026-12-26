@@ -1,0 +1,64 @@
+diff --git a/README.md b/README.md
+index 4fb69f5..a92078d 100644
+--- a/README.md
++++ b/README.md
+@@ -4,6 +4,7 @@ Where members of the Ridgeline climbing gyms book their classes. `PORT=8000 node
+ 
+ - `src/timetable.js` knows the classes of each gym and when they are next.
+ - `src/bookings.js` has the rules: who has a place, and when a class is full.
++- `src/holds.js` keeps a place for ten minutes while somebody pays.
+ - `src/passes.js` says what a day pass costs.
+ - `src/page.js` draws the page in the browser. It decides nothing.
+ 
+diff --git a/src/holds.js b/src/holds.js
+new file mode 100644
+index 0000000..44a86aa
+--- /dev/null
++++ b/src/holds.js
+@@ -0,0 +1,15 @@
++const TEN_MINUTES = 10 * 60_000;
++
++/** Keeps a place while somebody pays. Asking again gives no more time, or one could keep it all day. */
++export function hold(holds, classId, member, now) {
++  const mine = holds.find((one) => one.classId === classId && one.member === member && one.until > now);
++  if (mine) return mine;
++  const one = { classId, member, until: now + TEN_MINUTES };
++  holds.push(one);
++  return one;
++}
++
++/** How many places of a class are kept for others at the moment. */
++export function heldForOthers(holds, classId, member, now) {
++  return holds.filter((one) => one.classId === classId && one.member !== member && one.until > now).length;
++}
+diff --git a/tests/holds.test.js b/tests/holds.test.js
+new file mode 100644
+index 0000000..016deb3
+--- /dev/null
++++ b/tests/holds.test.js
+@@ -0,0 +1,25 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { heldForOthers, hold } from "../src/holds.js";
++
++const MINUTE = 60_000;
++
++test("a place is kept for ten minutes, and then it is free again", () => {
++  const holds = [];
++  hold(holds, "yoga", "ana", 0);
++  assert.equal(heldForOthers(holds, "yoga", "ben", 9 * MINUTE), 1);
++  assert.equal(heldForOthers(holds, "yoga", "ben", 10 * MINUTE), 0);
++});
++
++test("loading the page again gives no more time", () => {
++  const holds = [];
++  hold(holds, "yoga", "ana", 0);
++  assert.equal(hold(holds, "yoga", "ana", 8 * MINUTE).until, 10 * MINUTE);
++  assert.equal(holds.length, 1);
++});
++
++test("nobody waits for their own hold", () => {
++  const holds = [];
++  hold(holds, "yoga", "ana", 0);
++  assert.equal(heldForOthers(holds, "yoga", "ana", MINUTE), 0);
++});

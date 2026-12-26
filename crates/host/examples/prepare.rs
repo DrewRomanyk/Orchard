@@ -1,5 +1,5 @@
-//! `prepare <new folder>` plays the demo to its end, through the Host's own operations and with
-//! stand-ins, and leaves the project, the scripts and the Host's data there. The browser tests
+//! `prepare <new folder>` plays the small world of the demo's story to its end, through the Host's
+//! own operations and with a stand-in, and leaves the project, the scripts and the Host's data there. The browser tests
 //! start from copies of it.
 //!
 //! The data names the project's folder, so a copy only works at the place where it was made.
@@ -49,7 +49,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         own_kinds: demo.own_kinds(),
         path,
         stand_in: Some(demo.scripts()),
-        demo: Some(demo.repository()),
+        demo: None,
     };
     let settings = Settings {
         port: 0,
@@ -68,7 +68,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let _ = stopped.await;
     }));
     let played = async {
-        orchard.play(&demo.repository(), OWNER).await?;
+        orchard.play(&demo, OWNER).await?;
         rest(&orchard).await
     };
     let played = timeout(LONGEST, played).await;

@@ -1,0 +1,39 @@
+diff --git a/src/charges.js b/src/charges.js
+index b1afa97..1759fe8 100644
+--- a/src/charges.js
++++ b/src/charges.js
+@@ -2,6 +2,9 @@ import { write } from "./ledger.js";
+ 
+ /** `card` is what the bank calls the card, never its number. */
+ export function charge(ledger, charges, { id, card, cents, why }) {
++  // The page makes the ID before the first tap, so a second one or a repeat after a lost answer has the same.
++  const before = charges.find((one) => one.id === id);
++  if (before) return before;
+   write(ledger, { from: `card:${card}`, to: "gyms", cents, why });
+   const one = { id, card, cents, why, refunded: 0 };
+   charges.push(one);
+diff --git a/tests/charges.test.js b/tests/charges.test.js
+new file mode 100644
+index 0000000..daaf093
+--- /dev/null
++++ b/tests/charges.test.js
+@@ -0,0 +1,19 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { charge } from "../src/charges.js";
++
++const PASS = { card: "c-1", cents: 1900, why: "Day pass" };
++
++test("two taps on Pay take the money once", () => {
++  const [ledger, charges] = [[], []];
++  const first = charge(ledger, charges, { id: "p-1", ...PASS });
++  assert.equal(charge(ledger, charges, { id: "p-1", ...PASS }), first);
++  assert.equal(ledger.length, 1);
++});
++
++test("a second pass is a second payment", () => {
++  const [ledger, charges] = [[], []];
++  charge(ledger, charges, { id: "p-1", ...PASS });
++  charge(ledger, charges, { id: "p-2", ...PASS });
++  assert.equal(ledger.length, 2);
++});

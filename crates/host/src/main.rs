@@ -41,8 +41,8 @@ Usage:
   orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
                 [--bundle <folder>] [--runner <folder>] [--room-proxy <address>] [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
-      --demo         shows a sample project with work in every state. Stand-ins do the work, no
-                     model is asked, and everything is gone afterwards.
+      --demo         shows the projects of a made-up company with work in every state. No model
+                     is asked, and everything is gone afterwards.
       --port 0       takes any free port
       --data         keeps everything here instead of the usual private folder
       --web          serves this build of the client
@@ -257,11 +257,11 @@ impl Serve {
             }
         }
         if serve.demo && (keeps || serve.stand_in.is_some()) {
-            let why = "--demo has its own folder and stand-ins, which are gone afterwards.";
+            let why = "--demo has its own folder and agents, which are gone afterwards.";
             return Err(Stop::Usage(why.into()));
         }
         if serve.demo && !serve.runners.is_empty() {
-            let why = "--demo starts only stand-ins, so it takes no --runner.";
+            let why = "--demo starts only scripts, so it takes no --runner.";
             return Err(Stop::Usage(why.into()));
         }
         Ok(serve)
@@ -409,9 +409,11 @@ async fn host(
         let (door, port) = (host.door(), host.port());
         match filled {
             None => offer_links(door, port),
-            // A half empty page would jump until its stand-ins are done.
+            // A half empty page would jump until its agents are done.
             Some(filled) => {
-                println!("Stand-ins fill it with work. The link comes in about half a minute.");
+                println!(
+                    "Its projects are being filled with work. The link comes in about half a minute."
+                );
                 tokio::spawn(async move {
                     let _ = filled.await;
                     offer_links(door, port);

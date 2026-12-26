@@ -118,7 +118,7 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
     if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
   },
   start: async ({ page, web, prepared, demo }, use) => {
-    const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "tide") }; };
+    const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "ridgeline-web") }; };
     // The demo makes its folder in there.
     const bare = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-"))); return { dir, repo: "" }; };
     const { dir, repo } = demo ? bare() : prepared ? played() : empty();

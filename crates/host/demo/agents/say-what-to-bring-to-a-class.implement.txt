@@ -1,0 +1,23 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/timetable.js
+say What one can borrow belongs in it, so the sentences have to be short.
+say One sentence for each kind of class is enough. A class without its own gets one that is true for all, so a new class is never silent.
+apply bring
+run node --test
+run node scripts/accessibility.js
+call save_progress {"note": "Each class says what to bring.", "handled": "$ids"}
+call attach_evidence {"claim": "A beginner hears that they need no gear", "method": "node --test", "observed": "“First time on the wall” says that shoes and a harness are waiting"}
+call attach_evidence {"claim": "It fits in one line on a phone", "method": "node --test", "observed": "The longest sentence has 76 signs, and 80 fit"}
+call finish_phase {"summary": "Below each class stands one sentence about what to bring and what one can borrow.", "gaps": []}
+finish
+
+== run 2
+say I read your note and look at what is there.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Read the note. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "Nothing changed since the last result.", "gaps": ["I could not tell from the note which sentence should be another one. Name the class and what it should say."]}
+finish

@@ -1,0 +1,45 @@
+say I read the brief first, and then where the money goes today.
+call get_brief {}
+call take_messages {}
+run cat src/ledger.js
+say The design says where the money goes, and not how the ledger shows it.
+call request_help {"kind": "clarification", "goal": "Write a refund into the ledger", "situation": "Today the ledger moves the money to the member's credit. A refund to the card could look the same, or it could name the payment that it undoes.", "ask": "Should the line of a refund in the ledger name its payment?", "blocking": true, "safeDefault": "The ledger stays as it is. The phase waits."}
+finish
+
+== run 2
+# About four minutes. Whoever stops it and goes on gets the rest at once.
+say The line names its payment, then. Now I look at where the money goes today.
+call get_brief {}
+call take_messages {}
+run cat src/refunds.js
+say Today every refund becomes credit. The payment knows its card already, so the way back is there.
+run node scripts/ledger-balances.js
+apply refund-card
+run node --test
+call save_progress {"note": "Refunds go to the card. Cards that have ended are missing.", "handled": "$ids"}
+wait 70
+say A card can have ended since. The bank would send that money back to us after some days, and nobody would notice.
+run cat src/ledger.js
+wait 80
+apply refund-card ended-card
+run node --test
+call attach_evidence {"claim": "If the card has ended, the money becomes credit", "method": "node --test", "observed": "€24.00 stand on the member's credit, and the gym's account is at 0"}
+call save_progress {"note": "Ended cards give credit. I add up a real week once more."}
+wait 45
+run node scripts/ledger-balances.js
+wait 25
+call finish_phase {"summary": "A refund goes back to the card that paid. If that card has ended, it becomes credit, and the line in the ledger says why.", "gaps": ["The bank's test system was not asked, because it needs a key that I do not have."]}
+finish
+
+== run 3
+say I go on where the work stopped.
+call get_brief {}
+call take_messages {}
+run git status --short
+apply refund-card ended-card
+run node --test
+run node scripts/ledger-balances.js
+call save_progress {"note": "Refunds go to the card, and ended cards give credit.", "handled": "$ids"}
+call attach_evidence {"claim": "If the card has ended, the money becomes credit", "method": "node --test", "observed": "€24.00 stand on the member's credit, and the gym's account is at 0"}
+call finish_phase {"summary": "A refund goes back to the card that paid. If that card has ended, it becomes credit, and the line in the ledger says why.", "gaps": ["The bank's test system was not asked, because it needs a key that I do not have."]}
+finish

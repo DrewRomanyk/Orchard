@@ -1,0 +1,14 @@
+# For any task that a visitor makes. It says that nothing is built, because nothing is.
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run git ls-files
+say Before I change code I write down how I would go about it.
+write docs-plan.md # Before this is built
+append docs-plan.md 
+append docs-plan.md 1. Write a test for the first acceptance case, and see it fail.
+append docs-plan.md 2. Change the smallest file that makes it pass.
+append docs-plan.md 3. Try it on the page, with a phone too.
+call save_progress {"note": "Wrote down the order of the work.", "handled": "$ids"}
+call finish_phase {"summary": "The order of the work is written down. Nothing of the design is built yet.", "gaps": ["No code was changed.", "The design names no file, so say where you would like it."]}
+finish
