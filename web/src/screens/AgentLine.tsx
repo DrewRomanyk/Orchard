@@ -3,7 +3,7 @@ import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
-import { AskAgain } from "./AskAgain.tsx";
+import { AskAgain, RunsAs } from "./AskAgain.tsx";
 import { type Choosing, PickAsks, useAsks } from "./Asks.tsx";
 import { LeftOn } from "./Left.tsx";
 import { FullAccess } from "./Plugins.tsx";
@@ -78,6 +78,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
           <button type="button" className="link" aria-expanded={open} aria-controls={open ? choices : undefined} onClick={() => setOpen(!open)}>Change</button>
         </p>
       )}
+      {account && <RunsAs account={account} />}
       {(open || !account) && (
         <div id={choices} className="grid grid-cols-[minmax(0,1fr)] gap-3">
           <fieldset>

@@ -983,6 +983,21 @@ pub fn open_question(task: &Value) -> &Value {
     question
 }
 
+/// Asks something that only the owner decides.
+pub const ASKS: &str = r#"
+call request_help {"kind": "decision", "goal": "g", "situation": "s", "ask": "Which one?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "recommendation": "The first", "options": [{"label": "The first", "consequence": "It is quick."}, {"label": "The second", "consequence": "It lasts."}], "blocking": true, "safeDefault": "Wait."}
+finish
+"#;
+
+/// “Answer and continue”, with the first option.
+pub fn answer_and_go_on(task: &Value) -> (String, Value) {
+    let (path, mut body) = answer(task, open_question(task));
+    let run = &phase(task, "Implement")["run"];
+    body["requestId"] = new_id().into();
+    body["continues"] = json!({ "accountId": run["accountId"], "plan": task["plan"]["version"] });
+    (path, body)
+}
+
 /// Who gets the owner's words now, for a note or an answer.
 pub fn receiver(phase: &Value) -> Value {
     let mut receiver = json!({

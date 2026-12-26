@@ -411,6 +411,43 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
     Ok(())
 }
 
+/// Nobody recorded whom the run worked for that asked, as in every run from before number 47. If the way
+/// there names somebody now, that can be another payer. So the answer counts, and nothing goes on.
+#[tokio::test]
+async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("A").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    let question = desk.asks(&worker).await?;
+    let choice = Choice {
+        request: &question,
+        version: 1,
+        publication: 1,
+        wording: 1,
+        response: None,
+        note: "There.",
+    };
+    let receiver = Receiver {
+        generation: 1,
+        working: false,
+        outdates: None,
+    };
+    let on = GoesOn {
+        account: "codex",
+        asks: &Asks::NOTHING,
+        plan: 0,
+    };
+    done(store.answer_and_go_on(tap(), choice, receiver, on).await?);
+    let who = Some("another gateway");
+    let start = store.start_approved("home", &worker.phase, "", order(), who);
+    let ask = Refusal::Handoff(Blocked::AskOwner);
+    assert_eq!(start.await?.unwrap_err(), ask);
+    let answered = store.request("home", &question).await?.unwrap();
+    assert!(answered.decision.is_some(), "the answer is kept");
+    Ok(())
+}
+
 /// Whatever changes, the owner is asked again and reads why.
 #[tokio::test]
 async fn a_change_ends_what_would_start_by_itself() -> Result<()> {

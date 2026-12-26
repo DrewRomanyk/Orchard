@@ -13,7 +13,7 @@ import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { Kept } from "./AskAgain.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, isHeld, notReady, terms, tooOpen, type Terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { NotAccepted } from "./Plugins.tsx";
 
@@ -23,10 +23,11 @@ interface Chosen {
   phaseIds: Id[];
 }
 
+const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
 /** Only a phase without a worker so far can be let go later. */
-const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(({ id, name }) => ({ id, name }));
+const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(named);
 /** With the approval of a design, also those that had one. They go on from their save. */
-const unfinished = (task: Task) => task.phaseDetails.filter((p) => p.status !== "done").map(({ id, name }) => ({ id, name }));
+const unfinished = (task: Task) => task.phaseDetails.filter((p) => p.status !== "done").map(named);
 
 /** What each of these phases would start without, in the Host's words. */
 interface Without extends WithoutMerge { id: Id }
@@ -41,11 +42,11 @@ export function usualAgent(task: Task, project: Project | undefined, phase?: Pha
 const NONE = { number: 0, holds: false };
 /** What is on screen beside the choice, for `useShown`. */
 export const startingFacts = (task: Task, project: Project | undefined, accounts: Account[] | undefined, phases = unfinished(task)) =>
-  ({ phases, agent: usualAgent(task, project), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task) });
+  ({ phases, agent: usualAgent(task, project), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task) });
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
-  phases: "which phases can start", before: "what you approved to start by itself",
+  phases: "which phases can start, or who worked on them", pause: pauseChanged, before: "what you approved to start by itself",
   agent: () => (picked ? undefined : "the agent that it starts with"),
   without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
   accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
@@ -56,7 +57,7 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen, 
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined) return undefined;
-  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phaseIds: was.phases.flatMap(({ id }) => (chosen.phaseIds.includes(id) ? [id] : [])), before: was.before };
+  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause };
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */

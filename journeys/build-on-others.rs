@@ -303,6 +303,55 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
     );
 }
 
+/// The run that asked saved its work before the merge, so the next one would go on without that code.
+/// Only an answer from a page that said so lets it.
+#[test]
+fn an_answer_goes_on_without_a_merge_only_if_the_page_said_so() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.allow_spending();
+    let [alarms, bells, chimes] =
+        ["Alarms", "Bells", "Chimes"].map(|title| orchard.add_task(&project, title));
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &place, &alarms);
+    let saves = "write bells.txt x\ncall save_progress {\"note\": \"Bells\"}";
+    place.script("implement", &format!("{saves}\n{ASKS}"));
+    for task in [&bells, &chimes] {
+        orchard.start_phase(task, "Implement");
+        orchard.until_status(task, "Implement", "asks");
+        waits_for(&orchard, task, &alarms);
+    }
+    scripts(&place);
+
+    // Nothing is merged yet, and the page has nothing to say about it.
+    let shown = orchard.task(&bells);
+    assert_eq!(phase(&shown, "Implement")["startsWithout"], Value::Null);
+    let (path, body) = answer_and_go_on(&shown);
+    orchard.tap(&path, &body);
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let implement = |task: &str| phase(&orchard.task(task), "Implement").clone();
+    until("it says what is missing", || {
+        let now = implement(&bells);
+        let ran = now["run"]["generation"] == 2;
+        ran || now["goesOn"]["stuck"].is_string()
+    });
+    let now = implement(&bells);
+    assert_eq!(now["run"]["generation"], 1, "nobody saw that it is missing");
+    let stuck = text(&now["goesOn"]["stuck"]);
+    assert!(stuck.contains("“Alarms” is merged, but"), "{stuck}");
+
+    let shown = orchard.task(&chimes);
+    let says = &phase(&shown, "Implement")["startsWithout"]["says"];
+    assert!(says.is_string(), "{shown:#}");
+    let (path, body) = answer_and_go_on(&shown);
+    orchard.tap(&path, &body);
+    let shown = orchard.until_status(&chimes, "Implement", "result");
+    assert_eq!(phase(&shown, "Implement")["run"]["generation"], 2);
+    orchard.stop();
+}
+
 /// Somebody rewrites the base branch, and the folder is gone for a while.
 #[test]
 fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {

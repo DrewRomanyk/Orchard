@@ -19,7 +19,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
-    CheckView, Choice, Decide, Ending, Finds, Finished, Handed, LeadShown, LeadStarted, LeadStatus,
+    CheckView, Choice, Decide, Ending, Finds, Finished, GoesOn, Handed, LeadShown, LeadStarted, LeadStatus,
     LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask,
     Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
     ProjectCheck, Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role,
@@ -2251,6 +2251,40 @@ async fn a_lead_settles_a_routine_question_and_the_owner_can_replace_that() -> R
         taken(&team.phase(build).await?),
         [("decision", "No", false)]
     );
+    Ok(())
+}
+
+/// Another worker went on since and asked something else. Words about the older question reach the next
+/// one, and let nobody go on while that waits.
+#[tokio::test]
+async fn an_older_answer_lets_no_newer_run_go_on() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    team.set_lead(&team.project, Some("codex")).await?;
+    let first = team.ask(build, &asking("Louder?")).await?;
+    let lead = team.lead().await?;
+    let question = team.question(&first).await?;
+    let yes = choice(&question, Some(0), "");
+    team.one.interpret(&lead, yes, "x", OPEN).await?;
+    let next = team.resume(build).await?.worker;
+    team.one.lease(&next, OPEN).await?;
+    team.ask_as(&next, 1, &asking("Softer?")).await?;
+    team.one.confirm_stopped(&next).await?;
+    let last = Receiver {
+        generation: 2,
+        ..ENDED
+    };
+    let on = GoesOn {
+        account: "codex",
+        asks: &orchard_store::Asks::NOTHING,
+        plan: 0,
+    };
+    let other = choice(&question, Some(1), "");
+    let late = team.one.answer_and_go_on(tap(), other, last, on).await?;
+    assert_eq!(late, refused(Refusal::Outdated));
+    done(team.one.answer(tap(), other, last).await?);
+    assert_eq!(team.view().await?.summary.plan.goes_on, []);
+    assert!(team.one.to_start("home").await?.is_empty());
     Ok(())
 }
 

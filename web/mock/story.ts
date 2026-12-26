@@ -348,7 +348,7 @@ export function story(now = Date.now()): World {
 
   const ask = (r: Partial<HelpRequest> & Pick<HelpRequest, "id" | "taskId" | "phaseId" | "ask" | "situation" | "goal" | "safeDefault">): HelpRequest => ({
     kind: "decision", state: "open", with: "owner", version: 1, wordings: 1, blocking: true, attempts: [], options: [],
-    publication: 1, revision: 1, account: "acc-codex", askedAt: ago(6), ...r,
+    publication: 1, revision: 1, generation: 0, account: "acc-codex", askedAt: ago(6), ...r,
   });
 
   // 1. A question the Lead reworded and passed up.
@@ -731,6 +731,11 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
+  for (const { phaseDetails, requests } of tasks) {
+    for (const { run } of phaseDetails) Object.assign(run ?? {}, accounts.flatMap(({ id, signedIn }) => (id === run?.accountId && signedIn !== undefined ? [{ signedIn }] : []))[0]);
+    // Each question of the story is from the last run of its phase.
+    for (const r of requests) r.generation = phaseDetails.find(({ id }) => id === r.phaseId)?.run?.generation ?? 1;
+  }
   return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
 }
 
