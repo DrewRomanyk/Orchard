@@ -53,10 +53,15 @@ fn approve_and_start(orchard: &Orchard, task: &Value) -> (String, Value) {
 }
 
 /// The same tap from a page that shows this pause.
-fn in_the_pause(number: &Value, (path, mut body): (String, Value)) -> (String, Value) {
+fn in_the_pause(
+    number: &Value,
+    task: &Value,
+    (path, mut body): (String, Value),
+) -> (String, Value) {
     for part in ["startsItself", "continues"] {
         if body.get(part).is_some() {
             body[part]["pause"] = number.clone();
+            body[part]["pace"] = task["pace"].clone();
         }
     }
     (path, body)
@@ -261,14 +266,15 @@ fn an_answer_waits_for_what_is_in_its_way() {
     let project = orchard.add_project_with(&place, &json!([]));
     let titles = ["Alarms", "Bells", "Chimes"];
     let [paused, spent, taken] = titles.map(|title| orchard.add_task(&project, title));
-    let [first, second, third] =
+    let [_, second, _] =
         [&paused, &spent, &taken].map(|task| until_it_asks(&orchard, &place, task));
     let goes_on = |task: &str| phase(&orchard.task(task), "Implement")["goesOn"].clone();
 
     let pause = format!("/api/projects/{project}/pause");
     let number = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"]["number"].clone();
-    for asks in [&first, &third] {
-        let (path, body) = answer_and_go_on(asks);
+    for task in [&paused, &taken] {
+        let asks = orchard.task(task);
+        let (path, body) = in_the_pause(&number, &asks, answer_and_go_on(&asks));
         orchard.tap(&path, &body);
     }
     assert_eq!(
@@ -423,9 +429,10 @@ fn a_yes_that_was_given_in_a_pause_counts_only_in_it() {
     let unstarted = new_task(&orchard, &project);
     let pause = format!("/api/projects/{project}/pause");
     let number = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"]["number"].clone();
+    let asks = orchard.task(&task);
     let taps = [
-        in_the_pause(&number, answer_and_go_on(&orchard.task(&task))),
-        in_the_pause(&number, approve_and_start(&orchard, &unstarted)),
+        in_the_pause(&number, &asks, answer_and_go_on(&asks)),
+        in_the_pause(&number, &unstarted, approve_and_start(&orchard, &unstarted)),
     ];
     let on = json!({ "pause": number, "starts": [] });
     orchard.tap(&format!("/api/projects/{project}/go-on"), &on);

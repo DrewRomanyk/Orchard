@@ -1331,6 +1331,7 @@ impl RunView {
         Ok(Self {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
+            signed_in: row.try_get("signed_in")?,
             publication: row.try_get("publication")?,
             revision: row.try_get("revision")?,
             base: row.try_get("base")?,

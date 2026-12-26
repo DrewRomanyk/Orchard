@@ -3461,7 +3461,10 @@ fn the_list_before_going_on_says_what_cannot_start_and_why() {
     let pause = format!("/api/projects/{project}/pause");
     orchard.tap(&pause, &json!({ "newest": 0 }));
     ask();
-    let (path, body) = by_itself(&orchard, &orchard.task(&task), "codex", &["Verify"]);
+    let shown = orchard.task(&task);
+    let (path, mut body) = by_itself(&orchard, &shown, "codex", &["Verify"]);
+    body["pause"] = json!(1);
+    body["pace"] = shown["pace"].clone();
     orchard.tap(&path, &body);
     orchard.accept(&task, "Implement", true);
     let first = || orchard.get(&pause)["starts"][0].clone();
