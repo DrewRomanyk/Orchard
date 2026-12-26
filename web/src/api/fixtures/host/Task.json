@@ -540,6 +540,12 @@
           },
           {
             "at": "2026-12-21T22:20:00Z",
+            "check": {
+              "commit": "abc123",
+              "name": "Unit",
+              "output": "1 failed",
+              "state": "fail"
+            },
             "id": "m-1",
             "kind": "check",
             "text": "Keep it."

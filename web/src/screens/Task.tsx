@@ -147,7 +147,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     </>
   );
   return (
-    <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div className={`grid grow bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
           <TaskBar task={task} view={view} phase={phase} design={at === "design" ? { exact, turn: () => show("design", { rev: params.get("rev") ?? undefined, read: exact ? undefined : "exact" }) } : undefined} />

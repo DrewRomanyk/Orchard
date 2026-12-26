@@ -68,7 +68,7 @@ function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newes
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
         <div className="min-w-0 flex-1 basis-60">
           <p>This runs code that an agent wrote, on this computer, and gives you a link. <span className="text-muted-foreground">It is no check.</span></p>
-          <p className="truncate text-sm text-muted-foreground [&_*]:whitespace-nowrap" title={joinCommand(how.command)}><code>{short(result.commit)}</code> with <code><Inert text={joinCommand(how.command)} /></code></p>
+          <p className="truncate text-sm text-muted-foreground [&_*]:whitespace-nowrap" title={joinCommand(how.command)}>With <code><Inert text={joinCommand(how.command)} /></code></p>
         </div>
         <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
           void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {

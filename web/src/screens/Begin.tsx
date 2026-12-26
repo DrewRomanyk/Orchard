@@ -1,21 +1,22 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
-import type { Account, Continue, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
+import type { Account, CheckNews, Continue, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { Act, Facts, More, Quote, When } from "../ui/parts.tsx";
+import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { checkWord, count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { notNamed, sentAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
+import { CheckSign } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
 import { WaitList } from "./Waits.tsx";
@@ -49,23 +50,31 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 }
 
 /** The messages that a phase's worker has not dealt with yet. */
-export const Waiting = ({ phase, title }: { phase: Phase; title: string }) => <Told messages={phase.waiting} title={title} />;
+export const Waiting = ({ phase, title }: { phase: Phase; title: string }) => <Told messages={phase.waiting} title={title} of={phase} />;
 
 /** What was said to a phase, whole and in order. */
-function Told({ messages, title, children }: { messages: Message[]; title: string; children?: ReactNode }) {
+function Told({ messages, title, of, children }: { messages: Message[]; title: string; of: Phase; children?: ReactNode }) {
   return messages.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h3 className="font-semibold">{title}</h3>
       {children}
-      <Messages of={messages} />
+      <Messages all={messages} of={of} />
     </section>
   );
 }
 
-const Messages = ({ of }: { of: Message[] }) => (
+const Messages = ({ all, of }: { all: Message[]; of: Phase }) => (
   <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-    {of.map((m) => <li key={m.id}><Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said></li>)}
+    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}</li>)}
   </ul>
+);
+
+/** How a check ended, and why. Which commit it was stands under the details, unless it was another one than theirs. */
+const Ended = ({ check: { name, state, commit, output }, of: { result, save } }: { check: CheckNews; of: Phase }) => (
+  <>
+    <p className="flex items-baseline gap-2"><span className="self-center"><CheckSign state={state} /></span><span><b><Inert text={name} /></b>: {checkWord[state].toLowerCase()}{commit !== (result ?? save)?.commit && ", on an older version"}</span></p>
+    {output && <div className="pl-6"><Output text={output} state={state} /></div>}
+  </>
 );
 
 /** So many of what a worker marked as handled stand open. The rest is folded, and nothing is left out. */
@@ -259,10 +268,10 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <More title="What it gets">{() => (
         <>
           <Facts rows={what(account, task, phase)} />
-          <Told messages={phase.takenUp.slice(-WHOLE)} title="The next worker can also read this">
+          <Told messages={phase.takenUp.slice(-WHOLE)} title="The next worker can also read this" of={phase}>
             <p className="text-sm text-muted-foreground">A worker before it marked this as handled. You have not accepted a result since.</p>
             {phase.takenUp.length > WHOLE && (
-              <More title={`${phase.takenUp.length - WHOLE} earlier ${phase.takenUp.length - WHOLE === 1 ? "one" : "ones"}`}>{() => <Messages of={phase.takenUp.slice(0, -WHOLE)} />}</More>
+              <More title={`${phase.takenUp.length - WHOLE} earlier ${phase.takenUp.length - WHOLE === 1 ? "one" : "ones"}`}>{() => <Messages all={phase.takenUp.slice(0, -WHOLE)} of={phase} />}</More>
             )}
           </Told>
           {phase.leadAcceptsIf && <p className="text-muted-foreground">{leadAccepts(phase.leadAcceptsIf)} <a className="text-primary" href={href(["projects", task.projectId, "accepts"])}>Change who accepts</a></p>}

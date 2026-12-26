@@ -48,6 +48,43 @@ test("the way to undo goes with the next click, and the project comes back from 
   await expect(page.getByRole("heading", { name: "Paused" })).toBeFocused();
 });
 
+test("a tap that comes before the page knows what is under way waits for that, and never asks without a reason", async ({ page, orchard }) => {
+  let free = () => undefined as void;
+  let fails = false;
+  const hold = () => { const late = new Promise<void>((done) => { free = done; }); return late; };
+  let late = hold();
+  await page.route("**/api/projects/*/archive", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    await late;
+    await (fails ? route.fulfill({ status: 500, json: { error: "failed", message: "The disk is full." } }) : route.continue());
+  });
+  const asks = page.getByRole("heading", { name: /^Archive .*\?$/ });
+  const waits = page.getByText("Looking what is under way in it…");
+  // Somebody is at work, so it asks, with the reason.
+  await orchard.open("projects/prj-orchard");
+  await pick(page, "Archive");
+  await expect(waits).toBeVisible();
+  await expect(asks).toHaveCount(0);
+  free();
+  await expect(page.getByRole("region", { name: "Archive Orchard?" })).toContainText(/(is|are) at work, and stops?:/);
+  await expect(asks).toBeFocused();
+  // Nobody knows, so it says that, and asks nothing.
+  [late, fails] = [hold(), true];
+  await orchard.open("projects/prj-pack");
+  await pick(page, "Archive");
+  await expect(waits).toBeVisible();
+  free();
+  await expect(page.getByText("Nothing was archived. Orchard could not read what is under way in Engineering pack")).toBeFocused();
+  await expect(asks).toHaveCount(0);
+  await audit(page);
+  expect(orchard.sent()).toEqual([]);
+  // Nothing is under way, so it needs no question.
+  fails = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(undo(page)).toContainText("Engineering pack is archived.");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-pack/archive"]);
+});
+
 test("whoever is at work is named before they are stopped", async ({ page, orchard }) => {
   const id = "prj-orchard";
   await orchard.open(`projects/${id}`);

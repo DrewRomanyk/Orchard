@@ -411,7 +411,13 @@ test("the walk goes on over a page of its own, and shows itself nowhere else", a
   await expect(page).toHaveURL(/#\/tasks\/t-guide\?/);
   const next = page.getByRole("button", { name: /^Next decision/ });
   await expect(next).toBeVisible();
+  // It stands in the bar on top beside what belongs to the task, also for whoever comes back from the sidebar.
+  const bar = page.locator("#bar-end");
+  await expect(bar.getByRole("button", { name: /^Next decision/ })).toHaveCount(1);
+  await expect(bar.locator("a, button").first()).toHaveAccessibleName(/^Next decision/);
   await audit(page);
+  await page.goto(`${orchard.url}#/tasks/t-guide`);
+  await expect(bar.getByRole("button", { name: /^Next decision/ })).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-late`);
   await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
   await expect(next).toHaveCount(0);
