@@ -86,8 +86,12 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0);
 
   const again = page.waitForRequest((request) => request.url().endsWith("/api/events"));
+  // The other page loses its stream too, and until it is back it sends nothing.
+  const away = other.getByText("Orchard is not answering.");
+  const lost = away.waitFor();
   orchard.dropStreams();
-  await again;
+  await Promise.all([again, lost]);
+  await expect(away).toHaveCount(0);
   await other.getByRole("button", { name: "More about this thread" }).click();
   await tapRow(other.getByRole("menuitem", { name: "Put away" }));
   await expect(row).toHaveCount(0, { timeout: 5_000 });
