@@ -37,6 +37,9 @@ function Into({ id, children }: { id: string; children: ReactNode }) {
 
 export const BarEnd = ({ children }: { children: ReactNode }) => <Into id={END}>{children}</Into>;
 
+/** Why a button is off stands beside it, so that the bar keeps its height. News of what changed takes a line of its own above. */
+const ACTS = "[&_.act]:flex [&_.act]:flex-row-reverse [&_.act]:flex-wrap [&_.act]:items-center [&_.act]:gap-x-3 [&_.act>:is(.changed,.trouble)]:basis-full @max-xl:[&_.act]:flex-auto @max-xl:[&_.act>button]:min-h-11 @max-xl:[&_.act>button]:w-full @max-xl:[&_.act>.hint]:w-full @max-xl:[&_.act>.hint]:text-center";
+
 /**
  * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
  * `above` has what belongs to the decision, such as a field.
@@ -46,7 +49,7 @@ export function Decide({ next, above, children }: { next?: ReactNode; above?: Re
     <Into id={DOCK}>
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
         {above}
-        <div className="flex items-end justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:*:[.act]:flex-auto">
+        <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
           {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
           {children}
         </div>
@@ -58,10 +61,10 @@ export function Decide({ next, above, children }: { next?: ReactNode; above?: Re
 /** Other ways to do what the filled button does. They change what that button says, and only it does something. */
 export function Ways<T extends string>({ of, value, onValue, children }: { of: Record<T, string>; value: T; onValue: (value: T) => void; children: ReactNode }) {
   return (
-    <div className="flex items-end gap-px @max-xl:w-full [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
+    <div className="flex min-w-0 items-end gap-px @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
       {children}
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "rounded-l-none")}><ChevronDown /></DropdownMenuTrigger>
+        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none")}><ChevronDown /></DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top">
           <DropdownMenuRadioGroup value={value} onValueChange={(next) => onValue(next as T)}>
             {(Object.entries(of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name}>{says}</DropdownMenuRadioItem>)}

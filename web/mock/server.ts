@@ -100,6 +100,8 @@ export class Mock {
   noBranch: string | undefined;
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<T.PullRequest> | string = {};
+  /** Why GitHub takes nothing right after a result was accepted. */
+  sendingFails: string | undefined;
   /** What differs in the pull request that somebody opened, or why GitHub names none. */
   incoming: Partial<T.Incoming> | string = {};
   /** The last look of each project, which one tap can use. */
@@ -830,7 +832,7 @@ export class Mock {
       if (!id) return this.#summaries(w.tasks);
       const task = this.task(id);
       if (!part) return this.#full(task);
-      if (part === "pull-request") return this.#proposed(task);
+      if (part === "pull-request") return this.#proposed(task, query.get("result") ?? undefined);
       if (part === "review-text") return this.#reviewText(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
@@ -1125,10 +1127,13 @@ export class Mock {
     };
   }
 
-  #proposed(task: T.Task): T.PullRequest {
+  /** With `accepting`, for a result that waits, as if it was accepted. */
+  #proposed(task: T.Task, accepting?: string): T.PullRequest {
     if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
     const { upstream } = this.project(task.projectId);
-    const last = task.phaseDetails.findLast((p) => p.status === "done")!;
+    const waits = accepting === undefined ? undefined : task.phaseDetails.at(-1);
+    if (waits && (waits.result?.id !== accepting || waits.status !== "result" || task.phaseDetails.some((p) => p !== waits && !isFinished(p)))) throw outdated("This is not the last result of the task any more.");
+    const last = waits ?? task.phaseDetails.findLast((p) => p.status === "done")!;
     if (!upstream || !last.result) throw new Refused("blocked", "Name the repository in the project’s settings first.");
     const { host, repository, branch } = upstream;
     const earlier = task.pullRequest;
@@ -1164,6 +1169,14 @@ export class Mock {
     };
   }
 
+  #sameAs({ sends, instead, text, draft }: T.SendPullRequest, now: T.PullRequest): void {
+    if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
+    if (sends.onto && draft) throw new Refused("invalid", "Only a pull request that this opens can be a draft.");
+    const { becomes, ...rest } = now.sends;
+    const same = JSON.stringify([rest, { ...becomes, byItself: [] }, now.instead]) === JSON.stringify([{ ...sends, becomes: undefined }, { ...sends.becomes, byItself: [] }, instead]);
+    if (!same || actsMore(sends.becomes?.byItself ?? [], becomes?.byItself ?? [])) throw outdated("What would be sent has changed.");
+  }
+
   #send(task: T.Task, { requestId, sends, instead, title, text, draft = false }: T.SendPullRequest): void {
     // Less than the Host knows, but enough that no page can leave it out.
     const does = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#\d+|@\w+|\[(?:skip|no) ci\]/i.exec(title)?.[0];
@@ -1171,11 +1184,7 @@ export class Mock {
     if (seen(title) !== title) throw new Refused("invalid", "The title has signs that nobody can see, and they can make it read as something else. Take them out.");
     if (does) throw new Refused("invalid", `The title says "${does}", and GitHub would do something with it. Write it in another way.`);
     const now = this.#proposed(task);
-    if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
-    if (sends.onto && draft) throw new Refused("invalid", "Only a pull request that this opens can be a draft.");
-    const { becomes, ...rest } = now.sends;
-    const same = JSON.stringify([rest, { ...becomes, byItself: [] }, now.instead]) === JSON.stringify([{ ...sends, becomes: undefined }, { ...sends.becomes, byItself: [] }, instead]);
-    if (!same || actsMore(sends.becomes?.byItself ?? [], becomes?.byItself ?? [])) throw outdated("What would be sent has changed.");
+    this.#sameAs({ requestId, sends, title, text, draft, ...(instead && { instead }) }, now);
     const given: Record<string, unknown> = { title, text, draft };
     const other = now.create?.fixed.find(({ name, value }) => given[name] !== value);
     if (other) throw new Refused("invalid", `“${other.title}” is always “${other.value === true ? "yes" : other.value === false ? "no" : other.value}” there, as you chose it.`);
@@ -1959,7 +1968,7 @@ export class Mock {
     if (phase.status === "done") throw new Refused("blocked", "This phase is accepted. Reopen it first if something has to change.");
     sameReceiver(phase, body);
     const { continues } = body;
-    if (continues && (body.working || continues.plan !== task.plan.version || continues.accountId !== phase.run?.accountId || JSON.stringify(continues.asks) !== JSON.stringify(phase.run.asks))) throw outdated("The last worker or what this task waits for has changed.");
+    if (continues && (body.working || !this.#continuesAs(phase, task, continues))) throw outdated("The last worker or what this task waits for has changed.");
     const number = body.wording ?? r.wordings;
     if (number !== r.wordings && number !== 1) throw outdated("The question has other words now.");
     const options = (number === r.wordings ? r : found(r.original)).options;
@@ -1975,12 +1984,18 @@ export class Mock {
       kind: "decision", wording: number, label: option?.label ?? body.note!, by: this.world.owner, at: iso(),
       ...(option ? { responseId: option.responseId, consequence: option.consequence, ...(body.note ? { note: body.note } : {}) } : {}),
     };
-    if (continues) {
-      const says = this.#held(task) ? "It goes on once the project does." : `It goes on with ${this.#account(continues.accountId).name}.`;
-      phase.goesOn = { number: ++this.#answers, accountId: continues.accountId, holds: true, says };
-      this.#later(2, () => this.goOn(phase, task));
-    }
+    if (continues) this.#letGoOn(phase, task, continues);
     this.#deliver(task, r.phaseId, "decision", `${r.ask}\n\n${option ? `${option.label}\n\nWhat it means: ${option.consequence}` : body.note}`);
+  }
+
+  #continuesAs(phase: T.Phase, task: T.Task, continues: T.Continues): boolean {
+    return continues.plan === task.plan.version && continues.accountId === phase.run?.accountId && JSON.stringify(continues.asks) === JSON.stringify(phase.run.asks);
+  }
+
+  #letGoOn(phase: T.Phase, task: T.Task, continues: T.Continues): void {
+    const says = this.#held(task) ? "It goes on once the project does." : `It goes on with ${this.#account(continues.accountId).name}.`;
+    phase.goesOn = { number: ++this.#answers, accountId: continues.accountId, holds: true, says };
+    this.#later(2, () => this.goOn(phase, task));
   }
 
   #hand(r: T.HelpRequest, task: T.Task, take: boolean, body: Partial<T.AskLead>): void {
@@ -2323,11 +2338,16 @@ export class Mock {
       const passed = now.every((c) => c.state === "pass");
       const checksThen = now.map(({ name, state, attempt }) => ({ name, state, attempt })).sort((a, b) => (a.name < b.name ? -1 : 1));
       if (b.decision === "send_back") {
+        if (b.continues && !this.#continuesAs(phase, task, b.continues)) throw outdated("The last worker or what this task waits for has changed.");
         result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "", checks: checksThen };
         withdraw(phase);
+        if (b.continues) this.#letGoOn(phase, task, b.continues);
         return this.#deliver(task, phase.id, "note", b.note ?? "");
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
+      // Everything is looked at before anything is accepted. What fails later takes nothing back.
+      const then = b.sends && { ...b.sends, requestId: `${b.requestId}-sends` };
+      if (then) this.#sameAs(then, this.#proposed(task, result.id));
       result.decision = { kind: "accepted", by: this.world.owner, at: iso(), checks: checksThen, ...(b.note && { note: b.note }) };
       phase.takenUp = [];
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
@@ -2335,9 +2355,12 @@ export class Mock {
       phase.status = "done";
       if (task.phaseDetails.every((p) => p.status === "done")) {
         task.stage = "on_its_way";
-        this.#later(20, () => this.merged(task.id));
+        if (!then) this.#later(20, () => this.merged(task.id));
       }
-      return this.#unblock(task);
+      this.#unblock(task);
+      if (then && this.sendingFails) throw new Refused("blocked", `The result is accepted. Nothing was sent yet: ${this.sendingFails}`);
+      if (then) this.#send(task, then);
+      return;
     }
     throw new Refused("not_found", "There is nothing at this address.");
   }

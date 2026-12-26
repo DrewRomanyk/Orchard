@@ -28,18 +28,9 @@ export function Works({ phase, view }: { phase: Phase; view: TaskView }) {
       {run.lastSign && <Silence of={name} lastSign={run.lastSign} />}
       <PhaseLog phase={phase} />
       <Decide above={stopping && <StopNow phase={phase} task={task} cancel={() => { setStopping(false); focusOn(`work-${phase.id}`); }} />}>
-        {!stopping && <Tell phase={phase} view={view} stop={() => { setStopping(true); focusOn(`stop-${phase.id}`); }} />}
+        {!stopping && <div className="min-w-0 flex-1"><Note phase={phase} task={task} field><Button variant="ghost" onClick={() => { setStopping(true); focusOn(`stop-${phase.id}`); }}>Stop it</Button></Note></div>}
       </Decide>
     </section>
-  );
-}
-
-function Tell({ phase, view, stop }: { phase: Phase; view: TaskView; stop: () => void }) {
-  return (
-    <div className="grid flex-1 grid-cols-[minmax(0,1fr)] gap-2">
-      <Note phase={phase} task={view.task} field />
-      <Button variant="outline" className="justify-self-end" onClick={stop}>Stop this worker</Button>
-    </div>
   );
 }
 

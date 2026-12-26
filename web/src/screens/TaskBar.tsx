@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Phase, Task } from "../api/types.ts";
@@ -30,7 +31,7 @@ export function TaskBar({ task, view, phase }: { task: Task; view: TaskView; pha
   return (
     <BarEnd>
       <NextDecision id={task.id} />
-      <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={buttonVariants({ variant: "ghost", size: "icon" })}><SidePanel /></PanelLink>
+      <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground")}><SidePanel /></PanelLink>
       <Menu task={task} view={view} phase={phase} />
     </BarEnd>
   );
@@ -57,7 +58,7 @@ function NextDecision({ id }: { id: string }) {
   if (to === undefined) return null;
   return (
     <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={at < 0 ? `On to what needs you, ${all.length}` : `${at + 1} of ${all.length}, on to the next decision`}
-      className={`${buttonVariants({ variant: "outline" })} min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 text-needs no-underline`}>
+      className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 text-needs no-underline")}>
       {at < 0 ? all.length : `${at + 1} of ${all.length}`}<ChevronRight />
     </a>
   );

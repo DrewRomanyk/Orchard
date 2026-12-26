@@ -134,7 +134,7 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
       {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
         : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>
         : mode === "exact" ? <pre className="exact"><Inert text={text} /></pre>
-        : <div className="max-w-184 text-[.9375rem]/[1.6]"><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></div>}
+        : <div className="max-w-184 text-[.9375rem]/[1.6] [&_*]:max-w-none"><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></div>}
       {cut && (
         <div className="note">
           <p>{count(total - MOST, "more line")} {total - MOST === 1 ? "is" : "are"} not shown yet.</p>

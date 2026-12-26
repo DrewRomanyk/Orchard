@@ -29,7 +29,7 @@ export function TestIt({ result, how, phase, open, onOpen }: { result: PhaseResu
     }
   };
   return (
-    <Collapsible ref={box} open={open} onOpenChange={onOpen} className="border-t border-border pt-3">
+    <Collapsible ref={box} open={open} onOpenChange={onOpen}>
       <CollapsibleTrigger id={`test-${phase.id}`}>Test it yourself</CollapsibleTrigger>
       <CollapsibleContent>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">

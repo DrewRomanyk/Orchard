@@ -66,7 +66,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       {found.length > 0 && <div className={waits && heavy ? "note" : ""}><Findings found={found} /></div>}
       {result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
-          <Said by={result.review ? "What the review could not check" : "What the worker did not show"}><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
+          <p className="font-semibold">{result.review ? "What the review could not check" : "What the worker did not show"}</p>
+          <ul className="pl-4.5">{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul>
           {waits && result.testIt && (
             <p><Button variant="link" className="h-auto px-0" onClick={() => { setTesting(true); focusOn(`test-${phase.id}`); }}>See how to test it yourself</Button></p>
           )}
