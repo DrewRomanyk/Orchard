@@ -55,12 +55,11 @@ test("on a small phone with text twice as large, the bar names the page, and a d
   await expect(rows.filter({ hasText: "Blocks 1 task" })).toHaveCount(1);
   // The kind, the urgency and since when: none of them stands on another one.
   const touching = await rows.evaluateAll((all) => all.flatMap((row) => {
-    const boxes = [0, 3, 4].map((n) => {
-      const range = document.createRange();
-      range.selectNodeContents(row.children[n]!);
-      return range.getBoundingClientRect();
-    });
-    return boxes.some((a, i) => boxes.slice(i + 1).some((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)) ? [row.textContent] : [];
+    // The word can stick out of its own box.
+    const kind = document.createRange();
+    kind.selectNodeContents(row.children[0]!);
+    const boxes = [kind, ...[3, 4].flatMap((n) => [...row.children[n]!.querySelectorAll(":scope > :not(.sr-only)")])].map((el) => el.getBoundingClientRect());
+    return boxes.some((a, i) => boxes.slice(i + 1).some((b) => a.left < b.right + 4 && b.left < a.right + 4 && a.top < b.bottom && b.top < a.bottom)) ? [row.textContent] : [];
   }));
   expect(touching).toEqual([]);
 });
