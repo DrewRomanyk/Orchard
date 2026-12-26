@@ -47,6 +47,8 @@ test("a repository is chosen from its folder and brings its checks, comes back f
   await page.goto(`${orchard.url}#/projects/new`);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "false");
-  // The folder around it is no repository, which the page asked while it was in the field.
-  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/repository\?/.test(what)));
+  // The folder around it is no repository, which the page asked while it was in the field. And the page of the project can
+  // look at it once more between the archive and the way home.
+  const expected = [/^404 .*\/api\/repository\?/, new RegExp(`^422 .*/api/projects/${id}/(archive|pause|lead/messages)$`)];
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !expected.some((one) => one.test(what))));
 });
