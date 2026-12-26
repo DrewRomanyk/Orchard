@@ -114,5 +114,5 @@ export function Pages() {
     last.current = page;
     return returnToSpot(stayed);
   }, [place]);
-  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} walk={<Walk />} /> : draw(place)}</Shell>;
+  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} /> : draw(place)}</Shell>;
 }

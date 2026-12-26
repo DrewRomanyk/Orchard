@@ -63,7 +63,7 @@ function HowMany({ of }: { of: ListWaits }) {
 
 function TheirTitles({ of }: { of: ListWaits }) {
   const [first, ...more] = useList(of.projectId, of.message)?.tasks ?? [];
-  return first ? <><Quote text={first.title} />{more.length > 0 && ` and ${more.length} more`}</> : "It proposes new tasks";
+  return first ? <><Quote text={first.title} />{more.length > 0 && ` and ${count(more.length, "more task")}`}</> : "It proposes new tasks";
 }
 
 /**
@@ -75,11 +75,11 @@ export function News({ item, kind, others = 0 }: { item: InboxItem; kind?: strin
   const held = useRead(read.task(item.taskId)).value?.artifacts.find(({ artifact }) => artifact.id === item.artifactId)?.held;
   const last = held?.at(-1);
   const more = (held?.length ?? 1) - 1 + others;
-  if (!last) return others > 0 ? `${kind} and ${others} more` : kind;
+  if (!last) return others > 0 ? `${kind} and ${count(others, "more thing")}` : kind;
   return (
     <span className="flex min-w-0">
       <span className="line-clamp-1 min-w-0 wrap-anywhere">{kind && `${kind}: `}{last.entry ? <>{last.entry.by && <><Inert text={last.entry.by} />: </>}<Quote text={last.entry.text} /></> : <Inert text={last.says} />}</span>
-      {more > 0 && <span className="shrink-0 whitespace-pre"> and {more} more</span>}
+      {more > 0 && <span className="shrink-0 whitespace-pre"> and {count(more, others > 0 ? "more thing" : "more update")}</span>}
     </span>
   );
 }

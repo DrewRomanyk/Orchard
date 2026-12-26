@@ -9,7 +9,7 @@ import { href } from "../ui/route.ts";
 import { count, list } from "../ui/words.ts";
 import { cn } from "cn";
 import { COVERS, saysOf } from "./InShort.tsx";
-import { Dots, type Shown } from "./WorkView.tsx";
+import { Dots, overWords, type Shown } from "./WorkView.tsx";
 
 // What waits for what, from left to right, in an area for each initiative. No styles are allowed here, so the room above
 // a card is an empty picture of that height, and the lines are one picture behind the cards.
@@ -59,44 +59,54 @@ export function DependsView({ shown, tasks, initiatives, projects, many, one: al
   return <div className="grid grid-cols-[minmax(0,1fr)] gap-4">{areas.map((area) => <AreaOf key={area.key} area={area} tasks={tasks} initiatives={initiatives} many={many} alone={alone} />)}</div>;
 }
 
-/** So few of them say more as cards than as a number. */
-const FEW = 3;
-
 function AreaOf({ area: { one, project, shown }, tasks, initiatives, many, alone }: { area: Area; tasks: TaskSummary[]; initiatives: InitiativeSummary[]; many: boolean; alone: boolean }) {
   const id = useId();
   const cards = useMemo(() => new Map(shown.map((one) => [one.task.id, one])), [shown]);
   const others = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const { parts, loose, past } = useMemo(() => {
-    const drawn = shown.filter(({ state }) => state !== "dropped").map(({ task }) => task);
-    const lines = drawn.flatMap(linesTo);
+    const open = shown.filter(({ group }) => group !== "done").map(({ task }) => task);
+    const isOver = (id: string) => cards.get(id)?.group === "done";
+    // Of what is done, only that stays which something open waited for. The rest is a number.
+    const ties = open.flatMap(linesTo);
+    const near = new Set(ties.filter(({ from }) => isOver(from) && cards.get(from)!.state !== "dropped").map(({ from }) => from));
+    const drawn = [...open, ...shown.filter(({ task }) => near.has(task.id)).map(({ task }) => task)];
+    const lines = [...ties, ...drawn.filter(({ id }) => near.has(id)).flatMap(linesTo).filter(({ from }) => near.has(from))];
     // What is missing in another area stands here too, or nobody would see why something waits.
     const far = new Set(lines.filter(({ from, over }) => !over && !cards.has(from) && others.has(from)).map(({ from }) => from));
-    const { parts, loose } = draw([...far, ...drawn.map((task) => task.id)], lines, SIZES);
-    const isOver = (id: string) => cards.get(id)?.group === "done";
-    const live = parts.filter(({ columns }) => !columns.flat().every(({ id }) => isOver(id)));
-    const inLive = new Set(live.flatMap(({ columns }) => columns.flat().map(({ id }) => id)));
-    const past = shown.filter(({ task, group }) => group === "done" && !inLive.has(task.id));
-    const few = past.length <= FEW && past.every(({ state }) => state !== "dropped");
-    return { parts: live, loose: [...loose.filter((id) => !isOver(id)), ...(few ? past.map(({ task }) => task.id) : [])], past: few ? [] : past };
+    return { ...draw([...far, ...drawn.map((task) => task.id)], lines, SIZES), past: shown.filter(({ task, group }) => group === "done" && !near.has(task.id)) };
   }, [shown, cards, others]);
   const card = (at: string) => {
     const its = cards.get(at);
     return its ? <Card key={at} one={its} tasks={others} /> : <Elsewhere key={at} task={others.get(at)!} here={project} initiatives={initiatives} />;
   };
+  const inProject = many && <span className="font-normal text-muted-foreground"> <Inert text={project.name} /></span>;
+  const links = (
+    <ul className="flex list-none flex-wrap gap-x-5 gap-y-1 pt-1 pl-5.5 text-sm">
+      {past.map(({ task, state }) => <li key={task.id}><a href={href(["tasks", task.id])} data-task={task.id} className="text-muted-foreground touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={task.title} /></a>{state === "dropped" && ", dropped"}</li>)}
+    </ul>
+  );
+  // Nothing in it is to come, so all of it is one line.
+  if (past.length === shown.length) return (
+    <section aria-labelledby={id} className="rounded-lg bg-muted/70 px-4 py-1.5">
+      <details>
+        <Summary className="font-normal text-muted-foreground"><h2 id={id} className={alone ? "sr-only" : "inline text-base font-semibold tracking-normal"}>{one ? <Inert text={one.name} /> : "Without an initiative"}{inProject}</h2> {overWords(past)}</Summary>
+        {one && !alone && <p className="pt-1 pl-5.5 text-sm"><a href={href(["initiatives", one.id])} className="text-primary touch:inline-flex touch:min-h-touch touch:items-center">Its page</a></p>}
+        {links}
+      </details>
+    </section>
+  );
   return (
     <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg bg-muted/70 px-4 pt-3 pb-4">
       <h2 id={id} className={alone ? "sr-only" : "text-base font-semibold tracking-normal"}>
         {one ? <a href={href(["initiatives", one.id])} className="text-foreground underline-offset-3 hover:underline touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={one.name} /></a> : "Without an initiative"}
-        {many && <span className="font-normal text-muted-foreground"> <Inert text={project.name} /></span>}
+        {inProject}
       </h2>
       {parts.length > 0 && <div className="grid grid-cols-[minmax(0,1fr)] gap-5 overflow-x-auto p-px">{parts.map((part, i) => <Part key={i} part={part} card={card} />)}</div>}
       {loose.length > 0 && <ul className="flex list-none flex-wrap gap-4">{loose.map(card)}</ul>}
       {past.length > 0 && (
         <details>
-          <Summary className="font-normal text-muted-foreground">{past.length} done</Summary>
-          <ul className="flex list-none flex-wrap gap-x-5 gap-y-1 pt-1 pl-5.5 text-sm">
-            {past.map(({ task, state }) => <li key={task.id}><a href={href(["tasks", task.id])} data-task={task.id} className="text-muted-foreground touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={task.title} /></a>{state === "dropped" && ", dropped"}</li>)}
-          </ul>
+          <Summary className="font-normal text-muted-foreground">{overWords(past)}</Summary>
+          {links}
         </details>
       )}
     </section>

@@ -7,6 +7,7 @@ import { plain } from "../text/inert.ts";
 import { OneLine } from "../text/Text.tsx";
 import { landed } from "../ui/focus.ts";
 import { BarEndPlace } from "./Bar.tsx";
+import { Demo } from "./Demo.tsx";
 import { NeedsNumber } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import type { Step } from "./where.ts";
@@ -27,7 +28,7 @@ export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?
           </li>
         ))}
       </ol>
-      {!up && <BarEndPlace />}
+      {!up && <><Demo /><BarEndPlace /></>}
     </nav>
   );
 }
@@ -78,6 +79,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
           {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}<Up step={step} /></Fragment>)}
         </nav>
       ) : <p title={here && plain(here.name)} className="min-w-0 flex-1 px-1.5 font-semibold">{here && (here.own ? <span className="line-clamp-2 leading-tight">{here.name}</span> : <Name of={here} />)}</p>}
+      <Demo />
       <BarEndPlace />
       {/* Both are in the sidebar too. */}
       {!FILLS.test(place) && <div className="flex gap-1"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>}

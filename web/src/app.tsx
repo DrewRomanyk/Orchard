@@ -16,7 +16,7 @@ import { Place } from "./ui/parts.tsx";
 import { go, href, usePlace } from "./ui/route.ts";
 import { choose, useClock, useSettings } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { focusOn, HostContext, VoiceContext, useDemo, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { focusOn, HostContext, VoiceContext, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
 import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
@@ -75,7 +75,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const room = useRoomForPanel();
   usePanelFocus(panel?.at, place, room);
   const frame = { work, here, onSearch: search };
-  const walk = useWalk() && <Walk />;
+  const walk = useWalk() && <Walk brief={panel !== undefined} />;
 
   return (
     <VoiceContext value={voice}>
@@ -93,7 +93,6 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work, show)} />}
           <Offline />
           <Old />
-          <Demo />
           {!panel && walk && <BarEnd><span className="-order-1">{walk}</span></BarEnd>}
           <main id="main" tabIndex={-1} className="flex grow flex-col *:shrink-0">{children}</main>
         </div>
@@ -185,13 +184,5 @@ function Old() {
       <b>Orchard was started again and this page is from before.</b> Send what you are writing or copy it, then{" "}
       <button type="button" className="link" onClick={() => location.reload()}>load the page again</button>.
     </div>
-  ) : null;
-}
-
-function Demo() {
-  return useDemo() ? (
-    <p className="demo">
-      <b>This is a demo.</b> No model is asked. Everything here is gone when Orchard stops.
-    </p>
   ) : null;
 }

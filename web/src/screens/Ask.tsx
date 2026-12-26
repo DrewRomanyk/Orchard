@@ -3,7 +3,9 @@ import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
 import { buttonVariants } from "../components/button.tsx";
+import { LeadSign, leadTitle } from "../frame/Glyph.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
+import type { LeadIs } from "../frame/state.ts";
 import { Composer, Field, useWish, useWritten, type Written } from "../talk/Composer.tsx";
 import { plain } from "../text/inert.ts";
 import { LeadFace } from "../text/Text.tsx";
@@ -39,8 +41,8 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
   );
 }
 
-/** What the owner writes here stays when they `pick` another project. After it was sent they see what the Lead makes of it. On Home it is one field among other things, and the Lead opens beside them. An empty project asks for its `first` task the same way, and only there. */
-export function Ask({ project, projects, pick, home = false, first = false }: { project: Project; projects: Project[]; pick: (project: string) => void; home?: boolean; first?: boolean }) {
+/** What the owner writes here stays when they `pick` another project. After it was sent they see what the Lead makes of it. An empty project asks for its `first` task on its own page, where the Lead opens beside it. */
+export function Ask({ project, projects, pick, first = false }: { project: Project; projects: Project[]; pick: (project: string) => void; first?: boolean }) {
   const { id } = project;
   const host = useHost();
   const wish = useWish(ASK);
@@ -49,8 +51,8 @@ export function Ask({ project, projects, pick, home = false, first = false }: { 
   // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
   const under = projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
   useEffect(() => { if (under !== undefined && under !== id) pick(under); }, [under, id, pick]);
-  useEffect(() => { if (!home) arrive(document.getElementById(WISH)); }, [home]);
-  const theirs = () => (home ? openPanel(`lead.${id}`) : go(href(["projects", id], { panel: `lead.${id}` })));
+  useEffect(() => { if (!first) arrive(document.getElementById(WISH)); }, [first]);
+  const theirs = () => (first ? openPanel(`lead.${id}`) : go(href(["projects", id], { panel: `lead.${id}` })));
   const where = (
     <select aria-label="Project" className="min-h-8.5 w-auto max-w-full rounded-md border-0 bg-transparent px-2 py-1 text-sm font-semibold text-muted-foreground hover:bg-hover touch:min-h-touch" disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
       {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
@@ -58,8 +60,8 @@ export function Ask({ project, projects, pick, home = false, first = false }: { 
   );
   return (
     <>
-      <ToTheLead project={project} label={first ? "Describe it" : "What should be done?"} without="Write what you want first." written={written} change={change} quiet={home && !written.text} next={theirs} tools={first ? undefined : where} />
-      {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={(event) => {
+      <ToTheLead project={project} label={first ? "Describe it" : "What should be done?"} without="Write what you want first." written={written} change={change} quiet={first && !written.text} next={theirs} tools={first ? undefined : where} />
+      {!first && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={(event) => {
         if (!opensElsewhere(event) && written.told === undefined && wish.text && beginForm(host, id, wish.text)) wish.set(undefined);
       }}>Write it myself</a></p>}
     </>
@@ -107,6 +109,6 @@ export function AskLead({ project }: { project: Project }) {
 }
 
 /** The Lead is one tap away, beside the page. */
-export const LeadButton = ({ project, asks }: { project: string; asks: boolean }) => (
-  <PanelLink panel={`lead.${project}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border text-foreground no-underline aria-[current]:bg-accent [&>svg]:size-5 touch:min-h-touch")}><LeadFace asks={asks} />Lead</PanelLink>
+export const LeadButton = ({ project, is }: { project: string; is: LeadIs }) => (
+  <PanelLink panel={`lead.${project}`} title={leadTitle(is)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border text-foreground no-underline aria-[current]:bg-accent touch:min-h-touch")}><LeadFace asks={false} className="size-5" />Lead<LeadSign is={is} /></PanelLink>
 );

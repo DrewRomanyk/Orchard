@@ -4,12 +4,12 @@ import type { Phase, Task } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { ChevronRight, Dots, SidePanel } from "../components/icons.tsx";
+import { Dots, SidePanel } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines, useWalk } from "../frame/lines.ts";
 import { useWork } from "../frame/Sidebar.tsx";
-import { NEEDS_WORD } from "../frame/state.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
+import { nextWords, NextWords } from "../frame/Walk.tsx";
 import { Inert } from "../text/Text.tsx";
 import { isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
@@ -34,7 +34,7 @@ import type { TaskView } from "./Task.tsx";
 
 /**
  * What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom.
- * With large text on a small phone there is no room for the second, and it stands in the menu. Nor is there for the arrow.
+ * With large text on a small phone there is no room for the second, and it stands in the menu.
  */
 export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; design: Reads | undefined }) {
   const { task } = of;
@@ -47,13 +47,14 @@ export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefin
   );
 }
 
-/** Which of all that needs the owner this one is, as Home lists it, and the way to the next. Whoever came from Home has that way already. */
+/** The way to the next thing that needs the owner, as Home lists it. Whoever came from Home has that way already. */
 function NextDecision({ id }: { id: string }) {
   const walks = useWalk() !== undefined;
   const lines = useLines(useWork()) ?? [];
   const at = walks ? -1 : lines.findIndex(({ item }) => item?.taskId === id);
   // What else this task asks for stands on this page.
-  const next = [...lines.slice(at + 1), ...lines.slice(0, Math.max(at, 0))].find(({ item }) => item?.taskId !== id);
+  const others = [...lines.slice(at + 1), ...lines.slice(0, Math.max(at, 0))].filter(({ item }) => item?.taskId !== id);
+  const [next] = others;
   // Something that needs nothing is no part of that list.
   const to = at < 0 || !next ? undefined : next.item ? placeOf(next.item) : next.to;
   useEffect(() => {
@@ -68,9 +69,9 @@ function NextDecision({ id }: { id: string }) {
   }, [to]);
   if (to === undefined) return null;
   return (
-    <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={`${at + 1} of ${lines.length}, on to the next decision`}
-      className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 no-underline", NEEDS_WORD)}>
-      {at + 1} of {lines.length}<ChevronRight className="max-[17rem]:hidden" />
+    <a href={to} aria-keyshortcuts="J" title={`${nextWords(others.length)} (J)`} aria-label={nextWords(others.length)}
+      className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5 border-border text-foreground no-underline touch:min-h-touch")}>
+      <NextWords more={others.length} />
     </a>
   );
 }
