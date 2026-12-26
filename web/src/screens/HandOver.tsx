@@ -113,7 +113,7 @@ function Wish({ thread, talk, project, lead, said, accounts }: {
       {since.length > 0 && (
         <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
           <p>The Lead wrote meanwhile. The rest stands on <a className={LINK} href={href(["projects", project.id, "lead"])}>its page</a>.</p>
-          {since.map((one) => <Said key={one.n} by={`The Lead, with ${accountName(accounts, one.by)}`}><p><Inert text={one.text} /></p></Said>)}
+          {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><p><Inert text={one.text} /></p></Said>)}
         </section>
       )}
       <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />

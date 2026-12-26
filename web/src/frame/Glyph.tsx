@@ -50,13 +50,19 @@ export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread
   return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <span className="size-4 shrink-0" />;
 }
 
-/** Orchard's own sign, as in the tab. */
-export function Logo() {
+const LEAF = "M45 6C26 6 9 16 9 31C9 40 15 45 23 45C36 45 44 28 45 6Z";
+
+/** Orchard's own sign, in its own colors with every theme. `large` has the thread through the leaves, which is too fine below 48 pixels. */
+export function Logo({ large = false }: { large?: boolean }) {
   return (
-    <svg viewBox="0 0 32 32" aria-hidden="true" className="size-6 shrink-0">
-      <rect width="32" height="32" rx="8" fill="#116645" />
-      <path d="M16 27V6M16 21C11 21 8 18 8 13M16 16c5 0 8-3 8-8" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />
-      <circle cx="8" cy="11" r="2.6" fill="#ffcb88" /><circle cx="24" cy="7" r="2.6" fill="#ffcb88" />
+    <svg viewBox="0 0 100 100" aria-hidden="true" className={`shrink-0 ${large ? "size-16" : "size-6"}`}>
+      <g className="fill-[light-dark(#10593d,#dbfae4)]"><path d={LEAF} /><path d={LEAF} transform="rotate(180 50 50)" /></g>
+      <path d={LEAF} transform="rotate(270 50 50)" className="fill-[light-dark(#1a8056,#8ee3b3)]" />
+      <circle cx="73" cy="27" r="17" className="fill-[light-dark(#40a26b,#55c987)]" />
+      {large && <g fill="none" strokeLinecap="round">
+        <path d="M34 17C-1 45 16 82 49 82Q82 82 80 42" strokeWidth="3" className="stroke-[light-dark(#1a8056,#8ee3b3)]" />
+        <path d="M35 16C25 23 20 33 18 44M18 60Q22 76 41 81M59 81Q77 76 80 57" strokeWidth="2.6" className="stroke-background" />
+      </g>}
     </svg>
   );
 }
