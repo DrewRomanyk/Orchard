@@ -868,6 +868,69 @@ fn workers_that_a_pause_stopped_are_ended_by_the_next_host() {
     assert_eq!(host.get("/api/inbox")["paused"], there);
 }
 
+/// The project is gone from the store when the Host dies, and its folders are not. The next start
+/// removes them, and the answer that got lost does no harm.
+#[test]
+fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start_and_die_at(&place, Some("project deleted"));
+    let project = host.add_project_with(&place, &json!([]));
+    place.git(&["branch", "next"]);
+    let other = json!({ "name": "Next", "repo": place.repo(), "git": place.repo().join(".git"),
+        "base": "next", "checks": [] });
+    let other = text(&host.tap("/api/projects", &other)["id"]).to_owned();
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    let kept = |project: &str| {
+        let mut found = Vec::new();
+        let mut folders = vec![place.data()];
+        while let Some(folder) = folders.pop() {
+            for one in fs::read_dir(folder).unwrap().flatten() {
+                if one.file_name().to_string_lossy().starts_with(project) {
+                    found.push(one.path());
+                } else if one.file_type().unwrap().is_dir() {
+                    folders.push(one.path());
+                }
+            }
+        }
+        found
+    };
+    assert!(!kept(&project).is_empty());
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    let card = host.get(&path("archive"));
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": [] });
+    let archived = host.tap(&path("archive"), &seen);
+    let body = json!({ "pause": archived[0]["pause"], "name": archived[0]["name"],
+        "requestId": new_id() });
+    assert!(host.try_tap(&path("delete"), &body).is_none(), "it died");
+    host.died();
+    assert!(!kept(&project).is_empty(), "nothing was removed yet");
+
+    let host = Orchard::start(&place);
+    let deadline = Instant::now() + LONG;
+    while !kept(&project).is_empty() {
+        assert!(Instant::now() < deadline, "{:?}", kept(&project));
+        sleep(SOON);
+    }
+    assert_eq!(host.tap(&path("delete"), &body), json!([]));
+    let there = host.get("/api/projects");
+    let there: Vec<_> = there
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["id"])
+        .collect();
+    assert_eq!(there, [&json!(other)]);
+    assert!(!kept(&other).is_empty(), "the other one keeps its copy");
+    place.git(&["rev-parse", "main"]);
+}
+
 /// The Host lives on, but something goes wrong right after the store's change. The runs are cut off
 /// already, so no new tap can end them. The same one again does, and says the same reason.
 #[test]

@@ -24,6 +24,40 @@ use orchard_store::{
 use serde_json::Value;
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
+/// A list reads much less of each task than its page does, and says the same.
+#[tokio::test]
+async fn a_list_says_what_was_waited_for_and_who_worked_last() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let (older, open) = (desk.ready("Older").await?, desk.ready("Open").await?);
+    let task = desk.ready("Update now").await?;
+    let later = NewWait {
+        step: Step::Phase(2),
+        ..on(&older)
+    };
+    let waits = [on(&older), later, on(&open)];
+    done(desk.set(&task, None, &waits).await?.unwrap());
+    let line = async |id: &str| -> Result<_> {
+        let mut all = desk.store.task_lines("home", None).await?;
+        for one in &all {
+            let whole = desk.store.task("home", &one.id).await?.unwrap();
+            assert_eq!(*one, whole.summary.line());
+        }
+        all.retain(|one| one.id == id);
+        Ok(all.remove(0))
+    };
+    let before = line(&task).await?;
+    assert_eq!((before.followed.len(), before.waits.len()), (0, 3));
+    assert_eq!(line(&older).await?.agent, None);
+
+    desk.accept_all(&older).await?;
+    desk.merged(&older, true).await?;
+    let after = line(&task).await?;
+    assert_eq!(after.followed, [&*older], "once, for two steps");
+    assert!(after.waits.iter().all(|(on, ..)| *on == open));
+    assert_eq!(line(&older).await?.agent.as_deref(), Some("codex"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
     let mut desk = Desk::open().await?;
