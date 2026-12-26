@@ -89,6 +89,24 @@ export function within(all: Did[]): { top: Did[]; of: (did: Did) => Did[] } {
   return { top, of: (did) => (did.kind === "step" ? inside.get(did.step.id) ?? [] : []) };
 }
 
+const BRIEF = "orchard get_brief";
+
+/** What a run does only to hear from Orchard: it says which tools it has, reads its brief and looks for messages. */
+const isOwn = (did: Did) => (did.kind === "step" ? did.step.state === "done" && [BRIEF, "orchard take_messages"].includes(did.text) : did.kind === "note" && did.text.startsWith("Connected. Tools: "));
+
+/** The same, with what was only between the run and Orchard in one line wherever nothing else came between. */
+export type Shown = Did | { kind: "own"; key: string; text: string; all: Did[] };
+export function inShort(all: Did[]): Shown[] {
+  const out: Shown[] = [];
+  for (const did of all) {
+    const before = out.at(-1);
+    if (!isOwn(did)) out.push(did);
+    else if (before?.kind === "own") before.all.push(did);
+    else out.push({ kind: "own", key: `own ${did.key}`, text: "", all: [did] });
+  }
+  return out.map((one) => (one.kind === "own" ? { ...one, text: one.all.some(({ text }) => text === BRIEF) ? "Read the brief" : "Looked for messages" } : one));
+}
+
 export interface Tally { commands: number; files: number; other: number; failed: number }
 
 export function tally(all: Did[]): Tally {
@@ -98,7 +116,7 @@ export function tally(all: Did[]): Tally {
     if (did.kind !== "step") continue;
     if (did.step.does === "command") sum.commands++;
     else if (did.step.does === "edit") for (const { path } of did.step.edits ?? []) files.add(path);
-    else if (did.step.does !== "thought") sum.other++;
+    else if (did.step.does !== "thought" && !isOwn(did)) sum.other++;
     if (did.step.state === "failed") sum.failed++;
   }
   return { ...sum, files: files.size };

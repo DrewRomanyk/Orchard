@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, dock, expect, more, needsYou, standing, test, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -463,8 +463,7 @@ test("a run says which model worked, in the details and among the workers so far
   const [review, task] = mock.phase("t-pays-review");
   const main = page.getByRole("main");
   await orchard.open("tasks/t-pays");
-  await main.getByText("Details", { exact: true }).click();
-  const agent = main.getByRole("definition").filter({ hasText: /^Claude Code/ });
+  const agent = (await about(page)).getByRole("definition").filter({ hasText: /^Claude Code/ });
   // Nobody chose or named one.
   await expect(agent).toHaveText("Claude Code");
   const models = (...named: [string, boolean][]) => {

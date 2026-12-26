@@ -9,6 +9,7 @@ import { useRead } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
 import { accountName, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
 import { InWords } from "./Asks.tsx";
+import { leftOut } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { OWN_LOGINS } from "./Shown.tsx";
@@ -37,7 +38,8 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
   const initiative = useRead(task.initiativeId === undefined ? undefined : paths.read.initiative(task.initiativeId)).value;
   const others = useOthers(task.plan.waits.length > 0);
   const { phase } = placeIn(task, project, new URLSearchParams());
-  const run = phase?.run ?? task.phaseDetails.findLast((one) => one.run)?.run;
+  // The one of this phase stands in its details below.
+  const run = phase?.run ? undefined : task.phaseDetails.findLast((one) => one.run)?.run;
   const holds = task.plan.waits.filter(({ says }) => says !== undefined);
   return (
     <>
@@ -76,12 +78,13 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
         ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),
-        ["Design", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by <Inert text={publication.by} />, <When at={publication.at} /></> : "Nothing approved yet"],
+        ["Design", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} account={accountName(accounts, run!.accountId)} />),
         ...row(account, "Who pays", () => <Inert text={account!.pays} />),
         ...row(account, "Can reach", () => <Inert text={account!.reach} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),
+        ...row(task.leftOut, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
         ["Told to", <><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</>],
         ["Done when", <Inert text={phase.proof} />],
       ]} />

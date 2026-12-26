@@ -276,7 +276,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       <OldWords words={words} set={set} />
       {/* It stays while the owner writes in it, also if other options took their choice away. */}
       {none ? text("Your answer in your own words", 2) : (words.choice !== undefined || words.old !== undefined || words.text !== "") && text("Add a note (optional)", 1)}
-      <Decide next={<Follows view={view} from={phase} />}>
+      <Decide next={<Follows view={view} />}>
         {replaces && <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>}
         {next === "loads" && <Act look="go" change={change} shown={shown} off="Off until its account has loaded." onAct={() => undefined}>Answer and continue</Act>}
         <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan, newest, without, account, pause }) => {

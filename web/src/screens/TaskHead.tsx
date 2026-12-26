@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { Account, InboxItem, Phase, Run, Task } from "../api/types.ts";
+import type { Account, InboxItem, Run, Task } from "../api/types.ts";
 import { cn } from "cn";
 import { Glyph, Sign } from "../frame/Glyph.tsx";
 import { inWords, isQuiet, statesOf, stepColor, unseenIn, type State } from "../frame/state.ts";
@@ -77,8 +77,8 @@ function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
   );
 }
 
-/** What comes after what the owner decides now. With `from`, that phase goes on first. */
-export function Follows({ view: { task, project }, from }: { view: Pick<TaskView, "task" | "project">; from?: Phase }) {
-  const words = [...(from ? [{ key: "own", word: from.name }] : []), ...nextIn(wayOf(task, project))];
-  return words.length > 0 && <>Next: {words.map(({ key, word }, i) => <span key={key}>{i > 0 && " → "}{i === 0 ? <b className="text-foreground"><Inert text={word} /></b> : <Inert text={word} />}</span>)}</>;
+/** The step after the one that the owner decides about now. The rest of the way stands on top of the page. */
+export function Follows({ view: { task, project } }: { view: Pick<TaskView, "task" | "project"> }) {
+  const [next] = nextIn(wayOf(task, project));
+  return next && <>Then <Inert text={next.word} /></>;
 }

@@ -1,18 +1,15 @@
 import { useState } from "react";
-import * as paths from "../api/paths.ts";
-import type { Id, Phase, Project, SentPullRequest, Task } from "../api/types.ts";
+import type { Phase, Project, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
 import { ROWS } from "../components/row.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { impossible, possible, starts } from "../ui/kinds.ts";
-import { useRead } from "../ui/use.ts";
-import { AskToAct, type Question } from "./ActOn.tsx";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { delivered } from "./Drop.tsx";
+import { useMerge } from "./Merge.tsx";
 import { Merged } from "./Merged.tsx";
 import { addressOf, PullRequestPart, standsOf } from "./PullRequest.tsx";
 import { PrBadge } from "./PullState.tsx";
@@ -73,37 +70,26 @@ function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullReque
   );
 }
 
-/** How it goes on from there: with a merge, if GitHub takes one from here now, or with more work. */
+/**
+ * How it goes on from there. What helps now is the filled button: a merge once nothing stands in its way, or more work where
+ * something stands in red above. A merge that GitHub may take all the same is in the menu of the task until then.
+ */
 function Ends({ task, project, sent, phase, view }: { task: Task; project: Project | undefined; sent: SentPullRequest; phase: Phase; view: TaskView }) {
   const [asking, ask] = useState(false);
+  const merge = useMerge(task);
+  const merges = project !== undefined && merge?.ready === true;
+  const wrong = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact.fields.some(({ tone, value }) => tone === "bad" && value !== undefined);
   // What was accepted since goes there first, and that has the bar.
   const reopens = phase.status === "done" && phase.result && phase.result.id === sent.resultId && task.stage !== "dropped" && sent.stands === "open";
   if (!reopens) return null;
   return (
     <>
       <Decide next={<Follows view={view} />}>
-        <Button variant="outline" onClick={() => ask(true)}>Ask for changes</Button>
-        {project && sent.artifactId !== undefined && <Merge id={sent.artifactId} task={task} />}
+        <Button variant={wrong && !merges ? "default" : "outline"} onClick={() => ask(true)}>Ask for changes</Button>
+        {merges && <Button onClick={merge.ask}>Merge…</Button>}
       </Decide>
+      {merge?.question}
       <Window title={`Reopen ${phase.name}?`} open={asking} close={() => ask(false)}>{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</Window>
-    </>
-  );
-}
-
-/** Asks as every change outside does: what it is, which version, and what comes of it. */
-function Merge({ id, task }: { id: Id; task: Task }) {
-  const artifact = useRead(paths.read.artifact(id)).value;
-  const kind = useRead(paths.read.kinds).value?.attached.find((one) => one.id === artifact?.kindId);
-  const [question, setQuestion] = useState<Question>();
-  const raw = artifact?.can.find(({ name }) => name === "merge");
-  if (!artifact || !kind || !raw) return null;
-  const action = possible(raw, artifact.fields);
-  const link = artifact.links.find(({ taskId }) => taskId === task.id);
-  const can = artifact.state === "known" && kind.agreedAt !== undefined && link?.confirmed && impossible(action, artifact) === undefined;
-  return (
-    <>
-      {can && <Button onClick={() => setQuestion({ action, input: starts(action, artifact.fields), from: "you" })}>Merge…</Button>}
-      <AskToAct artifact={artifact} kind={kind} question={question && { ...question, action }} close={() => setQuestion(undefined)} tell={() => {}} />
     </>
   );
 }

@@ -489,6 +489,48 @@ test("the card says what is true of a pull request once the task went on", async
   await says("Close it on GitHub if it should not be merged.", () => { one.state = "opened"; });
 });
 
+test("the filled button is what helps now: more work while something is wrong there, a merge once nothing stands in its way", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  task.pullRequest = {
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, number: 7,
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
+  };
+  mock.linked(task);
+  const one = mock.artifacts.get(task.pullRequest.artifactId!);
+  const stands = (now: Record<string, [value: string, tone: "good" | "warn" | "bad"]>) => {
+    one.fields = [...one.fields.filter(({ name }) => !(name in now)), ...Object.entries(now).map(([name, [value, tone]]) => ({ name, title: name, type: "choice" as const, value, tone }))];
+    mock.artifacts.changed(one);
+    mock.changed([task.id], [task.projectId]);
+  };
+  await orchard.open("tasks/t-index");
+  const [again, merge] = [dock(page).getByRole("button", { name: "Ask for changes" }), dock(page).getByRole("button", { name: "Merge…" })];
+  const filled = /bg-primary/;
+
+  stands({ checks: ["failed", "bad"], merge: ["not_allowed_yet", "warn"] });
+  await expect(again).toHaveClass(filled);
+  await expect(merge).toHaveCount(0);
+  await expect(dock(page)).toContainText("Then Merged");
+  // GitHub may take it all the same, so the menu has it.
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await page.getByRole("menuitem", { name: "Merge…" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first()).toBeVisible();
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  stands({ checks: ["waiting", "warn"], merge: ["not_allowed_yet", "warn"] });
+  await expect(again).not.toHaveClass(filled);
+  await expect(merge).toHaveCount(0);
+
+  stands({ checks: ["passed", "good"], merge: ["ready", "good"] });
+  await expect(merge).toHaveClass(filled);
+  await expect(again).not.toHaveClass(filled);
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await expect(page.getByRole("menuitem", { name: "Merge…" }), "it stands in one place").toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("reopening says before the tap what becomes of the pull request", async ({ page, orchard }) => {
   const task = accepted(orchard);
   const { mock } = orchard;

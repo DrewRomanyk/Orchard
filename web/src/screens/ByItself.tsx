@@ -128,7 +128,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
           // Only the stand-in has no model.
           ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
             ? [["Asks for", <InWords asks={now.asks ?? {}} account={accountName(accounts, now.accountId)} />] as [string, ReactNode]] : []),
-          ["Approved", <>by <Inert text={now.by} />, <When at={now.at} /></>],
+          ["Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>
     </section>

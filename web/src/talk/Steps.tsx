@@ -14,7 +14,7 @@ import { cardOf, dataOf } from "./Data.tsx";
 import { patchOf } from "./data.ts";
 import { Fold } from "./Fold.tsx";
 import { whatScrolls } from "./follow.ts";
-import { within, type Did, type StepDid } from "./steps.ts";
+import { inShort, within, type Did, type Shown, type StepDid } from "./steps.ts";
 
 /** Words of an agent, as one reads them. */
 export const Words = ({ text }: { text: string }) => <div className="text-lg leading-relaxed [&_.doc]:max-w-none"><Doc text={text} top={3} card={cardOf} /></div>;
@@ -127,27 +127,29 @@ function Step({ text, step: { does, given, got, edits = [], plan } }: { text: st
 }
 
 /** Everything in a run, in order. Of thousands only what is near the screen is drawn. */
-export function Dids({ all, ...place }: { all: Did[] } & In) {
-  return (
-    <Chunks all={all} keyOf={keyOf} tall="h-[100rem]" className="border-l border-border pl-3">
-      {(did) => did.kind === "step" ? <StepLine did={did} {...place} />
+export function Dids({ all, bare = false, ...place }: { all: Did[]; bare?: boolean } & In) {
+  const shown = useMemo(() => inShort(all), [all]);
+  const line = (did: Did) => (did.kind === "step" ? <StepLine did={did} {...place} />
         : did.kind === "said" ? <Words text={did.text} />
-        : <p className={`py-1 text-sm ${did.kind === "problem" ? "text-destructive" : "text-muted-foreground"}`}><Inert text={did.text} /></p>}
+        : <p className={`py-1 text-sm ${did.kind === "problem" ? "text-destructive" : "text-muted-foreground"}`}><Inert text={did.text} /></p>);
+  return (
+    <Chunks all={shown} keyOf={keyOf} tall="h-[100rem]" className={bare ? undefined : "border-l border-border pl-3"}>
+      {(did) => (did.kind === "own" ? <Fold title={did.text}>{() => did.all.map((one) => <div key={one.key}>{line(one)}</div>)}</Fold> : line(did))}
     </Chunks>
   );
 }
-const keyOf = ({ key }: Did) => key;
+const keyOf = ({ key }: Shown) => key;
 
 /** The same, with what a helper did inside that helper. */
-export function Work({ all, log, live }: { all: Did[]; log: Read<LogLine[]>; live: boolean }) {
+export function Work({ all, log, live, bare }: { all: Did[]; log: Read<LogLine[]>; live: boolean; bare: boolean }) {
   const { top, of } = useMemo(() => within(all), [all]);
-  return <Dids all={top} log={log} live={live} of={of} />;
+  return <Dids all={top} bare={bare} log={log} live={live} of={of} />;
 }
 
 const EACH = 50;
 
 /** `tall` is about the height of so many rows, for those that are not drawn yet. */
-export function Chunks<T>({ all, keyOf, tall, className, children }: { all: T[]; keyOf: (one: T) => string; tall: string; className?: string; children: (one: T) => ReactNode }) {
+export function Chunks<T>({ all, keyOf, tall, className, children }: { all: T[]; keyOf: (one: T) => string; tall: string; className?: string | undefined; children: (one: T) => ReactNode }) {
   const [chunks, keep] = useState<Chunk[]>([]);
   const keys = all.map(keyOf);
   const next = chunks.flatMap((one) => one.keys).join() === keys.join() ? chunks : chunked(chunks, keys, EACH);

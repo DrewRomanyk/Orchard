@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { Mock } from "../../mock/server.ts";
-import { audit, dock, expect, more, test } from "./orchard.ts";
+import { about, audit, dock, expect, more, test } from "./orchard.ts";
 
 const asksFor = "It asks for";
 const PLAN = "on your ChatGPT plan.";
@@ -42,7 +42,7 @@ test("the owner chooses the model and the effort of a start, and the page always
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
   expect(orchard.sent()[0]!.body.asks).toEqual({ model: "gpt-small", effort: "low" });
-  await page.getByText("Details", { exact: true }).click();
+  await about(page);
   await expect(page.getByRole("definition").filter({ hasText: "gpt-small with low effort" })).toBeVisible();
 
   await loadsANewerPage(page, orchard);
@@ -153,7 +153,7 @@ test("what starts by itself is asked for exactly what the owner approved, or not
   expect(task.phaseDetails[0]!.run).toBeUndefined();
   mock.offers.set("acc-codex", [{ name: "gpt-large", efforts: ["high"] }]);
   mock.startApproved(task);
-  await page.getByText("Details", { exact: true }).click();
+  await about(page);
   await expect(page.getByRole("definition").filter({ hasText: "gpt-large with high effort" })).toBeVisible();
 });
 
