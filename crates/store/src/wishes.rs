@@ -195,12 +195,17 @@ async fn stands(
     task: &str,
     (phase, generation): (&str, i64),
 ) -> Result<WishState> {
-    let (dropped, newer, undone, own, whole): (bool, bool, bool, Option<String>, Option<String>) =
-        sqlx::query_as(
+    type Facts = (bool, bool, bool, bool, Option<String>, Option<String>);
+    let (dropped, newer, undone, declined, own, whole): Facts = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task=?2 AND taken_up IS NULL),
             EXISTS (SELECT 1 FROM workers WHERE space=?1 AND phase=?3 AND generation>?4),
             EXISTS (SELECT 1 FROM results WHERE space=?1 AND phase=?3 AND generation=?4
                 AND (superseded=1 OR decision='sent_back')),
+            EXISTS (SELECT 1 FROM results r JOIN create_wishes n ON n.space=r.space
+                AND n.task=?2 AND n.state='declined'
+                JOIN results o ON o.space=n.space AND o.phase=n.phase AND o.generation=n.generation
+                WHERE r.space=?1 AND r.phase=?3 AND r.generation=?4
+                AND o.superseded=0 AND o.files=r.files),
             (SELECT files FROM results WHERE space=?1 AND phase=?3 AND generation=?4
                 AND superseded=0 AND decision='accepted'),
             (SELECT files FROM task_results WHERE space=?1 AND task=?2)",
@@ -215,6 +220,8 @@ async fn stands(
         _ if dropped => WishState::Old(Old::Dropped),
         _ if undone => WishState::Old(Old::NotAccepted),
         _ if newer => WishState::Old(Old::OtherRun),
+        // The owner's no came first, and this run asked before it handed in the same files.
+        _ if declined => WishState::Declined,
         (_, None) => WishState::Waits,
         (None, Some(_)) => WishState::Old(Old::NotAccepted),
         (Some(own), Some(whole)) if own != whole => WishState::Old(Old::OtherCommit),

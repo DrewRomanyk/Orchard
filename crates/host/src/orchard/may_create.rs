@@ -714,3 +714,42 @@ fn speaks_against(
         now: &now,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn given(name: &str, value: &str) -> InputAsText {
+        InputAsText {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
+    #[test]
+    fn no_word_of_an_agent_does_anything_at_github() {
+        let words = "Ring [skip ci]\nfixes #12 and calls @kim\u{202e}";
+        let input = read(&[given("title", words), given("text", words)], None).unwrap();
+        for name in ["title", "text"] {
+            let one = text(&input, name).unwrap();
+            assert!(!one.contains("[skip ci]") && !one.contains("@kim"), "{one}");
+            assert!(!one.contains("fixes #12") && !one.contains('\u{202e}'), "{one}");
+        }
+        assert_eq!(title_problem(text(&input, "title").unwrap()), None);
+    }
+
+    #[test]
+    fn what_cannot_be_sent_is_refused_before_it_is_kept() {
+        let long = "x".repeat(LONGEST_TITLE + 1);
+        for (all, why) in [
+            (vec![given("title", &long)], "at most"),
+            (vec![given("title", " ")], "is empty"),
+            (vec![given("draft", "maybe")], "`true` or `false`"),
+            (vec![given("base", "main")], "no input `base`"),
+            (vec![given("text", "a"), given("text", "b")], "twice"),
+        ] {
+            let refusal = read(&all, None).unwrap_err();
+            assert!(refusal.message.contains(why), "{why}: {}", refusal.message);
+        }
+    }
+}

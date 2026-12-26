@@ -960,7 +960,7 @@ pub fn phase<'a>(task: &'a Value, name: &str) -> &'a Value {
     phases.iter().find(|phase| phase["name"] == name).unwrap()
 }
 
-fn checks_ended(phase: &Value) -> bool {
+pub fn checks_ended(phase: &Value) -> bool {
     let mut checks = phase["checks"].as_array().unwrap().iter();
     checks.all(|check| check["state"] != "waiting" && check["state"] != "running")
 }

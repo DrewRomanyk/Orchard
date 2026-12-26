@@ -31,8 +31,8 @@ const look = ({ id, follow = [] }) => {
 };
 switch (asked.question) {
   case "find": {
-    pub const one = all().find((each) => link(each) === asked.text);
-    pub const found = is("finds-another") ? { number: 8, title: "Of somebody else" } : one;
+    const one = all().find((each) => link(each) === asked.text);
+    const found = is("finds-another") ? { number: 8, title: "Of somebody else" } : one;
     say(one && !is("finds-nothing") ? { found: { id: `node-${is("wrong-id") ? 8 : found.number}`, title: found.title, link: link(found), place } } : { failed: "GitHub does not answer." });
     break;
   }
@@ -44,10 +44,10 @@ switch (asked.question) {
     say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
     break;
   case "create": {
-    pub const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
+    const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
     if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
-    pub const repo = { full_name: "tide/timer" };
-    pub const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
+    const repo = { full_name: "tide/timer" };
+    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
     if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
     if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");

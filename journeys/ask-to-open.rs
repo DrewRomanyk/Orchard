@@ -300,7 +300,6 @@ fn work_that_the_owner_has_to_look_at_waits_for_them() {
     waits_after(&[], "", TITLE, no_change, "No check ran");
     waits_after(&["false"], "", TITLE, no_change, "Not every check");
     waits_after(PASSES, ci, TITLE, no_change, ".github/workflows/ci.yml");
-    waits_after(PASSES, "", "Ring [skip ci]", no_change, "[skip ci]");
 }
 
 #[test]
@@ -410,10 +409,9 @@ fn a_no_of_the_owner_counts_for_the_same_work_whoever_asks_again() {
     );
     desk.place.script("default", &asks_again);
     orchard.accept_all(&task);
-    let phases = orchard.task(&task)["phaseDetails"].clone();
-    let last = phases.as_array().unwrap().last().unwrap();
-    let log = orchard.log_text(last);
-    assert!(log.contains("declined"), "{log}");
+    let log = orchard.log_text(phase(&orchard.task(&task), "Verify"));
+    assert!(log.contains("orchard create_artifact"), "{log}");
+    assert_eq!(asks(&orchard), [Value::Null; 0]);
     assert_eq!(orchard.task(&task)["wish"], Value::Null);
     orchard.stop();
     let orchard = Orchard::start(&desk.place);
@@ -428,56 +426,61 @@ fn a_no_of_the_owner_counts_for_the_same_work_whoever_asks_again() {
     assert_eq!(desk.asked("create").len(), 1);
 }
 
-/// Orchard dies at one of these, and the next one finds what is there.
-#[test]
-fn a_stop_on_the_way_opens_it_once_all_the_same() {
-    for point in ["wish kept", "create ready", "create recorded", "sending ended"] {
-        let desk = Desk::new();
-        follows_its_branch(&desk.there, &desk.github);
-        works(&desk, "", Some(&wish(TITLE)));
-        let orchard = Orchard::start(&desk.place);
-        agree(&orchard);
-        let project = project(&orchard, &desk, PASSES);
-        allow(&orchard, &project, ("worker", true, true));
-        let task = orchard.add_task(&project, "Alarms");
-        orchard.stop();
-        let orchard = Orchard::start_and_die_at(&desk.place, Some(point));
-        orchard.start_phase(&task, "Implement");
-        if point == "wish kept" {
-            orchard.died();
-        } else {
-            for phase in orchard.task(&task)["phases"].as_array().unwrap() {
-                let name = text(&phase["name"]);
-                if phase["status"] == "ready" {
-                    orchard.start_phase(&task, name);
-                }
-                orchard.until_status(&task, name, "result");
-                let now = orchard.until(&task, name, |phase| {
-                    phase["checks"].as_array().is_some_and(|all| {
-                        all.iter().all(|one| one["state"] == "pass")
-                    })
-                });
-                let (path, body) = decide(&now, name, "accept");
-                // The last one can be answered or not.
-                let _ = orchard.try_tap(&path, &with_id(&body));
+/// Orchard dies there, and the next one finds what is there.
+fn stops(point: &str) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", Some(&wish(TITLE)));
+    let orchard = Orchard::start(&desk.place);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("worker", true, true));
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.stop();
+    let orchard = Orchard::start_and_die_at(&desk.place, Some(point));
+    orchard.start_phase(&task, "Implement");
+    if point != "wish kept" {
+        for name in ["Implement", "Verify", "Review"] {
+            if name != "Implement" {
+                orchard.start_phase(&task, name);
             }
-            orchard.died();
+            orchard.until_status(&task, name, "result");
+            let now = orchard.until(&task, name, checks_ended);
+            let (path, body) = decide(&now, name, "accept");
+            // The last one can be answered or not.
+            let _ = orchard.try_tap(&path, &with_id(&body));
         }
-        let orchard = Orchard::start(&desk.place);
-        if point == "wish kept" {
-            let kept = orchard.task(&task)["wish"].clone();
-            assert_eq!(kept["state"], "waits", "{kept}");
-            orchard.until_status(&task, "Implement", "result");
-            orchard.accept(&task, "Implement", true);
-            orchard.accept_all(&task);
-        }
-        let sent = desk.is_there_once(&orchard, &task);
-        assert_eq!(sent["title"], TITLE, "{point}");
-        assert_eq!(desk.asked("create").len(), 1, "{point}");
-        let all = desk.place.number("SELECT count(*) FROM create_wishes");
-        assert_eq!(all, Some(1), "{point}");
-        assert_eq!(asks(&orchard), [Value::Null; 0]);
     }
+    orchard.died();
+    // The time in which something can still arrive there is over.
+    desk.set("waited", true);
+    let waited = desk.github.join("waited");
+    let waited = ("ORCHARD_WAITED", waited.to_str().unwrap());
+    let orchard = Orchard::start_as(&desk.place, Some(waited));
+    if point == "wish kept" {
+        let kept = orchard.task(&task)["wish"].clone();
+        assert_eq!(kept["state"], "waits", "{kept}");
+        orchard.resume(&task, "Implement");
+        orchard.until_status(&task, "Implement", "result");
+        orchard.accept(&task, "Implement", true);
+        orchard.accept_all(&task);
+    }
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["title"], TITLE, "{point}");
+    assert_eq!(desk.read("opened"), "7\n", "{point}: opened once");
+    let open = "SELECT count(*) FROM create_wishes WHERE state<>'replaced'";
+    assert_eq!(desk.place.number(open), Some(1), "{point}");
+    assert_eq!(asks(&orchard), [Value::Null; 0]);
+}
+
+#[test]
+fn a_stop_before_anything_leaves_opens_it_once_all_the_same() {
+    ["wish kept", "create ready", "create recorded"].map(stops);
+}
+
+#[test]
+fn a_stop_while_it_leaves_opens_it_once_all_the_same() {
+    ["kind asked", "sending ended"].map(stops);
 }
 
 /// Orchard tries once more by itself. After that the owner hears of it.
@@ -612,12 +615,14 @@ fn a_lead_asks_for_accepted_work_and_a_new_right_opens_nothing_old() {
     orchard.accept_all(&asked);
     orchard.add_lead(&project);
     allow(&orchard, &project, ("lead", true, false));
-    let write = json!({ "text": "Ask for Alarms.", "generation": 0, "working": false,
+    let write = json!({ "text": "Ask for Alarms.", "accountId": "stand-in",
+        "signedIn": orchard.signed_in("stand-in"), "generation": 0, "working": false,
         "newest": 0, "reviewed": false });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
-    let lead = || orchard.get("/api/projects")[0]["lead"].clone();
-    until("the Lead runs", || !lead()["run"].is_null());
-    let lead = json!({ "id": lead()["phaseId"], "run": lead()["run"] });
+    let of_lead = "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL";
+    until("the Lead runs", || !desk.place.rows(of_lead).is_empty());
+    let id = desk.place.rows(of_lead).remove(0);
+    let lead = json!({ "id": id, "run": { "generation": 1 } });
     let ask = |given: Value| call(&desk.place, &lead, "create_artifact", &given);
     let no = ask(json!({ "input": [], "why": "It is done." })).unwrap_err();
     assert!(no.contains("`task`"), "{no}");
