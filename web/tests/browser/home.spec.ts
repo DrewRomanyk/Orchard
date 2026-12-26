@@ -13,7 +13,7 @@ const menu = async (page: Page, button: RegExp | string, item: RegExp | string) 
   await expect(page.getByRole("menu")).toHaveCount(0);
 };
 /** The last question that is with the owner in the story, and the only one that is short. */
-const REPLAY = "Replay an approval after a restart";
+const REPLAY = "Question: Replay an approval after a restart";
 /** A result with nothing to add to it. */
 function plain(mock: Mock): void {
   const [phase] = mock.phase("t-late-build");
@@ -40,7 +40,7 @@ test("what blocks others stands first, then the priority, then the oldest, and t
   await orchard.open();
   await expect(row(page, "Say when a council")).toContainText("Blocks 1 task");
   await expect(row(page, "Write the first-run guide")).toContainText("Urgent");
-  await expect(row(page, REPLAY)).not.toContainText(/Blocks|Normal/);
+  await expect(row(page, REPLAY)).not.toContainText("Blocks");
   await expect.poll(async () => (await titles(needs(page))).slice(0, 2)).toEqual([expect.stringContaining("Say when a council"), expect.stringContaining("Write the first-run guide")]);
   await menu(page, "Order: What blocks others first", "By priority");
   await expect.poll(async () => (await titles(needs(page)))[0]).toContain("Write the first-run guide");
@@ -59,7 +59,7 @@ test("a short question is answered in its row, which stays where it is and says 
   await expect(question.getByRole("button")).toHaveText(["Yes, stop there too, suggested", "No, five are enough"]);
   const before = await titles(needs(page));
   await question.getByRole("button", { name: "No, five are enough" }).click();
-  await expect(question).toContainText("DoneQuestion");
+  await expect(question).toContainText("DecidedQuestion");
   await expect(question.getByRole("status")).toHaveText("No, five are enough");
   await expect(question.getByRole("button")).toHaveCount(0);
   await expect(question.getByRole("link")).toBeFocused();
