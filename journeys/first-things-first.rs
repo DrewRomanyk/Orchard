@@ -141,7 +141,10 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     };
     let said = place.path("said.jsonl");
     let more = "They ring twice. ".repeat(20);
-    let parts = [format!("Looking at the bells.\n{more}\n"), format!("{more}\n")];
+    let parts = [
+        format!("Looking at the bells.\n{more}\n"),
+        format!("{more}\n"),
+    ];
     let parts = parts.map(|part| words(&part));
     fs::write(&said, parts.map(|part| format!("{part}\n")).concat()).unwrap();
     let script = format!("repeat claude {}\nhang\n", said.display());
