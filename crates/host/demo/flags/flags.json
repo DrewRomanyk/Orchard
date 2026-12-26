@@ -1,15 +1,15 @@
 {
   "$schema": "https://flagd.dev/schema/v0/flags.json",
   "flags": {
-    "long-times": {
+    "free-places": {
       "state": "DISABLED",
-      "variants": { "hours": "1:02:05", "minutes": "62:05" },
-      "defaultVariant": "minutes",
+      "variants": { "shown": true, "hidden": false },
+      "defaultVariant": "hidden",
       "targeting": {
         "fractional": [
           { "var": "targetingKey" },
-          ["hours", 15],
-          ["minutes", 85]
+          ["shown", 15],
+          ["hidden", 85]
         ]
       }
     }

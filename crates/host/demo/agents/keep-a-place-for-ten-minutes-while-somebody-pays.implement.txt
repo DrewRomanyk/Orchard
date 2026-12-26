@@ -1,0 +1,12 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/bookings.js
+say A hold is not a booking, so it gets a list of its own. Then an unpaid one can end by itself.
+apply hold
+run node --test
+call save_progress {"note": "Holds are there, with a test for the ten minutes.", "handled": "$ids"}
+call attach_evidence {"claim": "After ten minutes the place is free again", "method": "node --test", "observed": "One place is held at 9:00 minutes and none at 10:00"}
+call attach_evidence {"claim": "Loading the page again gives no more time", "method": "node --test", "observed": "A second hold after 8 minutes still ends at 10:00"}
+call finish_phase {"summary": "A place stays yours for ten minutes while you pay. Then it is free for others again.", "gaps": []}
+finish

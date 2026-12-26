@@ -1,0 +1,39 @@
+diff --git a/src/cancel.js b/src/cancel.js
+new file mode 100644
+index 0000000..703eb81
+--- /dev/null
++++ b/src/cancel.js
+@@ -0,0 +1,8 @@
++const TWO_HOURS = 2 * 60 * 60_000;
++
++/** What a member hears before they cancel, and what becomes of the money. */
++export function cancelling(starts, now) {
++  if (now >= starts) return { isFree: false, money: "none", says: "The class has begun." };
++  if (starts - now >= TWO_HOURS) return { isFree: true, money: "back", says: "Your money goes back to the way you paid." };
++  return { isFree: true, money: "none", says: "Less than two hours are left, so there is no money back. Your place is free for somebody else now." };
++}
+diff --git a/tests/cancel.test.js b/tests/cancel.test.js
+new file mode 100644
+index 0000000..db9d3d7
+--- /dev/null
++++ b/tests/cancel.test.js
+@@ -0,0 +1,19 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { cancelling } from "../src/cancel.js";
++
++const SIX = new Date(2027, 0, 4, 18, 0);
++const at = (hours, minutes) => new Date(2027, 0, 4, hours, minutes);
++
++test("two hours before is early enough", () => {
++  assert.equal(cancelling(SIX, at(16, 0)).money, "back");
++});
++
++test("a minute later the place goes without money back", () => {
++  const { isFree, money } = cancelling(SIX, at(16, 1));
++  assert.deepEqual({ isFree, money }, { isFree: true, money: "none" });
++});
++
++test("nobody cancels a class that has begun", () => {
++  assert.equal(cancelling(SIX, SIX).isFree, false);
++});

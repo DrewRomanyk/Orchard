@@ -1,67 +1,52 @@
-//! `orchard serve --demo`: small projects with work in every state, made by stand-ins. All of it
-//! lies in one temporary folder, and no model is asked.
+//! `orchard serve --demo`: the software of Ridgeline, a made-up chain of climbing gyms, with work in
+//! every state. All of it lies in one temporary folder, and no model is asked. What there is to see
+//! stands in `crates/host/demo`: `story.json` has the projects and their tasks, and `agents` has what
+//! each agent says and does. [`story`] plays them.
 
-mod crumb;
+mod story;
 
 use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use tokio::{sync::oneshot, time::sleep};
+use crate::{data, secret};
+use story::story;
 
-use super::{
-    Orchard, Reply, SPACE,
-    accounts::{LIMITED_STAND_IN, STAND_IN},
-};
-use crate::{data, desk::OwnerDesk, secret, types::*};
-
-const WORKFLOW: &str = "engineering/build-a-change";
-
-macro_rules! files {
-    ($folder:literal: $($name:literal)*) => {
-        &[$(($name, include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"), "/demo/", $folder, "/", $name
-        )))),*]
-    };
+/// Everything in `crates/host/demo`.
+mod files {
+    include!(concat!(env!("OUT_DIR"), "/demo.rs"));
 }
-use files;
 
 /// A kind as it is in this repository.
 macro_rules! kind {
     ($name:literal: $($file:literal)*) => {
-        &[$(($file, include_str!(concat!("../../../../kinds/", $name, "/", $file)))),*]
+        &[$(($file, include_bytes!(concat!("../../../../kinds/", $name, "/", $file)))),*]
     };
 }
 
-const FLAG_FILE: &[(&str, &str)] = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
+type Files = &'static [(&'static str, &'static [u8])];
+const FLAG_FILE: Files = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
-const PULL_REQUEST: &[(&str, &str)] = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
-/// The one of a task in Tide.
-const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
-const GITHUB: &[(&str, &str)] = files!("github": "github.mjs" "bot.mjs");
-/// What is different at "Acme", a made-up company.
-const ACME: &str = include_str!("../../demo/overrides/acme.json");
-/// Where two people were asked for a review, and one of them only commented. So the demo's owner waits
-/// for both there, and the stand-in for GitHub reads from this file that it is so.
-const REVIEWED: &str = "https://github.com/acme/site/pull/44";
+const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
+/// These two are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
+const JIRA: Files = kind!("jira-ticket": "kind.json" "main.mjs" "look.mjs" "act.mjs" "jira.mjs" "words.mjs" "stand-in.mjs" "panel.html");
+const SLACK: Files = kind!("slack-thread": "kind.json" "main.mjs" "look.mjs" "act.mjs" "slack.mjs" "words.mjs" "stand-in.mjs" "panel.html");
+/// Slack names a conversation after the moment of its first message, so the demo has to choose it.
+const BEGAN: &str = "slack-began";
+/// What is different in two of Ridgeline's repositories.
+const OVERRIDES: &str = include_str!("../../demo/overrides/pull-request.json");
+/// Two people were asked for a review there, and one of them only commented. So the demo's owner waits
+/// for both, and the stand-in for GitHub reads from this file that it is so.
+const REVIEWED: &str = "https://github.com/ridgeline/doors/pull/44";
 const REVIEWERS_COUNT: &str = "reviewers-count";
-/// What Orchard itself asks goes to the same one.
-const GH: &[(&str, &str)] = files!("github": "gh" "gh.mjs");
-const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
 
-const PROJECT: &[(&str, &str)] = files!("project":
-    "package.json" "README.md" "src/duration.js" "src/timer.js" "tests/tide.test.js"
-    "scripts/readme.js");
-const SCRIPTS: &[(&str, &str)] = files!("scripts":
-    "show-hours-in-long-durations.implement.txt" "say-how-long-is-left.implement.txt"
-    "say-how-long-is-left.implement.round-up.txt" "say-how-long-is-left.implement.cut-off.txt"
-    "say-how-long-is-left.implement.own-words.txt"
-    "sort-timers-by-their-end.implement.txt" "sort-timers-by-their-end.implement.own-words.txt"
-    "lead.txt" "thread.txt" "verify.txt" "review.txt" "default.txt");
+const HOST: &str = "github.com";
+/// A pull request from a copy of somebody else, which is there from the beginning.
+const THEIRS: (&str, &str) = ("ridgeline-web", "refs/pull/205/head");
 
 /// What the name of a demo's folder begins with, before some digits by chance.
 const NAME: &str = "orchard-demo-";
@@ -99,22 +84,64 @@ impl Demo {
     fn make(folder: PathBuf, stays: bool, path: &str) -> io::Result<Self> {
         let demo = Self { folder, stays };
         // The computer's folder for temporary files may be open to everyone.
-        crate::data::private_folder(&demo.folder)?;
-        write(&demo.repository(), PROJECT)?;
-        write(&demo.scripts(), SCRIPTS)?;
-        write(&demo.scripts(), GH)?;
+        data::private_folder(&demo.folder)?;
+        unpack("agents/", &demo.scripts())?;
+        unpack("gh/", &demo.scripts())?;
         let gh = demo.scripts().join("gh");
         fs::set_permissions(gh, fs::Permissions::from_mode(0o700))?;
-        let [pull_request, flag_file] = demo.kinds();
-        write(&flag_file, FLAG_FILE)?;
-        write(&pull_request, PULL_REQUEST)?;
-        write(&pull_request, GITHUB)?;
-        without_sign_in(&pull_request.join("kind.json"))?;
-        write(&demo.folder.join("flags"), FLAGS)?;
+        let [pull_request, flag_file, jira, slack] = demo.kinds();
+        write(&flag_file, FLAG_FILE.iter().copied())?;
+        for (folder, files, own, outside) in [
+            (pull_request, PULL_REQUEST, "github/", "GitHub"),
+            (jira, JIRA, "jira/", "Jira"),
+            (slack, SLACK, "slack/", "Slack"),
+        ] {
+            write(&folder, files.iter().copied())?;
+            unpack(own, &folder)?;
+            without_sign_in(&folder, outside)?;
+        }
+        let began = SystemTime::now() - Duration::from_hours(3);
+        let began = began.duration_since(UNIX_EPOCH).unwrap_or_default();
+        fs::write(
+            demo.folder.join(BEGAN),
+            format!("{}.000100", began.as_secs()),
+        )?;
+        unpack("flags/", &demo.folder.join("flags"))?;
         let git = Git { path };
-        git.begin(&demo.repository(), "A small kitchen timer")?;
-        demo.make_crumb(&git)?;
+        for project in &story().projects {
+            demo.make_project(&git, project)?;
+        }
         Ok(demo)
+    }
+
+    /// The owner's folder of a project and its place at the demo's GitHub.
+    fn make_project(&self, git: &Git<'_>, project: &story::Project) -> io::Result<()> {
+        let own = self.repository(&project.name);
+        unpack(&format!("{}/", project.files), &own)?;
+        git.run(&own, &["init", "--quiet", "--initial-branch=main"])?;
+        git.run(&own, &["add", "."])?;
+        git.run(&own, &["commit", "--quiet", "--message", &project.says])?;
+        // A pull request carries the name in here, so the owner's own never gets into a demo.
+        git.run(&own, &["config", "user.name", "you"])?;
+        git.run(&own, &["config", "user.email", "you@example.com"])?;
+
+        let there = format!("upstreams/{HOST}/{}.git", project.repository);
+        let there = self.scripts().join(there);
+        let named = |path: &Path| path.to_string_lossy().into_owned();
+        let (from, to) = (named(&own), named(&there));
+        git.run(&self.folder, &["clone", "--quiet", "--bare", &from, &to])?;
+        let (theirs, branch) = THEIRS;
+        if project.name != theirs {
+            return Ok(());
+        }
+        let sam = self.folder.join("sam");
+        git.run(&self.folder, &["clone", "--quiet", &to, &named(&sam)])?;
+        unpack("theirs/", &sam)?;
+        git.run(&sam, &["add", "."])?;
+        git.run(&sam, &["commit", "--quiet", "--message=Prices"])?;
+        let push = format!("HEAD:{branch}");
+        git.run(&sam, &["push", "--quiet", "origin", &push])?;
+        fs::remove_dir_all(sam)
     }
 
     /// All of the demo.
@@ -131,20 +158,14 @@ impl Demo {
         self.folder.join("kinds")
     }
 
-    fn kinds(&self) -> [PathBuf; 2] {
-        ["pull-request", "flag-file"].map(|kind| self.own_kinds().join(kind))
+    fn kinds(&self) -> [PathBuf; 4] {
+        ["pull-request", "flag-file", "jira-ticket", "slack-thread"]
+            .map(|kind| self.own_kinds().join(kind))
     }
 
-    /// A flag that one can really change, as its kind names it.
-    fn flag(&self) -> String {
-        format!(
-            "{}#long-times",
-            self.folder.join("flags/flags.json").display()
-        )
-    }
-
-    pub fn repository(&self) -> PathBuf {
-        self.folder.join("tide")
+    /// The owner's folder of the project with this name.
+    pub fn repository(&self, project: &str) -> PathBuf {
+        self.folder.join(project)
     }
 
     pub fn scripts(&self) -> PathBuf {
@@ -173,7 +194,7 @@ fn remove_left_behind(temporary: &Path) -> io::Result<()> {
                     .all(|one| matches!(one, b'0'..=b'9' | b'a'..=b'f'))
         };
         digits.is_some_and(by_chance)
-            && ["tide", "scripts"]
+            && ["ridgeline-web", "scripts"]
                 .iter()
                 .all(|own| folder.join(own).is_dir())
     };
@@ -198,7 +219,12 @@ struct Git<'a> {
 impl Git<'_> {
     fn run(&self, folder: &Path, args: &[&str]) -> io::Result<()> {
         let done = Command::new("git")
-            .args(["-c", "user.name=Tide", "-c", "user.email=tide@example.com"])
+            .args([
+                "-c",
+                "user.name=Ridgeline",
+                "-c",
+                "user.email=ridgeline@example.com",
+            ])
             .args(args)
             .current_dir(folder)
             .env_clear()
@@ -212,479 +238,40 @@ impl Git<'_> {
             false => Err(io::Error::other("git could not make the demo's repository")),
         }
     }
-
-    /// The first commit, with everything that is in the folder.
-    fn begin(&self, folder: &Path, says: &str) -> io::Result<()> {
-        self.run(folder, &["init", "--quiet", "--initial-branch=main"])?;
-        self.run(folder, &["add", "."])?;
-        self.run(folder, &["commit", "--quiet", "--message", says])
-    }
 }
 
-fn write(folder: &Path, files: &[(&str, &str)]) -> io::Result<()> {
-    for (name, text) in files {
+/// What the demo has in this folder of its files.
+fn unpack(from: &str, folder: &Path) -> io::Result<()> {
+    let files = files::FILES.iter();
+    write(
+        folder,
+        files.filter_map(|(name, bytes)| Some((name.strip_prefix(from)?, *bytes))),
+    )
+}
+
+fn write<'a>(folder: &Path, files: impl Iterator<Item = (&'a str, &'a [u8])>) -> io::Result<()> {
+    for (name, bytes) in files {
         let path = folder.join(name);
         fs::create_dir_all(path.parent().unwrap_or(folder))?;
-        fs::write(path, text)?;
+        fs::write(path, bytes)?;
     }
     Ok(())
 }
 
 /// Nobody needs a sign-in for a demo, and nobody's real one may go into it.
-fn without_sign_in(manifest: &Path) -> io::Result<()> {
-    let mut kind: serde_json::Value = serde_json::from_slice(&fs::read(manifest)?)?;
+fn without_sign_in(folder: &Path, outside: &str) -> io::Result<()> {
+    let manifest = folder.join("kind.json");
+    let mut kind: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
     kind.as_object_mut().map(|kind| kind.remove("token"));
-    kind["reaches"] = serde_json::json!([
-        "In this demo it asks nobody outside. A file and a Git repository of the demo stand in for \
-         GitHub, and it reads and writes only those."
-    ]);
+    if folder.join("demo.mjs").exists() {
+        kind["command"] = serde_json::json!(["node", "./demo.mjs"]);
+        kind["finds"][0]["says"] = "Its link".into();
+    }
+    kind["reaches"] = serde_json::json!([format!(
+        "In this demo it asks nobody outside. Files of the demo stand in for {outside}, and it reads \
+         and writes only those."
+    )]);
     fs::write(manifest, kind.to_string())
-}
-
-fn design(outcome: &str, acceptance: &[&str], scope: &str) -> String {
-    let cases: Vec<_> = acceptance.iter().map(|case| format!("- {case}")).collect();
-    let cases = cases.join("\n");
-    format!("## Outcome\n\n{outcome}\n\n## Acceptance\n\n{cases}\n\n## Scope\n\n{scope}\n")
-}
-
-/// The owner of the demo, who taps like any other.
-struct Visitor {
-    orchard: Orchard,
-    owner: String,
-}
-
-impl Orchard {
-    /// Does what an owner would have done before. The stand-ins still work when it returns. Without the
-    /// things outside, because whoever goes on with the data elsewhere has other files of their kinds.
-    pub async fn play(&self, repository: &Path, owner: &str) -> Reply<()> {
-        let (orchard, owner) = (self.clone(), owner.to_owned());
-        let visitor = Visitor { orchard, owner };
-        let project = visitor.add_tide(repository).await?;
-        visitor.fill_tide(&project, &[]).await
-    }
-
-    /// The same with the things outside and the second project, and in the background. The receiver
-    /// hears when no stand-in works any more, so what the owner reads stays as it is.
-    pub fn play_demo(&self, demo: &Demo, owner: &str) -> oneshot::Receiver<()> {
-        let (repository, crumb) = (demo.repository(), demo.crumb());
-        let things = [
-            (PULL_REQUEST_LINK.into(), "The pull request of this task"),
-            (demo.flag(), "Turns it on for people"),
-        ];
-        let owner = owner.to_owned();
-        let count = (owner.clone(), demo.folder().join(REVIEWERS_COUNT));
-        self.spawn(|orchard| async move {
-            let mut closing = orchard.closing.subscribe();
-            let (owner, count) = count;
-            let visitor = Visitor { orchard, owner };
-            let counted = tokio::select! {
-                counted = visitor.let_all_reviewers_count(&count) => counted,
-                _ = closing.wait_for(|closing| *closing) => return,
-            };
-            if let Err(refusal) = counted {
-                eprintln!("No rule waits for the reviewers: {}", refusal.message);
-            }
-        });
-        let (tell, filled) = oneshot::channel();
-        self.spawn(|orchard| async move {
-            let mut closing = orchard.closing.subscribe();
-            let visitor = Visitor { orchard, owner };
-            let play = async {
-                let tide = visitor.add_tide(&repository).await?;
-                let crumb = visitor.add_crumb(&crumb).await?;
-                let fill_tide = async {
-                    visitor.fill_tide(&tide, &things).await?;
-                    visitor.until_still(&tide).await
-                };
-                tokio::try_join!(fill_tide, visitor.fill_crumb(&crumb))?;
-                let _ = tell.send(());
-                Reply::Ok(())
-            };
-            let played = tokio::select! {
-                played = play => played,
-                _ = closing.wait_for(|closing| *closing) => return,
-            };
-            if let Err(refusal) = played {
-                eprintln!("The demo is not complete: {}", refusal.message);
-            }
-        });
-        filled
-    }
-}
-
-impl Visitor {
-    fn tap() -> RequestId {
-        let id = format!("demo-{}", secret::random::<16>());
-        RequestId::try_from(id).expect("this is a good ID")
-    }
-
-    async fn add_tide(&self, repository: &Path) -> Reply<String> {
-        self.allow_spending(STAND_IN).await?;
-        let checks = [
-            ("Tests", &["node", "--test"][..]),
-            (
-                "README names every function",
-                &["node", "scripts/readme.js"],
-            ),
-        ];
-        self.add_project("Tide", repository, &checks).await
-    }
-
-    async fn fill_tide(&self, project: &str, things: &[(String, &str)]) -> Reply<()> {
-        let (desk, owner) = (&self.orchard, &*self.owner);
-        let lead = SetLead {
-            request_id: Self::tap(),
-            account_id: Some(STAND_IN.into()),
-            starts_itself: true,
-            asks: None,
-            was: None,
-            working: None,
-        };
-        desk.set_lead(owner, project, lead).await?;
-
-        self.new_task(
-            project,
-            "Announce the last ten seconds",
-            "A voice counts down the last ten seconds, unless the phone is silent.",
-            &[
-                "With sound on, the last ten seconds are spoken.",
-                "On silent, nothing is spoken.",
-            ],
-            "The voice and its setting. The timer itself stays as it is.",
-        )
-        .await?;
-        let sort = self.new_task(
-            project,
-            "Sort timers by their end",
-            "The timer that ends first is on top.",
-            &["Of two timers, the one that ends first comes first."],
-            "The order only. New cases join tests/tide.test.js.",
-        );
-        let sort = sort.await?;
-        self.start(&sort).await?;
-        self.wait(&sort, |task| {
-            let answered = |request: &HelpRequest| request.state == HelpState::Answered;
-            task.requests.iter().any(answered)
-        })
-        .await?;
-        let left = self.new_task(
-            project,
-            "Say how long is left",
-            "A person sees how long a timer still runs.",
-            &[
-                "The number goes down once a second.",
-                "At zero the timer is over.",
-            ],
-            "A new function. The existing ones stay as they are.",
-        );
-        self.start(&left.await?).await?;
-        let hours = self.new_task(
-            project,
-            "Show hours in long durations",
-            "A timer of an hour and more shows hours.",
-            &[
-                "3725 seconds show as 1:02:05.",
-                "3599 seconds still show as 59:59.",
-            ],
-            "How a duration is written, and its tests.",
-        );
-        let hours = hours.await?;
-        if !things.is_empty() {
-            self.link(&hours, things).await?;
-        }
-        self.start(&hours).await
-    }
-
-    async fn allow_spending(&self, account: &str) -> Reply<()> {
-        let budget = SetBudget {
-            request_id: Self::tap(),
-            budget: BudgetChoice::NoLimit,
-            was: Budget::NotSet,
-        };
-        let done = self.orchard.set_budget(&self.owner, account, budget).await;
-        done.map(drop)
-    }
-
-    async fn add_project(
-        &self,
-        name: &str,
-        folder: &Path,
-        checks: &[(&str, &[&str])],
-    ) -> Reply<String> {
-        let desk = &self.orchard;
-        let found = desk.repository(&folder.to_string_lossy()).await?;
-        let check = |(name, command): &(&str, &[&str])| CheckCommand {
-            name: (*name).into(),
-            command: command.iter().map(|word| (*word).into()).collect(),
-            loopback: None,
-        };
-        let new = NewProject {
-            request_id: Self::tap(),
-            name: name.into(),
-            repo: folder.to_string_lossy().into(),
-            git: found.git,
-            base: "main".into(),
-            checks: checks.iter().map(check).collect(),
-        };
-        Ok(desk.add_project(&self.owner, new).await?.id)
-    }
-
-    /// Agrees to the kinds of the demo, and links what stands outside to one of its tasks.
-    async fn link(&self, task: &Task, things: &[(String, &str)]) -> Reply<()> {
-        let (desk, owner) = (&self.orchard, &*self.owner);
-        for kind in OwnerDesk::kinds(desk).await?.attached {
-            let agree = AgreeToKind {
-                request_id: Self::tap(),
-                shown: kind.shown.clone(),
-                over: None,
-            };
-            desk.agree_to_kind(owner, &kind.id, agree).await?;
-            if kind.id == "orchard/pull-request" {
-                let acme = SetOverride {
-                    request_id: Self::tap(),
-                    text: ACME.into(),
-                    after: 0,
-                    files: kind.shown,
-                };
-                desk.set_override(owner, &kind.id, acme).await?;
-            }
-        }
-        for (text, role) in things {
-            let known = desk.find_artifact(text).await?;
-            let Some(one) = known.found.into_iter().next() else {
-                let why = known.problems.join(" ");
-                return Err(Refusal::new(Problem::Failed, why));
-            };
-            let task_id = &task.summary.id;
-            let place = one.place.as_deref().unwrap_or_default();
-            let then = desk.would_act(task_id, &one.kind_id, &one.theirs, place);
-            let then = then.await?;
-            let link = LinkArtifact {
-                by_itself: Some(then.by_itself),
-                request_id: Self::tap(),
-                kind_id: one.kind_id,
-                theirs: one.theirs,
-                place: one.place,
-                task_id: task.summary.id.clone(),
-                role: (*role).into(),
-                wants: vec![],
-                phase_id: None,
-            };
-            desk.link_artifact(owner, link).await?;
-        }
-        self.let_a_flag_go_on(&task.summary.project_id).await
-    }
-
-    /// As soon as somebody added this one, because an exception needs the artifact. Nothing merges it
-    /// before that, because its tests end only once the file is there.
-    async fn let_all_reviewers_count(&self, count: &Path) -> Reply<()> {
-        let (desk, owner) = (&self.orchard, &*self.owner);
-        let artifact = loop {
-            // Only a reading says where it is, and what is different there.
-            let all = desk.store.artifacts(SPACE).await?;
-            let mut read = all.iter().filter(|one| one.reading > 0);
-            if let Some(one) = read.find(|one| one.link.as_deref() == Some(REVIEWED)) {
-                break desk.artifact(&one.id).await?;
-            }
-            sleep(Duration::from_millis(500)).await;
-        };
-        let merge = artifact.can.iter().find(|one| one.name == "merge");
-        let link = artifact.summary.links.first();
-        let (Some(merge), Some(link)) = (merge, link) else {
-            return Err(Refusal::new(Problem::Failed, "Nobody can merge it."));
-        };
-        let rule = SetRule {
-            request_id: Self::tap(),
-            kind_id: artifact.summary.kind_id.clone(),
-            action: merge.name.clone(),
-            task_id: None,
-            artifact_id: Some(artifact.summary.id.clone()),
-            who: Some(WhoMay::ByItself),
-            conditions: vec![],
-            input: vec![],
-            every_hours: None,
-            when: Some("all_agreed".into()),
-            again: Some(Again {
-                tries: 3,
-                minutes: 1,
-            }),
-            shown: merge.shown.clone(),
-            number: 0,
-        };
-        let project = desk.task(&link.task_id).await?.summary.project_id;
-        desk.set_rule(owner, &project, rule).await?;
-        fs::write(count, "").map_err(|error| Refusal::new(Problem::Failed, error.to_string()))?;
-        let look = LookAgain {
-            request_id: Self::tap(),
-        };
-        desk.look_again(owner, &artifact.summary.id, look).await?;
-        Ok(())
-    }
-
-    /// The flag is off, so the owner sees this rule at work once they switch it on.
-    async fn let_a_flag_go_on(&self, project: &str) -> Reply<()> {
-        let (desk, owner) = (&self.orchard, &*self.owner);
-        let kinds = OwnerDesk::kinds(desk).await?.attached;
-        let flags = kinds.iter().find(|kind| kind.id == "orchard/flag-file");
-        let steps = flags.and_then(|kind| {
-            let mut actions = kind.actions.iter();
-            Some((kind, actions.find(|one| one.name == "advance")?))
-        });
-        let (kind, steps) = steps.expect("the demo has this kind");
-        let limit = |name: &str| InputLimit {
-            name: name.into(),
-            is: None,
-            from: None,
-            step: None,
-            at_least: None,
-            at_most: None,
-        };
-        let rule = SetRule {
-            request_id: Self::tap(),
-            kind_id: kind.id.clone(),
-            action: steps.name.clone(),
-            task_id: None,
-            artifact_id: None,
-            when: None,
-            again: None,
-            who: Some(WhoMay::ByItself),
-            conditions: steps.suggests.clone(),
-            input: vec![
-                InputLimit {
-                    is: Some(Scalar::Text("hours".into())),
-                    ..limit("variant")
-                },
-                InputLimit {
-                    from: Some("percent".into()),
-                    step: Some(Scalar::Number(10.into())),
-                    at_most: Some(Scalar::Number(100.into())),
-                    ..limit("percent")
-                },
-            ],
-            every_hours: Some(24),
-            shown: steps.shown.clone(),
-            number: 0,
-        };
-        desk.set_rule(owner, project, rule).await?;
-        Ok(())
-    }
-
-    async fn new_task(
-        &self,
-        project: &str,
-        title: &str,
-        outcome: &str,
-        acceptance: &[&str],
-        scope: &str,
-    ) -> Reply<Task> {
-        let packs = OwnerDesk::packs(&self.orchard).await?;
-        let mut flows = packs.into_iter().flat_map(|pack| pack.workflows);
-        let flow = flows.find(|flow| flow.id == WORKFLOW);
-        let new = NewTask {
-            request_id: Self::tap(),
-            title: title.into(),
-            outcome: outcome.into(),
-            workflow: WORKFLOW.into(),
-            fingerprint: flow.map(|flow| flow.fingerprint).unwrap_or_default(),
-            design: design(outcome, acceptance, scope),
-            draft: None,
-            thread: None,
-        };
-        self.orchard.add_task(&self.owner, project, new).await
-    }
-
-    async fn approve(&self, task: &Task) -> Reply<Task> {
-        let approval = Approval {
-            request_id: Self::tap(),
-            revision: 1,
-            newest: 1,
-            publication: 0,
-            plan: task.plan.version,
-            closes: vec![],
-            stops: vec![],
-            outdates: vec![],
-            left_out: None,
-            starts_itself: None,
-        };
-        let id = &task.summary.id;
-        self.orchard.approve(&self.owner, id, approval).await
-    }
-
-    /// Approves it and starts its first phase.
-    async fn start(&self, task: &Task) -> Reply<()> {
-        let task = self.approve(task).await?;
-        self.start_phase(&task, 0).await
-    }
-
-    async fn start_phase(&self, task: &Task, position: usize) -> Reply<()> {
-        let phase = &task.phase_details[position];
-        let start = Start {
-            request_id: Self::tap(),
-            account_id: STAND_IN.into(),
-            signed_in: self.orchard.tools.who(STAND_IN),
-            publication: 1,
-            plan: task.plan.version,
-            generation: 0,
-            base_commit: phase.base_commit.clone().unwrap_or_default(),
-            earlier: phase.earlier.clone(),
-            waiting: phase.waiting.iter().map(|one| one.id.clone()).collect(),
-            pause: None,
-            pace: None,
-            asks: None,
-            keep: None,
-        };
-        self.orchard.start(&self.owner, &phase.id, start).await?;
-        Ok(())
-    }
-
-    /// Nobody works in the project any more, and no check runs.
-    async fn until_still(&self, project: &str) -> Reply<()> {
-        let desk = &self.orchard;
-        let is_still = async || -> Reply<bool> {
-            if !desk.pausing(project).await?.running.is_empty() {
-                return Ok(false);
-            }
-            for task in desk.project_tasks(project).await? {
-                let task = desk.task(&task.id).await?;
-                if !task.phase_details.iter().all(is_checked) {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        };
-        for _ in 0..TRIES {
-            if is_still().await? {
-                return Ok(());
-            }
-            sleep(BETWEEN).await;
-        }
-        Err(too_slow())
-    }
-
-    /// Until the task is like this. Gives it as it is then.
-    async fn wait(&self, task: &Task, until: impl Fn(&Task) -> bool) -> Reply<Task> {
-        for _ in 0..TRIES {
-            let now = self.orchard.task(&task.summary.id).await?;
-            if until(&now) {
-                return Ok(now);
-            }
-            sleep(BETWEEN).await;
-        }
-        Err(too_slow())
-    }
-}
-
-/// A busy computer may need long, and a demo that gave up would stay half empty.
-const TRIES: usize = 1200;
-const BETWEEN: Duration = Duration::from_millis(100);
-
-fn too_slow() -> Refusal {
-    Refusal::new(Problem::Failed, "A stand-in took too long.")
-}
-
-fn is_checked(phase: &Phase) -> bool {
-    let ended = |check: &Check| !matches!(check.state, CheckState::Waiting | CheckState::Running);
-    phase.checks.iter().all(ended)
 }
 
 #[cfg(test)]
@@ -693,7 +280,8 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::*;
+    use super::{story::Story, *};
+    use crate::orchard::show::slug;
 
     fn ask(folder: &Path, program: &[&str], question: &Value) -> Value {
         let mut child = Command::new(program[0])
@@ -712,24 +300,98 @@ mod tests {
     }
 
     /// The demo has its own part in one of them, so a change of the kind could leave it behind.
+    /// A task without a script of its own would get the one that builds nothing, and nobody would notice.
     #[test]
-    fn both_kinds_of_the_demo_answer() {
+    fn the_story_fits_together() {
+        let story = story();
+        let has = |file: &str| files::FILES.iter().any(|(name, _)| *name == file);
+        let titles: Vec<_> = story.titles().collect();
+        for title in &titles {
+            let script = format!("agents/{}.implement.txt", slug(title, 60));
+            assert!(has(&script), "{script}");
+            assert_eq!(titles.iter().filter(|one| one == &title).count(), 1);
+        }
+        for awaited in story.awaited() {
+            assert!(titles.contains(&awaited), "{awaited}");
+        }
+        let scripts = files::FILES
+            .iter()
+            .filter(|(name, _)| name.ends_with(".txt"));
+        for (name, bytes) in scripts {
+            let text = std::str::from_utf8(bytes).unwrap();
+            // Only the page says that this is a demo.
+            for word in ["stand-in", "a script", "demo"] {
+                let mut lines = text.lines().filter(|line| !line.starts_with('#'));
+                let said = lines.find(|line| line.to_lowercase().contains(word));
+                assert_eq!(
+                    said.filter(|line| !line.starts_with("run ")),
+                    None,
+                    "{name}"
+                );
+            }
+            // Orchard refuses both, and then the demo is never ready: gaps in a clear review, and a list of
+            // findings where no pull request is reviewed.
+            let own = !name.starts_with("agents/review-");
+            assert!(!(own && text.contains("\"findings\": [")), "{name}");
+            let mut clear = text
+                .lines()
+                .filter(|line| line.contains("\"review\": \"clear\""));
+            assert!(clear.all(|line| line.contains("\"gaps\": []")), "{name}");
+            for patch in text.lines().filter_map(|line| line.strip_prefix("apply ")) {
+                for one in patch.split(' ') {
+                    assert!(has(&format!("agents/{one}.patch")), "{name}: {one}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_kind_of_the_demo_answers() {
         let temporary = tempfile::tempdir().unwrap();
         let path = std::env::var("PATH").unwrap();
         let demo = Demo::at(&temporary.path().join("demo"), &path).unwrap();
         let loaded = orchard_packs::load_kinds(&demo.kinds());
-        assert_eq!((loaded.ready.len(), loaded.refused.len()), (2, 0));
+        assert_eq!((loaded.ready.len(), loaded.refused.len()), (4, 0));
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
         let kind = loaded
             .ready
             .iter()
             .find(|kind| kind.name == "orchard/pull-request");
-        orchard_packs::read_override(kind.unwrap(), ACME).unwrap();
+        orchard_packs::read_override(kind.unwrap(), OVERRIDES).unwrap();
 
-        let [pull, flag] = demo.kinds();
+        let [pull, flag, jira, slack] = demo.kinds();
         let node = &["node", "main.mjs"];
-        let find = json!({ "question": "find", "text": "https://github.com/tide/timer/pull/12" });
+        // Orchard opens this one once its task is that far, and then two people and a bot write there.
+        let open = json!({
+            "title": "Send a reminder the evening before a class", "body": "", "head": "main",
+            "base": "main",
+        });
+        let gh = demo.scripts().join("gh.mjs");
+        let gh = [
+            "node",
+            gh.to_str().unwrap(),
+            "api",
+            "--method",
+            "POST",
+            "--input",
+            "-",
+        ];
+        let send =
+            |place: &str, open: &Value| ask(&demo.scripts(), &[&gh[..], &[place]].concat(), open);
+        let opened = send("repos/ridgeline/web/pulls", &open);
+        let other = json!({ "title": "Other", "body": "", "head": "main", "base": "main" });
+        // Several send at once in a demo, and none may write over what another one wrote.
+        let numbers: std::collections::BTreeSet<_> = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| send("repos/ridgeline/payments/pulls", &other)))
+                .collect();
+            all.into_iter()
+                .map(|one| one.join().unwrap()["number"].as_i64())
+                .collect()
+        });
+        assert_eq!(numbers.len(), 4, "{numbers:?}");
+        let find = json!({ "question": "find", "text": opened["html_url"] });
         let id = ask(&pull, node, &find)["found"]["id"].clone();
         let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
         let reading = ask(&pull, node, &look)["reading"].clone();
@@ -739,7 +401,7 @@ mod tests {
         let answer = json!({
             "question": "act", "action": "answer", "operation": "one",
             "artifact": { "id": id, "version": reading["version"] },
-            "input": { "comment": "line-9001", "text": "It shows 1:00:00." },
+            "input": { "comment": "line-9001", "text": "Yes, at 18:00." },
         });
         let did = ask(&pull, node, &answer);
         assert_eq!(did["did"]["says"], "The answer is there.", "{did}");
@@ -747,10 +409,10 @@ mod tests {
         let now = [&after["approvals"], &after["open_conversations"]];
         assert_eq!(now, [&json!(1), &json!(0)], "{after}");
 
-        // At "Acme" a bot merges, and its job says how that went: once only the machines failed, once
+        // At the door readers a bot merges, and its job says how that went: once only the machines failed, once
         // the content did.
         for (number, ends) in [(41, &["timed_out", ""][..]), (42, &["failure"])] {
-            let link = format!("https://github.com/acme/site/pull/{number}");
+            let link = format!("https://github.com/ridgeline/doors/pull/{number}");
             let id = ask(&pull, node, &json!({ "question": "find", "text": link }))["found"]["id"]
                 .clone();
             let look = |follow: Value| {
@@ -759,9 +421,10 @@ mod tests {
                 ask(&pull, node, &look)["reading"].clone()
             };
             let before = look(json!([]));
-            assert_eq!(before["place"], "github.com/acme/site", "{before}");
+            assert_eq!(before["place"], "github.com/ridgeline/doors", "{before}");
             assert_eq!(before["fields"]["checks_ended_well"], true, "{before}");
-            let part = json!([{ "name": "acme/merge", "version": before["version"], "own": true }]);
+            let part =
+                json!([{ "name": "doors/merge", "version": before["version"], "own": true }]);
             for (nth, ended) in ends.iter().enumerate() {
                 let merge = json!({
                     "question": "act", "action": "comment", "operation": format!("try-{nth}"),
@@ -787,7 +450,7 @@ mod tests {
         // At the third a job is missing until somebody asks for it. At the fourth somebody only commented,
         // and approves a while after the demo's owner chose to wait for both.
         let look = |number: u32| {
-            let link = format!("https://github.com/acme/site/pull/{number}");
+            let link = format!("https://github.com/ridgeline/doors/pull/{number}");
             let find = json!({ "question": "find", "text": link });
             let id = ask(&pull, node, &find)["found"]["id"].clone();
             let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
@@ -819,13 +482,48 @@ mod tests {
         assert_eq!(now(&look(44).1)[2], left(0));
 
         let python = &["python3", "-B", "main.py"];
-        let find = json!({ "question": "find", "text": demo.flag() });
+        let flags = demo.folder().join("flags/flags.json#free-places");
+        let find = json!({ "question": "find", "text": flags });
         let id = ask(&flag, python, &find)["found"]["id"].clone();
         let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
         let reading = ask(&flag, python, &look)["reading"].clone();
         let fields = &reading["fields"];
-        assert_eq!(fields["variant"], "hours", "{reading}");
+        assert_eq!(fields["variant"], "shown", "{reading}");
         assert_eq!(fields["percent"], 15.0, "{reading}");
+
+        // What the owner does in one question is still there in the next.
+        let conversation = Story::named(demo.folder(), "{conversation}");
+        let program = &["node", "demo.mjs"];
+        for (folder, link, action, input) in [
+            (
+                &jira,
+                "https://ridgeline.atlassian.net/browse/WEB-142",
+                "comment",
+                json!({ "text": "Soon." }),
+            ),
+            (&slack, &*conversation, "answer", json!({ "text": "Soon." })),
+        ] {
+            let id = ask(
+                folder,
+                program,
+                &json!({ "question": "find", "text": link }),
+            )["found"]["id"]
+                .clone();
+            let look = json!({ "question": "look", "artifacts": [{ "id": id, "settings": { "blocked_by": "is blocked by" } }] });
+            let before = ask(folder, program, &look)["reading"].clone();
+            assert_eq!(before["actsAs"].as_str().map(|_| ()), Some(()), "{before}");
+            let act = json!({
+                "question": "act", "action": action, "operation": "one", "input": input,
+                "settings": { "blocked_by": "is blocked by" }, "artifact": { "id": id, "version": before["version"] },
+            });
+            let did = ask(folder, program, &act);
+            assert!(did["did"].is_object(), "{did}");
+            let after = ask(folder, program, &look)["reading"].to_string();
+            assert!(
+                after.contains("Soon.") && !before.to_string().contains("Soon."),
+                "{after}"
+            );
+        }
         assert!(loaded.ready.iter().all(|kind| kind.token.is_none()));
         // A new file there would take the owner's yes away.
         assert_eq!(files().collect::<Vec<_>>(), before);

@@ -1,0 +1,7 @@
+[
+  { "from": "card:c-81", "to": "gyms", "cents": 1900, "why": "Day pass" },
+  { "from": "card:c-17", "to": "gyms", "cents": 2400, "why": "Lead climbing" },
+  { "from": "card:c-81", "to": "gyms", "cents": 4300, "why": "Day pass" },
+  { "from": "gyms", "to": "credit:m-204", "cents": 2400, "why": "Refund of Lead climbing" },
+  { "from": "card:c-33", "to": "gyms", "cents": 1500, "why": "Yoga for climbers" }
+]

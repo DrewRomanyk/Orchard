@@ -1,0 +1,13 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/charges.js
+say Each charge has an ID, and nobody looks at it. The page makes that ID before the first tap, so a second tap has the same one.
+apply pay-once
+run node --test
+run node scripts/ledger-balances.js
+call save_progress {"note": "A second tap gives back the first charge.", "handled": "$ids"}
+call attach_evidence {"claim": "Two taps take the money once", "method": "node --test", "observed": "The same ID twice leaves one line in the ledger"}
+call attach_evidence {"claim": "A second pass is still a second payment", "method": "node --test", "observed": "Two IDs leave two lines"}
+call finish_phase {"summary": "Whoever taps Pay twice, or tries again after a lost answer, pays once.", "gaps": []}
+finish
