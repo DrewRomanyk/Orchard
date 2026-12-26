@@ -38,5 +38,7 @@ export function Works({ phase, view }: { phase: Phase; view: TaskView }) {
 /** How the worker of a phase that waits for something came to where it is. */
 export function DidSoFar({ phase, open, alone }: { phase: Phase; open: boolean; alone: boolean }) {
   if (alone) return <section aria-labelledby="did" className="grid grid-cols-[minmax(0,1fr)] gap-3"><h2 id="did" tabIndex={-1} className="text-title font-semibold">What it did</h2><PhaseLog phase={phase} /></section>;
-  return <More key={String(open)} title={<span id="did" tabIndex={-1}>What it did so far</span>} open={open}>{() => <PhaseLog phase={phase} />}</More>;
+  // Why it failed stands there, so it is no more than a look away.
+  const all = open || phase.run?.ending === "failed";
+  return <More key={String(all)} title={<span id="did" tabIndex={-1}>What it did so far</span>} open={all}>{() => <PhaseLog phase={phase} />}</More>;
 }
