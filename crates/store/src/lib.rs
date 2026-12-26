@@ -228,8 +228,15 @@ impl Store {
             .foreign_keys(true)
             .busy_timeout(FOR_OTHERS);
         upgrade(&options).await?;
-        let pool =
-            || SqlitePoolOptions::new().after_release(|conn, _| Box::pin(holds_no_lock(conn)));
+        // With no limit of age SQLx never looks through its idle connections. Before 0.9.1 that look can
+        // go round for ever and take a whole core, https://github.com/transact-rs/sqlx/pull/4289. A file
+        // on this computer needs none.
+        let pool = || {
+            let pool = SqlitePoolOptions::new()
+                .idle_timeout(None)
+                .max_lifetime(None);
+            pool.after_release(|conn, _| Box::pin(holds_no_lock(conn)))
+        };
         let writing = pool()
             .max_connections(1)
             .acquire_timeout(IN_LINE)
@@ -715,6 +722,17 @@ mod tests {
         assert!(refused.to_string().contains("readonly"), "{refused}");
         assert!(!is_busy(&refused));
         sqlx::query(change).execute(&store.1).await.unwrap();
+    }
+
+    /// Either one starts the look that can take a whole core for ever, see [`Store::open`].
+    #[tokio::test]
+    async fn no_connection_has_a_limit_of_age() {
+        let (_dir, store) = store().await;
+        for pool in [&store.0, &store.1] {
+            let options = pool.options();
+            let limits = (options.get_idle_timeout(), options.get_max_lifetime());
+            assert_eq!(limits, (None, None));
+        }
     }
 
     #[tokio::test]
