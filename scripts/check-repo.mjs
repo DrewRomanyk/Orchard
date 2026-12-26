@@ -183,14 +183,11 @@ function checkChoice() {
     assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
-  // One journey needs only itself, and a part of several needs those. Together with other code the crate has to be tested.
+  // A journey needs only itself, and a part needs all that have it. Together with other code the crate has to be tested.
   const journeys = (...files) => whatToCheck(files, uses, file => testsWith(process.cwd(), packages, file));
-  const names = need => need.tests.map(({ target, module }) => [target, module].filter(Boolean).join(" "));
+  const names = need => need.tests.map(one => one.target);
   const alone = journeys("journeys/answer-once.rs", "README.md");
-  assert.deepEqual([alone.rust, alone.killed, names(alone).length], [[], false, 1]);
-  assert.match(names(alone)[0], /answer.once$/);
-  assert(names(journeys("journeys/desk.rs")).some(name => /wait.for.others$/.test(name)));
-  assert(!names(journeys("journeys/desk.rs")).some(name => /answer.once$/.test(name)));
+  assert.deepEqual([alone.rust, alone.killed, names(alone)], [[], false, ["answer-once"]]);
   assert(journeys("journeys/program/mod.rs").killed && journeys("journeys/killed-host.rs").killed);
   assert.deepEqual(journeys("journeys/answer-once.rs", "crates/host/src/feed.rs").rust, some("host", "store"));
   // The Host's own tests take this one in too.

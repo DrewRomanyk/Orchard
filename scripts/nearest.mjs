@@ -9,7 +9,7 @@ import { filesOf, partOf, TEST } from "./rust-files.mjs";
 const lint = (...what) => ["cargo", "clippy", "--locked", "--workspace", "--all-features", ...what, "--", "-D", "warnings", "-F", "unsafe-code"];
 
 const called = (target, module) => [target, module].filter(Boolean).join(" ");
-const tested = (which, module) => ["cargo", "test", "--locked", ...which, "--all-features", ...(module ? [module + "::"] : [])];
+const testing = (which, module) => ["cargo", "test", "--locked", ...which, "--all-features", ...(module ? [module + "::"] : [])];
 
 /** As many programs of tests as one waits for at once. */
 const MOST = 3;
@@ -29,10 +29,14 @@ export function touched(root, since, file) {
   return [...names];
 }
 
-/** `nothing` has those files that none of the commands is about. `namesIn` gives the functions that changed in one. */
+/** `untested` has the files for which no test runs, at most their types. `namesIn` gives the functions that changed in one. */
 export function nearest(root, packages, files, namesIn = () => []) {
-  const steps = new Map(), nothing = [];
-  const add = (name, command) => steps.set(name, { name, command });
+  const steps = new Map(), tested = new Set();
+  let file;
+  const add = (name, command) => {
+    steps.set(name, { name, command });
+    if (!name.startsWith("Types: ")) tested.add(file);
+  };
   const node = (...args) => [process.execPath, ...args];
   const text = file => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
   const libraries = new Set(), programs = new Set();
@@ -43,7 +47,7 @@ export function nearest(root, packages, files, namesIn = () => []) {
     .filter(one => TEST.test(one.said)).map(one => ({ ...one, count: one.said.match(calls)?.length ?? 0 }))
     .filter(one => one.count > 0).sort((a, b) => b.count - a.count).slice(0, MOST);
 
-  for (const file of files) {
+  for (file of files) {
     const parts = /^(crates|journeys)\/.*\.rs$/.test(file) ? partOf(root, packages, file) : [];
     const tests = parts.filter(one => one.kind === "test");
     if (parts.length > 0) {
@@ -53,13 +57,13 @@ export function nearest(root, packages, files, namesIn = () => []) {
         const names = tests.length === parts.length ? [] : namesIn(file);
         const calls = names.length > 0 && new RegExp(`\\b(${names.join("|")})\\(`, "g");
         for (const { target, module, count } of calls ? callers(calls) : []) {
-          add(`Tests: ${called(target, module)}, which calls ${names.join(" or ")} ${count} times`, tested(["--workspace", "--test", target], module));
+          add(`Tests: ${called(target, module)}, which calls ${names.join(" or ")} ${count} times`, testing(["--workspace", "--test", target], module));
         }
         continue;
       }
       for (const { crate, kind, target, module } of parts) {
         const which = kind === "test" ? ["--workspace", "--test", target] : ["-p", crate, ...(kind === "lib" ? ["--lib"] : ["--bin", target])];
-        add(`Tests: ${called(target, module)}`, tested(which, module));
+        add(`Tests: ${called(target, module)}`, testing(which, module));
       }
     } else if (/^crates\/.*\.(sql|toml|json)$/.test(file)) {
       libraries.add(file);
@@ -68,7 +72,7 @@ export function nearest(root, packages, files, namesIn = () => []) {
       add(`Tests: ${file}`, node("--test", "--test-reporter", "dot", file));
     } else if (/^web\/(src|components|mock|tests|scripts)\/|^web\/[^/]+\.ts$/.test(file)) {
       add("Types: the page", node("web/scripts/typecheck.mjs"));
-      if (/^web\/(src|mock|scripts)\//.test(file)) add("Tests: the page's unit tests", ["pnpm", "--dir", "web", "test", "--test-reporter", "dot"]);
+      if (/^web\/(src|mock|scripts)\//.test(file)) add("Tests: the page's unit tests", node("--test", "--test-reporter", "dot", "web/tests/unit/*.test.ts"));
     } else if (/^kinds\/([^/]+)\//.test(file) && EVERY_KIND.includes(file.split("/")[1])) {
       add(`Tests: the kind ${file.split("/")[1]}`, node(`kinds/${file.split("/")[1]}/check.mjs`));
     } else if (/^scripts\/[\w-]+?(\.test)?\.mjs$/.test(file) && text(file.replace(/(\.test)?\.mjs$/, ".test.mjs"))) {
@@ -76,12 +80,12 @@ export function nearest(root, packages, files, namesIn = () => []) {
       add(`Tests: ${test}`, node("--test", test));
     } else if (file.endsWith(".md") || file === "scripts/what-to-check.mjs") {
       add("Repository", node("scripts/check-repo.mjs"));
-    } else nothing.push(file);
+    }
   }
   const types = [
     // Also those that use them, because that is where a changed type is missed.
     ...(libraries.size > 0 ? [{ name: "Types: libraries and programs", command: lint("--lib", "--bins") }] : []),
     ...(programs.size > 0 ? [{ name: `Types: ${[...programs].join(", ")}`, command: lint(...[...programs].flatMap(name => ["--test", name])) }] : []),
   ];
-  return { steps: [...types, ...steps.values()], nothing };
+  return { steps: [...types, ...steps.values()], untested: files.filter(file => !tested.has(file)) };
 }

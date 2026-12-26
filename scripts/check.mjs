@@ -74,21 +74,19 @@ const step = (name, command, more = {}) => steps.push({ name, command, after: []
 const python = ["uv", "run", "--python", "3.13.12"];
 
 step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
-step("Script: first wrong", [process.execPath, "--test", "scripts/first-wrong.test.mjs"]);
-step("Script: near", [process.execPath, "--test", "scripts/nearest.test.mjs"]);
+step("Script: near", [process.execPath, "--test", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 // Before the others, because the tests take the longest.
 if (need.rust.length > 0 || need.tests.length > 0) {
   const programs = [...new Set(need.tests.map(one => one.target))].flatMap(name => ["--test", name]);
-  const only = need.tests.flatMap(({ target, module }) => ["--only", [target, module && module + "::"].filter(Boolean).join(" ")]);
   const chosen = need.rust.length === packages.length || programs.length > 0 ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
   const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, ...programs, "--all-features", ...args];
   step("Rust: build the tests", cargo("test", "--no-run"));
   const after = ["Rust: build the tests"];
   // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
   const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? availableParallelism() : 9;
-  step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]), ...only,
+  step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]),
     ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, ...programs, "--all-features"], { after });
   step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
   if (programs.length === 0) step("Rust: in the documentation", cargo("test", "--doc"), { after });

@@ -34,6 +34,11 @@ after(() => rmSync(root, { recursive: true }));
 
 const commands = (file, names) => nearest(root, packages, [file], names).steps.map(({ command }) => command.join(" "));
 
+test("a part that a path names and nobody finds is no part left out in silence", () => {
+  write("crates/core/src/odd.rs", "mod tests {\n    #[path = \"../../far.rs\"]\n    mod far;\n}\n");
+  assert.throws(() => filesOf(root, join(root, "crates/core/src/odd.rs")), /far\.rs/);
+});
+
 test("each file has the module that cargo calls it by, wherever it stands", () => {
   assert.deepEqual([...filesOf(root, join(root, "crates/core/src/lib.rs"))], [
     ["crates/core/src/lib.rs", ""], ["crates/core/src/wait.rs", "wait"], ["crates/core/src/host/mod.rs", "host"], ["crates/core/src/host/brief.rs", "host::brief"],
@@ -61,8 +66,8 @@ test("a file without tests gets the programs that call what changed in it", () =
   assert.equal(commands("journeys/desk.rs").length, 1);
 });
 
-test("what no command is about is named", () => {
-  const { steps, nothing } = nearest(root, packages, ["Cargo.lock", "docs/a.md", "crates/core/src/gone.rs"]);
-  assert.deepEqual(steps.map(one => one.name), ["Repository"]);
-  assert.deepEqual(nothing, ["Cargo.lock", "crates/core/src/gone.rs"]);
+test("a file for which no test runs is named, also if its types are checked", () => {
+  const { steps, untested } = nearest(root, packages, ["Cargo.lock", "docs/a.md", "crates/core/src/gone.rs", "journeys/desk.rs"]);
+  assert.deepEqual(steps.map(one => one.name), ["Types: all", "Repository"]);
+  assert.deepEqual(untested, ["Cargo.lock", "crates/core/src/gone.rs", "journeys/desk.rs"]);
 });

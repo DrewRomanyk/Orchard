@@ -6,10 +6,10 @@ const PROGRESS = /^\s*(Compiling|Checking|Fresh|Dirty|Downloaded|Downloading|Upd
 
 /** The first pattern that fits any line counts. `more` takes what the tool says in the lines below. */
 const SIGNS = [
+  // A Rust test, with what it said last. Before the next one, because a test can show what git said.
+  [/^thread '.*' .*panicked at /, /^(.+)$/],
   // rustc and clippy, with the place. What cargo adds in the end is only that something was wrong.
   [/^error(\[E\d+\])?: (?!could not compile|aborting|test failed)/, /^\s*--> (\S+)/],
-  // A Rust test, with what it said last.
-  [/^thread '.*' .*panicked at |^thread '.*' panicked at /, /^(.+)$/],
   [/^---- (.+) stdout ----$/],
   [/^\S+\(\d+,\d+\): error TS\d+: /],
   [/^Diff in /],

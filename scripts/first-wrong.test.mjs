@@ -10,6 +10,7 @@ test("the first line is the one that names the fault and its place", () => {
     ["error: unused variable: `x`\n --> src/lib.rs:1:24\n", "error: unused variable: `x`  src/lib.rs:1:24"],
     ["test good ... ok\ntest t ... FAILED\n\n---- t stdout ----\n\nthread 't' (26) panicked at src/lib.rs:1:17:\nassertion `left == right` failed: numbers\n  left: 1\n\nerror: test failed, to rerun pass `--lib`",
       "thread 't' (26) panicked at src/lib.rs:1:17:  assertion `left == right` failed: numbers"],
+    ["---- t stdout ----\nerror: pathspec 'x' did not match\nthread 't' panicked at a.rs:1:1:\nwhy", "thread 't' panicked at a.rs:1:1:  why"],
     ["---- one bad stdout ----\nwhy it broke\nIt ended with 1.", "---- one bad stdout ----"],
     ["Types ended with 2:\nsrc/text/inert.ts(169,14): error TS2322: Type 'string' is not assignable to type 'number'.",
       "src/text/inert.ts(169,14): error TS2322: Type 'string' is not assignable to type 'number'."],

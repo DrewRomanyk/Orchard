@@ -16,6 +16,8 @@ export function filesOf(root, start) {
       const given = /#\[path = "([^"]+)"\]/.exec(above)?.[1];
       const places = given ? [join(dirname(path), given)] : [join(folder, child + ".rs"), join(folder, child, "mod.rs")];
       const found = places.find(place => existsSync(place));
+      // Inside a module with a body, a path counts from another folder. Unseen, a test of it would be left out.
+      if (!found && given) throw new Error(`${name} has a module at ${given}, and scripts/rust-files.mjs finds no such file.`);
       if (!found) continue;
       // Only a crate's first file and `mod.rs` have their modules beside them.
       const own = given || basename(found) === "mod.rs" ? dirname(found) : join(folder, child);
@@ -34,22 +36,8 @@ export const partOf = (root, packages, file) => packages.flatMap(({ name, target
 
 export const TEST = /^\s*#\[(tokio::)?test\b/m;
 
-/** Which tests a changed file is part of. Without `module` those are all of the program. None if it is also in a library. */
+/** The programs of tests that a changed file is part of, by name. None if it is also in a library, whose tests use it then. */
 export function testsWith(root, packages, file) {
-  const text = name => readFileSync(join(root, name), "utf8");
-  if (partOf(root, packages, file).some(one => one.kind !== "test")) return [];
-  return packages.flatMap(({ name: crate, targets }) => targets.filter(one => one.kind[0] === "test").flatMap(({ name: target, src_path }) => {
-    const files = filesOf(root, src_path);
-    if (!files.has(file)) return [];
-    const [start] = files.keys();
-    if (file === start || TEST.test(text(start))) return [{ crate, target, module: "" }];
-    // A program of several journeys. One needs a part if it names it, or a part that does.
-    const needs = new Set([file]);
-    for (const one of needs) {
-      const name = files.get(one).split("::").at(-1);
-      const uses = new RegExp(`\\b(crate|super|mod)\\b[^;]*\\b${name}\\b`);
-      for (const other of files.keys()) if (other !== start && uses.test(text(other))) needs.add(other);
-    }
-    return [...needs].filter(one => TEST.test(text(one))).map(one => ({ crate, target, module: files.get(one) }));
-  }));
+  const parts = partOf(root, packages, file);
+  return parts.every(one => one.kind === "test") ? parts.map(({ crate, target }) => ({ crate, target })) : [];
 }
