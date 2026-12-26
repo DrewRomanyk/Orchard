@@ -508,3 +508,32 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("a message to an agent whose last run is still cleaned up waits, and is not refused", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const late = page.getByText("Orchard still cleans up after the last run. That takes a moment.");
+  const one = mock.threads.start({ text: "One", accountId: "acc-codex" });
+  mock.threads.reads(one);
+  mock.threads.replies(one, "First.");
+  Object.assign(one, { status: "idle", isEnding: true });
+  Object.assign(one.run, { ending: "finished", endedAt: new Date().toISOString() });
+  await orchard.open("threads/h3");
+  await field(page).fill("Two");
+  await expect(late).toBeVisible();
+  one.isEnding = false;
+  mock.changed([], [], ["h3"]);
+  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
+  await expect(late).toHaveCount(0);
+
+  const lead = mock.project("prj-pack").lead!;
+  lead.run = { generation: 1, accountId: lead.accountId, startedAt: one.run.startedAt, publication: 0, revision: 0, ending: "finished", endedAt: new Date().toISOString(), closing: true };
+  mock.changed([], ["prj-pack"]);
+  await orchard.open("projects/prj-pack/lead");
+  await page.getByLabel("Give the Lead work, or ask it something").fill("Is the review skill too long?");
+  await expect(late).toBeVisible();
+  const { closing: _, ...run } = lead.run;
+  lead.run = run;
+  mock.changed([], ["prj-pack"]);
+  await page.getByRole("button", { name: "Send and start the Lead" }).click();
+  await expect.poll(() => lead.status).toBe("working");
+});

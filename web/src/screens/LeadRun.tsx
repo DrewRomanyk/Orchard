@@ -4,7 +4,7 @@ import { Inert } from "../text/Text.tsx";
 import type { Change } from "../ui/use.ts";
 import { accountsChanged, terms } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
-import { Send, type HandedOver, type Partner, type Written } from "./Talk.tsx";
+import { CLEANS_UP, Send, type HandedOver, type Partner, type Written } from "./Talk.tsx";
 
 // The Lead of a project, as whom the owner writes to.
 
@@ -29,7 +29,7 @@ export function ToLead({ project, paused, lead, talk, written, focus, change, th
 }) {
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
-    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} {...(thread && { thread })} {...(next && { next })} payer={{
+    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} {...(thread && { thread })} {...(next && { next })} off={lead.run?.closing ? CLEANS_UP : undefined} payer={{
       account,
       facts: { accounts: account ? [terms(account)] : [] },
       // What a start costs is nothing to a message that starts none. Another account is another reader.

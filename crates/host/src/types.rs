@@ -964,8 +964,9 @@ sent! {
         set_aside: SetAside,
         /// A folder on this computer with everything it left, because no save could take all of it.
         kept: String,
-        /// True while something of an ended one may still run. Its log can still grow until then, so
-        /// nobody has read all of it yet.
+        /// True while Orchard still cleans up after an ended one: something of it may still run, or its
+        /// edits are not kept yet. Until then its log can still grow, so nobody has read all of it,
+        /// and no other one can follow.
         closing: bool,
         /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
         /// if Orchard looked after the run itself, and the tool named none.
