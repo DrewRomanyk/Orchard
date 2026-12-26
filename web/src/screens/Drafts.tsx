@@ -72,7 +72,7 @@ export function AboutDraft({ draft, project, others }: { draft: Draft; project: 
   return (
     <div className="note">
       <p><b>Written by <Inert text={draft.tool} />, a connected tool,</b> at <When at={draft.at} />. It is no task yet, and no worker and no Lead has read it.</p>
-      <p>This tool also reads what workers wrote, so a worker’s wish can be in here. Read all of it, change what you want, then create the task or throw the draft away.</p>
+      <p>This tool also reads what workers wrote, so a worker’s wish can be in here. Read all of it, change what you want, then create the task or discard the draft.</p>
       {under.length > 0 && <p>It says something under <b>{list(under)}</b>. Look there first. This is only a hint.</p>}
       {somewhere.length > 0 && <p>It speaks of <b>{list(somewhere)}</b>, and where is not certain. This is only a hint.</p>}
       {unclear && <p>Some headings of its design cannot be read for certain.</p>}
@@ -107,7 +107,7 @@ export function ThrowAway({ draft: { number }, words }: { draft: Draft; words: s
   const shown = useShown({ number }, { number: "the draft" });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Draft[], ThrowAwayDraft>(`${paths.draft(was.number)}/throw-away`, {}, {
-      say: "Dismissed. Nothing was created.", shows: paths.read.drafts, sent: words, next: () => go(NEEDS_YOU),
-    })}>Dismiss</Act>
+      say: "Discarded. Nothing was created.", shows: paths.read.drafts, sent: words, next: () => go(NEEDS_YOU),
+    })}>Discard draft</Act>
   );
 }

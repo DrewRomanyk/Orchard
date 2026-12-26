@@ -98,7 +98,7 @@ test("a question the Lead answers can be read and corrected", async ({ page, orc
   await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Name branches the same way" })).toContainText("The Lead looks at its question");
   orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2: “at most 60 characters”.");
   await page.getByRole("link", { name: /^The Lead answered/ }).click();
-  await page.getByRole("link", { name: "Open its task" }).click();
+  await page.getByRole("link", { name: "Open task" }).click();
 
   const card = page.getByRole("article", { name: /May a long title/ });
   await expect(card).toContainText("You did not decide it.");
@@ -599,7 +599,7 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   await expect(lead).toContainText("It got 3 questions.");
   await lead.getByText("The Lead’s notes").click();
   await expect(lead).toContainText("Drew prefers a stable order over a fast one.");
-  await lead.getByRole("button", { name: "Stop the Lead" }).click();
+  await lead.getByRole("button", { name: "Stop" }).click();
   await expect(lead).toContainText("Stopped");
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/projects/prj-orchard/lead/stop", body: { generation: 4 } });
 });

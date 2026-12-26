@@ -316,7 +316,8 @@ function Decide({ list, project, accounts, starter, unread, change }: {
           </div>
         );
       })}
-      {used.length > 0 && <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
+      {used.length === 0 ? <p>Nothing starts. Each task asks you first.</p>
+        : <p className="text-sm text-muted-foreground">If a phase fails, only that phase asks you again; later ones still start by themselves. For a task it all ends if its design, its flag, what it waits for or the account changes.</p>}
       {approved.some(({ untouched }) => untouched) && (
         <div id="untouched" className="grid gap-1">
           {approved.map(({ key, title, untouched }) => untouched && <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched)} /></p>)}
@@ -324,7 +325,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
       )}
       <div className="flex flex-wrap items-start justify-end gap-2">
         <Decline list={list} draft={choosing.draft} change={declining} off={change.busy && "Off while the list is being accepted."} />
-        <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being dismissed." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
+        <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
           void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
             proposal: was.list.number, ...was.from, flags: was.flags,
             starts: lines.flatMap(({ line, accountId }) => {
@@ -342,7 +343,7 @@ function Decline({ list, draft, change, off }: { list: Proposal; draft: string; 
   return (
     <Act change={change} shown={shown} off={off} onAct={(was) =>
       void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
-        say: "Dismissed. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
-      })}>Dismiss</Act>
+        say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
+      })}>Decline</Act>
   );
 }

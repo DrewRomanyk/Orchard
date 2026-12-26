@@ -30,7 +30,7 @@ test("all work lists every task by what it is at, and says what each one needs o
   await expect(rows(page)).toHaveCount(10);
   await expect(row(page, "Keep unfinished edits")).toContainText("Question: How long should set-aside edits be kept?");
   await expect(row(page, "Refuse late saves")).toContainText("Result: Late saves are refused");
-  await expect(row(page, "Write the first-run guide")).toContainText("Design: Read it and approve it");
+  await expect(row(page, "Write the first-run guide")).toContainText("Design to approve");
   await expect(row(page, "Say when a council is worth it")).toContainText("Engineering pack");
   // The Lead looks at that one, so it needs nothing from the owner.
   await expect(group(page, "Being worked on")).toContainText("The Lead looks at its question");
@@ -65,7 +65,7 @@ test("a list of new tasks stands with what needs the owner, on the page of its p
   world.proposals.push({ ...newTasks(world.projects[0]!, world.packs[0]!), projectId: "prj-pack" });
   await orchard.open("projects/prj-pack");
   await expect(group(page, "Needs you").getByRole("listitem")).toHaveCount(2);
-  await group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" }).click();
+  await group(page, "Needs you").getByRole("link", { name: "3 new tasks" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/new tasks/i);
 });
 
@@ -73,7 +73,7 @@ test("what needs the owner and is no task stands above every view, and a filter 
   const { world } = orchard.mock;
   world.proposals.push({ ...newTasks(world.projects[0]!, world.packs[0]!), projectId: "prj-orchard" });
   await orchard.open("projects/prj-orchard");
-  await expect(group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" })).toBeVisible();
+  await expect(group(page, "Needs you").getByRole("link", { name: "3 new tasks" })).toBeVisible();
   const hidden = page.getByRole("link", { name: /more needs? you$/ });
   for (const view of ["Board", "Dependencies"]) {
     await page.getByRole("radio", { name: view }).check();
@@ -88,13 +88,13 @@ test("what needs the owner and is no task stands above every view, and a filter 
   await narrow(page, /^Nothing is lost when a worker stops/);
   await expect(group(page, "Also needs you")).toHaveCount(0);
   await page.getByRole("radio", { name: "List" }).check();
-  await expect(group(page, "Needs you").getByRole("link", { name: /the Lead/ })).toHaveCount(0);
+  await expect(group(page, "Needs you").getByRole("link", { name: "3 new tasks" })).toHaveCount(0);
   await expect(hidden).toHaveText(`${all - (await needing(page))} more need you`);
   await hidden.click();
   await expect(group(page, "Needs you").getByRole("listitem")).toHaveCount(all);
   // They belong to no initiative.
   await narrow(page, "Without an initiative");
-  await expect(group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" })).toBeVisible();
+  await expect(group(page, "Needs you").getByRole("link", { name: "3 new tasks" })).toBeVisible();
 });
 
 test("each place keeps the view that the owner chose there", async ({ page, orchard }) => {

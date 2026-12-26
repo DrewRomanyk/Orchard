@@ -6,7 +6,7 @@ const PATH = "/api/projects/prj-orchard/proposals";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
 const line = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const decide = (page: Page) => page.getByRole("region", { name: "What happens if you accept" });
-const accept = (page: Page) => decide(page).getByRole("button", { name: "Accept all 3 tasks" });
+const accept = (page: Page) => decide(page).getByRole("button", { name: "Accept all 3" });
 const changed = (page: Page) => page.getByRole("group", { name: "What changed" });
 const lists = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.startsWith(PATH));
 
@@ -25,7 +25,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").last();
     await expect(row).toContainText("“Write a month as CSV”“Name the kept edits in the export”“Export button”High priority");
     await audit(page);
-    await row.getByRole("link", { name: "New tasks: New tasks from the Lead" }).click();
+    await row.getByRole("link", { name: "Lead: 3 new tasks" }).click();
     await expect(title(page)).toHaveText("3 new tasks from the Lead");
     await expect(title(page)).toBeFocused();
     await expect(page.getByRole("group", { name: "The Lead, with Codex" })).toContainText("take a month of work out of Orchard");
@@ -44,7 +44,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(kept).toContainText("It asks you before each start.");
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
     await expect(button).toContainText("Build waits until “Write a month as CSV” is merged. Why: “It calls the code that writes the file.” It is in this list too.");
-    await expect(button.getByRole("link", { name: "Open that task" })).toHaveAttribute("href", "#/tasks/t-late");
+    await expect(button.getByRole("link", { name: "Open task" })).toHaveAttribute("href", "#/tasks/t-late");
     await expect(button).toContainText("High priority");
     await expect(format).not.toContainText("priority");
     await expect(button).toContainText("Nothing of it starts before you approve its design.");
@@ -196,7 +196,7 @@ test("only one of the two taps is possible at a time, and the focus stays when a
   const { mock } = orchard;
   const list = mock.proposes();
   await orchard.open(AT);
-  const decline = decide(page).getByRole("button", { name: "Decline the list" });
+  const decline = decide(page).getByRole("button", { name: "Decline" });
   mock.slow = 1000;
   await accept(page).click();
   await expect(decline).toHaveAccessibleDescription("Off while the list is being accepted.");
@@ -228,7 +228,7 @@ test("a newer list is never accepted by a tap that was meant for the older one",
   mock.proposes({ tasks: list.tasks.map((one) => (one.key === "format" ? { ...one, outcome: "A month and a week." } : one)) });
   await expect(changed(page).first()).toContainText("the list, because the Lead sent a new one");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
-  await expect(decide(page).getByRole("button", { name: "Decline the list" })).toHaveAccessibleDescription("Off until you have read what changed.");
+  await expect(decide(page).getByRole("button", { name: "Decline" })).toHaveAccessibleDescription("Off until you have read what changed.");
   // What they chose for the old list says nothing about this one.
   await expect(line(page, "Write a month as CSV")).toContainText("start by themselves with Codex, on your ChatGPT plan");
   await expect(line(page, "Write a month as CSV")).toContainText("A month and a week.");
@@ -250,7 +250,7 @@ test("a tap rests on the flag and the branch that are on screen", async ({ page,
   await expect(changed(page)).toContainText("the base branch of the project, from next to main and the flag of a task that this list waits for");
   await expect(line(page, "Export button")).not.toContainText("Its flag is");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
-  await decide(page).getByRole("button", { name: "Accept this task" }).click();
+  await decide(page).getByRole("button", { name: "Accept" }).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(lists(orchard).map(({ body }) => [body["base"], body["flags"]])).toEqual([["main", [{ taskId: "t-late" }]]]);
 });
@@ -286,10 +286,10 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   const { mock } = orchard;
   mock.proposes();
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("main").getByRole("link", { name: "New tasks from the Lead" }).click();
+  await page.getByRole("main").getByRole("link", { name: "3 new tasks" }).click();
   const before = mock.world.tasks.length;
   mock.loseAnswers = true;
-  await decide(page).getByRole("button", { name: "Decline the list" }).click();
+  await decide(page).getByRole("button", { name: "Decline" }).click();
   await expect(page.getByText(/it is not known whether this happened/).first()).toBeVisible();
   mock.loseAnswers = false;
   await expect(page.getByText("Declined", { exact: true })).toBeVisible();
@@ -311,7 +311,7 @@ test("a long design is shown as a whole before it can be approved, and names sta
   });
   await orchard.open(AT);
   await expect(title(page)).toHaveText("1 new task from the Lead");
-  const button = decide(page).getByRole("button", { name: "Accept this task" });
+  const button = decide(page).getByRole("button", { name: "Accept" });
   await expect(button).toHaveAccessibleDescription(/^First show the whole design of “Rind/);
   await expect(page.getByText("The very end.")).toHaveCount(0);
   await page.getByRole("button", { name: "Show all of it" }).click();

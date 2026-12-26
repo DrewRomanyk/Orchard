@@ -56,8 +56,8 @@ export function Decline({ task, wish }: { task: Task; wish: string }) {
   const change = useChange();
   const shown = useShown({ wish }, { wish: "what was asked for" });
   return <Act change={change} shown={shown} onAct={(was) => void change.send<Task, DeclineWish>(paths.task(task.id) + "/wish/decline", { wish: was.wish }, {
-    say: "Dismissed. Automatic rules will not open it.", shows: paths.read.task(task.id), focus: FOCUS,
-  })}>Dismiss</Act>;
+    say: "Declined. Automatic rules will not open it.", shows: paths.read.task(task.id), focus: FOCUS,
+  })}>Decline</Act>;
 }
 
 /** What the no of the owner still does, and how it ends. */

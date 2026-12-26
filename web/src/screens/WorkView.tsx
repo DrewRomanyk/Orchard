@@ -20,7 +20,7 @@ import { count, phaseWord, priorityWord, withoutOf } from "../ui/words.ts";
 import { cn } from "cn";
 import { Choice } from "./Choices.tsx";
 import { DependsView } from "./Depends.tsx";
-import { COVERS, Long, Now, saysOf } from "./InShort.tsx";
+import { COVERS, Long, News, Now, saysOf } from "./InShort.tsx";
 import { AtNow } from "./OutOfSight.tsx";
 import { Bars } from "./Priority.tsx";
 import { onItsWay } from "./pullRequestView.ts";
@@ -249,6 +249,7 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
   if (group === "needs") {
     if (!needs) return inWords(task, state, about);
     const { kind, about: says, standalone } = saysOf(needs, tasks);
+    if (needs.item?.kind === "news") return <News item={needs.item} kind={kind} />;
     return says ? (standalone ? says : <>{kind}: {says}</>) : kind;
   }
   if (group === "working") {

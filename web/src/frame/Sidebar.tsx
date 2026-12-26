@@ -308,7 +308,7 @@ function ProjectRow({ project, needs, near, current }: { project: Project; needs
   );
 }
 
-/** The tasks of one group. Those that need the owner are always listed. The rest unfold from one "N more" row, with counts by state in its tooltip. */
+/** The tasks of one group. Those that need the owner are always listed. The rest unfold from one "N more" row, with counts by state in its tooltip. A single one stands there itself, in the place that this row would take. */
 function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
   of: string;
   tasks: TaskSummary[];
@@ -328,13 +328,14 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
     );
   };
   const quiet = QUIET.map((state) => ({ state, list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
-  const rest = quiet.flatMap(({ list }) => list);
-  const needs = tasks.filter((task) => !isQuiet(states.get(task.id)!));
+  const all = quiet.flatMap(({ list }) => list);
+  const rest = all.length > 1 ? all : [];
+  const listed = [...tasks.filter((task) => !isQuiet(states.get(task.id)!)), ...(all.length === 1 ? all : [])];
   const expanded = open.has(of);
   const breakdown = quiet.map(({ state, list }) => `${list.length} ${stateWord[state].toLowerCase()}`).join(", ");
   return (
     <>
-      {needs.length > 0 && <ul className="list-none">{needs.map(line)}</ul>}
+      {listed.length > 0 && <ul className="list-none">{listed.map(line)}</ul>}
       {rest.length > 0 && expanded && <ul aria-label="More tasks" className="list-none">{rest.map(line)}</ul>}
       {rest.length > 0 && (
         <button type="button" data-fold={of} aria-expanded={expanded} title={breakdown}

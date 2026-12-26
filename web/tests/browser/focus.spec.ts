@@ -326,13 +326,13 @@ test("a question whose button is gone gives its focus to the title", async ({ pa
   const { artifacts } = orchard.mock;
   artifacts.fill();
   await orchard.open("tasks/t-pays?artifact=art-pull");
-  const button = page.getByRole("button", { name: "Open it outside" });
+  const button = page.getByRole("button", { name: "Open outside" });
   await button.click();
   await expect(page.getByRole("dialog")).toBeVisible();
   const pull = artifacts.all.get("art-pull")!;
   delete pull.link;
   artifacts.changed(pull);
-  await expect(page.locator("button[aria-label='Open it outside']")).toHaveCount(0);
+  await expect(page.locator("button[aria-label='Open outside']")).toHaveCount(0);
   await closeSearch(page);
   await expect(title(page)).toBeFocused();
 });

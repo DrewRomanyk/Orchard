@@ -5,7 +5,7 @@ const PULL = "tasks/t-pays?artifact=art-pull";
 const question = (page: Page) => page.getByRole("dialog");
 const merge = (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Merge with the bot", exact: true }) });
 const happened = (page: Page) => page.locator("details", { has: page.locator("#happened") });
-const openActions = (page: Page) => page.getByText(/^All actions & permissions/).click();
+const openActions = (page: Page) => page.getByText(/^All actions and permissions/).click();
 const openHappened = (page: Page) => page.locator("#happened").click();
 
 /** A made-up company merges by a comment, and a check of its own tells how it went. */

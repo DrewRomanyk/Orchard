@@ -20,7 +20,7 @@ import { count, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { Ask } from "./Ask.tsx";
 import { approved, BRANCHES_CHANGED, designChanged, worker, workerChanged } from "./facts.ts";
-import { COVERS, Long, Now, saysOf } from "./InShort.tsx";
+import { COVERS, Long, Now, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
@@ -265,7 +265,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
 }
 
 function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {
-  const found = useRead(paths.read.proposals(projectId)).value?.find((one) => one.state === "open" && one.message?.n === message);
+  const found = useList(projectId, message);
   const change = useChange();
   const shown = useShown(found && project && { list: { number: found.number, tasks: found.tasks }, from: { base: found.base, startsFrom: project.startsFrom }, flags: found.flags }, {
     list: "the list", from: BRANCHES_CHANGED, flags: "the flag of a task that this list waits for",
