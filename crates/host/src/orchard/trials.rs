@@ -113,6 +113,14 @@ impl Orchard {
         Ok(())
     }
 
+    /// The owner removes the project.
+    pub(super) fn stop_trials(&self, project: &str) {
+        let trials = lock(&self.trials.0);
+        for one in trials.get(project).into_iter().flatten() {
+            one.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
     async fn run_trial(
         &self,
         project: &str,

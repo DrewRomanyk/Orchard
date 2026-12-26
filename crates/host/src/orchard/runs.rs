@@ -114,6 +114,7 @@ pub enum Why {
     LeadChanged,
     Dropped,
     Paused,
+    Removed,
     /// To the plugin or to its account.
     YesTakenBack,
     TooLate,
@@ -133,6 +134,7 @@ impl Why {
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
+            Self::Removed => "Stopped because you removed its project from the list.",
             // The plugin may not answer, so this must not say that the agent has stopped.
             Self::YesTakenBack => {
                 "Orchard ends this run, because you took back your yes to its account."

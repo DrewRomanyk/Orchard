@@ -17,8 +17,8 @@ use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,
     LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver, Refusal as No,
-    Running, Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped,
-    TaskView, Undoes, Word,
+    Running, Says, SeenRemoving, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown,
+    Tap, Tapped, TaskView, Undoes, Word,
 };
 
 use super::{
@@ -86,6 +86,14 @@ pub(super) fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
 
 pub fn outdated(what: &str) -> Refusal {
     Refusal::new(Problem::Outdated, format!("{what} Look at it again."))
+}
+
+/// The owner removed this project from the list, so nothing in it can be read or changed.
+pub(super) fn removed(project: &str) -> Refusal {
+    Refusal {
+        removed_project: Some(project.into()),
+        ..refused(No::ProjectRemoved)
+    }
 }
 
 /// One request ID stands for one tap.
@@ -191,6 +199,17 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "This task was dropped. Take it up again first.",
         ),
+        No::ProjectRemoved => (
+            Problem::Blocked,
+            "You removed this project from the list. Bring it back first.",
+        ),
+        No::HalfSent(title) => {
+            let words = format!(
+                "The pull request of “{title}” did not get to its end. Finish it or leave it as it \
+                 is, on the page of that task. Then you can remove the project."
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
         No::HasStarted(phase) => {
             let words = format!("{phase} has already started. Stop it there.");
             return Refusal::new(Problem::Blocked, words);
@@ -488,6 +507,8 @@ impl Orchard {
         let view = self.task_view(&self.task_of(phase).await?).await?;
         let position = view.phases.iter().position(|p| p.id == phase);
         let position = position.ok_or_else(|| nothing_here("phase"))?;
+        // Says so if the owner removed it.
+        self.project_view(&view.summary.project).await?;
         Ok((view, position))
     }
 
@@ -554,6 +575,17 @@ impl Orchard {
 
     /// Two projects on one branch would take each other's work for their own.
     async fn not_connected_yet(&self, git: &str, base: &str) -> Reply<()> {
+        let gone = self.store.removed_projects(SPACE).await?;
+        if let Some(gone) = gone.iter().find(|p| p.git == git && p.base == base) {
+            let why = format!(
+                "You removed the project {}, which uses this branch of it. Bring it back instead.",
+                gone.name
+            );
+            return Err(Refusal {
+                removed_project: Some(gone.id.clone()),
+                ..Refusal::new(Problem::Invalid, why)
+            });
+        }
         let known = self.store.projects(SPACE).await?;
         match known.iter().find(|p| p.git == git && p.base == base) {
             None => Ok(()),
@@ -839,6 +871,18 @@ impl OwnerDesk for Orchard {
         Ok(show::pausing(&view.pause, running, starts, &tasks))
     }
 
+    async fn removing(&self, project: &str) -> Reply<Removing> {
+        self.project_view(project).await?;
+        let now = self.store.removing(SPACE, project).await?;
+        let tasks = self.store.task_lines(SPACE, Some(project)).await?;
+        Ok(show::removing(now, &tasks))
+    }
+
+    async fn removed_projects(&self) -> Reply<Vec<RemovedProject>> {
+        let removed = self.store.removed_projects(SPACE).await?;
+        Ok(removed.into_iter().map(show::removed_project).collect())
+    }
+
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
         self.project_view(project).await?;
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
@@ -846,7 +890,8 @@ impl OwnerDesk for Orchard {
     }
 
     async fn tasks(&self) -> Reply<Vec<TaskSummary>> {
-        let tasks = self.store.task_lines(SPACE, None).await?;
+        let mut tasks = self.store.task_lines(SPACE, None).await?;
+        tasks.retain(|task| !task.removed);
         Ok(self.summaries(&tasks))
     }
 
@@ -861,9 +906,9 @@ impl OwnerDesk for Orchard {
 
     async fn initiative(&self, initiative: &str) -> Reply<Initiative> {
         let found = self.store.initiative(SPACE, initiative).await?;
-        Ok(show::initiative(
-            &found.ok_or_else(|| nothing_here("initiative"))?,
-        ))
+        let found = found.ok_or_else(|| nothing_here("initiative"))?;
+        self.project_view(&found.project).await?;
+        Ok(show::initiative(&found))
     }
 
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
@@ -1292,6 +1337,65 @@ impl OwnerDesk for Orchard {
         self.full_project(project).await
     }
 
+    async fn remove_project(
+        &self,
+        owner: &str,
+        project: &str,
+        remove: RemoveProject,
+    ) -> Reply<Vec<RemovedProject>> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &remove.request_id);
+        let stops = remove.stops.into_iter();
+        let stops: Vec<_> = stops.map(|one| (one.phase_id, one.generation)).collect();
+        let requests = remove.pull_requests.into_iter();
+        let requests: Vec<_> = requests.map(|one| (one.task_id, one.number)).collect();
+        let seen = SeenRemoving {
+            newest: remove.newest,
+            stops: &stops,
+            open_tasks: remove.open_tasks,
+            pull_requests: &requests,
+            waited_for_by: &remove.waited_for_by,
+        };
+        let done = match self.store.remove_project(tap, project, seen).await? {
+            Tapped::Refused(No::Outdated) => {
+                return Err(outdated("Something in this project changed meanwhile."));
+            }
+            done => did(done)?,
+        };
+        self.end_cut_off(done, "removal recorded", Why::Removed)
+            .await?;
+        // A check notices it by itself, and starts over when the project is back.
+        self.stop_trials(project);
+        self.stop_preview_of(project);
+        self.changed();
+        self.removed_projects().await
+    }
+
+    async fn bring_project_back(
+        &self,
+        owner: &str,
+        project: &str,
+        back: BringProjectBack,
+    ) -> Reply<Project> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &back.request_id);
+        let done = self.store.bring_project_back(tap, project, back.pause);
+        match done.await? {
+            Tapped::Refused(No::Outdated) => {
+                return Err(outdated(
+                    "This project is back, or was removed again since.",
+                ));
+            }
+            done => did(done)?,
+        };
+        self.forget_head(project);
+        self.changed();
+        self.check(project);
+        let id = project.to_owned();
+        self.spawn(|orchard| async move { orchard.give_accepted(&id).await });
+        self.full_project(project).await
+    }
+
     async fn choose_task(&self, owner: &str, task: &str, choose: InPause) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &choose.request_id);
@@ -1345,6 +1449,8 @@ impl OwnerDesk for Orchard {
 
     async fn try_check(&self, _: &str, project: &str, body: TryCheck) -> Reply<Vec<Trial>> {
         check_new("A trial", std::slice::from_ref(&body.check))?;
+        // Nobody removes the project in between.
+        let _turn = self.owner_turn.lock().await;
         self.project_view(project).await?;
         self.begin_trial(project, body)?;
         Ok(self.trials_of(project))
@@ -1356,7 +1462,10 @@ impl OwnerDesk for Orchard {
     }
 
     async fn previews(&self) -> Reply<Vec<Preview>> {
-        Ok(self.all_previews())
+        let removed = self.store.removed_projects(SPACE).await?;
+        let mut all = self.all_previews();
+        all.retain(|one| removed.iter().all(|gone| gone.id != one.project_id));
+        Ok(all)
     }
 
     async fn start_preview(

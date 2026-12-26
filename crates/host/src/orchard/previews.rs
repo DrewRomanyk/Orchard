@@ -89,6 +89,16 @@ enum Look {
 }
 
 impl Orchard {
+    /// The owner removes its project.
+    pub(super) fn stop_preview_of(&self, project: &str) {
+        let of = |one: &Preview| (one.project_id == project).then(|| one.id.clone());
+        let id = lock(&self.previews.0)
+            .as_ref()
+            .and_then(|one| of(&one.preview));
+        // Another one that began meanwhile is not of this project, because nothing in it starts.
+        let _ = id.map(|id| self.end_preview(&id));
+    }
+
     pub(super) fn all_previews(&self) -> Vec<Preview> {
         let one = lock(&self.previews.0);
         one.iter().map(|one| one.preview.clone()).collect()
@@ -98,6 +108,7 @@ impl Orchard {
     pub(super) async fn begin_preview(&self, phase: &str, start: StartPreview) -> Reply<()> {
         // Nobody decides the result or changes the command between the look and the start.
         let _turn = self.owner_turn.lock().await;
+        let (view, position) = self.phase_in_task(phase).await?;
         let id = start.request_id.as_str().to_owned();
         let shown = lock(&self.previews.0)
             .as_ref()
@@ -117,7 +128,6 @@ impl Orchard {
         if shown.map(|one| one.id) != start.newest {
             return Err(outdated("Another result was tried since."));
         }
-        let (view, position) = self.phase_in_task(phase).await?;
         if view.review.is_some() {
             let why = "This is a review of what somebody else wrote. Orchard does not start their \
                        program.";

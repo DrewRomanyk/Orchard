@@ -978,6 +978,8 @@ const STILL: &[(&str, &str)] = &[
     ("set_how_to_try", "about a project"),
     ("set_lead", "about a project"),
     ("pause", "about a project"),
+    ("remove_project", "about a project"),
+    ("bring_project_back", "about a project"),
     ("go_on", "about a project"),
     ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),

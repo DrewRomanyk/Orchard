@@ -251,6 +251,11 @@ impl Orchard {
             },
             Err(refusal) => (CheckState::Unknown, refusal.message),
         };
+        // It stays the next one, and starts over once the project is back.
+        let was_cut_off = state == CheckState::Cancelled && !by_owner;
+        if was_cut_off && self.store.is_removed(SPACE, &project.id).await? {
+            return Ok(false);
+        }
         fault::point("check ended");
         self.store.end_check(on, attempt, state, &output).await?;
         Ok(true)

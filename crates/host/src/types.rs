@@ -298,6 +298,39 @@ sent! {
         starts: Vec<StartsThen>,
     }
 
+    /// What removing the project from the list would be about now. All of it goes back with the tap.
+    struct Removing {
+        /// The newest pause, also one that ended, or 0.
+        newest: i64,
+        /// Every worker in the project, the Lead last. The tap stops them.
+        running: Vec<RunsNow>,
+        open_tasks: i64,
+        /// The pull requests that stay open where they are.
+        pull_requests: Vec<OpenRequest>,
+        /// The tasks of other projects that wait for one in this project.
+        waited_for_by: Vec<TaskTitle>,
+        /// The tasks with a pull request that did not get to its end. The project cannot be removed
+        /// before the owner finishes or leaves each of them.
+        half_sent: Vec<TaskTitle>,
+    }
+
+    struct OpenRequest { task_id: Id, title: String, number: i64, url: String, }
+
+    struct TaskTitle { task_id: Id, title: String, }
+
+    /// It is in no list any more, and nothing of it was deleted.
+    struct RemovedProject {
+        id: Id,
+        name: String,
+        repo: String,
+        base: String,
+        open_tasks: i64,
+        /// The pause that began with the removal. It goes on when the project is back.
+        pause: i64,
+        at: String,
+        by: String,
+    }
+
     struct RunsNow {
         phase_id: Id,
         generation: i64,
@@ -2094,7 +2127,13 @@ sent! {
     struct StaysThere { title: String, text: String, }
 
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
-    struct Refusal { error: Problem, message: String, }
+    struct Refusal {
+        error: Problem,
+        message: String,
+        ;
+        /// It is in the way that the owner removed this project from the list. It can be brought back.
+        removed_project: Id,
+    }
 
     #[derive(Default)]
     struct Changed {
@@ -2585,6 +2624,25 @@ received! {
         newest: i64,
         /// The workers on screen, to stop all of them now. Absent lets them finish.
         stops: Option<Vec<SeenWorker>>,
+    }
+
+    /// Removes the project from the list, with all of `Removing` as it was on screen. Its workers
+    /// stop, and it is paused when it comes back.
+    struct RemoveProject {
+        request_id: RequestId,
+        newest: i64,
+        stops: Vec<SeenWorker>,
+        open_tasks: i64,
+        pull_requests: Vec<SeenPullRequest>,
+        waited_for_by: Vec<Id>,
+    }
+
+    struct SeenPullRequest { task_id: Id, number: i64, }
+
+    struct BringProjectBack {
+        request_id: RequestId,
+        /// `RemovedProject.pause` on screen.
+        pause: i64,
     }
 
     /// The project goes on, and with it what starts by itself.

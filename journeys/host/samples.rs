@@ -689,6 +689,39 @@ pub fn pausing() -> Pausing {
     }
 }
 
+pub fn removing() -> Removing {
+    let other = |id: &str, title: &str| TaskTitle {
+        task_id: s(id),
+        title: s(title),
+    };
+    Removing {
+        newest: 2,
+        running: pausing().running,
+        open_tasks: 3,
+        pull_requests: vec![OpenRequest {
+            task_id: s("t-1"),
+            title: s("Quiet hours"),
+            number: 12,
+            url: s("https://github.com/tide/timer/pull/12"),
+        }],
+        waited_for_by: vec![other("t-7", "Alarms on the watch")],
+        half_sent: vec![other("t-2", "Bells")],
+    }
+}
+
+pub fn removed_project() -> RemovedProject {
+    RemovedProject {
+        id: s("tide"),
+        name: s("Tide"),
+        repo: s("/code/tide"),
+        base: s("main"),
+        open_tasks: 3,
+        pause: 4,
+        at: s(AT),
+        by: s("Drew"),
+    }
+}
+
 pub fn accept_by(who: AcceptWho) -> AcceptBy {
     AcceptBy {
         phase: s("Review"),
@@ -1647,6 +1680,13 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "PauseProject",
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
         ),
+        (
+            "RemoveProject",
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}], "openTasks": 2,
+            "pullRequests": [{"taskId": "t", "number": 12}], "waitedForBy": ["t-7"]}),
+        ),
+        ("SeenPullRequest", json!({"taskId": "t", "number": 12})),
+        ("BringProjectBack", json!({"requestId": "1", "pause": 1})),
         (
             "GoOn",
             json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),

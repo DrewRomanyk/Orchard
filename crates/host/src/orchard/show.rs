@@ -1395,6 +1395,38 @@ pub fn at_work(
     running.collect()
 }
 
+/// `tasks` are all of the project.
+pub fn removing(now: store::Removing, tasks: &[store::TaskLine]) -> Removing {
+    let title = |(task_id, title)| TaskTitle { task_id, title };
+    let requests = now.pull_requests.into_iter().map(|one| OpenRequest {
+        url: super::reviews::link(&one.host, &one.repository, &one.number.to_string()),
+        task_id: one.task,
+        title: one.title,
+        number: one.number,
+    });
+    Removing {
+        newest: now.newest,
+        running: at_work(now.running, tasks, &[]),
+        open_tasks: now.open_tasks,
+        pull_requests: requests.collect(),
+        waited_for_by: now.waited_for_by.into_iter().map(title).collect(),
+        half_sent: now.half_sent.into_iter().map(title).collect(),
+    }
+}
+
+pub fn removed_project(one: store::RemovedProject) -> RemovedProject {
+    RemovedProject {
+        id: one.id,
+        name: one.name,
+        repo: one.repo,
+        base: one.base,
+        open_tasks: one.open_tasks,
+        pause: one.pause,
+        at: moment(one.at),
+        by: one.by,
+    }
+}
+
 /// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
 pub fn pausing(
     pause: &store::PauseView,

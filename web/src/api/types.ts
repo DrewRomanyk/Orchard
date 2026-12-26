@@ -37,6 +37,10 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
  * POST   /api/projects/:id/pause PauseProject → Project  From then on only the owner's taps start anything in it
  * POST   /api/projects/:id/go-on GoOn → Project  Starts what was approved to start by itself and is ready
+ * GET    /api/projects/:id/remove          Removing    What removing it from the list would be about now
+ * POST   /api/projects/:id/remove RemoveProject → RemovedProject[]  Deletes nothing. It takes no tap until it is back
+ * POST   /api/projects/:id/bring-back BringProjectBack → Project  It comes back paused
+ * GET    /api/removed-projects             RemovedProject[]  The newest first
  * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
  * POST   /api/tasks/:id/hold     InPause → Task  Takes that back. What runs goes on
  * POST   /api/projects/:id/how-to-try SetHowToTry → Project  Starts nothing
