@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sidebar } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
@@ -21,7 +22,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.getByText("If a check wants to download something").click();
   await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
   await page.goBack();
-  await page.getByRole("button", { name: "New", exact: true }).click();
+  await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "Task" }).click();
   await page.getByRole("link", { name: "Write it myself" }).click();
 

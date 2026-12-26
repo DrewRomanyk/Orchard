@@ -6,7 +6,7 @@ import { expect, test } from "./orchard.ts";
 
 // A project against the real Host, from its folder to its end: chosen, archived, brought back, and deleted.
 
-test("a repository is chosen from its folder and brings its checks, comes back from the archive, and is deleted without its folder", async ({ page, orchard }) => {
+test("a repository is chosen from its folder and brings its checks, comes back from the archive, and is deleted without its folder", async ({ page, orchard, wrong }) => {
   writeFileSync(join(orchard.repo, "Cargo.toml"), "[package]\n");
   mkdirSync(join(orchard.dir, "notes"));
   await orchard.open("projects/new");
@@ -17,7 +17,7 @@ test("a repository is chosen from its folder and brings its checks, comes back f
   await expect(folders.getByRole("button", { name: "notes" })).toBeVisible();
   await folders.getByRole("button", { name: /^repo/ }).click();
   await expect(page.getByLabel("Repository folder")).toHaveValue(orchard.repo);
-  await expect(page.getByLabel("Command of check 1")).toHaveValue("cargo test");
+  await expect(page.getByRole("region", { name: "Checks" })).toContainText("cargo test");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByRole("button", { name: "Add project" }).click();
@@ -46,5 +46,7 @@ test("a repository is chosen from its folder and brings its checks, comes back f
   // Its folder can be added again, as if it had never been there.
   await page.goto(`${orchard.url}#/projects/new`);
   await page.getByLabel("Repository folder").fill(orchard.repo);
-  await expect(page.getByRole("button", { name: "Add project" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "false");
+  // The folder around it is no repository, which the page asked while it was in the field.
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/repository\?/.test(what)));
 });

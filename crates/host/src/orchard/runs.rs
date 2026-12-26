@@ -474,6 +474,11 @@ impl Live {
         lock(&self.0).contains_key(&key(worker))
     }
 
+    /// The phases with a run that is not over, also one whose folders are still put in order.
+    pub fn phases(&self) -> Vec<String> {
+        self.all().into_iter().map(|worker| worker.phase).collect()
+    }
+
     fn all(&self) -> Vec<Worker> {
         let live = lock(&self.0);
         let workers = live.keys().map(|(phase, generation)| Worker {

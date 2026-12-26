@@ -1,3 +1,4 @@
+import { sidebar } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("a new task is a prompt: the project's first Lead, its list for that message, and the owner's yes", async ({ page, orchard }) => {
@@ -8,7 +9,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Bells");
 
-  await page.getByRole("button", { name: "New", exact: true }).click();
+  await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "Task" }).click();
   const wish = page.getByLabel("What should be done?");
   await wish.fill("Make the export fast again.");

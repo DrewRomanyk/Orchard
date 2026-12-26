@@ -726,7 +726,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     done(note.await?);
     let own = desk.project.clone();
     let delete = async |store: &Store, pause: i64, name: &str| {
-        let delete = store.delete_project(tap(), &own, pause, name);
+        let delete = store.delete_project(tap(), &own, pause, name, &[]);
         delete.await
     };
 
@@ -807,5 +807,103 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
             .fetch_all(&desk.raw)
             .await?;
     assert_eq!(broken, []);
+    Ok(())
+}
+
+/// What another project has stays there: an artifact of both with what was done to it, or a rule would
+/// do it once more, and a review that follows one from here.
+#[tokio::test]
+async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let own = desk.ready("Own").await?;
+    let shared = outside::letter("shared", &own);
+    let ids = outside::link(&desk.store, "home", shared).await?;
+    let project = desk.elsewhere().await?;
+    desk.in_project(&project, async |desk| {
+        let task = desk.ready("There").await?;
+        for (reviewed, follows) in [(&task, None), (&own, Some(&task))] {
+            sqlx::query(
+                "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose,follows)
+                VALUES ('home',?,'github.com','tide/timer','1','v','b',1,'place',?)",
+            )
+            .bind(reviewed)
+            .bind(follows)
+            .execute(&desk.raw)
+            .await?;
+        }
+        outside::link(&desk.store, "home", outside::letter("shared", &task)).await?;
+        outside::link(&desk.store, "home", outside::letter("only there", &task)).await?;
+        sqlx::query(
+            "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at)
+            VALUES ('home','act',?,'send','{}','1','d','{}','declined','rule',?,1)",
+        )
+        .bind(&ids.artifact)
+        .bind(&task)
+        .execute(&desk.raw)
+        .await?;
+        desk.archive().await?;
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    let shown = desk.store.archived_projects("home").await?.remove(0);
+    let delete = async |ending: &[String]| {
+        let delete = (desk.store).delete_project(tap(), &project, shown.pause, &shown.name, ending);
+        delete.await
+    };
+    // Something of it still goes on: an action outside, or a run whose folders are put in order.
+    let act = async |state: &str| {
+        let set = "UPDATE artifact_actions SET state=?,operation='o',decided_by='drew'";
+        sqlx::query(set).bind(state).execute(&desk.raw).await
+    };
+    let still = Tapped::Refused(Refusal::StillRuns);
+    act("running").await?;
+    assert_eq!(delete(&[]).await?, still);
+    act("did").await?;
+    assert_eq!(delete(std::slice::from_ref(&phase)).await?, still);
+    done(delete(&[]).await?);
+    let left: Vec<String> = sqlx::query_scalar("SELECT theirs FROM artifacts")
+        .fetch_all(&desk.raw)
+        .await?;
+    assert_eq!(left, ["shared"]);
+    let act: Option<String> =
+        sqlx::query_scalar("SELECT task FROM artifact_actions WHERE id='act'")
+            .fetch_one(&desk.raw)
+            .await?;
+    assert_eq!(act, None);
+    let review: Vec<(String, Option<String>)> = sqlx::query_as("SELECT task, follows FROM reviews")
+        .fetch_all(&desk.raw)
+        .await?;
+    assert_eq!(review, [(own, None)]);
+    whole(&desk.file).await?;
+    Ok(())
+}
+
+/// It is one change, so a Host that dies in the middle of it left either all or nothing.
+#[tokio::test]
+async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.accept(&task, 0).await?;
+    desk.archive().await?;
+    let shown = desk.store.archived_projects("home").await?.remove(0);
+    let project = desk.project.clone();
+    for cuts in 0.. {
+        let delete = desk
+            .store
+            .delete_project(tap(), &project, shown.pause, &shown.name, &[]);
+        let _ = cut_short(cuts, delete).await;
+        let next = Store::open(&desk.file).await?;
+        std::mem::replace(&mut desk.store, next).close().await;
+        let there = desk.lists().await? == (0, 1);
+        assert_eq!(desk.store.deletions("home").await?.is_empty(), there);
+        let tasks: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks")
+            .fetch_one(&desk.raw)
+            .await?;
+        assert_eq!(tasks, i64::from(there), "after {cuts}");
+        if !there {
+            assert!(cuts > 0);
+            break;
+        }
+    }
     Ok(())
 }

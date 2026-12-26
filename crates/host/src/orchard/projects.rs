@@ -219,6 +219,9 @@ impl Orchard {
         let removed = async {
             for (project, runs) in self.store.deletions(SPACE).await? {
                 let folders = self.places.of_project(&project, &runs);
+                let mut open = self.copies.lock().await;
+                folders.iter().for_each(|folder| drop(open.remove(folder)));
+                drop(open);
                 let gone = blocking(move || {
                     folders
                         .iter()

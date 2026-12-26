@@ -224,7 +224,8 @@ impl Store {
         archived.collect()
     }
 
-    /// Delete everything that Orchard knows of an archived project. `name` is what the owner typed.
+    /// Delete everything that Orchard knows of an archived project. `name` is what the owner typed,
+    /// and the Host still puts the folders of a run in order for each phase of `ending`.
     /// Afterwards the Host removes the folders in [`Store::deletions`], also after a crash.
     pub async fn delete_project(
         &self,
@@ -232,6 +233,7 @@ impl Store {
         project: &str,
         pause: i64,
         name: &str,
+        ending: &[String],
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let what = json(&("delete", project, pause));
@@ -264,7 +266,16 @@ impl Store {
         .bind(project)
         .fetch_all(&mut *tx)
         .await?;
-        if runs.iter().any(|(.., still)| *still) {
+        let acts: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM artifact_actions a
+                JOIN tasks t ON t.space=a.space AND t.id=a.task
+                WHERE a.space=? AND t.project=? AND a.state='running')",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_one(&mut *tx)
+        .await?;
+        if acts || (runs.iter()).any(|(phase, _, still)| *still || ending.contains(phase)) {
             return Ok(Refusal::StillRuns.into());
         }
         let board = Board::read(&mut tx, space).await?;
@@ -383,6 +394,25 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .fetch_one(&mut *tx)
     .await?;
 
+    // What another project has stays there without what it says of this one. A rule would do once more
+    // whatever nobody remembers.
+    for statement in [
+        "UPDATE reviews SET follows=NULL WHERE space=?1 AND follows IN (SELECT value FROM json_each(?2))
+            AND task NOT IN (SELECT value FROM json_each(?2))",
+        "UPDATE artifact_actions SET task=NULL WHERE space=?1
+            AND task IN (SELECT value FROM json_each(?2))
+            AND artifact NOT IN (SELECT value FROM json_each(?3))",
+        "UPDATE artifact_actions SET made=NULL WHERE space=?1
+            AND made IN (SELECT value FROM json_each(?3))
+            AND artifact NOT IN (SELECT value FROM json_each(?3))",
+    ] {
+        sqlx::query(statement)
+            .bind(space)
+            .bind(&ids)
+            .bind(&artifacts)
+            .execute(&mut *tx)
+            .await?;
+    }
     for (statement, which) in [
         ("DELETE FROM drafts WHERE space=? AND project IN ", &ids),
         ("DELETE FROM projects WHERE space=? AND id IN ", &ids),

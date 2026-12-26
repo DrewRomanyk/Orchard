@@ -1436,7 +1436,8 @@ impl OwnerDesk for Orchard {
             return Err(refused(No::StillRuns));
         }
         let name = delete.name.trim();
-        let done = (self.store).delete_project(tap, project, delete.pause, name);
+        let ending = self.live.phases();
+        let done = (self.store).delete_project(tap, project, delete.pause, name, &ending);
         match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(
