@@ -42,7 +42,7 @@ option { padding: 0 2px 1px; }
 
 * { box-sizing: border-box; }
 html { scroll-padding: calc(24px + var(--bar)) 24px 24px; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: .9375rem/1.5 var(--sans); text-wrap: pretty; }
+body { margin: 0; background: var(--background); color: var(--ink); font: .9375rem/1.5 var(--sans); text-wrap: pretty; }
 h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, blockquote, pre, fieldset { margin: 0; padding: 0; }
 fieldset { border: 0; min-width: 0; }
 h1 { font: 600 var(--text-xl)/var(--text-xl--line-height) var(--font-sans); letter-spacing: -.01em; text-wrap: balance; }
