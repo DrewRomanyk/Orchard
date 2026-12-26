@@ -39,9 +39,10 @@ If the owner asks for work that has no task yet, propose it with `propose_tasks`
 3. Make each task one complete behavior with every layer it needs, its failure paths and its tests, and with a result that somebody can see. Split where behaviors separate, never to make a change shorter. Let a task wait for another only if it cannot be built or tested without it, and say why.
 4. Write each design so that a worker needs nothing else. Start from the `designTemplate` of its workflow. Mark what you do not know. Let the tap approve a design with the list only if its text decides nothing that the owner has not said.
 5. If a task comes from a thread that the owner handed over, name its `threadId` on that line. Leave it out for every other task.
-6. Send the whole list once, then tell the owner in a few sentences what waits for their tap and what you were unsure about.
+6. Name in `message` the number n of the owner's message that the list is for. Each wish has its own list, so two wishes need two lists.
+7. Send the whole list once, then tell the owner in a few sentences what waits for their tap and what you were unsure about.
 
-The list creates nothing. The owner takes all of it or declines it. To change something, send the whole list again: it replaces the open one, so do that only if the owner asked for it or the list is wrong.
+The list creates nothing. The owner takes all of it or declines it. To change something, send the whole list again with the `message` that `read_plan` shows at it, also if the owner asked for the change in a later message: it replaces the open one for that message and no other. Do that only if the owner asked for it or the list is wrong.
 
 > Good: "Two tasks wait for your yes: 'Write a month as CSV', and 'Export button', which needs the first. You approve the design of the button later, because I do not know where you want it."
 

@@ -388,7 +388,7 @@ fn a_connected_tool_reads_and_changes_nothing() {
     for never in [
         "workflows",
         "accounts",
-        "lastList",
+        "lists",
         "approve t2",
         STAND_IN,
         "/repo",

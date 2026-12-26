@@ -47,6 +47,8 @@ const LEAD_TALK: i64 = 20;
 /// How many tasks of its project a Lead gets at once, those that are open and those that are finished.
 pub(super) const PLAN_OPEN: usize = 100;
 pub(super) const PLAN_FINISHED: usize = 30;
+/// How many lists of new tasks beside those that are open.
+const PLAN_DECIDED: i64 = 10;
 
 /// What a save answers beside what the store knows.
 #[derive(Default, Serialize, Deserialize)]
@@ -802,16 +804,19 @@ impl WorkerDesk for Orchard {
         let initiatives = self.store.initiatives(SPACE).await?;
         let (_, packs) = self.all_packs().await?;
         let accounts = self.store.accounts(SPACE).await?;
-        let last = self.store.newest_proposal(SPACE, project).await?;
+        let lists = self.store.proposals(SPACE, project, PLAN_DECIDED).await?;
         Ok(ProjectPlan {
-            last_list: last.map(|view| SentList {
-                proposal: view.number,
-                state: lists::state(&view),
-                why: view.list.why,
-                titles: (view.list.tasks.into_iter())
-                    .map(|line| line.title)
-                    .collect(),
-            }),
+            lists: (lists.into_iter())
+                .map(|view| SentList {
+                    proposal: view.number,
+                    message: view.message.as_ref().map(|(number, _)| *number),
+                    state: lists::state(&view),
+                    why: view.list.why,
+                    titles: (view.list.tasks.into_iter())
+                        .map(|line| line.title)
+                        .collect(),
+                })
+                .collect(),
             tasks: (open.into_iter())
                 .map(|task| {
                     let flag = flags.remove(&*task.id);
@@ -863,11 +868,21 @@ impl WorkerDesk for Orchard {
         // The list keeps the call itself, so there is nothing to begin.
         let (own, packs) = self.all_packs().await?;
         let workflows = lists::workflows(&list, &own, &packs);
+        let message = list.message;
         let list = lists::list(list, &workflows)?;
-        let proposed = self.store.propose(&lead, call, &list, &workflows).await?;
+        let proposed = (self.store.propose(&lead, call, message, &list, &workflows)).await?;
         let proposal = match proposed {
             store::Proposed::Open(number) => number,
             store::Proposed::Empty => return Err(lists::nothing_kept("This list has no task.")),
+            store::Proposed::ForWhat => {
+                let why = "Say in `message` which message of the owner this list is for, by its n in \
+                           take_messages, so that it takes the place of no other list.";
+                return Err(lists::nothing_kept(why));
+            }
+            store::Proposed::NoSuchMessage(n) => {
+                let why = format!("No message of the owner that you got has the number {n}.");
+                return Err(lists::nothing_kept(&why));
+            }
             store::Proposed::Misfit(why) => {
                 let standing = self.standing(&lead).await?;
                 let tasks = self.store.task_lines(SPACE, None).await?;

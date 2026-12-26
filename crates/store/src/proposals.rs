@@ -174,11 +174,15 @@ pub enum Unfit {
 /// What came of a Lead's list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Proposed {
-    /// Its number. It took the place of an earlier one that was open.
+    /// Its number. It took the place of an earlier one for the same message that was open.
     Open(i64),
     /// It has no tasks, so it takes the place of nothing.
     Empty,
     Misfit(Misfit),
+    /// The run read what the owner wrote, and the list does not say which message it is for.
+    ForWhat,
+    /// The number names no message of the owner that a Lead of this project has read.
+    NoSuchMessage(i64),
     Fenced,
     /// Only a project's Lead proposes.
     WrongRole,
@@ -222,10 +226,22 @@ pub struct StartsOn<'a> {
     pub signed_in: Option<&'a str>,
 }
 
+/// One that the owner can decide about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenList {
+    pub project: String,
+    /// See [`ProposalView::message`], by its number.
+    pub message: Option<i64>,
+    pub number: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalView {
     pub number: i64,
     pub project: String,
+    /// The message of the owner that it is for, by its number and in their words. Only a newer list
+    /// for the same one takes its place.
+    pub message: Option<(i64, String)>,
     /// The account that the Lead ran on, and that run.
     pub account: String,
     pub run: Worker,
@@ -263,13 +279,16 @@ pub struct Decision {
 }
 
 impl Store {
-    /// The Lead proposes a list for its project. It takes the place of an open one. No task exists
-    /// until the owner accepts it. `workflows` has at least each one that the list names. The same
-    /// call again proposes nothing new.
+    /// The Lead proposes a list for its project. It takes the place of the open one for the same
+    /// `message` of the owner, which can be from before this run. A run that read what the owner
+    /// wrote has to name one, or a second wish could erase the first. No task exists until the owner
+    /// accepts it. `workflows` has at least each one that the list names. The same call again
+    /// proposes nothing new.
     pub async fn propose(
         &self,
         lead: &Worker,
         call: &str,
+        message: Option<i64>,
         list: &List,
         workflows: &BTreeMap<String, Workflow>,
     ) -> Result<Proposed> {
@@ -309,6 +328,24 @@ impl Store {
         if list.tasks.is_empty() {
             return Ok(Proposed::Empty);
         }
+        let (reads, known): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM lead_messages WHERE space=?1 AND phase=?2
+                AND generation=?3 AND speaker='owner'),
+            EXISTS (SELECT 1 FROM lead_messages WHERE seq=?4 AND space=?1 AND project=?5
+                AND speaker='owner' AND generation IS NOT NULL)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(message)
+        .bind(&project)
+        .fetch_one(&mut *tx)
+        .await?;
+        match message {
+            Some(message) if !known => return Ok(Proposed::NoSuchMessage(message)),
+            None if reads => return Ok(Proposed::ForWhat),
+            _ => {}
+        }
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
         }
@@ -316,8 +353,8 @@ impl Store {
         let named = workflows.iter().filter(|(name, _)| named.contains(name));
         let number = sqlx::query_scalar(
             "INSERT INTO proposals(space,project,phase,generation,call,account,list,workflows,
-                checks)
-            SELECT r.space, j.id, r.phase, r.generation, ?1, r.account, ?2, ?3, j.checks
+                checks,message)
+            SELECT r.space, j.id, r.phase, r.generation, ?1, r.account, ?2, ?3, j.checks, ?8
             FROM runs r JOIN projects j ON j.space=r.space AND j.id=?4
             WHERE r.space=?5 AND r.phase=?6 AND r.generation=?7 RETURNING number",
         )
@@ -328,6 +365,7 @@ impl Store {
         .bind(space)
         .bind(phase)
         .bind(generation)
+        .bind(message)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -485,35 +523,52 @@ impl Store {
         read(&mut *self.0.begin().await?, space, number).await
     }
 
-    /// The newest one of a project, whether it is open or not.
-    pub async fn newest_proposal(
+    /// Those of a project that are open, oldest first, and then the last ones that the owner decided
+    /// about, newest first. One that a newer one replaced is not there.
+    pub async fn proposals(
         &self,
         space: &str,
         project: &str,
-    ) -> Result<Option<ProposalView>> {
+        decided: i64,
+    ) -> Result<Vec<ProposalView>> {
         let mut tx = self.0.begin().await?;
-        let number: Option<i64> =
-            sqlx::query_scalar("SELECT max(number) FROM proposals WHERE space=? AND project=?")
-                .bind(space)
-                .bind(project)
-                .fetch_one(&mut *tx)
-                .await?;
-        match number {
-            Some(number) => read(&mut tx, space, number).await,
-            None => Ok(None),
+        let numbers: Vec<i64> = sqlx::query_scalar(
+            "WITH newest AS (SELECT max(number) AS number FROM proposals
+                WHERE space=?1 AND project=?2 GROUP BY message),
+            last AS (SELECT d.number, row_number() OVER (ORDER BY d.rowid DESC) AS place
+                FROM proposal_decisions d JOIN newest USING(number) WHERE d.space=?1)
+            SELECT number FROM newest LEFT JOIN last USING(number)
+            WHERE place IS NULL OR place<=?3 ORDER BY place NULLS FIRST, number",
+        )
+        .bind(space)
+        .bind(project)
+        .bind(decided)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut views = Vec::new();
+        for number in numbers {
+            views.extend(read(&mut tx, space, number).await?);
         }
+        Ok(views)
     }
 
-    /// The project and the number of each one that is open, oldest first.
-    pub async fn open_proposals(&self, space: &str) -> Result<Vec<(String, i64)>> {
-        sqlx::query_as(
-            "SELECT project, max(number) AS newest FROM proposals WHERE space=?1 GROUP BY project
+    /// Each one that is open, oldest first.
+    pub async fn open_proposals(&self, space: &str) -> Result<Vec<OpenList>> {
+        let open: Vec<(String, Option<i64>, i64)> = sqlx::query_as(
+            "SELECT project, message, max(number) AS newest FROM proposals WHERE space=?1
+            GROUP BY project, message
             HAVING newest NOT IN (SELECT number FROM proposal_decisions WHERE space=?1)
             ORDER BY newest",
         )
         .bind(space)
         .fetch_all(&self.0)
-        .await
+        .await?;
+        let open = open.into_iter().map(|(project, message, number)| OpenList {
+            project,
+            message,
+            number,
+        });
+        Ok(open.collect())
     }
 }
 
@@ -526,12 +581,14 @@ async fn open(
     let Some(shown) = read(tx, space, number).await? else {
         return Ok(Err(Refusal::Missing));
     };
-    let newest: i64 =
-        sqlx::query_scalar("SELECT max(number) FROM proposals WHERE space=? AND project=?")
-            .bind(space)
-            .bind(&shown.project)
-            .fetch_one(tx)
-            .await?;
+    let newest: i64 = sqlx::query_scalar(
+        "SELECT max(number) FROM proposals WHERE space=? AND project=? AND message IS ?",
+    )
+    .bind(space)
+    .bind(&shown.project)
+    .bind(shown.message.as_ref().map(|(number, _)| *number))
+    .fetch_one(tx)
+    .await?;
     Ok(match newest == number && shown.decision.is_none() {
         true => Ok(shown),
         false => Err(Refusal::Outdated),
@@ -620,19 +677,25 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         String,
         String,
         String,
+        Option<i64>,
+        Option<String>,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT l.project,l.phase,l.generation,l.account,l.at,l.list,l.workflows,l.checks,j.base
+        "SELECT l.project,l.phase,l.generation,l.account,l.at,l.list,l.workflows,l.checks,j.base,
+            m.seq,m.says
         FROM proposals l JOIN projects j ON j.space=l.space AND j.id=l.project
+        LEFT JOIN lead_messages m ON m.seq=l.message
         WHERE l.space=? AND l.number=?",
     )
     .bind(space)
     .bind(number)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((project, phase, generation, account, at, list, workflows, checks, base)) = row else {
+    let Some(row) = row else {
         return Ok(None);
     };
+    let (project, phase, generation, account, at, list, workflows, checks, base, message, says) =
+        row;
     let list: List = from_json(&list)?;
     let flags = flags_of(tx, space, &list).await?;
     type Decided = (bool, String, String, String, String, String);
@@ -675,6 +738,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
     Ok(Some(ProposalView {
         number,
         project,
+        message: message.zip(says),
         account,
         run: Worker {
             space,

@@ -8,6 +8,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 
 | Field | Meaning |
 |---|---|
+| `message` | The owner's message that the list is for, by its `n` in `take_messages`. A run that read what the owner wrote has to name one, also one that an earlier run answered. |
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. |
@@ -16,6 +17,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 
 The Host refuses the whole list, and says which line and why, if
 
+- it does not say which message it is for, or no Lead of the project has read that one,
 - something it names does not exist, was dropped, or is not open to this project or this run,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
 - `design.accept` is `true` and designing still waits for something that the same tap does not settle,
@@ -23,7 +25,7 @@ The Host refuses the whole list, and says which line and why, if
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 
-A project has at most one open proposal, and a newer one replaces it. It waits under Needs you, also after its Lead's run ended. It keeps the workflows and the project's checks as they were when it was made.
+**Each message of the owner has at most one open list, and a newer one for the same message replaces it.** So a second wish never erases the first, and the owner decides about each alone. `read_plan` names the message of each open list, and a Lead that changes a list names that one again. Lists without a message, such as those from before data number 46, replace each other in the same way. A list waits under Needs you, also after its Lead's run ended. It keeps the workflows and the project's checks as they were when it was made.
 
 ## What the owner taps
 
@@ -38,7 +40,7 @@ A project has at most one open proposal, and a newer one replaces it. It waits u
 
 In one step the Host then
 
-1. looks whether this proposal is the newest, is open and still passes every check above, and whether the workflows, the checks, the base branch, the awaited flags and the tool of each chosen account are the ones shown,
+1. looks whether this proposal is the newest for its message, is open and still passes every check above, and whether the workflows, the checks, the base branch, the awaited flags and the tool of each chosen account are the ones shown,
 2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account has a budget or No limit, and a tool that says who is signed in names somebody,
 3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts.
 
@@ -57,4 +59,4 @@ Nothing is created, not even a line that starts nothing, and the list stays open
 | `blocked`, about a start | The account has no budget or has used it up, cannot be used now, or does not say who is signed in | Repair it, or choose “Ask me first” |
 | `blocked`, about the list | A workflow or the project's checks changed, an initiative was completed, an awaited task was dropped, or the waits no longer fit | Ask the Lead for a new one |
 
-After declining, the Lead sees with `read_plan` what became of its list. What should be different goes to it as a message.
+After declining, the Lead sees with `read_plan` what became of its list, among the last ten. What should be different goes to it as a message.

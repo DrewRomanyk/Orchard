@@ -1337,10 +1337,10 @@ export type Inbox = {
    */
   leads: Array<string>,
   /**
-   * The projects in which a list of new tasks waits for the owner.
-   * `GET /api/projects/:id/proposals` has it.
+   * The Leads' lists of new tasks that wait for the owner, each once.
+   * `GET /api/projects/:id/proposals` has them.
    */
-  proposals: Array<string>,
+  proposals: Array<ListWaits>,
   /** The threads in which a message waits for a tap of the owner. See `Thread.waits`. */
   threads: Array<string>,
   /**
@@ -1890,6 +1890,18 @@ export type LinkArtifact = {
   phaseId?: string,
   /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
   byItself?: Array<ActsThen>,
+};
+
+export type ListFor = {
+  n: number,
+  text: string,
+};
+
+/** A list of new tasks that waits for the owner. A project has one for each message of theirs. */
+export type ListWaits = {
+  projectId: string,
+  /** See `Proposal.message`, by its number. */
+  message?: number,
 };
 
 /**
@@ -2560,6 +2572,8 @@ export type Proposal = {
   /** The project's base branch and the flags that lines wait for, both as they are now. */
   base: string,
   flags: Array<AwaitedFlag>,
+  /** The owner's message that it is for. Only a newer list for the same one takes its place. */
+  message?: ListFor,
   decision?: ProposalDecision,
 };
 
@@ -4335,7 +4349,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
-  Inbox: { items: "InboxItem", paused: "WaitsThere" },
+  Inbox: { items: "InboxItem", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind" },
   InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news"],
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
@@ -4392,7 +4406,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PreviewState: ["starting", "open", "stopping", "ended"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
   Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
-  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", decision: "ProposalDecision" },
+  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },

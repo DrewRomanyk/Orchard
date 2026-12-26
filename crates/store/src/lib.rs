@@ -81,8 +81,8 @@ pub use plugins::{
 };
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
-    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
-    StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
+    Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::*;
 pub use readers::ReaderView;
@@ -171,7 +171,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 44;
+pub const VERSION: i64 = 46;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -541,6 +541,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1))",
         ),
         ("upstreams", "opens", "TEXT"),
+        (
+            "proposals",
+            "message",
+            "INTEGER REFERENCES lead_messages (seq)",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)

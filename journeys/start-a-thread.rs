@@ -861,7 +861,7 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
     let phases = place.rows("SELECT id FROM phases WHERE task IS NULL AND project IS NOT NULL");
     let lead = json!({ "id": phases[0], "run": { "generation": 1 } });
     let list = |thread: &str| {
-        json!({ "why": "It is slow.", "tasks": [{
+        json!({ "message": 1, "why": "It is slow.", "tasks": [{
             "key": "cache", "title": "Cache the export", "outcome": "It is fast.",
             "workflow": BUILD_A_CHANGE, "waits": [], "thread": thread,
             "design": { "text": "# Cache it", "accept": false },

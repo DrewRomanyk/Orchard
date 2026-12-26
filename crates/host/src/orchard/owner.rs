@@ -48,6 +48,8 @@ const LOG_LINES: i64 = 500;
 const NEWS: i64 = 100;
 /// The most messages between the owner and a Lead in one answer.
 const TALK: i64 = 100;
+/// The most lists of new tasks beside those that are open, so that a tap shows what it did.
+const DECIDED: i64 = 3;
 
 pub(super) enum Did<T> {
     Now(T),
@@ -1417,12 +1419,14 @@ impl OwnerDesk for Orchard {
 
     async fn proposals(&self, project: &str) -> Reply<Vec<Proposal>> {
         self.project_view(project).await?;
-        let Some(newest) = self.store.newest_proposal(SPACE, project).await? else {
+        let lists = self.store.proposals(SPACE, project, DECIDED).await?;
+        if lists.is_empty() {
             return Ok(vec![]);
-        };
+        }
         let tasks = self.store.task_lines(SPACE, None).await?;
         let packs = self.packs().await?;
-        Ok(vec![lists::shown(newest, &tasks, &packs)])
+        let lists = lists.into_iter();
+        Ok(lists.map(|one| lists::shown(one, &tasks, &packs)).collect())
     }
 
     async fn accept_proposal(
@@ -1447,7 +1451,7 @@ impl OwnerDesk for Orchard {
         if !made {
             // Or the owner would first repair an account for a list that is over.
             let open = self.store.open_proposals(SPACE).await?;
-            if !open.iter().any(|(_, number)| *number == view.number) {
+            if !open.iter().any(|one| one.number == view.number) {
                 return Err(refused(store::Refusal::Outdated));
             }
         }

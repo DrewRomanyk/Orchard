@@ -1246,9 +1246,9 @@ sent! {
         /// The projects in which a message to the Lead waits for a tap of the owner, because
         /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
         leads: Vec<Id>,
-        /// The projects in which a list of new tasks waits for the owner.
-        /// `GET /api/projects/:id/proposals` has it.
-        proposals: Vec<Id>,
+        /// The Leads' lists of new tasks that wait for the owner, each once.
+        /// `GET /api/projects/:id/proposals` has them.
+        proposals: Vec<ListWaits>,
         /// The threads in which a message waits for a tap of the owner. See `Thread.waits`.
         threads: Vec<Id>,
         /// The numbers of the drafts of connected tools that wait for the owner. `GET /api/drafts`
@@ -1405,6 +1405,14 @@ sent! {
         unclear: bool,
     }
 
+    /// A list of new tasks that waits for the owner. A project has one for each message of theirs.
+    struct ListWaits {
+        project_id: Id,
+        ;
+        /// See `Proposal.message`, by its number.
+        message: i64,
+    }
+
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
     struct Proposal {
         number: i64,
@@ -1421,8 +1429,12 @@ sent! {
         base: String,
         flags: Vec<AwaitedFlag>,
         ;
+        /// The owner's message that it is for. Only a newer list for the same one takes its place.
+        message: ListFor,
         decision: ProposalDecision,
     }
+
+    struct ListFor { n: i64, text: String, }
 
     /// Who decided about a list, and what allowed them to.
     struct ProposalDecision {

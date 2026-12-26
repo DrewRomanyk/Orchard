@@ -2136,7 +2136,7 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
         tasks: vec![],
     };
     let none = BTreeMap::new();
-    let proposed = store.propose(&worker, "call", &list, &none).await?;
+    let proposed = store.propose(&worker, "call", None, &list, &none).await?;
     assert_eq!(proposed, Proposed::WrongRole);
     let saving = Saving {
         after: 0,

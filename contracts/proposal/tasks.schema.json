@@ -5,6 +5,10 @@
   "additionalProperties": false,
   "required": ["why", "tasks"],
   "properties": {
+    "message": {
+      "description": "The owner's message that this list is for, by its n in take_messages. To change an open list, name the message that read_plan shows at it. Only without any message of the owner is it left out.",
+      "type": "integer", "minimum": 1
+    },
     "why": { "$ref": "#/$defs/reason", "description": "What this list does for the owner, in one or two sentences." },
     "tasks": {
       "description": "Each task once, in the order in which the owner reads them.",

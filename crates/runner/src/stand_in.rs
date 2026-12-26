@@ -18,6 +18,8 @@
 //! | `say TEXT` | Prints what an agent would say |
 //! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. `"$last:n"` becomes the last `n`, and `"$last:n@with_lead"` the last one that stands beside the text `with_lead`. |
 //! | `if WORD STEP`, `unless WORD STEP` | Does the step only if the last answer has this word as the name of something or as a text, or only if not |
+//! | `wish KIND STEP` | Does the step only if the oldest message of the owner that waits, as `take_messages` last had it, is of this kind: `handed` came with a thread, `question` ends with a question mark, `short` has fewer than four words, and `clear` is any other. |
+//! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
@@ -28,6 +30,10 @@
 //! | `crash CODE` | Ends at once with that code |
 //! | `hang` | Never ends |
 //! | `finish` | Ends its turn properly |
+//!
+//! With a message of the owner that waits, `"$wish:n"` and `"$wish:thread"` are its number and the
+//! thread that came with it. Inside of any text of a call, `{wish}` is what it says and `{title}` its
+//! first line, both cut if they are long.
 //!
 //! A heading `== run 2` starts the steps for the second and later workers of a phase.
 //!
@@ -77,12 +83,21 @@ fn follow(args: &[String]) -> Fallible<u8> {
         session: after("--session"),
         connection: None,
         answer: Value::Null,
+        wish: None,
         skips_brief: false,
     };
     let steps = steps(&script, run);
     actor.skips_brief = !steps.iter().any(|step| step.starts_with("call get_brief"));
-    for step in steps {
-        if let Some(code) = actor.act(step)? {
+    let (mut at, mut again) = (0, 0);
+    while let Some(step) = steps.get(at) {
+        at += 1;
+        if let Some(word) = step.strip_prefix("again ") {
+            if has(&actor.answer, word) && again < MOST_AGAIN {
+                again += 1;
+                let place = steps.iter().position(|step| *step == "from-here");
+                at = place.ok_or("from-here is missing")?;
+            }
+        } else if let Some(code) = actor.act(step)? {
             return Ok(code);
         }
     }
@@ -106,11 +121,15 @@ fn steps(script: &str, run: u64) -> Vec<&str> {
     chosen
 }
 
+/// So that a script ends even if Orchard refuses the same call each time.
+const MOST_AGAIN: u32 = 10;
+
 struct Actor<'a> {
     mcp: &'a [String],
     session: Option<&'a String>,
     connection: Option<Connection>,
     answer: Value,
+    wish: Option<Wish>,
     /// The script never gets the brief, and nobody did it for it yet.
     skips_brief: bool,
 }
@@ -126,6 +145,12 @@ impl Actor<'_> {
                     return self.act(text);
                 }
             }
+            "wish" => {
+                if self.wish.as_ref().is_some_and(|wish| wish.kind() == first) {
+                    return self.act(text);
+                }
+            }
+            "from-here" => {}
             "say" => tell("said", rest)?,
             "call" => self.call(first, text)?,
             "write" => {
@@ -191,6 +216,9 @@ impl Actor<'_> {
 
     fn call(&mut self, tool: &str, input: &str) -> Fallible<()> {
         let mut input: Value = serde_json::from_str(if input.is_empty() { "{}" } else { input })?;
+        if let Some(wish) = &self.wish {
+            wish.fill_in(&mut input);
+        }
         fill_in(&mut input, &self.answer);
         if self.connection.is_none() {
             self.connection = Some(Connection::open(self.mcp)?);
@@ -209,6 +237,9 @@ impl Actor<'_> {
             }
             answer => answer.clone(),
         };
+        if tool == "take_messages" {
+            self.wish = Wish::first(&self.answer);
+        }
         let kind = match result["isError"] == true {
             true => "problem",
             false => "orchard",
@@ -223,6 +254,68 @@ impl Actor<'_> {
             params["_meta"] = json!({ "sessionId": session });
         }
         connection.ask("tools/call", &params)
+    }
+}
+
+/// What the owner wrote to a Lead and nobody answered.
+struct Wish {
+    n: Value,
+    text: String,
+    /// The ID of the thread that came with it.
+    thread: Value,
+}
+
+impl Wish {
+    /// The oldest one, because the answer to a later one settles it too.
+    fn first(answer: &Value) -> Option<Self> {
+        let lines = answer["conversation"].as_array()?;
+        let one = lines.iter().find(|line| line["state"] == "with_lead")?;
+        Some(Self {
+            n: one["n"].clone(),
+            text: one["text"].as_str()?.trim().into(),
+            thread: one["thread"]["threadId"].clone(),
+        })
+    }
+
+    fn kind(&self) -> &'static str {
+        if !self.thread.is_null() {
+            "handed"
+        } else if self.text.ends_with('?') {
+            "question"
+        } else if self.text.split_whitespace().count() < 4 {
+            "short"
+        } else {
+            "clear"
+        }
+    }
+
+    fn fill_in(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => match &**text {
+                "$wish:n" => *value = self.n.clone(),
+                "$wish:thread" => *value = self.thread.clone(),
+                _ => {
+                    let title = self.text.lines().next().unwrap_or("");
+                    let title = cut(title.trim_end_matches('.'), 80);
+                    // First the title, or a wish could write one.
+                    *text = (text
+                        .split("{wish}")
+                        .map(|part| part.replace("{title}", &title)))
+                    .collect::<Vec<_>>()
+                    .join(&cut(&self.text, 1000));
+                }
+            },
+            Value::Object(map) => map.values_mut().for_each(|v| self.fill_in(v)),
+            Value::Array(list) => list.iter_mut().for_each(|v| self.fill_in(v)),
+            _ => {}
+        }
+    }
+}
+
+fn cut(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None => text.into(),
     }
 }
 
@@ -393,6 +486,39 @@ mod tests {
         let mut given = json!({ "answers": "$last:n", "first": "$n", "none": "$last:lead" });
         fill_in(&mut given, &answer);
         assert_eq!(given, json!({ "answers": 5, "first": 3, "none": null }));
+    }
+
+    #[test]
+    fn the_oldest_wish_that_waits_goes_into_a_call() {
+        let waits = |text: &str| json!({ "n": 2, "state": "with_lead", "text": text });
+        let answer = |text: &str| {
+            json!({ "conversation": [
+                { "n": 1, "state": "answered", "text": "Old" }, waits(text),
+                { "n": 3, "state": "with_lead", "text": "Later" },
+            ] })
+        };
+        for (text, kind) in [
+            ("What is missing?", "question"),
+            ("Louder bells", "short"),
+            ("Make the bells louder.", "clear"),
+        ] {
+            assert_eq!(Wish::first(&answer(text)).unwrap().kind(), kind, "{text}");
+        }
+        let mut handed = waits("Make the bells louder.");
+        handed["thread"] = json!({ "threadId": "h1" });
+        let handed = Wish::first(&json!({ "conversation": [handed] })).unwrap();
+        assert_eq!(handed.kind(), "handed");
+        assert!(Wish::first(&json!({ "conversation": [] })).is_none());
+
+        let says = "Make the bells {title}.\nPlease.";
+        let wish = Wish::first(&answer(says)).unwrap();
+        let mut given = json!({ "message": "$wish:n", "title": "{title}", "why": ["So: {wish}"] });
+        wish.fill_in(&mut given);
+        let expected = json!({
+            "message": 2, "title": "Make the bells {title}", "why": [format!("So: {says}")],
+        });
+        assert_eq!(given, expected);
+        assert_eq!(cut("äöü", 2), "äö…");
     }
 
     #[test]

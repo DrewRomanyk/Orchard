@@ -22,9 +22,9 @@ use orchard_core::{
     wait::{Refused, Step},
 };
 use orchard_store::{
-    Accept, Aim, Asks, Completing, Ending, Line, LineWait, List, Misfit, NotAccepted, On, Order,
-    Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit,
-    UpTo, Word, Worker, Workflow, WorkflowPhase,
+    Accept, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit, NotAccepted, On,
+    OpenList, Order, Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested, TalkShown,
+    Tap, Tapped, Unfit, UpTo, Word, Worker, Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -172,7 +172,19 @@ impl Desk {
     }
 
     async fn sends(&self, lead: &Worker, call: &str, list: &List) -> Result<i64> {
-        let proposed = self.store.propose(lead, call, list, &workflows()).await?;
+        self.sends_for(lead, call, None, list).await
+    }
+
+    async fn sends_for(
+        &self,
+        lead: &Worker,
+        call: &str,
+        message: Option<i64>,
+        list: &List,
+    ) -> Result<i64> {
+        let workflows = workflows();
+        let sent = self.store.propose(lead, call, message, list, &workflows);
+        let proposed = sent.await?;
         let Proposed::Open(number) = proposed else {
             panic!("{proposed:?}")
         };
@@ -197,7 +209,7 @@ impl Desk {
 
     async fn is_open(&self, number: i64) -> Result<bool> {
         let open = self.store.open_proposals("home").await?;
-        Ok(open.iter().any(|(_, open)| *open == number))
+        Ok(open.iter().any(|open| open.number == number))
     }
 }
 
@@ -219,7 +231,13 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     desk.restart().await?;
     let store = &desk.store;
     let open = store.open_proposals("home").await?;
-    assert_eq!(open, [(desk.project.clone(), number)]);
+    let (project, message) = (desk.project.clone(), None);
+    let there = OpenList {
+        project,
+        message,
+        number,
+    };
+    assert_eq!(open, [there]);
     let shown = store.proposal("home", number).await?.unwrap();
     assert_eq!((&shown.list, shown.decision), (&example(), None));
     assert_eq!((&*shown.account, &shown.run), ("codex", &lead));
@@ -525,14 +543,14 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
     for (n, (change, why)) in cases.into_iter().enumerate() {
         let mut list = example();
         change(&mut list);
-        let proposed = (store.propose(&lead, &format!("c{n}"), &list, &workflows())).await?;
+        let proposed = (store.propose(&lead, &format!("c{n}"), None, &list, &workflows())).await?;
         let line = "format".into();
         assert_eq!(proposed, Proposed::Misfit(Misfit { line, why }));
     }
     let refused = async |change: fn(&mut List)| -> Result<Unfit> {
         let mut list = example();
         change(&mut list);
-        match store.propose(&lead, "c", &list, &workflows()).await? {
+        match store.propose(&lead, "c", None, &list, &workflows()).await? {
             Proposed::Misfit(misfit) => Ok(misfit.why),
             other => panic!("{other:?}"),
         }
@@ -552,17 +570,17 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         tasks: vec![],
         ..example()
     };
-    let empty = (store.propose(&lead, "empty", &nothing, &workflows())).await?;
+    let empty = (store.propose(&lead, "empty", None, &nothing, &workflows())).await?;
     assert_eq!(empty, Proposed::Empty);
     assert!(desk.is_open(good).await?);
 
     // Only a Lead that is at work proposes.
     let worker = done(desk.start(&there, 0).await?).worker;
     let (list, workflows) = (example(), workflows());
-    let wrong = store.propose(&worker, "c", &list, &workflows);
+    let wrong = store.propose(&worker, "c", None, &list, &workflows);
     assert_eq!(wrong.await?, Proposed::WrongRole);
     store.fence(&lead).await?;
-    let late = store.propose(&lead, "c", &list, &workflows);
+    let late = store.propose(&lead, "c", None, &list, &workflows);
     assert_eq!(late.await?, Proposed::Fenced);
     Ok(())
 }
@@ -641,7 +659,10 @@ async fn a_design_that_still_waits_stays_a_draft() -> Result<()> {
         list
     };
     let early = list(true, Point::Merged);
-    let refused = (desk.store.propose(&lead, "early", &early, &workflows())).await?;
+    let refused = (desk
+        .store
+        .propose(&lead, "early", None, &early, &workflows()))
+    .await?;
     let (line, why) = ("button".into(), Unfit::DesignWaits(new("format")));
     assert_eq!(refused, Proposed::Misfit(Misfit { line, why }));
 
@@ -782,6 +803,132 @@ async fn a_crash_during_the_tap_leaves_all_or_nothing() -> Result<()> {
     Ok(())
 }
 
+/// Two wishes at once, and the owner changes the first one later. No list takes the place of one that is
+/// for something else.
+#[tokio::test]
+async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let mut lead = desk.lead().await?;
+    let write = async |says: &'static str| -> Result<i64> {
+        let newest = store.talk_before("home", &desk.project, None, 1).await?;
+        let shown = TalkShown {
+            generation: 1,
+            working: true,
+            newest: newest.last().map_or(0, |line| line.seq),
+            reviewed: false,
+        };
+        let says = Some(says.into());
+        let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
+        assert!(done(wrote.await?).is_none(), "it is at work");
+        let talk = store.talk_before("home", &desk.project, None, 1).await?;
+        Ok(talk[0].seq)
+    };
+    let export = store.talk_before("home", &desk.project, None, 1).await?[0].seq;
+    let named = |title: &str| List {
+        tasks: vec![line("one", title)],
+        ..example()
+    };
+    let workflows = workflows();
+    let tries = async |lead: &Worker, message, call| {
+        (store.propose(lead, call, message, &named("No"), &workflows)).await
+    };
+    // Nobody knows yet what the owner wrote.
+    let sent = tries(&lead, Some(export), "c0").await?;
+    assert_eq!(sent, Proposed::NoSuchMessage(export));
+    store.talk_for_lead(&lead, 20).await?.unwrap();
+    let alarm = write("And an alarm.").await?;
+    let sent = tries(&lead, Some(alarm), "c0").await?;
+    assert_eq!(sent, Proposed::NoSuchMessage(alarm), "it did not read it");
+    store.talk_for_lead(&lead, 20).await?.unwrap();
+    assert_eq!(tries(&lead, None, "c0").await?, Proposed::ForWhat);
+    let first = (desk.sends_for(&lead, "c1", Some(export), &named("Export"))).await?;
+    let second = (desk.sends_for(&lead, "c2", Some(alarm), &named("Alarm"))).await?;
+    assert!(desk.is_open(first).await? && desk.is_open(second).await?);
+    let answered = store.reply_to_owner(&lead, "c3", alarm, "Two lists wait.");
+    let LeadSaid::Kept(own) = answered.await? else {
+        panic!("it was asked")
+    };
+    let sent = tries(&lead, Some(own), "c4").await?;
+    assert_eq!(sent, Proposed::NoSuchMessage(own), "the Lead wrote that");
+
+    // Another run changes the first one, long after it answered the message.
+    let after = store.standing(&lead).await?.unwrap().after;
+    let saving = Saving {
+        after,
+        files: "base",
+        handled: &[],
+        note: "",
+    };
+    store.finish_lead(&lead, saving).await?;
+    assert!(store.confirm_stopped(&lead).await?);
+    store.set_aside(&lead, None).await?;
+    let shown = TalkShown {
+        generation: 1,
+        working: false,
+        newest: own,
+        reviewed: true,
+    };
+    let says = Some("Make the export smaller.".into());
+    let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
+    lead = done(wrote.await?).unwrap().worker;
+    store.talk_for_lead(&lead, 20).await?.unwrap();
+    let third = (desk.sends_for(&lead, "c1", Some(export), &named("Small export"))).await?;
+    let read = async || -> Result<Vec<(i64, i64, String)>> {
+        let all = store.proposals("home", &desk.project, 1).await?.into_iter();
+        let all = all.map(|one| {
+            let (message, says) = one.message.unwrap();
+            (one.number, message, says)
+        });
+        Ok(all.collect())
+    };
+    let wish = |number, message, says: &str| (number, message, says.to_owned());
+    let alarm = wish(second, alarm, "And an alarm.");
+    let export = wish(third, export, "Plan the export.");
+    assert_eq!(read().await?, [alarm.clone(), export.clone()]);
+    let none = BTreeMap::new();
+    let outdated = Ok(Tapped::Refused(Refusal::Outdated));
+    assert_eq!(desk.accepts_with(tap(), first, &none).await?, outdated);
+
+    // A yes to one says nothing about the other, and the last one that is decided stays in sight.
+    done(desk.accepts_with(tap(), third, &none).await?.unwrap());
+    assert_eq!(read().await?, [alarm.clone(), export]);
+    done(store.decline_proposal(tap(), second).await?);
+    assert_eq!(read().await?, [alarm]);
+    assert!(store.open_proposals("home").await?.is_empty());
+
+    // The same words in another project are not this project's.
+    let elsewhere = new_project(store).await?;
+    let other = desk.lead_of(&elsewhere).await?;
+    let sent = tries(&other, Some(own - 1), "c1").await?;
+    assert_eq!(sent, Proposed::NoSuchMessage(own - 1));
+    Ok(())
+}
+
+/// Before 46 a project had one list at most. Those stay for no message, so an old one that was replaced
+/// does not come back.
+#[tokio::test]
+async fn data_of_number_44_keeps_its_one_open_list() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    desk.sends(&lead, "c1", &example()).await?;
+    let open = desk.sends(&lead, "c2", &example()).await?;
+    let before = "ALTER TABLE proposals DROP COLUMN message; PRAGMA user_version = 44;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let all = desk.store.proposals("home", &desk.project, 9).await?;
+    assert_eq!(
+        (all.len(), all[0].number, &all[0].message),
+        (1, open, &None)
+    );
+    let talk = desk.store.talk_for_lead(&lead, 20).await?.unwrap();
+    let wish = Some(talk.lines[0].seq);
+    let next = desk.sends_for(&lead, "c3", wish, &example()).await?;
+    assert!(desk.is_open(open).await? && desk.is_open(next).await?);
+    done(desk.accepts(tap(), open).await?.unwrap());
+    Ok(())
+}
+
 /// Number 11 had no lists.
 #[tokio::test]
 async fn data_of_number_11_gets_the_lists() -> Result<()> {
@@ -831,9 +978,9 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         list.tasks[1].thread = Some(thread.into());
         list
     };
-    let refused = async |lead: &Worker, thread: &str| -> Result<()> {
+    let refused = async |lead: &Worker, message, thread: &str| -> Result<()> {
         let (list, workflows) = (from(thread), workflows());
-        let sent = store.propose(lead, "c0", &list, &workflows);
+        let sent = store.propose(lead, "c0", message, &list, &workflows);
         let why = Misfit {
             line: "button".into(),
             why: Unfit::NotGiven(thread.into()),
@@ -842,14 +989,15 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         Ok(())
     };
     // It has not read it yet.
-    refused(&lead, &slow).await?;
+    refused(&lead, None, &slow).await?;
     let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
-    refused(&lead, &other).await?;
-    refused(&lead, "h99").await?;
+    let wish = Some(talk.lines[0].seq);
+    refused(&lead, wish, &other).await?;
+    refused(&lead, wish, "h99").await?;
     // Another Lead's first run got nothing by that.
     let elsewhere = new_project(store).await?;
-    refused(&desk.lead_of(&elsewhere).await?, &slow).await?;
-    let number = desk.sends(&lead, "c1", &from(&slow)).await?;
+    refused(&desk.lead_of(&elsewhere).await?, None, &slow).await?;
+    let number = desk.sends_for(&lead, "c1", wish, &from(&slow)).await?;
     let shown = store.proposal("home", number).await?.unwrap();
     let begins = BTreeMap::from([(slow.clone(), "Why is it slow?".to_owned())]);
     assert_eq!(shown.threads, begins);
@@ -886,9 +1034,9 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     let says = Some("And now?".into());
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
     let next = done(wrote.await?).unwrap().worker;
-    refused(&next, &slow).await?;
+    refused(&next, wish, &slow).await?;
     store.talk_for_lead(&next, 20).await?.unwrap();
-    desk.sends(&next, "c3", &from(&slow)).await?;
+    desk.sends_for(&next, "c3", wish, &from(&slow)).await?;
     Ok(())
 }
 
@@ -942,7 +1090,9 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
     let one_first = [(long.clone(), 2, 0), (short.clone(), 0, 2)];
     assert_eq!(read().await?, one_first);
     let workflows = workflows();
-    let sent = store.propose(&lead, "c0", &list, &workflows).await?;
+    let sent = store
+        .propose(&lead, "c0", Some(first), &list, &workflows)
+        .await?;
     let why = Misfit {
         line: "button".into(),
         why: Unfit::NotGiven(short.clone()),
@@ -950,6 +1100,6 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
     assert_eq!(sent, Proposed::Misfit(why));
     store.reply_to_owner(&lead, "c1", first, "Done").await?;
     assert_eq!(read().await?, [(short, 2, 0), (long, 0, 2)]);
-    desk.sends(&lead, "c2", &list).await?;
+    desk.sends_for(&lead, "c2", Some(first), &list).await?;
     Ok(())
 }
