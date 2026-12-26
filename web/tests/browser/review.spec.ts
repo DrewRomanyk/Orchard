@@ -371,6 +371,9 @@ test("from a fork nothing is preselected, the owner toggles comments with Includ
 
   const items = tell.getByRole("list", { name: "Review comments" }).getByRole("listitem");
   await expect(items).toHaveCount(5);
+  // One below the other, also where a long file name leaves little room.
+  const edges = await items.getByRole("checkbox", { name: "Include" }).evaluateAll((all) => all.map((box) => Math.round(box.getBoundingClientRect().x)));
+  expect(new Set(edges).size).toBe(1);
   const second = items.nth(1);
   await expect(second).toContainText("scripts/schedule.sh:4");
   await expect(second.getByLabel("Code context")).toContainText('while [ "$elapsed" -lt "$deadline" ]; do');
