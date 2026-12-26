@@ -97,7 +97,7 @@ impl Desk {
         let asks = all.iter().filter(|one| one.standing == Standing::Asks);
         let asks: BTreeSet<_> = asks.map(|one| &*one.id).collect();
         let inbox = self.store.inbox("home").await?;
-        let named: BTreeSet<_> = inbox.asking.iter().map(|(id, _)| &**id).collect();
+        let named: BTreeSet<_> = inbox.asking.iter().map(|one| &*one.id).collect();
         assert_eq!(named, asks);
         let listed = all.into_iter().find(|listed| listed.id == initiative);
         let warning = one.warning.clone();
@@ -1052,6 +1052,9 @@ const STILL: &[(&str, &str)] = &[
     ("record_given", "a branch that was on its way"),
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),
+    ("set_priority", "only says how important it is"),
+    ("sort_home", "about the first page"),
+    ("look_at_answers", "only says that the owner looked"),
     ("next_try_waits", "only says that a rule waits"),
     ("set_override", "about a kind of artifact"),
     ("confirm_place", "about a thing outside, which has no task"),

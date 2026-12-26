@@ -1,10 +1,11 @@
 import { useEffect } from "react";
+import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
-import { go, href, opensElsewhere } from "../ui/route.ts";
+import { go, href, openPanel, opensElsewhere } from "../ui/route.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
 import { NoLead, WISH } from "./HandOver.tsx";
 import { theLead, ToLead } from "./LeadRun.tsx";
@@ -34,8 +35,8 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
   );
 }
 
-/** What the owner writes here stays when they `pick` another project. After it was sent they see what the Lead makes of it. */
-export function Ask({ project, projects, pick }: { project: Project; projects: Project[]; pick: (project: string) => void }) {
+/** What the owner writes here stays when they `pick` another project. After it was sent they see what the Lead makes of it. On Home it is one field among other things, and the Lead opens beside them. */
+export function Ask({ project, projects, pick, home = false }: { project: Project; projects: Project[]; pick: (project: string) => void; home?: boolean }) {
   const { id, lead, paused } = project;
   const host = useHost();
   const accounts = useAccounts().value;
@@ -46,21 +47,23 @@ export function Ask({ project, projects, pick }: { project: Project; projects: P
   // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
   const under = projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
   useEffect(() => { if (under !== undefined && under !== id) pick(under); }, [under, id, pick]);
-  useEffect(() => arrive(document.getElementById(WISH)), []);
-  const theirs = () => go(href(["projects", id], { panel: `lead.${id}` }));
+  useEffect(() => { if (!home) arrive(document.getElementById(WISH)); }, [home]);
+  const theirs = () => (home ? openPanel(`lead.${id}`) : go(href(["projects", id], { panel: `lead.${id}` })));
+  // Home says nothing about a tap before there is something to send.
+  const quiet = home && !written.text && !written.told && !change.busy;
   return (
     <>
-      <Write to={theLead(id, lead)} talk={said.value ?? []} apart={id} written={written} change={change} id={WISH} label="What should be done?" done={theirs} beside={
-        <select aria-label="Project" className="min-h-8.5 w-auto max-w-full py-1 touch:min-h-touch" disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
+      <Write to={theLead(id, lead)} talk={said.value ?? []} apart={id} written={written} change={change} id={WISH} label="What should be done?" look={home ? "box" : "page"} done={theirs} beside={
+        <select aria-label="Project" className={cn("min-h-8.5 w-auto max-w-full py-1 touch:min-h-touch", home && "border-0 bg-transparent px-2 text-sm font-semibold text-muted-foreground hover:bg-hover")} disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
           {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
         </select>
       }>
-        {lead ? <Wait of={said} what="what you and the Lead wrote">{(talk) => <ToLead key={id} project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />}</Wait>
+        {quiet ? null : lead ? <Wait of={said} what="what you and the Lead wrote">{(talk) => <ToLead key={id} project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />}</Wait>
           : <NoLead key={id} project={project} accounts={accounts} />}
       </Write>
-      <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={(event) => {
+      {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={(event) => {
         if (!opensElsewhere(event) && written.told === undefined && wish.text && beginForm(host, id, wish.text)) wish.set(undefined);
-      }}>Write it myself</a></p>
+      }}>Write it myself</a></p>}
     </>
   );
 }

@@ -88,7 +88,7 @@ const Caption = ({ id, children }: { id: string; children: ReactNode }) => <p id
 
 /** The pages of the sidebar that belong to no project, in both of its forms. */
 const PLACES = [
-  { name: "Needs you", to: NEEDS_YOU, icon: Home, pages: ["needs-you"] },
+  { name: "Home", to: NEEDS_YOU, icon: Home, pages: ["home"] },
   { name: "All work", to: href(["work"]), icon: List, pages: ["work"] },
   { name: "Threads", to: href(["threads"]), icon: Talk, pages: ["threads", "new-thread"] },
 ];

@@ -6,6 +6,7 @@ import { Title } from "../ui/parts.tsx";
 import { closePanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
+import { useWalk } from "./lines.ts";
 
 // What stands at the right beside any page. The address has it as `panel=lead.prj-1`, so it can be kept, and Back closes it.
 // To add one: a line in `PANELS` of routes.tsx, a `PanelTitle` in what it draws, and a `PanelLink` that opens it.
@@ -26,7 +27,7 @@ const Whole = createContext(false);
 /** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. */
 export function PanelTitle({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div className="sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center border-b border-border bg-background py-2 pr-13 pl-4">
+    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center border-b border-border bg-background py-2 pl-4 ${useWalk() ? "pr-33" : "pr-13"}`}>
       {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <h2 className="text-lg font-semibold">{children}</h2>}
     </div>
   );
@@ -34,9 +35,9 @@ export function PanelTitle({ name, children }: { name: string; children: ReactNo
 
 /** Opens a panel beside the page that one is on, and leaves the page as it is. */
 export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">, "href"> & { panel: string }) {
-  const { hash } = usePlace();
+  const { hash, query } = usePlace();
   return (
-    <a {...props} href={withPanel(hash, panel)} onClick={(event) => {
+    <a {...props} href={withPanel(hash, panel)} aria-current={query.get("panel") === panel || undefined} onClick={(event) => {
       onClick?.(event);
       if (opensElsewhere(event)) return;
       event.preventDefault();
@@ -45,28 +46,31 @@ export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">
   );
 }
 
-const CloseIt = () => <Button variant="ghost" size="icon" className="absolute top-0 right-0 -scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
+/** `walk` leads on to the next decision, for whoever came here from Home. */
+const Corner = ({ walk, className }: { walk: ReactNode; className: string }) => <div className={`flex items-center justify-end gap-1.5 ${className}`}>{walk}<CloseIt /></div>;
+
+const CloseIt = () => <Button variant="ghost" size="icon" className="-scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
 
 /** In place of the page, where there is no room beside it. */
-export function PanelPage({ panel }: { panel: Panel }) {
+export function PanelPage({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
   useEscape();
   return (
     <Whole value={true}>
       <div className="font-sans text-base [--panel-top:var(--bar)]">
-        <div className="sticky top-[calc(var(--bar)+.5rem)] z-2 mr-2 -mb-8 h-8 touch:top-[calc(var(--bar)+2px)] touch:-mb-11 touch:h-touch"><CloseIt /></div>
+        <Corner walk={walk} className="sticky top-[calc(var(--bar)+.5rem)] z-2 mr-2 -mb-8 h-8 touch:top-[calc(var(--bar)+2px)] touch:-mb-11 touch:h-touch" />
         {panel.body}
       </div>
     </Whole>
   );
 }
 
-export function SidePanel({ panel }: { panel: Panel }) {
+export function SidePanel({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   useEscape(box);
   return (
     <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="fixed inset-y-0 right-0 w-(--panel) border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
       <Edge of={box} />
-      <div className="absolute top-2 right-2 z-2 size-8"><CloseIt /></div>
+      <Corner walk={walk} className="absolute top-2 right-2 z-2 h-8" />
       <div key={panel.at} className="h-full overflow-y-auto overscroll-contain">{panel.body}</div>
     </aside>
   );

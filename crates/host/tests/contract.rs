@@ -208,9 +208,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         })
         .into();
     add("ListWaits", lists.iter().map(json).collect());
+    let steps = [LogKind::Said, LogKind::Ran, LogKind::Edited].map(latest_step);
+    add("LatestStep", steps.iter().map(json).collect());
+    let mut waiting = all(LineOf::ALL, |of| inbox_line(of, false));
+    waiting.push(inbox_line(LineOf::List, true));
+    add("InboxLine", waiting.iter().map(json).collect());
+    let by = all(PriorityFrom::ALL, ranked);
+    add("Ranked", by.iter().map(json).collect());
     add(
         "Inbox",
         vec![json(&Inbox {
+            sorted: Sorted::Priority,
+            lines: waiting,
             items,
             asks: vec!["i-1".into()],
             plugins: 1,
@@ -821,6 +830,9 @@ fn the_host_reads_what_the_client_sends() {
             "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),
             "Complete" => reads::<Complete>(name, &body, required),
             "OpenInitiative" => reads::<OpenInitiative>(name, &body, required),
+            "SortInbox" => reads::<SortInbox>(name, &body, required),
+            "LookedAt" => reads::<LookedAt>(name, &body, required),
+            "SetPriority" => reads::<SetPriority>(name, &body, required),
             "MoveTask" => reads::<MoveTask>(name, &body, required),
             "SetPlan" => reads::<SetPlan>(name, &body, required),
             "NewWait" => reads::<NewWait>(name, &body, required),
