@@ -451,7 +451,7 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
 /// stands beside the account must not promise a tap before each.
 #[test]
 fn what_the_page_says_about_a_claude_plan_is_what_happens() {
-    let mut shop = Workshop::like(&json!({ "proves": "yes", "pays": "claude_plan" }), WORKS);
+    let shop = Workshop::like(&json!({ "proves": "yes", "pays": "claude_plan" }), WORKS);
     let pays = shop.shown()["pays"].clone();
     assert_eq!(
         pays,

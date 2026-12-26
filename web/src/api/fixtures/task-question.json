@@ -120,6 +120,7 @@
       "state": "open",
       "with": "owner",
       "version": 2,
+      "generation": 1,
       "wordings": 2,
       "blocking": true,
       "attempts": [
