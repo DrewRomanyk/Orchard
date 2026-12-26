@@ -42,8 +42,11 @@ function Into({ id, children }: { id: string; children: ReactNode }) {
 
 export const BarEnd = ({ children }: { children: ReactNode }) => <Into id={END}>{children}</Into>;
 
-/** Why a button is off stands beside it, so that the bar keeps its height. News of what changed takes a line of its own above. */
-const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[.act]:items-center **:[.act]:gap-x-3 [&_.act>:is(.changed,.trouble)]:basis-full @max-xl:*:[.act]:flex-auto @max-xl:[&_[data-ways]>.act]:flex-auto @max-xl:[&_.act>button]:min-h-11 @max-xl:[&_.act:not(:has(>.hint))>button]:w-full @max-xl:[&_.act>.hint]:flex-1 @max-xl:[&_.act>.hint]:text-center";
+/**
+ * Why a button is off stands beside it, so that the bar keeps its height. News of what changed takes a line of its own above.
+ * On a phone each notice does, over the whole width. No button may move for it, or the next tap meets another one.
+ */
+const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[.act]:items-center **:[.act]:gap-x-3 [&_.act>:is(.changed,.trouble)]:basis-full @max-xl:*:[.act]:contents @max-xl:[&_[data-ways]>.act]:flex-auto @max-xl:[&_[data-ways]>.act]:flex-wrap-reverse @max-xl:[&_.act>button]:min-h-11 @max-xl:[&_.act>button]:flex-auto @max-xl:[&_.act>:is(.hint,.changed,.trouble)]:order-1 @max-xl:[&_.act>.hint]:w-0 @max-xl:[&_.act>.hint]:min-w-full @max-xl:[&_.act>.hint]:text-center";
 
 /**
  * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
