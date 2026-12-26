@@ -119,6 +119,31 @@ test("a long log opens at its beginning, loads what is older by itself, and draw
   await expect(log.getByText("Line 1301.", { exact: true })).toBeInViewport();
 });
 
+test("the way to the latest words stands above the bar, whatever the bar holds, and leads to where one can read them", async ({ page, orchard }) => {
+  const said = (run: number) => Array.from({ length: 200 }, (_, i) => ({ n: i + 1, run, at: "2026-12-22T09:00:00Z", kind: "said" as const, text: `Line ${i + 1}.` }));
+  orchard.mock.world.logs.set("t-drafts-build", said(1));
+  orchard.mock.world.logs.set("t-pays-review", said(orchard.mock.phase("t-pays-review")[0].run!.generation));
+  // One whose bar has buttons, and one whose bar has the field for the worker, which grows with what one writes.
+  for (const id of ["t-drafts", "t-pays"]) {
+    await orchard.open(`tasks/${id}`);
+    if (id === "t-drafts") await page.getByText("What it did so far").click();
+    else await page.getByLabel("Tell the worker something").fill("One.\nTwo.\nThree.\nFour.\nFive.");
+    await page.getByRole("log").getByText("Line 1.", { exact: true }).scrollIntoViewIfNeeded();
+    const [latest, bar] = [page.getByRole("button", { name: "Latest" }), dock(page)];
+    await expect(async () => {
+      const [on, under] = [(await latest.boundingBox())!, (await bar.boundingBox())!];
+      expect(on.y + on.height).toBeLessThanOrEqual(under.y);
+      expect(on.y).toBeGreaterThan(under.y - 80);
+    }).toPass();
+    await latest.click();
+    const end = page.getByRole("log").getByText("Line 200.", { exact: true });
+    await expect(async () => {
+      const [last, under] = [(await end.boundingBox())!, (await bar.boundingBox())!];
+      expect(last.y + last.height).toBeLessThanOrEqual(under.y);
+    }).toPass();
+  }
+});
+
 test("a folder that was kept is named before a new worker starts", async ({ page, orchard }) => {
   orchard.mock.phase("t-drafts-build")[0].run!.kept = "/Users/drew/Orchard/kept/p7-1";
   await orchard.open("tasks/t-drafts");
