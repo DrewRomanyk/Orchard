@@ -206,18 +206,18 @@ const CASES: Record<string, Case> = {
   "accept, when a check changes": {
     at: "tasks/t-late", before: passing, button: /^Accept/,
     change: (o) => (o.mock.phase("t-late-build")[0].checks[0]!.state = "unknown"), says: /Repository checks/,
-    then: { ready: (page) => page.getByRole("button", { name: /^Accept/ }).click(), button: /despite the checks/ },
+    then: { ready: (page) => page.getByRole("button", { name: /^Accept/ }).click(), button: /despite the checks$/ },
     sends: { despiteChecks: true, checks: [{ name: "Repository checks", state: "unknown", attempt: 1 }, { name: "Recovery journey", state: "pass", attempt: 1 }] },
   },
   "accept despite the checks": {
-    at: "tasks/t-late", ready: (page) => page.getByRole("button", { name: /^Accept/ }).click(), button: /despite the checks/,
+    at: "tasks/t-late", ready: (page) => page.getByRole("button", { name: /^Accept/ }).click(), button: /despite the checks$/,
     change: (o) => {
       const [a, b] = o.mock.phase("t-late-build")[0].checks;
       a!.state = "fail";
       b!.state = "pass";
     },
     says: /Repository checks.*failed.*Recovery journey.*passed/i,
-    then: { ready: (page) => page.getByRole("button", { name: /^Accept/ }).click(), button: /despite the checks/ },
+    then: { ready: (page) => page.getByRole("button", { name: /^Accept/ }).click(), button: /despite the checks$/ },
     sends: { despiteChecks: true, checks: [{ name: "Repository checks", state: "fail", attempt: 1 }, { name: "Recovery journey", state: "pass", attempt: 1 }] },
   },
   "send back": {
@@ -1004,7 +1004,7 @@ test("an option that calls itself none is still that option", async ({ page, orc
 test("a double tap cannot walk through the second question about failed checks", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   await page.getByRole("button", { name: /^Accept/ }).dblclick();
-  const despite = page.getByRole("button", { name: /despite the checks/ });
+  const despite = page.getByRole("button", { name: /despite the checks$/ });
   await expect(despite).toBeVisible();
   // Wherever the second button appears, the rest of a double click does not press it.
   await despite.dispatchEvent("click", { detail: 2 });
