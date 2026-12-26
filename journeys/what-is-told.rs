@@ -1814,7 +1814,8 @@ struct Taps<'a> {
 }
 
 impl Taps<'_> {
-    fn tap(&mut self, route: &str, path: &str, body: &Value) -> Value {
+    /// Each compared field is wrong once, and nothing happens.
+    fn compare(&mut self, route: &str, path: &str, body: &Value) {
         let place = self.left.iter().position(|tap| tap.route == route);
         let compared = place.map_or(vec![], |place| self.left.remove(place).compared);
         for field in compared {
@@ -1830,6 +1831,10 @@ impl Taps<'_> {
                 assert!(refused, "{route}, {field} is {wrong}: {status} {said}");
             }
         }
+    }
+
+    fn tap(&mut self, route: &str, path: &str, body: &Value) -> Value {
+        self.compare(route, path, body);
         // Sent twice, as after a lost answer, it does its work once.
         let mut once = body.clone();
         once["requestId"] = new_id().into();
@@ -2473,7 +2478,19 @@ fn delete_it_all(taps: &mut Taps, place: &Place) {
         let id = text(&one["id"]).to_owned();
         let path = format!("/api/projects/{id}/delete");
         let body = json!({ "pause": one["pause"], "name": one["name"] });
-        let (status, said) = orchard.try_tap(&path, &body).unwrap();
+        let mut other = body.clone();
+        other["name"] = "Another one".into();
+        let (status, _) = orchard.try_tap(&path, &other).unwrap();
+        // Before that it only says that something still stops.
+        let compares = status == 409;
+        if compares {
+            taps.compare("POST /api/projects/:id/delete", &path, &body);
+        }
+        let (status, said) = if compares {
+            orchard.try_tap(&path, &body).unwrap()
+        } else {
+            (status, Value::Null)
+        };
         if status != 200 {
             // A task of the other one waits for it, or a check has not ended yet.
             assert!([422, 503].contains(&status), "{status} {said}");
