@@ -175,6 +175,7 @@ test("a tool that never says what is left gets its answer in the row too, once t
   mock.left.set("acc-codex", { limits: [], reading: true });
   await orchard.open();
   const question = row(page, REPLAY);
+  await expect(question).toBeVisible();
   await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.endsWith("/accounts/acc-codex/left")))).toBe(true);
   await expect(question.getByRole("button")).toHaveCount(0);
   mock.left.delete("acc-codex");
