@@ -90,7 +90,7 @@ function reviewsOf(pr, opinions) {
 /** Anybody with an account can approve, and an app too. Only the word of people who may write counts. */
 const mayApprove = ({ author, authorCanPushToRepository }) => authorCanPushToRepository && author?.__typename === "User";
 
-/** How many people and teams were asked and have not approved this commit since. Nobody knows if GitHub does not show one of them. */
+/** Which people and teams were asked and have not approved this commit since. Nobody knows if GitHub does not show one of them. */
 async function withoutApproval(host, id, asked, opinions, version) {
   const last = new Map();
   for (const { __typename, createdAt, requestedReviewer: one } of asked) {
@@ -101,15 +101,16 @@ async function withoutApproval(host, id, asked, opinions, version) {
   const since = ({ at }) => opinions.filter(({ state, commit, submittedAt }) => state === "APPROVED" && commit?.oid === version && submittedAt > at);
   const people = waits.filter(({ login }) => login);
   const teams = waits.filter(({ login }) => !login);
-  const left = people.filter((one) => !since(one).some(({ author }) => author?.login === one.login)).length;
-  if (!teams.some((team) => since(team).length)) return left + teams.length;
+  const left = people.filter((one) => !since(one).some(({ author }) => author?.login === one.login)).map(({ login }) => login);
+  const names = (all) => [...left, ...all.map(({ combinedSlug }) => combinedSlug)];
+  if (!teams.some((team) => since(team).length)) return names(teams);
   // Only this needs a right to see teams.
   const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid
     behalf: latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { fullDatabaseId onBehalfOf(first: 100) { pageInfo { hasNextPage } nodes { combinedSlug } } } } } } }`, { id });
   const { pageInfo, nodes } = node.behalf ?? {};
   if (hidden.size || node.headRefOid !== version || !nodes || [pageInfo, ...nodes.map(({ onBehalfOf }) => onBehalfOf.pageInfo)].some(({ hasNextPage }) => hasNextPage)) return null;
   const of = new Map(nodes.map(({ fullDatabaseId, onBehalfOf }) => [fullDatabaseId, onBehalfOf.nodes]));
-  return left + teams.filter((team) => !since(team).some(({ fullDatabaseId }) => of.get(fullDatabaseId)?.some((one) => one?.combinedSlug === team.combinedSlug))).length;
+  return names(teams.filter((team) => !since(team).some(({ fullDatabaseId }) => of.get(fullDatabaseId)?.some((one) => one?.combinedSlug === team.combinedSlug))));
 }
 
 export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAllowed }) {
@@ -269,6 +270,7 @@ export async function look(host, id, room, follow = []) {
       file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
       comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
     })).sort((one, other) => one.resolved - other.resolved),
+    ...(withoutWord?.length && { unapproved: withoutWord }),
     chain,
     queue: pr.mergeQueueEntry && { position: pr.mergeQueueEntry.position, state: pr.mergeQueueEntry.state.toLowerCase() },
     sums: {
@@ -297,7 +299,7 @@ export async function look(host, id, room, follow = []) {
       older_approvals: known("opinions", approvals.length - current),
       changes_requested: known("opinions", opinions.filter((review) => review.state === "CHANGES_REQUESTED" && review.authorCanPushToRepository).length),
       reviews_awaited: known("reviewRequests", pr.reviewRequests?.totalCount ?? null),
-      asked_without_approval: withoutWord,
+      asked_without_approval: withoutWord && withoutWord.length,
       open_conversations: known("threads", open),
       conflicts: { CONFLICTING: true, MERGEABLE: false }[pr.mergeable] ?? null,
       behind,
