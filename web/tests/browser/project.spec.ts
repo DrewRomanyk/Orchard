@@ -503,7 +503,7 @@ test("a message to the Lead that waits goes out without more words, and the page
   const talk = page.getByRole("log");
   await expect(talk).toContainText(/It was stopped at .*\. You stopped it\./);
   await expect(talk.getByRole("group", { name: "You" })).toContainText("Not read yet");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: "Send it now" }).click();
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ generation: 4, working: false, newest: 1, reviewed: true });

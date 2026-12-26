@@ -122,7 +122,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   await page.getByRole("main").getByRole("link", { name: "Thread: Should a finished task still show its log?" }).click();
   // How it ended stands above, so nothing is left to confirm.
   await expect(page.getByText(/^It .*Orchard ended while it ran\.$/)).toBeVisible();
-  await send(page).click();
+  await page.getByRole("button", { name: "Send it now" }).click();
   await works(page);
   const [, , last] = sentTo(orchard, "/h1/messages");
   expect(last).toEqual(expect.objectContaining({ generation: 2, reviewed: true }));
@@ -153,6 +153,34 @@ test("an answer that comes while the owner writes, or the end of the run, stops 
   await send(page).click();
   await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
   expect(sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", generation: 2, working: false, newest: 6 })]);
+});
+
+test("the end of a run on another account is news to a tap that would then start on the chosen one", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  await choose(page, "Claude Code", "Codex");
+  startsElsewhere(orchard, "h2", "acc-claude");
+  await works(page);
+  await field(page).fill("The folder.");
+  await expect(page.getByRole("button", { name: "Claude Code", exact: true })).toBeVisible();
+  orchard.mock.agentReplies("h2", "Then make it shorter.");
+  await expect(page.getByRole("group", { name: /What changed/ })).toContainText("which account the agent starts on");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await send(page).click();
+  await expect.poll(() => sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", accountId: "acc-codex", working: false })]);
+});
+
+test("what costs, what is used up and what goes out without words stand on the button too", async ({ page, orchard }) => {
+  const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
+  Object.assign(account, { byUse: { mark: "m", number: 1 }, limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder.");
+  const tries = page.getByRole("button", { name: "Try anyway" });
+  await expect(tries).toHaveAccessibleDescription(/^Costs money: .* Used up, probably until /);
+  await audit(page);
+  await tries.click();
+  await works(page);
 });
 
 test("an agent that ends while the owner only watches leaves nothing to confirm", async ({ page, orchard }) => {

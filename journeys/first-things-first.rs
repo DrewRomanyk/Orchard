@@ -135,12 +135,14 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     let place = Place::new();
     place.script("quiet-hours.implement", ASKS);
     // Its words come in two parts, and the first one says what this is about.
-    let words = |part| {
+    let words = |part: &str| {
         json!({ "type": "stream_event", "parent_tool_use_id": null, "event":
         { "type": "content_block_delta", "delta": { "type": "text_delta", "text": part } } })
     };
     let said = place.path("said.jsonl");
-    let parts = [words("Looking at the bells."), words(" They ring twice.")];
+    let more = "They ring twice. ".repeat(20);
+    let parts = [format!("Looking at the bells.\n{more}\n"), format!("{more}\n")];
+    let parts = parts.map(|part| words(&part));
     fs::write(&said, parts.map(|part| format!("{part}\n")).concat()).unwrap();
     let script = format!("repeat claude {}\nhang\n", said.display());
     place.script("alarms.implement", &script);

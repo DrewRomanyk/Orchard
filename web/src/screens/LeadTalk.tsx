@@ -2,7 +2,7 @@ import { useEffect, useId } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project } from "../api/types.ts";
 import { PanelTitle } from "../frame/SidePanel.tsx";
-import { Composer, Tool, useWritten } from "../talk/Composer.tsx";
+import { Composer, Note, Tool, useWritten } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
@@ -94,7 +94,7 @@ export function LeadTool({ project: { id, paused }, lead }: { project: Project; 
         {account && <Starts account={account} />}
         <p><a className="text-primary" href={href(["projects", id])}>Change the Lead</a></p>
       </Tool>
-      {paused && <span>The project is paused.</span>}
+      {paused && <Note of="pause">The project is paused.</Note>}
     </>
   );
 }

@@ -16,7 +16,7 @@ import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
 import { ToolSign } from "./ToolSign.tsx";
-import { beside, isWaiting, reaches, read, rows, tally, within, type Did, type Row } from "./steps.ts";
+import { beside, isWaiting, named, reaches, read, rows, tally, within, type Did, type Row } from "./steps.ts";
 import { Chunks, Opened, titleOf, Words, Work } from "./Steps.tsx";
 
 // What an agent and the owner wrote, with what the agent did in between: in a thread, with a project's Lead, and without a
@@ -81,12 +81,12 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const allLines = (lines[0]?.n ?? 1) === 1;
   const from = reaches(said.all, said.begins, lines, allLines);
   const { all, room } = useMemo(() => read(lines), [lines]);
+  const names = useRef(new Map<string, string>());
   const list = useMemo(() => {
     const here = <T extends { at: string }>(some: T[]) => (from === undefined ? some : some.filter(({ at }) => at >= from));
-    return rows(here(said.all), here(all), run, atWork);
+    return named(rows(here(said.all), here(all), run, atWork), names.current);
   }, [said.all, all, from, run, atWork]);
   const waiting = said.all.filter(isWaiting);
-  const keys = list.map(({ key }) => key);
   const last = list.at(-1);
 
   const box = useRef<HTMLDivElement>(null);
@@ -95,10 +95,10 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const older = async () => {
     const done = await Promise.all([
       // Only what stops the other one from being shown, or both at once at the very beginning.
-      !allLines && (said.begins || lines[0]!.at >= (said.all[0]?.at ?? "")) && host.older(log).then(() => true),
+      !allLines && (said.begins || lines[0]!.at >= (said.all[0]?.at ?? "")) && host.older(log),
       !said.begins && (allLines || said.all[0]!.at >= lines[0]!.at) && said.older(),
     ]);
-    return !done.includes(false) || done.includes(true);
+    return done.includes(true);
   };
   const ready = loaded.value !== undefined && !loaded.behind;
   return (
@@ -109,7 +109,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
             {from !== undefined && <Older key={`${lines[0]?.n} ${said.all[0]?.n}`} load={older} byItself={lines.length < BY_ITSELF} />}
             {loaded.refusal && <p className="note"><Inert text={loaded.refusal.message} /></p>}
             <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
-              <Stays keys={keys} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
+              <Stays begins={`${lines[0]?.n} ${said.all[0]?.n}`} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
                 <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
                   {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} />}
                 </Chunks>
@@ -140,17 +140,20 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
 const keyOf = ({ key }: Row<Line>) => key;
 
 /** What the owner looks at keeps its place when older rows come in above it. Only whoever is at the beginning of a log stays there. */
-class Stays extends Component<{ keys: string[]; box: RefObject<HTMLElement | null>; opensAt: "beginning" | "end"; children: ReactNode }> {
-  override getSnapshotBeforeUpdate(before: { keys: string[] }) {
-    const { box, keys, opensAt } = this.props;
-    if (before.keys[0] === keys[0] || opensAt === "beginning" && box.current!.getBoundingClientRect().top > 0) return null;
-    const next = new Set(keys);
-    const row = [...box.current?.querySelectorAll("[data-row]") ?? []].find((one) => next.has(one.getAttribute("data-row")!) && one.getBoundingClientRect().bottom > 0);
-    return row ? { key: row.getAttribute("data-row")!, top: row.getBoundingClientRect().top } : null;
+class Stays extends Component<{ begins: string; box: RefObject<HTMLElement | null>; opensAt: "beginning" | "end"; children: ReactNode }> {
+  override getSnapshotBeforeUpdate(before: { begins: string }) {
+    const { box, begins, opensAt } = this.props;
+    if (before.begins === begins || opensAt === "beginning" && box.current!.getBoundingClientRect().top > 0) return null;
+    const seen = [...box.current!.querySelectorAll("[data-row]")].map((one) => ({ key: one.getAttribute("data-row")!, top: one.getBoundingClientRect().top, bottom: one.getBoundingClientRect().bottom }))
+      .filter(({ top, bottom }) => bottom > 0 && top < innerHeight);
+    // One that began above the window can grow there, so it counts only if no other one stays.
+    return [...seen.filter(({ top }) => top >= 0), ...seen.filter(({ top }) => top < 0).reverse()];
   }
-  override componentDidUpdate(_: unknown, __: unknown, held: { key: string; top: number } | null) {
-    const row = held && this.props.box.current?.querySelector(`[data-row="${CSS.escape(held.key)}"]`);
-    if (row) whatScrolls(row).scrollBy(0, row.getBoundingClientRect().top - held.top);
+  override componentDidUpdate(_: unknown, __: unknown, seen: { key: string; top: number }[] | null) {
+    for (const { key, top } of seen ?? []) {
+      const row = this.props.box.current!.querySelector(`[data-row="${CSS.escape(key)}"]`);
+      if (row) return whatScrolls(row).scrollBy(0, row.getBoundingClientRect().top - top);
+    }
   }
   override render() { return this.props.children; }
 }
@@ -212,7 +215,7 @@ function OneRow({ row, to, accounts, project, opened }: { row: Row<Line>; to: Pa
     case "work": {
       const now = atWork && row.run === run?.generation;
       return (
-        <Fold open={opened && row.run === run?.generation} title={<span aria-live="off" className="truncate">{row.live ? <Working run={run} all={row.all} /> : <Worked all={row.all} />}</span>} {...(row.live && { at: <span className="text-working"><Glyph state="working" /></span> })}>
+        <Fold open={opened && row.run === run?.generation} title={<>{row.live && <span className="shrink-0 text-working"><Glyph state="working" /></span>}<span aria-live="off" className="truncate">{row.live ? <Working run={run} all={row.all} /> : <Worked all={row.all} />}</span></>}>
           {() => <Work all={row.all} log={log} live={now} />}
         </Fold>
       );

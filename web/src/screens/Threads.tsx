@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Dots, Plus } from "../components/icons.tsx";
 import { ThreadGlyph } from "../frame/Glyph.tsx";
-import { CLEANS_UP, Composer, Field, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
+import { CLEANS_UP, Composer, Field, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Act, More, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
@@ -125,11 +125,12 @@ function Begin({ last }: { last: Thread | undefined }) {
     // What was sent once is asked for again as it was, wherever the folder stands by now.
     ?? (told ? undefined : notFound(folder, confirmed)));
   const closed = change.busy || unsure;
+  const tries = Boolean(text && account?.limit);
   return (
     <section aria-label="Your first message" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <Field id="new-thread" label="What do you want to think over?" placeholder="Think something over with an agent…" busy={closed} tap={tap} written={{ text: draft.text, told: undefined, set: (text = "") => set({ text }) }}
         tools={<ThreadTool group="new-thread" accounts={accounts} payer={paying} disabled={closed} pick={(id) => set({ account: id !== before?.accountId ? id : undefined })} />}>
-        <Act look="go" className={ROUND} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && { ...COPYING, about: FOLDER_SAYS })} onAct={(was) => {
+        <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={`${notesOf("new-thread")} ${FOLDER_SAYS}`} onAct={(was) => {
           const by = payer.of(was.payer);
           if (!by) return;
           const { path, git, commit } = was.folder ?? {};
@@ -139,7 +140,7 @@ function Begin({ last }: { last: Thread | undefined }) {
           void change.send<Thread, StartThread>(paths.threads, now, {
             say: "The agent has started and gets your message", sent: "new-thread", copies: now.folder !== undefined, done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
           });
-        }}>{SEND}</Act>
+        }}>{tries ? "Try anyway" : SEND}</Act>
       </Field>
       {unsure && <Unsure at={paths.threads} what="thread" where="the threads" />}
       {!demo && (

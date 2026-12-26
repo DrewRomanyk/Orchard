@@ -64,7 +64,7 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
       {lead && (talk || !said.refusal) ? (
         <>
           {talk && (!home || written.text) && <Also project={id} talk={talk} />}
-          <Composer {...field} to={theLead(id, lead)} talk={talk ?? []} change={change} without="Write what you want first." done={theirs} next={theirs} {...toLead(paused, lead, account)} tools={<>{where}<LeadTool project={project} lead={lead} /></>} />
+          <Composer {...field} to={theLead(id, lead)} talk={talk} change={change} without="Write what you want first." done={theirs} next={theirs} {...toLead(paused, lead, account)} tools={<>{where}<LeadTool project={project} lead={lead} /></>} />
         </>
       ) : (
         <section aria-label="Write to the Lead" className="grid grid-cols-[minmax(0,1fr)] gap-4">

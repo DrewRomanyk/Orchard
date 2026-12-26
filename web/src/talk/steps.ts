@@ -39,8 +39,9 @@ export function read(lines: LogLine[]): { all: Did[]; room: LogLine[] } {
   const words = new Map<string, Extract<Did, { text: string }>>();
   for (const line of lines) {
     if (line.kind === "room") { room.push(line); continue; }
-    const base = { key: `${line.n}`, run: line.run, at: line.at, until: line.at };
     const id = line.step?.id ? `${line.run} ${line.step.id}` : undefined;
+    // The first line of a step may come only with what is older, so that line cannot name it.
+    const base = { key: id ?? `${line.n}`, run: line.run, at: line.at, until: line.at };
     const known = id === undefined ? undefined : steps.get(id);
     if (line.step && known) {
       known.step = { ...known.step, ...line.step };
@@ -165,6 +166,22 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
   if (live && last?.kind === "work" && last.run === run?.generation) last.live = true;
   if (!live && run && (run.ending ?? "finished") !== "finished" && run.ending !== "asked") out.push({ kind: "ended", key: `ended ${run.generation}` });
   return out;
+}
+
+/**
+ * Lets work go by the name that it had before while more of it comes in at both ends. Else what the owner opened in it would
+ * close. `names` says under which one each thing was, and learns the new ones.
+ */
+export function named<M extends Spoken>(list: Row<M>[], names: Map<string, string>): Row<M>[] {
+  const taken = new Set<string>();
+  return list.map((row) => {
+    if (row.kind !== "work") return row;
+    let key = row.all.map((did) => names.get(did.key)).find((name) => name !== undefined && !taken.has(name)) ?? row.key;
+    while (taken.has(key)) key += " again";
+    taken.add(key);
+    for (const did of row.all) names.set(did.key, key);
+    return { ...row, key };
+  });
 }
 
 /** From when on both the talk and the log are here. What is older has a gap in one of them, so it waits for more. */

@@ -337,7 +337,7 @@ test("a message that waits for the Lead needs the owner, who starts it beside th
   if (phone()) await page.keyboard.press("Escape");
   await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: "Lead: Your message to the Lead waits" }).click();
   await expect(page.getByText("Is the review skill still too long?")).toBeVisible();
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: "Send it now" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", newest: 1 } });
   if (phone()) await page.goBack();
   await needsYou(page, 8);

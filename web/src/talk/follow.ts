@@ -9,6 +9,8 @@ export function whatScrolls(inside: Element): Element | Window {
 }
 
 const NEAR = 48;
+/** So close to the end, a button to it would only cover its last lines. */
+const FAR = 160;
 
 const heightOf = (scrolls: Element | Window) => (scrolls instanceof Window ? document.documentElement : scrolls).scrollHeight;
 
@@ -31,14 +33,15 @@ export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HT
     const scrolls = whatScrolls(mark);
     if (event && event.target !== (scrolls instanceof Window ? document : scrolls)) return;
     const bottom = scrolls instanceof Window ? innerHeight : scrolls.getBoundingClientRect().bottom;
-    const there = mark.getBoundingClientRect().bottom <= bottom + NEAR;
+    const below = mark.getBoundingClientRect().bottom - bottom;
+    const there = below <= NEAR;
     const before = tall.current;
     tall.current = heightOf(scrolls);
     // Rows that are drawn on the way push the end further down. That is not the owner, who leaves it.
     if (event && follows.current && !there && tall.current !== before) return down();
     // What opens at its beginning stays there until the owner goes to the end. While it is short, its end is in sight anyway.
     if (begins || event && list.current!.offsetHeight > innerHeight) follows.current = there;
-    setAway(!there);
+    setAway(below > FAR);
   }, [list, end, begins, down]);
   useLayoutEffect(() => { if (begins) down(); }, [begins, down]);
   useEffect(() => {

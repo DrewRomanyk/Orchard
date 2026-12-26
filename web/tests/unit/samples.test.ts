@@ -73,7 +73,7 @@ for (const thread of sample("host/Thread") as Thread[]) {
     const [here, said, log] = [paths.read.thread(thread.id), paths.read.threadTalk(thread.id), paths.read.threadLog(thread.id)];
     const html = await draw("Threads", "ThreadPage", { id: thread.id }, [here, said, log, paths.read.accounts], { ...common, [here]: thread, [said]: talk, [log]: sample("log") });
     assert.match(html, /<h1/);
-    assert.match(html, thread.status === "working" ? />Stop</ : />Send</);
+    assert.match(html, thread.status === "working" ? />Stop</ : />Send it now</);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });
 }

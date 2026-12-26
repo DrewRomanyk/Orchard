@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { AgentStep, LogLine, Run } from "../../src/api/types.ts";
 import { chunked, type Chunk } from "../../src/talk/chunks.ts";
 import { patchOf, valueIn } from "../../src/talk/data.ts";
-import { beside, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
+import { beside, named, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
 
 const at = (minute: number) => `2026-12-25T10:${String(minute).padStart(2, "0")}:00Z`;
 let n = 0;
@@ -115,6 +115,21 @@ test("an edit shows only the lines that are others", () => {
   assert.equal(patchOf(many, many.replaceAll("line", "word")).split("\n").length, 3000);
   // Too many to compare each with each: all that went, then all that came.
   assert.equal(patchOf(many, many.replaceAll(/line (\d*[13579])$/gm, "word $1")).split("\n").filter((line) => line.startsWith(" ")).length, 1);
+});
+
+test("work keeps its name while more of it comes in at both ends, and when its run ends", () => {
+  n = 0;
+  const lines = [line(1, "ran", "a", { id: "x", state: "running" }), line(2, "ran", "b"), line(3, "ran", "a", { id: "x" }), line(4, "said", "Now"), line(5, "ran", "c")];
+  const names = new Map<string, string>();
+  const keys = (some: LogLine[], live = true) => named(rows([], read(some).all, run(1), live), names).filter(({ kind }) => kind === "work").map(({ key }) => key);
+  const before = keys(lines.slice(1, 4));
+  assert.equal(before.length, 1);
+  const [first, second] = keys(lines);
+  assert.equal(first, before[0]);
+  assert.notEqual(second, first);
+  assert.deepEqual(keys(lines, false), [first]);
+  // A step goes by what its tool calls it, so its first line can come later.
+  assert.equal(read(lines.slice(2)).all[0]!.key, read(lines).all[0]!.key);
 });
 
 test("a chunk keeps its rows while the list grows at both ends", () => {

@@ -106,6 +106,15 @@ test("until the end of a tap is known, the prompt stays with its project and doe
   await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
 });
 
+test("the prompt for a new task never stops what the Lead does", async ({ page, orchard }) => {
+  expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
+  for (const at of ["projects/prj-orchard/new", "needs-you", "threads/h1/task?project=prj-orchard"]) {
+    await orchard.open(at);
+    await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  }
+});
+
 test("a tap whose end nobody knows belongs to its project, also once that has no Lead any more", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");

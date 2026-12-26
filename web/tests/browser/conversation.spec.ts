@@ -89,6 +89,60 @@ test("what the owner opened stays open and in its place while more comes in", as
   await expect(log.getByText(/^Worked.* 129 commands/)).toBeVisible();
 });
 
+test("what the owner opened in a run stays open and in its place while the older part of that run comes in", async ({ page, orchard }) => {
+  const { one } = atWork(orchard, Array.from({ length: 1_400 }, (_, i) => did(i + 1, `step ${i + 1}`, { got: `came ${i + 1}` })));
+  // The owner decides when, so what stands where can be read before.
+  let come = () => undefined as void;
+  const waits = new Promise<void>((done) => { come = done; });
+  let fails = true;
+  await page.route("**/log?before=*", async (route) => {
+    await waits;
+    if (!fails) return route.fallback();
+    fails = false;
+    return route.fulfill({ status: 503, json: { error: "busy", message: "Not now." } });
+  });
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  await log.getByText(/^Working for .* 500 commands/).click();
+  const step = log.getByText("step 905", { exact: true });
+  await step.scrollIntoViewIfNeeded();
+  await step.click();
+  await expect(log.getByText("came 905")).toBeVisible();
+  const at = async () => (await step.boundingBox())!.y;
+  const before = await at();
+  come();
+  // The first try fails, and the page says so and can try again.
+  await expect(page.getByText("Could not load what is older.")).toBeAttached();
+  await page.getByRole("button", { name: "Load what is older" }).evaluate((one: HTMLElement) => one.click());
+  await expect(log.getByText(/1,?400 commands/)).toBeAttached();
+  await expect(log.getByText("came 905")).toBeVisible();
+  expect(Math.abs(await at() - before)).toBeLessThan(3);
+});
+
+test("words whose end nobody knows can be changed, and another session promises nothing about them", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  const { mock } = orchard;
+  const lost = async (text: string) => {
+    await field(page).fill(text);
+    await page.route("**/h2/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+    await expect(field(page)).toBeDisabled();
+    await page.unroute("**/h2/messages");
+  };
+  await lost("The folder");
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("The folder");
+  await lost("The folder and the file");
+  // The page is loaded anew, and with it goes what made the second tap the same as the first one.
+  await page.reload();
+  await expect(field(page)).toBeEnabled();
+  await expect(field(page)).toHaveValue("The folder and the file");
+  await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
+  expect(mock.thread("h2").talk.filter(({ text }) => text.startsWith("The folder"))).toEqual([]);
+});
+
 test("a message that is written while the agent works waits in line, and the button is Stop only without words", async ({ page, orchard }) => {
   const { one } = atWork(orchard, [did(1, "npm test", { state: "running" })]);
   await orchard.open(`threads/${one.id}`);
