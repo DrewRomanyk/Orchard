@@ -50,7 +50,7 @@ export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">
 /** `walk` leads on to the next decision, for whoever came here from Home. */
 const Corner = ({ walk, className }: { walk: ReactNode; className: string }) => <div className={`flex items-center justify-end gap-1.5 ${className}`}>{walk}<CloseIt /></div>;
 
-const CloseIt = () => <Button variant="ghost" size="icon" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
+const CloseIt = () => <Button variant="ghost" size="icon" className="-scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
 
 /** In place of the page, where there is no room beside it. */
 export function PanelPage({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
@@ -69,7 +69,7 @@ export function SidePanel({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   useEscape(box);
   return (
-    <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="sticky top-0 col-start-3 h-dvh min-w-0 border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
+    <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="fixed inset-y-0 right-0 w-(--panel) border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
       <Edge of={box} />
       <Corner walk={walk} className="absolute top-2 right-2 z-2 h-8" />
       <div key={panel.at} className="h-full overflow-y-auto overscroll-contain">{panel.body}</div>

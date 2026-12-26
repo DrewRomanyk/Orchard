@@ -162,7 +162,8 @@ function Table({ name, heads, framed = false, children }: { name: string; heads:
   );
 }
 
-const ROW = "relative grid items-center gap-x-3 border-t border-border hover:bg-hover has-aria-[current]:bg-accent";
+/** A line that somebody wrote never begins a new one, so none can look like Orchard's own. */
+const ROW = "oneline relative grid items-center gap-x-3 border-t border-border hover:bg-hover has-aria-[current]:bg-accent";
 
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border")}>Open<ChevronRight /></span>;

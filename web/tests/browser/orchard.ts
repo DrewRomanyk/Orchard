@@ -104,6 +104,7 @@ export async function sidebar(page: Page): Promise<Locator> {
 
 /** The menu "New", which this opens. On a phone it stands above the page. Until the projects are here, it cannot name a task. */
 export async function newThings(page: Page): Promise<Locator> {
+  await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
   await page.getByRole("button", { name: "New", exact: true }).click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();

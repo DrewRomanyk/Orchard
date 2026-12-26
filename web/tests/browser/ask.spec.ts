@@ -65,6 +65,8 @@ test("whoever writes the task themselves takes their words along, and loses none
 });
 
 test("a project without a Lead gets one right there, and what was written is still there", async ({ page, orchard }) => {
+  // It did not arrive.
+  orchard.mock.world.leadTalk.delete("prj-pack");
   delete orchard.mock.project("prj-pack").lead;
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
@@ -104,6 +106,8 @@ test("a tap whose end nobody knows belongs to its project, also once that has no
   await send(page).click();
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  // It did not arrive.
+  orchard.mock.world.leadTalk.delete("prj-pack");
   delete orchard.mock.project("prj-pack").lead;
   orchard.mock.changed([], ["prj-pack"]);
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();

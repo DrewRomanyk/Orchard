@@ -208,20 +208,24 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
       </div>
       <div className="px-2 pb-2">{PLACES.map(row)}</div>
       <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
-        {projects !== undefined && projects.length > 0 && <Caption id="in-projects">Projects</Caption>}
-        <ul aria-labelledby="in-projects" className="list-none">
-          {projects?.map((one) => (
-            <li key={one.id}>
-              <ProjectRow project={one} needs={states && listed(one.id).concat(live(initiatives).filter(({ projectId }) => projectId === one.id).flatMap(({ id }) => listed(id))).filter(({ id }) => !isQuiet(states.get(id)!)).length} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
-              {states && homes && !folded.includes(one.id) && (
-                <div className="ml-4 border-l border-border pl-1">
-                  <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
-                  <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+        {projects !== undefined && projects.length > 0 && (
+          <>
+            <Caption id="in-projects">Projects</Caption>
+            <ul aria-labelledby="in-projects" className="list-none">
+              {projects.map((one) => (
+                <li key={one.id}>
+                  <ProjectRow project={one} needs={states && listed(one.id).concat(live(initiatives).filter(({ projectId }) => projectId === one.id).flatMap(({ id }) => listed(id))).filter(({ id }) => !isQuiet(states.get(id)!)).length} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
+                  {states && homes && !folded.includes(one.id) && (
+                    <div className="ml-4 border-l border-border pl-1">
+                      <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
+                      <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {projects?.length === 0 && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
         <Threads all={work.threads} here={here} />
       </div>
