@@ -13,12 +13,20 @@ export interface Step {
 const own = (name: string, to: string): Step => ({ name, to, own: true });
 
 const SETTINGS = own("Settings", href(["settings"]));
-const OF_SETTINGS: Record<string, string> = { accounts: "Accounts", packs: "Packs and bundles", kinds: "Kinds of artifacts", "connected-tools": "Connected tools" };
+const OF_SETTINGS: Record<string, string> = { accounts: "Accounts", packs: "Workflows", kinds: "Kinds of artifacts", "connected-tools": "Connected tools" };
 const OF_PROJECT: Record<string, string> = { new: "New task", write: "New task", review: "Review a pull request", "new-initiative": "New initiative", lead: "The Lead", proposal: "New tasks from the Lead", settings: "Settings", accepts: "Who accepts results" };
 
 const OF_TASK: Record<string, string> = { changes: "Changes", checks: "Checks" };
 
 type Known = Pick<Work, "projects" | "tasks" | "threads" | "initiatives">;
+
+/** Whether something above this page is still loading, so that nobody can name it yet. */
+export function wayComes([first, id]: string[], { projects, tasks, threads, initiatives }: Known): boolean {
+  if (id === undefined || id === "new") return false;
+  if (first === "tasks") return !tasks || !projects;
+  if (first === "initiatives") return (!initiatives.value && !initiatives.refusal) || !projects;
+  return (first === "projects" && !projects) || (first === "threads" && !threads);
+}
 
 /** Where an address is, from the top down. What has not loaded yet is left out, and an address that leads nowhere has no way. */
 export function whereIs([first = "", id, more]: string[], { projects, tasks, threads, initiatives }: Known, show?: string | null): Step[] {

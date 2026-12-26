@@ -10,11 +10,12 @@ import { NeedsNumber } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import type { Step } from "./where.ts";
 
-/** The way to the page that one is on, above it. Where the bar on top has only room for the page itself, `up` shows the rest of the way. */
-export function Where({ steps, up = false }: { steps: Step[]; up?: boolean }) {
+/** The way to the page that one is on, above it. Where the bar on top has only room for the page itself, `up` shows the rest of the way. While that still `comes`, its place is kept, or the page would jump under a finger. */
+export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?: boolean; comes?: boolean }) {
   const last = steps.at(-1);
   const shown = up ? steps.slice(0, -1) : steps;
-  if (up && (shown.length === 0 || last?.above)) return null;
+  if (up && last?.above) return null;
+  if (up && shown.length === 0) return comes ? <div data-way-comes="" className="-mb-3 min-h-8 touch:min-h-touch" /> : null;
   return (
     <nav aria-label="Where you are" className={cn("flex items-center bg-background px-4 font-sans text-foreground [&_a]:-scroll-mt-20", up ? "-mb-3 text-sm" : "sticky top-0 z-6 h-(--bar) border-b border-border text-base sm:px-6")}>
       <ol className="flex min-w-0 list-none items-center gap-2">

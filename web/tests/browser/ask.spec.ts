@@ -12,6 +12,32 @@ const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) =
 /** The Lead's conversation, beside the project or in its place. */
 const talk = (page: Page) => (phone() ? page.locator("#main") : page.getByRole("complementary", { name: "The Lead" })).getByRole("log");
 
+test("a new task that is asked for while the page still loads begins in the project of the page, unless one goes on", async ({ page, orchard }) => {
+  let [come, late] = [() => {}, Promise.resolve()];
+  const hold = () => { late = new Promise((done) => (come = done)); };
+  await page.route("**/api/tasks", async (route) => { await late; await route.fallback(); });
+  const early = async () => {
+    await expect(page.locator("h1")).toHaveText("Say when a council is worth it");
+    await expect(page.getByRole("navigation", { name: "Where you are" })).toHaveCount(phone() ? 0 : 1);
+    await page.keyboard.press("Alt+KeyN");
+  };
+  hold();
+  await orchard.open("tasks/t-council");
+  await early();
+  await expect(wish(page)).toHaveCount(0);
+  come();
+  await expect(wish(page)).toBeFocused();
+  await expect(project(page)).toHaveValue("prj-pack");
+
+  hold();
+  await page.goto(`${orchard.url}?again#/tasks/t-council`);
+  await early();
+  await page.locator("h1").click();
+  come();
+  await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Engineering pack" })).toBeVisible();
+  await expect(wish(page)).toHaveCount(0);
+});
+
 test("a new task is one prompt, and after it one sees the Lead at work on it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await expect(page.locator("h1")).toHaveText("Say when a council is worth it");
