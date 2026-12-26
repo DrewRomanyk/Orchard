@@ -990,6 +990,7 @@ const STILL: &[(&str, &str)] = &[
     ("archive_project", "about a project"),
     ("bring_project_back", "about a project"),
     ("delete_project", "about a project"),
+    ("deleted", "only says that the folders are gone"),
     ("go_on", "about a project"),
     ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),
