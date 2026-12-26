@@ -51,6 +51,7 @@ pub fn chosen_before() -> ChosenBefore {
 pub fn ended(ending: Ending) -> Run {
     Run {
         asks: None,
+        signed_in: None,
         last_sign: None,
         ended_at: Some(s(AT)),
         ending: Some(ending),
@@ -1636,7 +1637,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Continues",
-            json!({"accountId": "a", "asks": asks(), "plan": 1}),
+            json!({"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2, "without": "It is merged, but not here.",
+            "pause": 2, "pace": 1}),
         ),
         (
             "Note",

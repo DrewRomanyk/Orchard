@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use orchard_core::phase::{Blocker, Status};
 use orchard_store::{AccountView, Refusal as No, TaskView};
 
-use super::{Orchard, Reply, brief, merges::StartsWithout, owner::refused, projects::Head};
+use super::{Orchard, Reply, brief, owner::refused, projects::Head};
 use crate::types::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

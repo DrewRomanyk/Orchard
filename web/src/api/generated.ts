@@ -99,7 +99,7 @@ export type Account = {
   limit?: UsageLimit,
   /**
    * The plugin that starts its agents. `reach` is then to be read before each start, and not
-   * as a small note. Nothing starts by itself.
+   * as a small note. Only what the owner approved or answered starts by itself.
    */
   plugin?: string,
   /**
@@ -720,11 +720,15 @@ export type Bundles = {
  */
 export type ByItself = {
   accountId: string,
-  phaseIds: Array<string>,
+  /** Each with `Phase.run.generation` on screen, or 0. */
+  phases: Array<SeenWorker>,
   /** `Account.signedIn` on screen. */
   signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
+  /** Both as in `Start`. */
+  pause?: number,
+  pace?: number,
   asks?: Asks,
   /** It becomes `Project.agent`, unless there is one by then. */
   keep?: boolean,
@@ -948,13 +952,25 @@ export type Continue = {
 
 /**
  * `Phase.run` on screen, which goes on with the same account, model and effort. Refused if it was
- * at work.
+ * at work, if another run than this one asked, or if anything of this is another one by now.
  */
 export type Continues = {
   accountId: string,
   asks?: Asks,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   /** `Task.plan.version` on screen. */
   plan: number,
+  /** The newest revision on screen. */
+  newest: number,
+  /**
+   * `Phase.startsWithout.says` on screen. Without it, or if it says something else by then, the
+   * answer lets nothing go on that would start without a merge.
+   */
+  without?: string,
+  /** Both as in `Start`. */
+  pause?: number,
+  pace?: number,
 };
 
 export type Corrected = {
@@ -1294,6 +1310,8 @@ export type HelpRequest = {
   id: string,
   taskId: string,
   phaseId: string,
+  /** `Run.generation` of the one that asked. Only that one can go on with an answer. */
+  generation: number,
   kind: HelpKind,
   state: HelpState,
   /** Who is expected to answer now. The owner can take it over from the Lead. */
@@ -3112,6 +3130,11 @@ export type Run = {
   /** The design approval it worked from, and the revision that approved. */
   publication: number,
   revision: number,
+  /**
+   * `Account.signedIn` when it started. Absent if its tool said nothing then, or if the run is
+   * from before Orchard kept that.
+   */
+  signedIn?: string,
   /** Absent if the owner chose nothing. */
   asks?: Asks,
   /**
@@ -3636,11 +3659,15 @@ export type Start = {
 export type StartByItself = {
   requestId: string,
   accountId: string,
-  phaseIds: Array<string>,
+  /** Each with 0, because none had a worker on screen. */
+  phases: Array<SeenWorker>,
   /** `Account.signedIn` on screen. */
   signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
+  /** Both as in `Start`. */
+  pause?: number,
+  pace?: number,
   publication: number,
   /** The newest revision on screen. */
   newest: number,
@@ -4520,7 +4547,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
-  ByItself: { before: "StartsShown", asks: "Asks" },
+  ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangedName: { becomes: "FileKind" },
@@ -4663,7 +4690,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
-  StartByItself: { before: "StartsShown", asks: "Asks" },
+  StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   StartPreview: { howToTry: "HowToTry" },
   StartReview: { id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },
