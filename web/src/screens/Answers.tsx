@@ -12,7 +12,8 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 import { undecided, whyFinal, worker, workerChanged } from "./facts.ts";
-import { Outdates, questionChanged, wording } from "./Question.tsx";
+import { questionChanged, wording } from "./answer.ts";
+import { Outdates } from "./Question.tsx";
 
 // What the Lead answered in place of the owner, one at a time. That they looked at one decides nothing.
 
