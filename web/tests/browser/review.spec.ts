@@ -351,6 +351,9 @@ async function accepted(page: Page, orchard: Orchard) {
   await expect(tell).toHaveCount(0);
   await accept.click();
   await expect(tell).toBeVisible();
+  // Nobody merges a review, so accepted is its end.
+  await expect(page.getByRole("heading", { name: "Is it merged?" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open pull request" })).toHaveCount(0);
   return { task, tell };
 }
 
