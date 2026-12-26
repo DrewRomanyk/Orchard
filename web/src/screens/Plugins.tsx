@@ -274,7 +274,9 @@ const WHAT_STARTS = {
   thread: "This one starts. Nothing else starts in this thread after it",
 };
 
-export function Through({ account, who }: { account: Account; who: keyof typeof WHAT_STARTS }) {
+export type StartsWho = keyof typeof WHAT_STARTS;
+
+export function Through({ account, who }: { account: Account; who: StartsWho }) {
   return account.plugin !== undefined && (
     <>
       <FullAccess reach={account.reach} />

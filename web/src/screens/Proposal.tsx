@@ -4,7 +4,7 @@ import * as paths from "../api/paths.ts";
 import type { AcceptProposal, Account, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Choice, Choices } from "../components/choice.tsx";
+import { Choice } from "../components/choice.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
@@ -12,13 +12,12 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, list as both, stillTemplate } from "../ui/words.ts";
-import { Kept, RunsAs } from "./AskAgain.tsx";
-import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
-import { Unspent, whyNotItself } from "./ByItself.tsx";
+import { Agents, AgentWords, BeforeStart, Changeable } from "./AgentLine.tsx";
+import { notNamed, PickAsks, sentAsks, useAsks } from "./Asks.tsx";
+import { whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
-import { Limit, useAccounts } from "./Limit.tsx";
-import { NotAccepted } from "./Plugins.tsx";
+import { useAccounts } from "./Limit.tsx";
 import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
@@ -98,7 +97,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
         <p><Sign state={open ? "approve_design" : list.state === "accepted" ? "done" : "dropped"}>{STATE[list.state]}</Sign></p>
         <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">{count(n, "new task")} from the Lead</Title>
         {list.message && <p className="line-clamp-3 text-muted-foreground">For your message <Quote text={list.message.text} /></p>}
-        {list.decision && <p className="text-muted-foreground">Decided by <Inert text={list.decision.by} />, <When at={list.decision.at} /></p>}
+        {list.decision && <p className="text-muted-foreground">Decided by you, <When at={list.decision.at} /></p>}
       </div>
       {open && <InShort list={list} accounts={accounts} starter={starter} />}
       {!open && <Decided list={list} />}
@@ -204,32 +203,28 @@ function Design({ line: { design, approves, untouched }, cut, open, showAll }: {
   );
 }
 
-/** What starts by itself in one task, and the owner's choice of who does it. The phases change only with a new list. */
+/** What starts by itself in one task, and the same line about who does it as at any start. The phases change only with a new list. */
 function Starting({ line, group, accounts, starter, disabled, choose }: {
   line: ProposalLine; group: string; accounts: Account[] | undefined; starter: Starter; disabled: boolean; choose: (next: Starter) => void;
 }) {
   const { approves, starts } = line;
-  const box = useRef<HTMLFieldSetElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
   useHandsOver(box, "title");
+  const account = accounts?.find((a) => a.id === starter);
   if (!starts) return <p>{approves ? "It asks you before each start." : "Nothing of it starts before you approve its design."}</p>;
   return (
-    <fieldset ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <legend className="mb-2 font-semibold">How {starts.phases.length === 1 ? "does" : "do"} <Inert text={both(starts.phases)} /> start?</legend>
+    <div ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2">
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
-        <Choices>
-          {accounts.map((a) => {
-            const why = whyNotItself(a);
-            return (
-              <Choice key={a.id} group={`starter ${group}`} checked={a.id === starter} disabled={disabled || why !== undefined} onChoose={() => choose(a.id)}
-                title={<>By {starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={a.name} />{a.id === starts.accountId && <span className="font-normal text-muted-foreground"> · The Lead suggests this</span>}</>}>
-                {why === undefined ? <>Who pays: <Inert text={a.pays} /></> : <Inert text={why} />}
-              </Choice>
-            );
-          })}
-          <Choice group={`starter ${group}`} checked={starter === null} disabled={disabled} onChoose={() => choose(null)} title="Ask me first">You start each phase with a tap.</Choice>
-        </Choices>
+        <Changeable open={open} setOpen={setOpen} choices={() => (
+          <Agents group={`starter ${group}`} accounts={accounts} chosen={starter ?? undefined} whyNot={whyNotItself} pick={choose} disabled={disabled} mark={{ id: starts.accountId, says: "The Lead suggests this" }}>
+            <Choice group={`starter ${group}`} checked={starter === null} disabled={disabled} onChoose={() => choose(null)} title="Ask me first">You start each phase with a tap.</Choice>
+          </Agents>
+        )}>
+          {starter === null ? "It asks you before each start" : <><Inert text={both(starts.phases)} /> {starts.phases.length === 1 ? "starts by itself" : "start by themselves"} with {account ? <AgentWords account={account} /> : "an account that is not here any more"}</>}
+        </Changeable>
       )}
-    </fieldset>
+    </div>
   );
 }
 
@@ -268,6 +263,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
   useHandsOver(box, "title");
   const declining = useChange();
   const choosing = useAsks(`list ${number}`);
+  const [changing, setChanging] = useState<Id>();
   const lines = tasks.flatMap((line) => {
     const accountId = starter(line);
     return line.starts && accountId !== null ? [{ line, accountId, phases: line.starts.phases }] : [];
@@ -304,19 +300,19 @@ function Decide({ list, project, accounts, starter, unread, change }: {
         return account && (
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             <p><b>This starts {agents === 1 ? "an agent" : `${agents} agents`} on <Inert text={account.name} /> without another tap.</b></p>
+            {account.kind === "stand_in" ? <p className="text-muted-foreground"><AgentWords account={account} />.</p> : (
+              <Changeable open={changing === id} setOpen={(open) => setChanging(open ? id : undefined)} choices={() => <PickAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />}>
+                <AgentWords account={account} asks={choosing.of(id).asks} />
+              </Changeable>
+            )}
+            <BeforeStart alone account={account} who="worker" />
             <ul className="grid gap-1 pl-4.5">{mine.map(({ line, phases }) => <WhenItStarts key={line.key} line={line} phases={phases} account={account} />)}</ul>
             <Facts rows={[
-              ["Who pays", <Inert text={account.pays} />],
-              // A tool either names a person, whom Orchard can tell from another one, or the Host says that it cannot.
-              ...(account.runsAs !== undefined ? [["Runs as", <RunsAs account={account} />] as [string, ReactNode]] : account.signedIn === undefined ? [] : [["Runs as", <>The person who is signed in to <Inert text={account.name} /> now. If that is somebody else later, it asks you before each start.</>] as [string, ReactNode]]),
-              ["Can reach", <Inert text={account.reach} />],
+              // A tool either names a person, whom Orchard can tell from another one, or the Host says above that it cannot.
+              ...(account.runsAs !== undefined || account.signedIn === undefined ? [] : [["Runs as", <>The person who is signed in to <Inert text={account.name} /> now. If that is somebody else later, it asks you before each start.</>] as [string, ReactNode]]),
+              ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
               ["Changes files", <Inert text={writers(mine)} />],
             ]} />
-            <NotAccepted account={account} who="worker" />
-            <Limit account={account} />
-            <Kept account={account} />
-            <Unspent account={account} />
-            <ChooseAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />
           </div>
         );
       })}

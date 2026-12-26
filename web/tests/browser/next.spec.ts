@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, standing, startLater, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, standing, startLater, step, test, type Orchard, takes } from "./orchard.ts";
 
 // After a decision the page itself shows what comes next, and says what happened.
 
@@ -31,7 +31,7 @@ test("an approved design whose phases start by themselves says that instead", as
   const { mock } = orchard;
   const task = mock.task("t-guide");
   await orchard.open("tasks/t-guide?show=design");
-  await page.getByRole("region", { name: /^Approve r/ }).getByRole("radio", { name: /Codex/ }).check();
+  await takes(page.getByRole("region", { name: /^Approve r/ }), /Codex/);
   await dock(page).getByRole("button", { name: "Approve and start" }).click();
   await isAt(page, "Build");
   const itself = page.getByRole("region", { name: "Starts by itself" });

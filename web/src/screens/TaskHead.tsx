@@ -7,7 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { useRead } from "../ui/use.ts";
 import { accountName, count, stateWord } from "../ui/words.ts";
-import { nextIn, wayOf, type WayStep } from "../ui/way.ts";
+import { type At, nextIn, wayOf, type WayStep } from "../ui/way.ts";
 import { nextOf } from "./Next.tsx";
 import { CannotSee } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -77,8 +77,13 @@ function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
   );
 }
 
+/** What comes by itself after each step that is no phase. */
+const THEN: Record<Exclude<At, object>, string> = {
+  design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
+};
+
 /** The step after the one that the owner decides about now. The rest of the way stands on top of the page. */
 export function Follows({ view: { task, project } }: { view: Pick<TaskView, "task" | "project"> }) {
   const [next] = nextIn(wayOf(task, project));
-  return next && <>Then <Inert text={next.word} /></>;
+  return next && <>Then {typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
 }

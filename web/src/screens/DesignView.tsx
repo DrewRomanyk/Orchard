@@ -20,7 +20,7 @@ interface Draft {
   text: string;
 }
 
-type Mode = "changes" | "all" | "exact";
+type Mode = "changes" | "all";
 
 /** A browser draws this many lines at once without a pause. More of them wait for a tap. */
 const MOST = 2000;
@@ -34,8 +34,8 @@ interface Reading {
   revision: number;
 }
 
-/** The design, and what the owner decides about it. What is being read keeps its place, so that no other revision takes it unseen. */
-export function DesignView({ view, revision }: { view: TaskView; revision: number | undefined }) {
+/** The design, and what the owner decides about it, or its `exact` text. What is being read keeps its place, so that no other revision takes it unseen. */
+export function DesignView({ view, revision, exact }: { view: TaskView; revision: number | undefined; exact: boolean }) {
   const { task, show } = view;
   const { design } = task;
   const { latest, publication, edit } = design;
@@ -55,12 +55,12 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
   const before = useRead(since === undefined ? undefined : paths.read.revision(task.id, since));
   const old = before.value?.text;
   const rows = useMemo(() => (since === undefined || old === undefined || text === undefined ? undefined : condense(compare(old, text))), [since, old, text]);
-  const mode = picked === "changes" || !picked ? (since === undefined ? "all" : "changes") : picked;
+  const mode = exact ? "exact" : since === undefined ? "all" : picked ?? "changes";
   const written = design.revisions.find((r) => r.number === shown);
   const read = (n: number) => {
     setAt({ ...at, revision: n });
     setFull(0);
-    show("design", { rev: n });
+    show("design", { rev: n, ...(exact && { read: "exact" }) });
   };
   const write = () => {
     if (!draft) setDraft({ after: latest.number, text: latest.text });
@@ -78,12 +78,6 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
   const cut = total > MOST && full !== shown;
   const waits = mode === "changes" ? before : fetched;
   const off = mode === "changes" && !rows ? "Off until both revisions have loaded." : cut && "Show the whole text first.";
-  // Where there is nothing to compare, the text itself comes first.
-  const how = (
-    <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{
-      ...(since !== undefined && { changes: `What changed since r${since}` }), all: `All of r${shown}`, exact: "Exact text",
-    }} />
-  );
   return (
     <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <h2 id={HEAD} tabIndex={-1} className="sr-only">Design</h2>
@@ -93,10 +87,8 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
             {approved ? <b className="font-semibold text-done">Approved r{shown}</b>
               : <b className="font-semibold">r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
             {approved ? <> by you, <When at={publication.at} /></> : written && (
-              // The owner made the task, so the revision is theirs. That does not say who wrote it.
-              shown === 1 && task.draftedBy !== undefined
-                ? <>, saved by <Inert text={written.author} /> from a draft by <Inert text={task.draftedBy} />, <When at={written.at} /></>
-                : <>, written by <Inert text={written.author} />, <When at={written.at} /></>
+              // Only the owner saves one. That does not say who wrote it.
+              <>, saved by you{shown === 1 && task.draftedBy !== undefined && <> from a draft by <Inert text={task.draftedBy} /></>}, <When at={written.at} /></>
             )}
           </p>
           {design.revisions.length > 1 && (
@@ -131,12 +123,12 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
           {edit.otherSections.length > 0 && <>{edit.protectedSections.length ? "Also changed" : "Changed"}: <Inert text={list(edit.otherSections)} />. </>}
         </p>
       )}
-      {since !== undefined && how}
+      {mode === "exact" ? <p className="text-muted-foreground">This is its exact text, every sign as it is stored. <button type="button" className="link" onClick={() => show("design", revision === undefined ? {} : { rev: revision })}>Read it as usual</button></p>
+        : since !== undefined && <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{ changes: `What changed since r${since}`, all: `All of r${shown}` }} />}
       {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
         : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>
         : mode === "exact" ? <pre className="exact"><Inert text={text} /></pre>
         : <div className="max-w-184 text-[.9375rem]/[1.6] [&_*]:max-w-none"><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></div>}
-      {since === undefined && !approved && text !== undefined && how}
       {cut && (
         <div className="note">
           <p>{count(total - MOST, "more line")} {total - MOST === 1 ? "is" : "are"} not shown yet.</p>

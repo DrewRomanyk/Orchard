@@ -4,7 +4,7 @@ import type { Account, LeftOf, WhatIsLeft } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { useHost, useRead, useStatus } from "../ui/use.ts";
-import { age, looksAgain, lowest, stillLeft } from "./whatIsLeft.ts";
+import { age, LITTLE, looksAgain, lowest, stillLeft } from "./whatIsLeft.ts";
 
 /** A browser's clocks stand still while the computer sleeps, so none of these waits is longer. */
 const LOOK = 60_000;
@@ -62,22 +62,16 @@ const Unknown = ({ value }: { value: WhatIsLeft }) => (
 
 const MORE = "Its tool says something else about its limits that Orchard does not know.";
 
-/**
- * One line beside Start, which never waits for it. Nothing stands here for an account whose tool was not asked. Start
- * says itself if an account is not ready.
- */
+/** One line beside Start, which never waits for it, and only once little is left. Start says itself if an account is not ready. */
 export function LeftOn({ account }: { account: Account }) {
   const { value, now } = useLeft(account);
   if (value?.readAt === undefined) return null;
-  const all = stillLeft(value, now ?? Date.parse(value.readAt));
-  const name = <b><Inert text={account.name} /></b>;
-  return (
+  const few = lowest(stillLeft(value, now ?? Date.parse(value.readAt))).filter(({ left }) => left <= LITTLE);
+  return few.length > 0 && (
     <p className="text-sm text-muted-foreground">
-      {all.length ? (
-        <>On {name}: {lowest(all).map((one, i) => (
-          <Fragment key={one.of ?? ""}>{i > 0 && "; "}{one.of !== undefined && <><Inert text={one.of} />, </>}<Share limit={one} /></Fragment>
-        ))}. {value.more && `${MORE} `}</>
-      ) : <>What is left on {name} is unknown. <Unknown value={value} /> </>}
+      Little is left on <b><Inert text={account.name} /></b>: {few.map((one, i) => (
+        <Fragment key={one.of ?? ""}>{i > 0 && "; "}{one.of !== undefined && <><Inert text={one.of} />, </>}<Share limit={one} /></Fragment>
+      ))}.{" "}
       <Age readAt={value.readAt} now={now} />
     </p>
   );

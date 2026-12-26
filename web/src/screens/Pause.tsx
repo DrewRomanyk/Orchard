@@ -132,7 +132,7 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
     <section ref={box} className={cardVariants()} aria-labelledby="paused">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h2 id="paused" tabIndex={-1} className="font-sans text-lg font-semibold">Paused</h2>
-        <p className="text-muted-foreground">by <Inert text={paused.by} />, <When at={paused.at} /></p>
+        <p className="text-muted-foreground">by you, <When at={paused.at} /></p>
       </div>
       {/* The list from before the pause can still be here. What it leaves out is no news to the owner. */}
       <Wait of={read} what="what starts then">{(pausing) => pausing.newest === paused.number && <Ends project={project} paused={paused} starts={pausing.starts} />}</Wait>
@@ -216,7 +216,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
     <section ref={box} className={cardVariants()} aria-labelledby="task-paused">
       <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h2>
       {held
-        ? <p>Paused by <Inert text={paused.by} />, <When at={paused.at} />. Nothing of this task starts by itself. You can let this one go on while the others stay paused.
+        ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can let this one go on while the others stay paused.
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
             {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
             {!goes.length && !starts && " That tap starts nothing."}</p>

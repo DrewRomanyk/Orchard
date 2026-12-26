@@ -140,13 +140,13 @@ function CompleteIt({ initiative, all }: { initiative: Initiative; all: TaskSumm
   );
 }
 
-function Over({ initiative: { id, version, state, confirmedAt, confirmedBy } }: { initiative: Initiative }) {
+function Over({ initiative: { id, version, state, confirmedAt } }: { initiative: Initiative }) {
   const change = useChange();
   const shown = useShown({ version }, { version: "the initiative" });
   return (
     <section className={cardVariants()} aria-labelledby="over">
       <h2 id="over" tabIndex={-1} className="text-lg font-semibold">{state === "completing" ? "This initiative is being completed" : "This initiative is complete"}</h2>
-      {confirmedBy !== undefined && confirmedAt !== undefined && <p>Completed by <Inert text={confirmedBy} />, <When at={confirmedAt} />. To take up or reopen one of its tasks opens it again too.</p>}
+      {confirmedAt !== undefined && <p>Completed by you, <When at={confirmedAt} />. To take up or reopen one of its tasks opens it again too.</p>}
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Initiative, OpenInitiative>(paths.initiative(id) + "/reopen", was, {
           say: "Open again. Nothing has started.", shows: paths.read.initiative(id), focus: "main",

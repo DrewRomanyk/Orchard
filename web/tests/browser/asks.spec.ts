@@ -1,10 +1,10 @@
 import type { Page } from "@playwright/test";
 
 import type { Mock } from "../../mock/server.ts";
-import { about, audit, dock, expect, more, test } from "./orchard.ts";
+import { about, audit, dock, expect, more, test, takes } from "./orchard.ts";
 
 const asksFor = "It asks for";
-const PLAN = "on your ChatGPT plan.";
+const PLAN = "on your ChatGPT plan · Change";
 
 /** Something that the owner began would keep the page from loading itself again after an update. */
 async function loadsANewerPage(page: Page, { mock }: { mock: Mock }) {
@@ -20,7 +20,7 @@ test("the owner chooses the model and the effort of a start, and the page always
   const card = page.getByRole("region", { name: "Start Build" });
   expect(orchard.mock.askedForModels, "nobody asks a tool before the owner chose it").toBe(0);
   const agent = card.getByRole("group", { name: "Which agent?" });
-  await agent.getByRole("radio", { name: /Codex/ }).check();
+  await takes(card, /Codex/);
   const chosen = card.getByRole("region", { name: "Model and effort" });
   await expect(card).toContainText(`Codex, ${PLAN}`);
   await chosen.getByRole("radio", { name: /GPT Large/ }).check();
@@ -36,7 +36,7 @@ test("the owner chooses the model and the effort of a start, and the page always
 
   // Another tool has other models. What was chosen for the first one is still there on the way back.
   await agent.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(card).toContainText("Claude Code, on your Claude plan.");
+  await expect(card).toContainText("Claude Code, on your Claude plan · Change");
   await agent.getByRole("radio", { name: /Codex/ }).check();
   await expect(card).toContainText(`Codex, gpt-small, low effort, ${PLAN}`);
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
@@ -51,7 +51,7 @@ test("the owner chooses the model and the effort of a start, and the page always
 test("a choice that the owner takes back is no unfinished work", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex/ }).check();
+  await takes(card, /Codex/);
   const chosen = card.getByRole("region", { name: "Model and effort" });
   await chosen.getByRole("radio", { name: /GPT Large/ }).check();
   await expect(card).toContainText("Codex, gpt-large, ");
@@ -80,7 +80,7 @@ test("a model that is in no list goes to the tool as the owner writes it", async
   orchard.mock.offers.delete("acc-codex");
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex/ }).check();
+  await takes(card, /Codex/);
   const chosen = card.getByRole("region", { name: "Model and effort" });
   await expect(chosen).toContainText("Codex does not say which models it has. You can still write a name.");
   await chosen.getByRole("radio", { name: /Another one/ }).check();
@@ -103,7 +103,7 @@ test("the next worker of a phase asks for the same, and an older choice is one t
 
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  await start.getByRole("radio", { name: /Codex/ }).check();
+  await takes(start, /Codex/);
   await expect(start).toContainText(`Codex, ${PLAN}`);
   await start.getByRole("button", { name: "As before: the model that Codex takes by itself, with low effort" }).click();
   await expect(start).toContainText(`Codex, low effort, ${PLAN}`);
@@ -129,7 +129,7 @@ test("what starts by itself is asked for exactly what the owner approved, or not
   mock.world.accounts.find((one) => one.id === "acc-codex")!.budget = "no_limit";
   await orchard.open("tasks/t-logs");
   const offer = await more(page, "Let phases start by themselves…");
-  await offer.getByRole("radio", { name: /Codex/ }).check();
+  await takes(offer, /Codex/);
   const chosen = offer.getByRole("region", { name: "Model and effort" });
   await expect(offer).toContainText(`Codex, ${PLAN}`);
   await expect(chosen.getByRole("radio", { name: /GPT Large/ })).toBeVisible();
@@ -162,10 +162,10 @@ test("the owner chooses the model for what a list of the Lead starts by itself",
   mock.proposes();
   await orchard.open("projects/prj-orchard/proposal");
   const starts = page.getByRole("group", { name: "Starts with Codex" });
-  await expect(starts).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
-  await starts.getByText("Choose the model and the effort").click();
+  await expect(starts).toContainText("Codex, on your ChatGPT plan · Change");
+  await starts.getByRole("button", { name: "Change" }).click();
   await starts.getByRole("radio", { name: /GPT Small/ }).check();
-  await expect(starts).toContainText(`${asksFor} gpt-small, with the effort that Codex takes by itself.`);
+  await expect(starts).toContainText("Codex, gpt-small, on your ChatGPT plan · Change");
   await audit(page);
   await page.getByRole("button", { name: "Accept all 3 tasks" }).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();

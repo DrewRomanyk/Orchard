@@ -358,7 +358,7 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   await audit(page);
   await card.getByRole("button", { name: "Complete it", exact: true }).click();
   const over = page.getByRole("region", { name: "This initiative is complete" });
-  await expect(over).toContainText("Completed by Drew");
+  await expect(over).toContainText("Completed by you");
   await expect(over.getByRole("heading")).toBeFocused();
   // One for each task, that of its last phase.
   const result = mock.task("t-index").phaseDetails.at(-1)!.result!.id;
