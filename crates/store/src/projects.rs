@@ -6,12 +6,13 @@ use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
+    beforehand::{Because, end_because},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
     pauses::{For, pace},
-    read::{HowToTry, PaidByUse, UpstreamView, how_to_try, upstream},
+    read::{HowToTry, PaidByUse, ProjectView, UpstreamView, how_to_try, upstream},
     reviews::review,
     values::{json, new_id},
     who_accepts::end_with_lead,
@@ -77,6 +78,39 @@ impl<'a> LeadSetting<'a> {
     }
 }
 
+/// Where new work starts from and what it is compared with: the base branch, and the branch outside if
+/// the owner named one. In a form that is only good to be compared.
+fn mark_of_start(base: &str, upstream: Option<&UpstreamView>) -> String {
+    json(&(base, upstream.map(branch_outside)))
+}
+
+fn branch_outside(of: &UpstreamView) -> (&str, &str, &str) {
+    (&of.host, &of.repository, &of.branch)
+}
+
+impl ProjectView {
+    /// What a tap names that lets work start later.
+    pub fn starts_from(&self) -> String {
+        mark_of_start(&self.base, self.upstream.as_ref())
+    }
+}
+
+/// [`ProjectView::starts_from`] as it is now. `None` without the project.
+pub(crate) async fn starts_from(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Option<String>> {
+    let base: Option<String> =
+        sqlx::query_scalar("SELECT base FROM projects WHERE space=? AND id=?")
+            .bind(space)
+            .bind(project)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let upstream = upstream(tx, space, project).await?;
+    Ok(base.map(|base| mark_of_start(&base, upstream.as_ref())))
+}
+
 impl Store {
     /// Make an account known. What the owner decided about a known one stays.
     pub async fn save_account(
@@ -131,6 +165,11 @@ impl Store {
             .bind(account)
             .execute(&mut *tx)
             .await?;
+        // An answer goes with a budget that was never set, because the owner tapped after they saw that.
+        // This is the other way round: they take it back while the answer waits for something.
+        if budget != was && budget == name_of(&BUDGETS, Budget::NotSet) {
+            end_because(&mut tx, tap.space, Because::Budget(account)).await?;
+        }
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -320,6 +359,9 @@ impl Store {
             .bind(project)
             .execute(&mut *tx)
             .await?;
+        if new.base != was.base {
+            end_because(&mut tx, space, Because::StartsFrom(project)).await?;
+        }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -378,6 +420,9 @@ impl Store {
             .bind(&new.opens)
             .execute(&mut *tx)
             .await?;
+        }
+        if new.map(branch_outside) != was.map(branch_outside) {
+            end_because(&mut tx, tap.space, Because::StartsFrom(project)).await?;
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
@@ -496,7 +541,10 @@ impl Store {
         let space = tap.space;
         let what = json(&("agent", project, new, was));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let row = sqlx::query("SELECT * FROM projects WHERE space=? AND id=?")

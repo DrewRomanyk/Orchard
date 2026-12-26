@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, dock, expect, more, needsYou, standing, test, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -77,7 +77,19 @@ test("what an agent without a sandbox can reach stands before each start, also w
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start.getByRole("button", { name: "Change" })).toHaveAttribute("aria-expanded", "false");
-  await expect(start).toContainText(FULL);
+  for (const words of [FULL, NOT_YET]) await expect(start).toContainText(words);
+
+  await page.goto(`${orchard.url}#/tasks/t-guide?show=design`);
+  const approve = page.getByRole("region", { name: /^Approve r/ });
+  await expect(approve.getByRole("button", { name: "Change" })).toHaveAttribute("aria-expanded", "false");
+  for (const words of [FULL, NOT_YET]) await expect(approve).toContainText(words);
+
+  const list = mock.proposes();
+  for (const { starts } of list.tasks) if (starts) starts.accountId = account.id;
+  await page.goto(`${orchard.url}#/projects/prj-orchard/proposal`);
+  const starts = page.getByRole("group", { name: `Starts with ${account.name}` });
+  for (const words of [FULL, NOT_YET]) await expect(starts).toContainText(words);
+  await audit(page);
 
   const [asks, about] = [mock.request("req-keep")[0], mock.phase("t-aside-build")[0]];
   const [result] = mock.phase("t-late-build");
@@ -463,8 +475,7 @@ test("a run says which model worked, in the details and among the workers so far
   const [review, task] = mock.phase("t-pays-review");
   const main = page.getByRole("main");
   await orchard.open("tasks/t-pays");
-  await main.getByText("Details", { exact: true }).click();
-  const agent = main.getByRole("definition").filter({ hasText: /^Claude Code/ });
+  const agent = (await about(page)).getByRole("definition").filter({ hasText: /^Claude Code/ });
   // Nobody chose or named one.
   await expect(agent).toHaveText("Claude Code");
   const models = (...named: [string, boolean][]) => {

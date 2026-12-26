@@ -206,6 +206,11 @@ pub(super) fn refused(why: No) -> Refusal {
             "Something of this project is still stopping, so nothing was deleted. Try again in a \
              moment.",
         ),
+        No::EditsNotKept => (
+            Problem::Busy,
+            "Orchard still keeps what a worker left unsaved, so nothing was deleted. Try again in a \
+             moment.",
+        ),
         No::WaitedFor(title) => {
             let words = format!(
                 "“{title}” in another project waits for a task in this one. Take that wait away \
@@ -299,6 +304,7 @@ fn goes_on<'a>(on: &'a Continues, asks: &'a store::Asks) -> store::GoesOn<'a> {
         newest: on.newest,
         pause: pause_shown(on.pause, on.pace),
         without: on.without.as_deref(),
+        starts_from: on.starts_from.as_deref(),
     }
 }
 
@@ -1509,9 +1515,12 @@ impl OwnerDesk for Orchard {
     ) -> Reply<Vec<ArchivedProject>> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &delete.request_id);
+        // Until the folders are gone nobody looks there, and whoever comes later finds no project.
+        let _alone = self.alone_with(project).await?;
         if self.uses_its_folders(project) {
             return Err(refused(No::StillRuns));
         }
+        self.keep_what_is_left(project).await?;
         let name = delete.name.trim();
         let ending = self.live.phases();
         let lost = delete.only_here;
@@ -1938,6 +1947,7 @@ impl OwnerDesk for Orchard {
                     before: starts_shown(&starts.before),
                     pause: pause_shown(starts.pause, starts.pace),
                     keep: starts.keep == Some(true),
+                    starts_from: starts.starts_from.as_deref(),
                     ..self.by_itself(tap, account, who, &asks).await?
                 };
                 Some(by_itself)
@@ -1975,6 +1985,7 @@ impl OwnerDesk for Orchard {
                 phases: &phases,
                 before: starts_shown(&new.before),
                 pause: pause_shown(new.pause, new.pace),
+                starts_from: new.starts_from.as_deref(),
                 ..starts.await?
             },
             publication: new.publication,

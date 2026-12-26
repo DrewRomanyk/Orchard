@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::lead::Skip;
-use sqlx::{Result, Row, SqliteConnection};
+use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection};
 
 use crate::{
     Store, Worker,
@@ -15,7 +15,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
     pauses,
-    read::open_tasks,
+    read::{open_tasks, settled},
     runs::{AtWork, Of, at_work, cut_off},
     values::{from_json, json},
 };
@@ -77,24 +77,23 @@ pub struct ArchivedProject {
     pub by: String,
 }
 
-/// How many tasks of a project `j` have work of which Orchard's copy is the only one: a save, set-aside
-/// edits or a folder that was moved aside, later than what last got to the owner's repository.
+/// How many tasks of a project `j` have work of which Orchard's copy is the only one: a save later than what
+/// last got to the owner's repository, or anything that was set or moved aside. No later run gets that, so
+/// no result has it.
 macro_rules! only_here {
     () => {
         "(SELECT count(*) FROM tasks t WHERE t.space=j.space AND t.project=j.id AND EXISTS (
-            SELECT 1 FROM phases p LEFT JOIN (SELECT r.space, r.phase, max(r.save) AS save,
-                    max(r.generation) AS generation FROM results r
+            SELECT 1 FROM phases p LEFT JOIN (SELECT r.space, r.phase, max(r.save) AS save FROM results r
                 JOIN given g ON g.space=r.space AND g.result=r.id AND g.at IS NOT NULL
                 GROUP BY r.space, r.phase) there ON there.space=p.space AND there.phase=p.id
-            WHERE p.space=t.space AND p.task=t.id AND p.read_only=0 AND (
-                EXISTS (SELECT 1 FROM saves s LEFT JOIN runs n ON n.space=s.space
+            WHERE p.space=t.space AND p.task=t.id AND (
+                p.read_only=0 AND EXISTS (SELECT 1 FROM saves s LEFT JOIN runs n ON n.space=s.space
                         AND n.phase=s.phase AND n.generation=s.generation
                     WHERE s.space=p.space AND s.phase=p.id AND s.files IS NOT n.base
                     AND s.number>coalesce(there.save,0))
                 OR EXISTS (SELECT 1 FROM runs n WHERE n.space=p.space AND n.phase=p.id
-                    AND n.aside_ref IS NOT NULL AND n.generation>coalesce(there.generation,0))
-                OR EXISTS (SELECT 1 FROM kept k WHERE k.space=p.space AND k.phase=p.id
-                    AND k.generation>coalesce(there.generation,0)))))"
+                    AND n.aside_ref IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM kept k WHERE k.space=p.space AND k.phase=p.id))))"
     };
 }
 
@@ -127,7 +126,7 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
             return Ok(earlier.into());
         }
-        if !exists(&mut tx, space, project).await? {
+        if !exists(&mut *tx, space, project).await? {
             return Ok(Refusal::Missing.into());
         }
         let now = read(&mut tx, space, project, Vec::new()).await?;
@@ -194,7 +193,7 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        if !exists(&mut tx, space, project).await? {
+        if !exists(&mut *tx, space, project).await? {
             return Ok(Refusal::Missing.into());
         }
         let at = tick(&mut tx).await?;
@@ -280,18 +279,22 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         match archived {
-            None if !exists(&mut tx, space, project).await? => return Ok(Refusal::Missing.into()),
+            None if !exists(&mut *tx, space, project).await? => return Ok(Refusal::Missing.into()),
             Some((now, own, lost)) if now == pause && own == name && lost == only_here => {}
             _ => return Ok(Refusal::Outdated.into()),
         }
-        // Until a worker is proven to have stopped, its agent can still write.
-        let runs: Vec<(String, i64, bool)> = sqlx::query_as(
+        // Until a worker is proven to have stopped, its agent can still write. And until its edits are
+        // kept, nobody knows whether there are any.
+        let runs: Vec<(String, i64, bool, bool)> = sqlx::query_as(concat!(
             "SELECT w.phase, w.generation, w.stopped=0 OR EXISTS (SELECT 1 FROM left_running l
-                WHERE l.space=w.space AND l.phase=w.phase AND l.generation=w.generation)
-            FROM workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
+                WHERE l.space=w.space AND l.phase=w.phase AND l.generation=w.generation),
+            coalesce(",
+            settled!(),
+            ",r.phase IS NULL) FROM workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
             LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
-            WHERE w.space=? AND coalesce(p.project,t.project)=?",
-        )
+            LEFT JOIN runs r USING (space,phase,generation)
+            WHERE w.space=? AND coalesce(p.project,t.project)=?"
+        ))
         .bind(space)
         .bind(project)
         .fetch_all(&mut *tx)
@@ -307,8 +310,11 @@ impl Store {
         .bind(project)
         .fetch_one(&mut *tx)
         .await?;
-        if acts || (runs.iter()).any(|(phase, _, still)| *still || ending.contains(phase)) {
+        if acts || (runs.iter()).any(|(phase, _, still, _)| *still || ending.contains(phase)) {
             return Ok(Refusal::StillRuns.into());
+        }
+        if runs.iter().any(|(.., settled)| !settled) {
+            return Ok(Refusal::EditsNotKept.into());
         }
         let board = Board::read(&mut tx, space).await?;
         let words = board.words();
@@ -316,7 +322,7 @@ impl Store {
         if let Some(one) = board.look(&words).waiters_elsewhere(project).next() {
             return Ok(Refusal::WaitedFor(one.title.clone()).into());
         }
-        let runs: Vec<_> = runs.iter().map(|(id, n, _)| (id, n)).collect();
+        let runs: Vec<_> = runs.iter().map(|(id, n, ..)| (id, n)).collect();
         forget(&mut tx, space, project).await?;
         sqlx::query("INSERT INTO deletions(space,project,runs) VALUES (?,?,?)")
             .bind(space)
@@ -329,10 +335,38 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
+    /// The runs of a project that ended, each with whether it is known what they left unsaved.
+    pub async fn ended_runs(&self, space: &str, project: &str) -> Result<Vec<(Worker, bool)>> {
+        let runs: Vec<(String, i64, bool)> = sqlx::query_as(concat!(
+            "SELECT w.phase, w.generation, coalesce(",
+            settled!(),
+            ",0) FROM workers w
+            JOIN phases p ON p.space=w.space AND p.id=w.phase
+            LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
+            JOIN runs r USING (space,phase,generation)
+            WHERE w.space=? AND coalesce(p.project,t.project)=? AND w.stopped=1
+            ORDER BY w.phase, w.generation"
+        ))
+        .bind(space)
+        .bind(project)
+        .fetch_all(&self.0)
+        .await?;
+        let run = |(phase, generation, known)| {
+            let space = space.into();
+            let worker = Worker {
+                space,
+                phase,
+                generation,
+            };
+            (worker, known)
+        };
+        Ok(runs.into_iter().map(run).collect())
+    }
+
     /// The deleted projects of which folders can still be there, each with its runs.
     pub async fn deletions(&self, space: &str) -> Result<Vec<(String, Vec<Worker>)>> {
         let all: Vec<(String, String)> =
-            sqlx::query_as("SELECT project, runs FROM deletions WHERE space=?")
+            sqlx::query_as("SELECT project, runs FROM deletions WHERE space=? ORDER BY rowid")
                 .bind(space)
                 .fetch_all(&self.0)
                 .await?;
@@ -353,6 +387,11 @@ impl Store {
         let done = sqlx::query("DELETE FROM deletions WHERE space=? AND project=?");
         self.change(done.bind(space).bind(project)).await?;
         Ok(())
+    }
+
+    /// Whether it is there, archived or not.
+    pub async fn has_project(&self, space: &str, project: &str) -> Result<bool> {
+        exists(&self.0, space, project).await
     }
 
     pub async fn is_archived(&self, space: &str, project: &str) -> Result<bool> {
@@ -395,6 +434,13 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .bind(project)
     .fetch_one(&mut *tx)
     .await?;
+    let lists: String = sqlx::query_scalar(
+        "SELECT json_group_array(CAST(number AS TEXT)) FROM proposals WHERE space=? AND project=?",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_one(&mut *tx)
+    .await?;
     // Other projects keep what they share with this one: an artifact that a task of theirs has too,
     // and a line of the news that says something about both.
     let artifacts: String = sqlx::query_scalar(
@@ -423,6 +469,23 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     )
     .bind(space)
     .bind(&ids)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    // What the owner's taps were about, besides `ids`. What was done to a shared artifact stays with it.
+    let taps: String = sqlx::query_scalar(
+        "SELECT json_group_array(id) FROM (
+            SELECT id FROM sendings WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
+            UNION SELECT id FROM create_wishes
+                WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
+            UNION SELECT id FROM artifact_actions WHERE space=?1
+                AND (task IN (SELECT value FROM json_each(?2))
+                    OR artifact IN (SELECT value FROM json_each(?3)))
+            UNION SELECT value FROM json_each(?2) UNION SELECT value FROM json_each(?3))",
+    )
+    .bind(space)
+    .bind(&ids)
+    .bind(&artifacts)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -514,7 +577,13 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
         // The ID stays, so that a late tap is no new one.
         (
             "UPDATE commands SET what='' WHERE space=? AND about IN ",
-            &ids,
+            &taps,
+        ),
+        // A list has only a number, which can be the ID of something else too.
+        (
+            r#"UPDATE commands SET what='' WHERE space=? AND (what LIKE '["accept list",%'
+                OR what LIKE '["[\"accept list\",%' OR what LIKE '["decline list",%') AND about IN "#,
+            &lists,
         ),
     ] {
         sqlx::query(&format!("{statement}(SELECT value FROM json_each(?2))"))
@@ -526,11 +595,15 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     Ok(())
 }
 
-async fn exists(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<bool> {
+async fn exists(
+    db: impl Executor<'_, Database = Sqlite>,
+    space: &str,
+    project: &str,
+) -> Result<bool> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE space=? AND id=?)")
         .bind(space)
         .bind(project)
-        .fetch_one(tx)
+        .fetch_one(db)
         .await
 }
 

@@ -13,7 +13,7 @@ import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, isHeld, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
+import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
@@ -168,11 +168,11 @@ function Decided({ result, phase, view: { task, accounts } }: { result: PhaseRes
   const repair = result.offer?.repair;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.leadSaid === undefined ? <Inert text={d.by} /> : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
+      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.leadSaid === undefined ? "you" : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
       {d.leadSaid !== undefined && <Said lead="says" by="Why the Lead accepted it"><Doc text={d.leadSaid} top={3} /></Said>}
       {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
       {/* Until the next worker takes it, the note stands with whatever else that one gets first. */}
-      {d.note && !(task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note)) && <Said by={d.kind === "accepted" ? "What the owner tested" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={3} /></Said>}
+      {d.note && !(task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note)) && <Said by={d.kind === "accepted" ? "What you tested yourself" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={3} /></Said>}
       {repair && d.note !== repair && <Said by="What the Lead would have asked the worker to change"><Doc text={repair} top={3} /></Said>}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
     </div>
@@ -266,7 +266,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
     steered: result.steered, branch: phase.branch, ...commands,
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, plan: task.plan.version, account: account && terms(account),
-    newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined,
+    newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
@@ -276,6 +276,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     account: (was, now) => (back && was && now ? accountsChanged([was], [now]) : undefined),
     newest: () => (back ? "the newest revision of the design" : undefined), without: (_, now) => (back && now !== undefined ? "which merged code it may not get" : undefined),
     pause: (was, now) => (back && was && now ? pauseChanged(was.now, now.now) : undefined),
+    from: (was, now) => (back && was && now ? BRANCHES_CHANGED : undefined),
   });
   const sending = useShown<Read>(isReady(one) ? factsOf(one.of) : undefined, SENDS);
   const all = both(about, sending);
@@ -320,8 +321,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         </>
       )}>
         <Button variant="outline" onClick={leave}>Go back</Button>
-        <Act look="go" change={change} shown={about} off={follows === "loads" ? "Off until its account has loaded." : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, ...was }) =>
-          send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now } }) },
+        <Act look="go" change={change} shown={about} off={follows === "loads" ? "Off until its account has loaded." : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, from, ...was }) =>
+          send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }) },
             (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
       </Decide>
     );

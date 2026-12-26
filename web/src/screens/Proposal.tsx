@@ -18,6 +18,7 @@ import { Unspent, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
+import { NotAccepted } from "./Plugins.tsx";
 import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
@@ -311,6 +312,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
               ["Can reach", <Inert text={account.reach} />],
               ["Changes files", <Inert text={writers(mine)} />],
             ]} />
+            <NotAccepted account={account} who="worker" />
             <Limit account={account} />
             <Kept account={account} />
             <Unspent account={account} />

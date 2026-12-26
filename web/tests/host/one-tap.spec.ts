@@ -18,6 +18,6 @@ test("words that ask for changes go back with the result, and the worker goes on
   expect(more).toEqual([]);
   expect(back!.body).toMatchObject({ decision: "send_back", note: "Say the hours in words too.", continues: { accountId: "stand-in" } });
   expect(orchard.sent().filter(({ path }) => path.endsWith("/continue")), "nobody taps Continue").toEqual([]);
-  await page.getByText("Details", { exact: true }).click();
+  await page.getByRole("link", { name: "About this task" }).click();
   await expect(page.getByText(/^\d workers so far$/)).toBeVisible();
 });

@@ -1,0 +1,37 @@
+diff --git a/src/moves.js b/src/moves.js
+index 7c3ce7b..b9602de 100644
+--- a/src/moves.js
++++ b/src/moves.js
+@@ -1,5 +1,10 @@
+ import { freePlaces } from "./bookings.js";
+ 
++/** Where somebody can move to: the same class on another day, in any gym, with a free place. */
++export function daysToMoveTo(classes, from, bookings) {
++  return classes.filter((one) => one.id !== from.id && one.title === from.title && freePlaces(one, bookings) > 0);
++}
++
+ /** Takes the new place first, so nobody ends up with none. */
+ export function move(bookings, from, to, member) {
+   const mine = bookings.find(({ classId, member: who }) => classId === from.id && who === member);
+diff --git a/tests/moves.test.js b/tests/moves.test.js
+index 82c51e7..3b2dc57 100644
+--- a/tests/moves.test.js
++++ b/tests/moves.test.js
+@@ -1,6 +1,6 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { move } from "../src/moves.js";
++import { daysToMoveTo, move } from "../src/moves.js";
+ 
+ const MONDAY = { id: "monday", title: "First time on the wall", places: 1 };
+ const SUNDAY = { id: "sunday", title: "First time on the wall", places: 1 };
+@@ -16,3 +16,9 @@ test("if the other class is full, everything stays as it was", () => {
+   assert.throws(() => move(bookings, MONDAY, SUNDAY, "ana"), /You keep your place/);
+   assert.deepEqual(bookings[0], { classId: "monday", member: "ana" });
+ });
++
++test("only the same class with a free place is offered", () => {
++  const yoga = { id: "yoga", title: "Yoga for climbers", places: 9 };
++  assert.deepEqual(daysToMoveTo([MONDAY, SUNDAY, yoga], MONDAY, []), [SUNDAY]);
++  assert.deepEqual(daysToMoveTo([MONDAY, SUNDAY, yoga], MONDAY, [{ classId: "sunday", member: "ben" }]), []);
++});

@@ -15,7 +15,7 @@ use crate::{
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     pauses::{For, PauseShown, is_paced, pace},
-    projects::{Agent, kind_named, set_agent, stored_policy},
+    projects::{Agent, kind_named, set_agent, starts_from, stored_policy},
     read::{limits, lines},
     tasks::project_of,
     values::json,
@@ -40,6 +40,8 @@ pub struct ByItself<'a> {
     pub pause: PauseShown,
     /// The project has this account and these choices from now on, unless it has some already.
     pub keep: bool,
+    /// [`crate::ProjectView::starts_from`] on screen. `None` for a page that does not say it.
+    pub starts_from: Option<&'a str>,
 }
 
 /// How a task stood on the page when the owner said yes to more than one start of now. Whatever
@@ -57,6 +59,8 @@ pub(crate) struct Seen<'a> {
     pub phases: &'a [(String, i64)],
     /// `None` if nothing starts.
     pub pause: Option<PauseShown>,
+    /// As [`ByItself::starts_from`].
+    pub starts_from: Option<&'a str>,
 }
 
 /// The newest approval when the page was made: its number and whether it still held, also if nothing
@@ -208,6 +212,7 @@ impl Store {
             plan: shown.plan,
             phases: shown.starts.phases,
             pause: Some(shown.starts.pause),
+            starts_from: shown.starts.starts_from,
         };
         let same = shown.publication > 0
             && is_as_seen(&mut tx, space, task, seen).await?
@@ -346,6 +351,40 @@ async fn end(tx: &mut SqliteConnection, number: i64, as_word: &str) -> Result<bo
     Ok(ended.rows_affected() == 1)
 }
 
+/// What the owner took back or changed for more than one yes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Because<'a> {
+    /// What this account may spend.
+    Budget(&'a str),
+    /// Where the work of this project starts.
+    StartsFrom(&'a str),
+}
+
+/// Ends every yes that this counts for and that still waits for something. It stays ended, also if the
+/// owner changes it back.
+pub(crate) async fn end_because(
+    tx: &mut SqliteConnection,
+    space: &str,
+    because: Because<'_>,
+) -> Result<()> {
+    let (word, of, id) = match because {
+        Because::Budget(account) => ("budget", "account=?3", account),
+        Because::StartsFrom(project) => {
+            let of = "task IN (SELECT id FROM tasks WHERE space=?1 AND project=?3)";
+            ("starts_from", of, project)
+        }
+    };
+    let sql = format!(
+        "UPDATE beforehand SET ended='taken_back', because=?2
+        WHERE space=?1 AND ended IS NULL AND {of} AND EXISTS (SELECT 1 FROM beforehand_phases s
+            WHERE s.number=beforehand.number AND NOT EXISTS (SELECT 1 FROM workers w
+                WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows))"
+    );
+    let end = sqlx::query(&sql).bind(space).bind(word).bind(id);
+    end.execute(tx).await?;
+    Ok(())
+}
+
 /// Everything that holds and has something left, each with its task. What an answer lets go on comes
 /// first.
 async fn given(
@@ -439,6 +478,11 @@ pub(crate) async fn is_as_seen(
     if (publication, newest, plan) != (seen.publication, seen.newest, seen.plan) {
         return Ok(false);
     }
+    if let Some(shown) = seen.starts_from
+        && starts_from(&mut *tx, space, &project).await?.as_deref() != Some(shown)
+    {
+        return Ok(false);
+    }
     for (phase, generation) in seen.phases {
         let now: Option<i64> = sqlx::query_scalar(
             "SELECT coalesce(generation,0) FROM phase_facts WHERE space=? AND task=? AND phase=?",
@@ -490,7 +534,7 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
         let StartsShown { number, holds } = starts.before;
         let before = (number, holds);
         let what = (starts.account, phases, before, starts.pause, starts.keep);
-        starts.asks.with(json(&what))
+        starts.asks.with(json(&(what, starts.starts_from)))
     })
 }
 
@@ -678,7 +722,7 @@ async fn select(
     which: &str,
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
-        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.signed_in,
+        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
@@ -716,8 +760,11 @@ async fn select(
         .fetch_all(&mut *tx)
         .await?;
         let end: Option<&str> = row.try_get("ended")?;
+        let because: Option<&str> = row.try_get("because")?;
         let since = Since {
-            taken_back: end == Some("taken_back"),
+            taken_back: end == Some("taken_back") && because.is_none(),
+            budget: because == Some("budget"),
+            starts_from: because == Some("starts_from"),
             account: end == Some("account"),
             signed_in: end == Some("signed_in"),
             dropped: row.try_get("dropped")?,

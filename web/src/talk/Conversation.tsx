@@ -16,7 +16,7 @@ import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
 import { ToolSign } from "./ToolSign.tsx";
-import { beside, isWaiting, named, reaches, read, rows, tally, within, type Did, type Row } from "./steps.ts";
+import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did, type Row } from "./steps.ts";
 import { Chunks, Opened, titleOf, Words, Work } from "./Steps.tsx";
 
 // What an agent and the owner wrote, with what the agent did in between: in a thread, with a project's Lead, and without a
@@ -200,9 +200,11 @@ function OneRow({ row, to, accounts, project, opened }: { row: Row<Line>; to: Pa
     );
     case "work": {
       const now = atWork && row.run === run?.generation;
+      // One line needs no other one above it.
+      const bare = !row.live && row.all.length < 20 && inShort(within(row.all).top).length === 1;
       return (
-        <Fold open={opened && row.run === run?.generation} title={<>{row.live && <span className="shrink-0 text-working"><Glyph state="working" /></span>}<span aria-live="off" className="truncate">{row.live ? <Working run={run} all={row.all} /> : <Worked all={row.all} />}</span></>}>
-          {() => <Work all={row.all} log={log} live={now} />}
+        <Fold bare={bare} open={opened && row.run === run?.generation} title={<>{row.live && <span className="shrink-0 text-working"><Glyph state="working" /></span>}<span aria-live="off" className="truncate">{row.live ? <Working run={run} all={row.all} /> : <Worked all={row.all} />}</span></>}>
+          {() => <Work all={row.all} log={log} live={now} bare={bare} />}
         </Fold>
       );
     }

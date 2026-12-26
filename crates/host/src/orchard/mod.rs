@@ -194,10 +194,14 @@ pub struct Parts {
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Shared by whoever looks into the folders of a project, and taken alone by the tap that deletes it.
+    looking: Mutex<HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
     /// A tap and the sweep take turns, so that one result gets one branch.
     giving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     stuck: Mutex<BTreeMap<String, (String, String)>>,
+    /// Since when a phase waits for the end of a worker that nobody has confirmed.
+    unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
     /// Something changed, so a phase may start by itself now.
     maybe_free: Notify,
     /// Set once the Host listens.
@@ -394,8 +398,10 @@ impl Orchard {
             too_slow: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
+            looking: Mutex::default(),
             giving: Mutex::default(),
             stuck: Mutex::default(),
+            unconfirmed: Mutex::default(),
             maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),

@@ -1,0 +1,18 @@
+say You decided: credit. I write that down as the rule, with the minute at which it begins.
+call get_brief {}
+call take_messages {}
+apply cancel-credit
+run node --test
+call save_progress {"note": "Late cancelling gives credit.", "handled": "$ids"}
+call attach_evidence {"claim": "Two hours before is early enough, and a minute later is late", "method": "node --test", "observed": "At 16:00 the money goes back, at 16:01 there is credit"}
+call finish_phase {"summary": "Until two hours before the money goes back. After that the member gets the class as credit, and the place is free for somebody else.", "gaps": []}
+finish
+
+== run 3
+say I read your note and look at what is there.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Read the note. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "Late cancelling still gives credit. Nothing changed since the last result.", "gaps": ["I could not tell from the note what should be different. Say what a member gets who cancels an hour before, and I change the rule."]}
+finish

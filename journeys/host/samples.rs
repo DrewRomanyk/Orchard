@@ -622,6 +622,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
 pub fn project(lead: Option<Lead>) -> Project {
     Project {
         id: s("pr-1"),
+        starts_from: Some(r#"["main",["github.com","tide/timer","main"]]"#.into()),
         name: s("Orchard"),
         priority: ranked(PriorityFrom::Own),
         repo: s("/code/orchard"),
@@ -1610,7 +1611,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks()}}),
+            "asks": asks(), "startsFrom": "main"}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -1691,7 +1692,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ByItself",
             json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
-            "asks": asks(), "keep": true}),
+            "asks": asks(), "keep": true, "startsFrom": "main"}),
         ),
         (
             "AwaitedFlag",
@@ -1702,7 +1703,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1, "asks": asks()}),
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main"}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -1766,12 +1767,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
             "note": "n", "generation": 1, "working": false, "outdates": "r",
             "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
-            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1}}),
+            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"}}),
         ),
         (
             "Continues",
             json!({"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2, "without": "It is merged, but not here.",
-            "pause": 2, "pace": 1}),
+            "pause": 2, "pace": 1, "startsFrom": "main"}),
         ),
         (
             "Note",

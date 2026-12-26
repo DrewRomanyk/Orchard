@@ -274,11 +274,12 @@ impl Store {
             (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
-        let what = order.asks.with(with_pause(what, order.pause));
-        let what = match first.keep {
-            true => json(&(what, "keep")),
-            false => what,
+        let what = with_pause(what, order.pause);
+        let what = match what.strip_suffix(']') {
+            Some(open) if first.keep => format!("{open},\"keep\"]"),
+            _ => what,
         };
+        let what = order.asks.with(what);
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -401,16 +402,21 @@ impl Store {
     /// Each start and Continue that the owner tapped in a task. A tap whose form is from an older
     /// Orchard is left out, because nobody knows what was on screen.
     pub async fn start_taps(&self, space: &str, task: &str) -> Result<Vec<StartTap>> {
-        // Both forms are written above.
+        // Both forms are written above. A choice of model or effort puts the whole tap in a text of its
+        // own, see `Asks::with`. The third part of a Continue is a commit or a pause.
         let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
-            "SELECT phase, base, plan, at FROM (SELECT c.about AS phase,
-                CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[0][2]'
-                    WHEN 'resume' THEN coalesce(c.what->>'$[2]', c.what->>'$[1][1]') END AS base,
-                CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[1][2]'
-                    WHEN 'resume' THEN c.what->>'$[0][4]' END AS plan,
-                CAST(round(unixepoch(c.at,'subsec')*1000) AS INTEGER) AS at
-                FROM phases p JOIN commands c ON c.space=p.space AND c.about=p.id
+            "WITH told AS (SELECT c.about, c.at,
+                CASE json_type(c.what,'$[0]') WHEN 'text' THEN c.what->>'$[0]' ELSE c.what END
+                AS what FROM phases p JOIN commands c ON c.space=p.space AND c.about=p.id
                 WHERE p.space=? AND p.task=? AND json_valid(c.what))
+            SELECT phase, base, plan, at FROM (SELECT about AS phase,
+                CASE what->>'$[0][0]' WHEN 'start' THEN what->>'$[0][2]'
+                    WHEN 'resume' THEN iif(json_type(what,'$[2]')='text', what->>'$[2]',
+                        what->>'$[1][1]') END AS base,
+                CASE what->>'$[0][0]' WHEN 'start' THEN what->>'$[1][2]'
+                    WHEN 'resume' THEN what->>'$[0][4]' END AS plan,
+                CAST(round(unixepoch(at,'subsec')*1000) AS INTEGER) AS at
+                FROM told WHERE json_valid(what))
             WHERE typeof(base)='text' AND typeof(plan)='integer' ORDER BY at",
         )
         .bind(space)

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { AgentStep, LogLine, Run } from "../../src/api/types.ts";
 import { chunked, type Chunk } from "../../src/talk/chunks.ts";
 import { patchOf, valueIn } from "../../src/talk/data.ts";
-import { beside, named, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
+import { beside, inShort, named, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
 
 const at = (minute: number) => `2026-12-25T10:${String(minute).padStart(2, "0")}:00Z`;
 let n = 0;
@@ -51,6 +51,17 @@ test("lines without a step say what they are by their kind, and what the closed 
   assert.deepEqual(room.map(({ text }) => text), ["warning"]);
 });
 
+test("the rest of a long call belongs to the call and not to the note before it", () => {
+  const { all } = read([
+    line(1, "orchard", "Connected."), line(1, "orchard", "orchard get_brief: {\"text\":"), line(2, "orchard", "\"long\"}", undefined, { goesOn: true }),
+    line(3, "orchard", "Save 3: "), line(3, "orchard", "Bells", undefined, { goesOn: true }),
+  ]);
+  assert.deepEqual(all.map((did) => did.text), ["Connected.", "orchard get_brief", "Save 3: Bells"]);
+  const [, call] = all;
+  assert.ok(call?.kind === "step");
+  assert.deepEqual([call.step.given, call.until], ["{\"text\":\"long\"}", at(2)]);
+});
+
 test("a run that is over is one line and its answers, between the words of the owner", () => {
   const { all } = read([
     line(1, "said", "I look."), line(2, "ran", "ls", {}), line(9, "ran", "late", {}),
@@ -67,6 +78,19 @@ test("while it works its words come one by one, and what is at its end is at wor
   const lines = [line(1, "said", "I look."), line(2, "ran", "ls", {}), line(2, "ran", "cat", {}), line(3, "said", "There it is."), line(4, "ran", "npm test", { state: "running" })];
   assert.deepEqual(shape([owner(1, 0)], read(lines).all, run(1), true), ["Asks 1", "who", "said I look.", "work 2", "said There it is.", "work 1 live"]);
   assert.deepEqual(shape([owner(1, 0)], read(lines.slice(0, 4)).all, run(1), true).at(-1), "said There it is.");
+});
+
+test("what is only between a run and Orchard is one line, as long as nothing else comes between", () => {
+  const { all } = read([
+    line(1, "orchard", "Connected. Tools: get_brief, take_messages"), line(1, "orchard", "orchard get_brief"), line(1, "orchard", "orchard take_messages: {}"), line(1, "ran", "ls"),
+    line(1, "orchard", "orchard take_messages"), line(1, "orchard", "orchard take_messages", { does: "call", state: "failed" }), line(1, "orchard", "orchard finish_phase"),
+  ]);
+  const shown = inShort(all);
+  assert.deepEqual(shown.map(({ text }) => text), ["Read the brief", "ls", "Looked for messages", "orchard take_messages", "orchard finish_phase"]);
+  assert.deepEqual(inShort(all.slice(0, 1)).map(({ text }) => text), ["Connected"], "nothing else is known of that run yet");
+  // Nothing of it is lost.
+  assert.deepEqual(shown.flatMap((one) => (one.kind === "own" ? one.all : [one])), all);
+  assert.deepEqual(tally(all), { commands: 1, files: 0, other: 2, failed: 1 });
 });
 
 test("a message that nobody read is no row, because it waits at the end", () => {

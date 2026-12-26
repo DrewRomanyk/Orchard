@@ -198,11 +198,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   // It waits for the owner only if they can do something about it here.
   const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
   const { goesOn } = phase;
+  // What keeps it from starting by itself is said with that, and not twice.
+  const tries = goesOn?.stuck ?? itself?.stuck;
   if (goesOn?.holds && !goesOn.stuck) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><Inert text={goesOn.says} /></h2>
         {held && <p>Not before the project or this task goes on.</p>}
+        {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
         <Waiting phase={phase} title="It gets this first" />
         <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />
       </section>
@@ -211,7 +214,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <section className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3" aria-label={`${verb} ${phase.name}`}>
       <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{last ? <>The last worker {howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
-      {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
+      {phase.handoffBlocked && phase.handoffBlocked !== tries && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <StartsItself task={task} accounts={accounts} />}
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
@@ -268,7 +271,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           {phase.leadAcceptsIf && <p className="text-muted-foreground">{leadAccepts(phase.leadAcceptsIf)} <a className="text-primary" href={href(["projects", task.projectId, "accepts"])}>Change who accepts</a></p>}
         </>
       )}</More>
-      <Decide next={<Follows view={view} from={phase} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
+      <Decide next={<Follows view={view} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
         const start = { ...chosenAccount(on), ...sentAsks(asking), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };

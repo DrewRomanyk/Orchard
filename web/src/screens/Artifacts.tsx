@@ -24,11 +24,24 @@ export interface Opens {
   to: (id: string) => string;
 }
 
-/** Stands on the task. */
-export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
+/** Stands on the task. While somebody works on it, that is one quiet `line`. */
+export function ArtifactsPart({ task, line = false, ...opens }: Opens & { task: Task; line?: boolean }) {
   // That one stands with its step.
   const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId);
   if (!all.length) return null;
+  if (line) {
+    return (
+      <section aria-label="Beside this task"><ul className="flex list-none flex-wrap items-center gap-x-5 gap-y-1 font-sans text-sm">
+        {all.map(({ linkId, artifact: { id, icon, title, asks }, held }) => (
+          <li key={linkId} className="flex min-w-0 items-center gap-2 text-muted-foreground">
+            <KindIcon icon={icon} />
+            <a href={opens.to(id)} onClick={(e) => tapped(e, id, opens.open)} aria-current={id === opens.chosen || undefined} className="min-w-0 truncate text-muted-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center"><Inert text={title} /></a>
+            {asks + held.length > 0 && <Sign state="action">Needs you</Sign>}
+          </li>
+        ))}
+      </ul></section>
+    );
+  }
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
       <h2 id="artifacts" tabIndex={-1} className="text-title font-semibold">Beside this task</h2>
@@ -46,22 +59,23 @@ export function Rows({ of, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
   );
 }
 
+function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string) => void) {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  // Safari gives a tapped link no focus, and the way back leads to where it was.
+  e.currentTarget.focus({ preventScroll: true });
+  open(id);
+}
+
 function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
   const { id, icon, title, state, asks, unseen, fields, kind } = artifact;
   const waits = asks + held.length > 0;
   const shown = firstFields(fields);
-  const tap = (e: MouseEvent<HTMLElement>) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    // Safari gives a tapped link no focus, and the way back leads to where it was.
-    e.currentTarget.focus({ preventScroll: true });
-    open(id);
-  };
   return (
     <li className={cn("relative flex min-h-touch items-center gap-3 px-3.5 py-2.5 hover:bg-hover", on && "bg-accent")}>
       <KindIcon icon={icon} />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <a href={to} onClick={tap} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
+        <a href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
         <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
           <span className="sr-only"><Inert text={kind} />.</span>
           {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>

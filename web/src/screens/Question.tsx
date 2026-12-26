@@ -14,7 +14,7 @@ import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
 import { AgentWords } from "./AgentLine.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { accountsChanged, chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { accountsChanged, BRANCHES_CHANGED, branchesOf, chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
@@ -221,7 +221,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
   const next = goesOn(r.generation, phase, account, loaded);
   const shown = useShown({
     question: wording(r), receiver: worker(phase), outdates, plan: view.task.plan.version, newest: view.task.design.latest.number, without: phase.startsWithout?.says,
-    run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, account: account && terms(account), pause: loaded ? { now: pauseFor(view.project, view.task) } : undefined,
+    run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, account: account && terms(account), pause: loaded ? { now: pauseFor(view.project, view.task) } : undefined, from: loaded ? branchesOf(view.project) : undefined,
   }, {
     question: questionChanged, receiver: workerChanged, outdates: "the result that waits for you", run: "the last worker",
     // One at work gets the answer, whatever it costs and waits for.
@@ -229,6 +229,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
     newest: () => (next === "continues" ? "the newest revision of the design" : undefined),
     without: (_, now) => (receives || now === undefined ? undefined : "which merged code it may not get"),
     pause: (was, now) => (next !== "continues" || !was || !now ? undefined : pauseChanged(was.now, now.now)),
+    from: (was, now) => (next === "continues" && was && now ? BRANCHES_CHANGED : undefined),
     account: (was, now) => (receives || !was || !now ? undefined : accountsChanged([was], [now])),
   });
   const free = asked.options.length === 0;
@@ -276,10 +277,10 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       <OldWords words={words} set={set} />
       {/* It stays while the owner writes in it, also if other options took their choice away. */}
       {none ? text("Your answer in your own words", 2) : (words.choice !== undefined || words.old !== undefined || words.text !== "") && text("Add a note (optional)", 1)}
-      <Decide next={<Follows view={view} from={phase} />}>
+      <Decide next={<Follows view={view} />}>
         {replaces && <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>}
         {next === "loads" && <Act look="go" change={change} shown={shown} off="Off until its account has loaded." onAct={() => undefined}>Answer and continue</Act>}
-        <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan, newest, without, account, pause }) => {
+        <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan, newest, without, account, pause, from }) => {
           const note = words.text.trim();
           const wasAsked = own && was.original ? was.original : was;
           const option = none ? undefined : wasAsked.options[words.choice!];
@@ -287,7 +288,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
             version: was.version, publication: was.publication, ...(wasAsked === was ? {} : { wording: 1 }), ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
             ...receiver, ...(outdates ? { outdates: outdates.id } : {}),
-            ...(next === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now } }),
+            ...(next === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }),
           }, {
             say: (now) => {
               if (receiver.working) return "Answer sent to the worker.";

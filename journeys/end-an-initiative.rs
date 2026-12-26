@@ -21,12 +21,12 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing,
+    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
     Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
     LinkedSending, Moved, NewSending, NewWish, NewsView, NotNow, PauseShown, Plan, Planned,
     Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped,
-    ToActFor, ToCreate, Told, Undoes, UpstreamView, Waiting, WaitsFor, Wanted, WantedAction,
-    WarningView, Wished, Worker,
+    ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitsFor, Wanted,
+    WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -959,6 +959,7 @@ const STILL: &[(&str, &str)] = &[
     ("decline_wish", "only says no"),
     ("put_wish_away", "only takes one off the page"),
     ("let_rule_count", "about a right, which opens nothing here"),
+    ("may_push", "refused, see ask-to-open.rs"),
     ("may_ask", "refused, see the next test"),
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
@@ -1048,7 +1049,7 @@ const STILL: &[(&str, &str)] = &[
     ("set_aside", "how the last worker ended"),
     ("record_kept", "how the last worker ended"),
     ("keep_left_running", "how the last worker ended"),
-    ("log", "how the last worker ended"),
+    ("log_steps", "how the last worker ended"),
     ("log_from_plugin", "how the last worker ended"),
     ("name_model", "how the last worker ended"),
     ("record_steered", "how the last worker ended"),
@@ -1247,6 +1248,25 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("note", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
+    let back = Decide {
+        result: &result,
+        commit: "base",
+        publication: 1,
+        checks: &[],
+        verdict: Verdict::SendBack,
+        note: "Softer",
+    };
+    let on = GoesOn {
+        account: "codex",
+        asks: &Asks::default(),
+        plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
+        starts_from: None,
+    };
+    let said = store.send_back_and_go_on(tap(), back, on).await?;
+    check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
     let approve = Approve {
@@ -1439,14 +1459,6 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.answer(tap(), choice, none).await?;
     check("answer", said == Tapped::Refused(NO)).await?;
-    let on = GoesOn {
-        account: "codex",
-        asks: &Asks::default(),
-        plan: 0,
-        newest: 1,
-        pause: PauseShown::default(),
-        without: None,
-    };
     let said = store.answer_and_go_on(tap(), choice, none, on).await?;
     check("answer_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.take(tap(), &question, 1).await?;
@@ -1582,7 +1594,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let sent = sent.expect("taken up, it goes");
     let this = (&*sent.id, sent.tries);
     desk.drop(&of.task).await?;
-    assert_eq!(store.may_ask("home", this).await?, Err(Stops::Changed));
+    assert_eq!(store.may_ask("home", this).await?, Err(Stops::Dropped));
     desk.take_up(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Ok(()));
     store.stopped_sending().await?;

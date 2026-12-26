@@ -37,8 +37,16 @@ export function read(lines: LogLine[]): { all: Did[]; room: LogLine[] } {
   const room: LogLine[] = [];
   const steps = new Map<string, StepDid>();
   const words = new Map<string, Extract<Did, { text: string }>>();
+  // The last line of each kind, if it was a step that only its words tell. The rest of a long one belongs to it.
+  const told = new Map<string, StepDid>();
   for (const line of lines) {
     if (line.kind === "room") { room.push(line); continue; }
+    const longer = line.goesOn && !line.step ? told.get(`${line.run} ${line.kind}`) : undefined;
+    if (longer) {
+      longer.step = { ...longer.step, given: (longer.step.given ?? "") + line.text };
+      longer.until = line.at;
+      continue;
+    }
     const id = line.step?.id ? `${line.run} ${line.step.id}` : undefined;
     // The first line of a step may come only with what is older, so that line cannot name it.
     const base = { key: id ?? `${line.n}`, run: line.run, at: line.at, until: line.at };
@@ -55,9 +63,11 @@ export function read(lines: LogLine[]): { all: Did[]; room: LogLine[] } {
       const text = line.step ? line.text : line.text.replace(/^(orchard \w+): [\s\S]*$/, "$1");
       const did: StepDid = { ...base, kind: "step", text, step: { id: `${line.n}`, ...step }, whole: step.more ? [line.n] : [] };
       if (id !== undefined) steps.set(id, did);
+      else told.set(`${line.run} ${line.kind}`, did);
       all.push(did);
       continue;
     }
+    told.delete(`${line.run} ${line.kind}`);
     const kind = line.kind === "said" ? "said" : line.kind === "problem" ? "problem" : "note";
     const before = words.get(`${line.run} ${kind}`);
     if (line.goesOn && before) {
@@ -89,6 +99,24 @@ export function within(all: Did[]): { top: Did[]; of: (did: Did) => Did[] } {
   return { top, of: (did) => (did.kind === "step" ? inside.get(did.step.id) ?? [] : []) };
 }
 
+const OWN: [does: string, says: string][] = [["orchard get_brief", "Read the brief"], ["orchard take_messages", "Looked for messages"]];
+
+/** What a run does only to hear from Orchard: it says which tools it has, reads its brief and looks for messages. */
+const isOwn = (did: Did) => (did.kind === "step" ? did.step.state === "done" && OWN.some(([does]) => does === did.text) : did.kind === "note" && did.text.startsWith("Connected. Tools: "));
+
+/** The same, with what was only between the run and Orchard in one line wherever nothing else came between. */
+export type Shown = Did | { kind: "own"; key: string; text: string; all: Did[] };
+export function inShort(all: Did[]): Shown[] {
+  const out: Shown[] = [];
+  for (const did of all) {
+    const before = out.at(-1);
+    if (!isOwn(did)) out.push(did);
+    else if (before?.kind === "own") before.all.push(did);
+    else out.push({ kind: "own", key: `own ${did.key}`, text: "", all: [did] });
+  }
+  return out.map((one) => (one.kind === "own" ? { ...one, text: OWN.find(([does]) => one.all.some(({ text }) => text === does))?.[1] ?? "Connected" } : one));
+}
+
 export interface Tally { commands: number; files: number; other: number; failed: number }
 
 export function tally(all: Did[]): Tally {
@@ -98,7 +126,7 @@ export function tally(all: Did[]): Tally {
     if (did.kind !== "step") continue;
     if (did.step.does === "command") sum.commands++;
     else if (did.step.does === "edit") for (const { path } of did.step.edits ?? []) files.add(path);
-    else if (did.step.does !== "thought") sum.other++;
+    else if (did.step.does !== "thought" && !isOwn(did)) sum.other++;
     if (did.step.state === "failed") sum.failed++;
   }
   return { ...sum, files: files.size };

@@ -1,0 +1,65 @@
+diff --git a/README.md b/README.md
+index 4fb69f5..f27dfdc 100644
+--- a/README.md
++++ b/README.md
+@@ -5,6 +5,7 @@ Where members of the Ridgeline climbing gyms book their classes. `PORT=8000 node
+ - `src/timetable.js` knows the classes of each gym and when they are next.
+ - `src/bookings.js` has the rules: who has a place, and when a class is full.
+ - `src/passes.js` says what a day pass costs.
++- `src/reminders.js` says who hears of a class the evening before.
+ - `src/page.js` draws the page in the browser. It decides nothing.
+ 
+ Bookings live in memory here. In the gyms the same rules run on the booking service.
+diff --git a/src/reminders.js b/src/reminders.js
+new file mode 100644
+index 0000000..449de34
+--- /dev/null
++++ b/src/reminders.js
+@@ -0,0 +1,22 @@
++/** The evening before is 18:00, in the time of the gym. */
++const EVENING = 18;
++
++export function reminderTime(starts) {
++  const evening = new Date(starts);
++  evening.setDate(evening.getDate() - 1);
++  evening.setHours(EVENING, 0, 0, 0);
++  return evening;
++}
++
++/** What goes out between two looks. Whoever booked after the evening before gets none: they know. */
++export function dueReminders(bookings, from, to) {
++  return bookings
++    .filter(({ bookedAt, starts }) => {
++      const at = reminderTime(starts);
++      return bookedAt < at && from < at && at <= to;
++    })
++    .map(({ member, title, gym, starts }) => {
++      const time = starts.toTimeString().slice(0, 5);
++      return { member, text: `Tomorrow at ${time}: ${title} at ${gym}. Can't come? Cancel in the app, and somebody else can climb.` };
++    });
++}
+diff --git a/tests/reminders.test.js b/tests/reminders.test.js
+new file mode 100644
+index 0000000..af825cc
+--- /dev/null
++++ b/tests/reminders.test.js
+@@ -0,0 +1,19 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { dueReminders, reminderTime } from "../src/reminders.js";
++
++const at = (day, hours, minutes = 0) => new Date(2027, 0, day, hours, minutes);
++const yoga = { member: "ana", title: "Yoga for climbers", gym: "Harbor Street", starts: at(7, 7, 30), bookedAt: at(4, 12) };
++
++test("the reminder goes out at six in the evening before", () => {
++  assert.deepEqual(reminderTime(yoga.starts), at(6, 18));
++});
++
++test("it goes out once, whatever the time between two looks", () => {
++  assert.equal(dueReminders([yoga], at(6, 17, 50), at(6, 18)).length, 1);
++  assert.equal(dueReminders([yoga], at(6, 18), at(6, 18, 10)).length, 0);
++});
++
++test("whoever booked that evening gets none", () => {
++  assert.deepEqual(dueReminders([{ ...yoga, bookedAt: at(6, 20) }], at(6, 17), at(6, 21)), []);
++});

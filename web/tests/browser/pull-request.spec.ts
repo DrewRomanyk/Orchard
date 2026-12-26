@@ -14,7 +14,7 @@ function accepted({ mock }: Orchard) {
 }
 
 /** Where the page of the task says how it stands with the pull request, and the bar that decides about it. */
-const card = (page: Page): Locator => page.getByRole("main");
+const card = (page: Page): Locator => page.getByRole("main").filter({ has: page.getByRole("list", { name: "The way of this task" }) });
 
 async function look(page: Page, orchard: Orchard): Promise<Locator> {
   await orchard.open("tasks/t-index");
@@ -463,7 +463,7 @@ test("the card says what is true of a pull request once the task went on", async
     mock.changed([task.id], [task.projectId]);
     await expect(part).toContainText(what);
   };
-  await says("Open", () => {});
+  await says("One index #7Open", () => {});
   await says("merge with a merge commit", () => { one.changed = true; });
   one.changed = false;
   // Only an address at the host that it was sent to is a link.
@@ -484,9 +484,51 @@ test("the card says what is true of a pull request once the task went on", async
   await says("Newer result accepted.", () => { one.stands = "open"; later(task); });
   await says("This attempt will not continue.", () => { one.state = "half"; });
   await expect(dock(page).getByRole("button")).toHaveText(["Dismiss", "Try anew"]);
-  await says("Task dropped. Nothing further will be sent.", () => { task.stage = "dropped"; });
+  await says("Nothing further will be sent.", () => { task.stage = "dropped"; });
   await expect(dock(page).getByRole("button")).toHaveCount(0);
   await says("Close it on GitHub if it should not be merged.", () => { one.state = "opened"; });
+});
+
+test("the filled button is what helps now: more work while something is wrong there, a merge once nothing stands in its way", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  task.pullRequest = {
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, number: 7,
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
+  };
+  mock.linked(task);
+  const one = mock.artifacts.get(task.pullRequest.artifactId!);
+  const stands = (now: Record<string, [value: string, tone: "good" | "warn" | "bad"]>) => {
+    one.fields = [...one.fields.filter(({ name }) => !(name in now)), ...Object.entries(now).map(([name, [value, tone]]) => ({ name, title: name, type: "choice" as const, value, tone }))];
+    mock.artifacts.changed(one);
+    mock.changed([task.id], [task.projectId]);
+  };
+  await orchard.open("tasks/t-index");
+  const [again, merge] = [dock(page).getByRole("button", { name: "Ask for changes" }), dock(page).getByRole("button", { name: "Merge…" })];
+  const filled = /bg-primary/;
+
+  stands({ checks: ["failed", "bad"], merge: ["not_allowed_yet", "warn"] });
+  await expect(again).toHaveClass(filled);
+  await expect(merge).toHaveCount(0);
+  await expect(dock(page)).toContainText("Then Merged");
+  // GitHub may take it all the same, so the menu has it.
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await page.getByRole("menuitem", { name: "Merge…" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first()).toBeVisible();
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  stands({ checks: ["waiting", "warn"], merge: ["not_allowed_yet", "warn"] });
+  await expect(again).not.toHaveClass(filled);
+  await expect(merge).toHaveCount(0);
+
+  stands({ checks: ["passed", "good"], merge: ["ready", "good"] });
+  await expect(merge).toHaveClass(filled);
+  await expect(again).not.toHaveClass(filled);
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await expect(page.getByRole("menuitem", { name: "Merge…" }), "it stands in one place").toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
 });
 
 test("reopening says before the tap what becomes of the pull request", async ({ page, orchard }) => {

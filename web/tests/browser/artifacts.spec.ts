@@ -351,6 +351,8 @@ test("the page stays where the owner answered, and the question that follows is 
   await doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" }).click();
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
+  // While it still closes it covers the page, and Playwright would scroll to find the next button a free place.
+  await expect(question(page)).toHaveCount(0);
   const unsure = page.getByRole("region", { name: "Did “Write a comment” happen?" });
   // Beside a task the button that was tapped can stand far below it, and then the page leads there.
   await expect(async () => {
@@ -1247,7 +1249,8 @@ test("a pull request says in one line what it waits for, with its checks and rev
   await expect(overview.getByRole("button", { name: "Merge…", exact: true })).toHaveClass(/border/);
   await expect(page.getByLabel("How it is now")).toHaveCount(0);
   await audit(page);
-  await page.getByText("Details", { exact: true }).click();
+  // On a wide screen the task beside it has some of its own.
+  await page.getByText("Details", { exact: true }).last().click();
   await expect(page.getByLabel("How it is now")).toContainText("Can it be merged");
 });
 

@@ -1,0 +1,8 @@
+# What comes after the question depends on the answer. See the files named after each option.
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/bookings.js
+say Until two hours before it is clear: the money goes back. The design is silent about the time after that, and it changes what a member pays.
+call request_help {"kind": "decision", "goal": "Say what becomes of the money when somebody cancels late", "situation": "The design says nothing about that. A class costs €24.", "ask": "What does a member get who cancels less than two hours before?", "subjectRevision": "publication-1", "blocking": true, "attempts": ["Looked for a rule in the README and in the code. Both say nothing about late cancelling."], "options": [{"label": "Credit for another class", "consequence": "The gym keeps the money, and fewer people stay away without a word."}, {"label": "No money back", "consequence": "Easy to explain, but nobody tells us that a place is free."}], "recommendation": "Credit for another class.", "safeDefault": "The phase waits."}
+finish

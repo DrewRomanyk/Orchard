@@ -96,7 +96,7 @@ export function Dropped({ task }: { task: Task }) {
   return (
     <section className={cardVariants()} aria-labelledby="dropped">
       <h2 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h2>
-      {dropped && <p>Dropped by <Inert text={dropped.by} />, <When at={dropped.at} />.</p>}
+      {dropped && <p>You dropped it, <When at={dropped.at} />.</p>}
       {dropped?.note && <Said by="The note"><Doc text={dropped.note} top={4} /></Said>}
       <p>Nothing of it can start. Its design and its work are kept.</p>
       {task.phaseDetails.some(isRunning) && <p role="status">Its worker is still being stopped.</p>}

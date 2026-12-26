@@ -247,6 +247,7 @@ impl Store {
             plan: shown.plan,
             phases: shown.starts.map_or(&[], |starts| starts.phases),
             pause: shown.starts.map(|starts| starts.pause),
+            starts_from: shown.starts.and_then(|starts| starts.starts_from),
         };
         let same = is_as_seen(&mut tx, space, task, seen).await?
             && match shown.starts {

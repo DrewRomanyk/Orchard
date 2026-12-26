@@ -1,6 +1,0 @@
-{
-  "name": "crumb",
-  "private": true,
-  "type": "module",
-  "description": "A page that scales a bread recipe. Orchard's demo works on a copy of it."
-}

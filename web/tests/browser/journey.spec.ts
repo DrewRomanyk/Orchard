@@ -226,8 +226,11 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   const approve = page.getByRole("region", { name: "Approve r2" });
   await expect(page.getByRole("main")).toContainText("A protected section changed: Scope.");
   await expect(approve).toContainText("Approving stops work that is running now:");
-  await expect(approve).toContainText("Review on Claude Code.");
-  await (await startLater(page)).click();
+  // Each of the two buttons says what becomes of it.
+  await expect(approve).toContainText("Review on Claude Code. It then goes on by itself, with the agent below.");
+  const later = await startLater(page);
+  await expect(approve).toContainText("Review on Claude Code. It waits until you continue it.");
+  await later.click();
   await expect(standing(page)).toContainText("Ready to continue");
   await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ revision: 2, stops: [{ phaseId: "t-pays-review" }] });
@@ -335,7 +338,7 @@ test("what the worker did not show leads to a test of one's own, and what that s
   await orchard.open("tasks/t-late");
   await expect(result(page).getByText("What the worker did not show")).toBeVisible();
   await result(page).getByRole("button", { name: "See how to test it yourself" }).click();
-  await expect(result(page).getByRole("button", { name: "Test it yourself", exact: true })).toBeFocused();
+  await expect(result(page).getByRole("button", { name: "Test it in a folder of your own", exact: true })).toBeFocused();
   await expect(result(page).getByRole("button", { name: "Copy the command" })).toBeVisible();
 
   const window = await more(page, "Say what you tested yourself…");
@@ -353,7 +356,7 @@ test("what the worker did not show leads to a test of one's own, and what that s
   await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("139 pass");
   await dock(page).getByRole("button", { name: "Accept despite the checks" }).click();
   await step(page, "Build").click();
-  await expect(result(page).getByRole("group", { name: "What the owner tested" })).toContainText("The browser tests: 139 pass.");
+  await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("The browser tests: 139 pass.");
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", note: "The browser tests: 139 pass." });
   // Decided, it asks for nothing any more.
   await expect(result(page).getByText("What the worker did not show")).toBeVisible();

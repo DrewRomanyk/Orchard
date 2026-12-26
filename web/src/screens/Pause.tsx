@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { GoOn, InPause, Paused, PauseProject, Pausing, Project, Task, TaskSummary } from "../api/types.ts";
+import type { Account, GoOn, InPause, Paused, PauseProject, Pausing, Project, Task, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
@@ -196,28 +196,33 @@ function Ends({ project, paused, starts }: { project: Project; paused: Paused; s
 }
 
 /** On the page of a task in a paused project: whether the pause counts for it, and the tap that changes that. */
-export function PausedTask({ task, project }: { task: Task; project: Project | undefined }) {
+export function PausedTask({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
   if (!project?.paused || task.stage === "dropped") return null;
   const held = isHeld(task, project);
   // Once it goes on, or is held again, this asks something else. A start further down can do that too.
-  return <Pace key={held ? "held" : "goes on"} task={task} project={project} paused={project.paused} held={held} />;
+  return <Pace key={held ? "held" : "goes on"} task={task} project={project} paused={project.paused} held={held} accounts={accounts} />;
 }
 
-function Pace({ task, project, paused, held }: { task: Task; project: Project; paused: Paused; held: boolean }) {
+function Pace({ task, project, paused, held, accounts }: { task: Task; project: Project; paused: Paused; held: boolean; accounts: Account[] | undefined }) {
   const change = useChange();
   const box = useRef<HTMLElement>(null);
   useHandsOver(box, AFTER_PACE);
-  const shown = useShown({ pause: paused.number, pace: task.pace }, {
-    pause: "the pause", pace: "what you said about this task while its project is paused",
+  const goes = task.phaseDetails.flatMap(({ name, goesOn }) => (goesOn?.holds ? [{ name, accountId: goesOn.accountId, stuck: goesOn.stuck !== undefined }] : []));
+  const starts = task.startsItself?.holds ? task.startsItself : undefined;
+  const shown = useShown({ pause: paused.number, pace: task.pace, goes: held && goes }, {
+    pause: "the pause", pace: "what you said about this task while its project is paused", goes: "what goes on after your answer",
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="task-paused">
       <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h2>
       {held
-        ? <p>Paused by <Inert text={paused.by} />, <When at={paused.at} />. Nothing of this task starts by itself. You can let this one go on while the others stay paused. {task.startsItself?.holds ? "What you approved to start by itself then starts once it is ready." : "That tap starts nothing."}</p>
+        ? <p>Paused by <Inert text={paused.by} />, <When at={paused.at} />. Nothing of this task starts by itself. You can let this one go on while the others stay paused.
+            {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
+            {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
+            {!goes.length && !starts && " That tap starts nothing."}</p>
         : <p><Inert text={project.name} /> is paused, but not for this task. You let it go on, or you started something in it.</p>}
-      <Act change={change} shown={shown} onAct={(was) =>
-        void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), was, {
+      <Act change={change} shown={shown} onAct={({ pause, pace }) =>
+        void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {
           say: held ? "This task goes on" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
         })}>{held ? "Let this task go on" : "Hold it again"}</Act>
       {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.</p>}

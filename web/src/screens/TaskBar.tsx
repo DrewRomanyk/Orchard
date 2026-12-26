@@ -23,7 +23,8 @@ import { StopNow } from "./Begin.tsx";
 import { canStart, Arrange } from "./ByItself.tsx";
 import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop } from "./Drop.tsx";
-import { GoOn, restOf } from "./LeftOut.tsx";
+import { BringItBack, comesBack, GoOn, restOf } from "./LeftOut.tsx";
+import { useMerge } from "./Merge.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { PriorityChoices, usePriorityKey } from "./Priority.tsx";
 import { Reopen } from "./Reopen.tsx";
@@ -32,7 +33,7 @@ import type { TaskView } from "./Task.tsx";
 
 /**
  * What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom.
- * With large text on a small phone there is no room for the second, and it stands in the menu.
+ * With large text on a small phone there is no room for the second, and it stands in the menu. Nor is there for the arrow.
  */
 export function TaskBar({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
   return (
@@ -67,12 +68,13 @@ function NextDecision({ id }: { id: string }) {
   return (
     <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={`${at + 1} of ${lines.length}, on to the next decision`}
       className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 no-underline", NEEDS_WORD)}>
-      {at + 1} of {lines.length}<ChevronRight />
+      {at + 1} of {lines.length}<ChevronRight className="max-[17rem]:hidden" />
     </a>
   );
 }
 
-interface Item { key: string; name: string; title: string; wide?: true; bad?: true; draw: (close: () => void) => ReactNode }
+/** One without `draw` opens something of its own. */
+interface Item { key: string; name: string; title: string; wide?: true; bad?: true; draw?: (close: () => void) => ReactNode; ask?: () => void }
 
 /** Whatever one does to a task now and then. Each opens in a window of its own above the page. */
 function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
@@ -88,6 +90,8 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
   const noted = task.phaseDetails.find((one) => takesNotes(one, task) && !["done", "left_out"].includes(one.status));
   const again = phase?.status === "done" && phase.result && task.stage !== "dropped" ? phase : task.phaseDetails.findLast((one) => one.status === "done" && one.result && task.stage !== "dropped");
   const without = task.stage === "dropped" ? undefined : restOf(task);
+  const left = comesBack(task);
+  const merge = useMerge(task);
   const { publication, edit } = task.design;
   const items: (Item | false | undefined)[][] = [
     [
@@ -102,6 +106,9 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
       task.stage !== "dropped" && { key: "artifact", name: "Add an artifact…", title: "Add an artifact", draw: (close) => <Add task={task} open={(id) => { close(); go(href(["tasks", task.id], { artifact: id })); }} /> },
     ],
     [
+      // Once nothing stands in its way, it stands in the bar at the bottom.
+      merge && !merge.ready && { key: "merge", name: "Merge…", title: "", ask: merge.ask },
+      left !== undefined && { key: "bring back", name: `Bring ${left} back…`, title: `Bring ${left} back?`, draw: () => <BringItBack task={task} left={task.leftOut!} /> },
       without !== undefined && { key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
       again && { key: "reopen", name: `Reopen ${again.name}…`, title: `Reopen ${again.name}?`, draw: () => <Reopen phase={again} task={task} resultId={again.result!.id} /> },
       goes && { key: "drop", name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> },
@@ -118,7 +125,7 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
           {groups.map((group, i) => (
             <div key={i} role="none">
               <DropdownMenuSeparator />
-              {group.map((one) => <DropdownMenuItem key={one.key} variant={one.bad ? "destructive" : "default"} onClick={() => choose(one.key)}><Inert text={one.name} /></DropdownMenuItem>)}
+              {group.map((one) => <DropdownMenuItem key={one.key} variant={one.bad ? "destructive" : "default"} onClick={one.ask ?? (() => choose(one.key))}><Inert text={one.name} /></DropdownMenuItem>)}
             </div>
           ))}
           <DropdownMenuSeparator />
@@ -126,7 +133,8 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Window title={open?.title ?? ""} open={open !== undefined} close={close} wide={open?.wide === true}>{() => open?.draw(close)}</Window>
+      <Window title={open?.title ?? ""} open={open !== undefined} close={close} wide={open?.wide === true}>{() => open?.draw?.(close)}</Window>
+      {merge?.question}
     </>
   );
 }

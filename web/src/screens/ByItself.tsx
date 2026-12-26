@@ -12,7 +12,7 @@ import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { Kept } from "./AskAgain.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
+import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { NotAccepted } from "./Plugins.tsx";
 
@@ -41,11 +41,11 @@ export function usualAgent(task: Task, project: Project | undefined, phase?: Pha
 const NONE = { number: 0, holds: false };
 /** What is on screen beside the choice, for `useShown`. */
 export const startingFacts = (task: Task, project: Project | undefined, accounts: Account[] | undefined, phases = unfinished(task)) =>
-  ({ phases, agent: usualAgent(task, project), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task) });
+  ({ phases, agent: usualAgent(task, project), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
-  phases: "which phases can start, or who worked on them", pause: pauseChanged, before: "what you approved to start by itself",
+  phases: "which phases can start, or who worked on them", pause: pauseChanged, from: BRANCHES_CHANGED, before: "what you approved to start by itself",
   agent: () => (picked ? undefined : "the agent that it starts with"),
   without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
   accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
@@ -56,7 +56,7 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen, 
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined) return undefined;
-  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause };
+  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from };
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
@@ -128,7 +128,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
           // Only the stand-in has no model.
           ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
             ? [["Asks for", <InWords asks={now.asks ?? {}} account={accountName(accounts, now.accountId)} />] as [string, ReactNode]] : []),
-          ["Approved", <>by <Inert text={now.by} />, <When at={now.at} /></>],
+          ["Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>
     </section>
