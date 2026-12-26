@@ -207,6 +207,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.thread_log(&id, part).await.map(Json)
             },
         ),
+        read(
+            "/api/threads/{id}/log/{n}",
+            async |State(app): Host<D>, Path((id, n)): Path<(String, i64)>| {
+                app.desk.thread_step(&id, n).await.map(Json)
+            },
+        ),
         show!("/api/drafts", drafts),
         show!("/api/accounts", accounts),
         show!("/api/accounts/{id}/models", models, id),
@@ -241,9 +247,21 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         read(
+            "/api/phases/{id}/log/{n}",
+            async |State(app): Host<D>, Path((id, n)): Path<(String, i64)>| {
+                app.desk.phase_step(&id, n).await.map(Json)
+            },
+        ),
+        read(
             "/api/projects/{id}/lead/log",
             async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
                 app.desk.lead_log(&id, part).await.map(Json)
+            },
+        ),
+        read(
+            "/api/projects/{id}/lead/log/{n}",
+            async |State(app): Host<D>, Path((id, n)): Path<(String, i64)>| {
+                app.desk.lead_step(&id, n).await.map(Json)
             },
         ),
         read(

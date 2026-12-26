@@ -70,10 +70,10 @@ for (const [file, name, path] of [
 for (const thread of sample("host/Thread") as Thread[]) {
   test(`a thread that is ${thread.status} is drawn`, async () => {
     const talk = (sample("host/ThreadMessage") as ThreadMessage[]).map((one, i) => ({ ...one, n: i + 1 }));
-    const [here, said] = [paths.read.thread(thread.id), paths.read.threadTalk(thread.id)];
-    const html = await draw("Threads", "ThreadPage", { id: thread.id }, [here, said, paths.read.accounts], { ...common, [here]: thread, [said]: talk });
+    const [here, said, log] = [paths.read.thread(thread.id), paths.read.threadTalk(thread.id), paths.read.threadLog(thread.id)];
+    const html = await draw("Threads", "ThreadPage", { id: thread.id }, [here, said, log, paths.read.accounts], { ...common, [here]: thread, [said]: talk, [log]: sample("log") });
     assert.match(html, /<h1/);
-    assert.match(html, thread.status === "working" ? /Stop the agent/ : /Who pays/);
+    assert.match(html, thread.status === "working" ? />Stop</ : />Send it now</);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });
 }

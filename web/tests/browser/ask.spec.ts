@@ -48,9 +48,11 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await page.keyboard.type("Say in one line when a council is worth it");
   // What it costs is known, so it does not stand in the way.
   await expect(page.getByText(/^This starts an agent/)).toHaveCount(0);
-  await page.getByText("Details", { exact: true }).click();
+  await page.getByRole("button", { name: "Claude Code", exact: true }).click();
   await expect(page.getByText(/^This starts an agent, the Lead, on the account Claude Code\. Who pays: Your Claude plan/)).toBeVisible();
   await audit(page);
+  await page.keyboard.press("Escape");
+  await expect(wish(page)).toHaveValue("Say in one line when a council is worth it");
   await send(page).click();
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=lead\.prj-pack$/);
   await expect(talk(page).getByText("Say in one line when a council is worth it")).toBeVisible();
@@ -130,6 +132,15 @@ test("until the end of a tap is known, the prompt stays with its project and doe
   await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
 });
 
+test("the prompt for a new task never stops what the Lead does", async ({ page, orchard }) => {
+  expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
+  for (const at of ["projects/prj-orchard/new", "needs-you", "threads/h1/task?project=prj-orchard"]) {
+    await orchard.open(at);
+    await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  }
+});
+
 test("a tap whose end nobody knows belongs to its project, also once that has no Lead any more", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
@@ -152,14 +163,9 @@ test("what costs money for each use, and what is in the way, stands in front of 
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   account.pays = "Your own key. About $3 for an hour.";
   account.byUse = { mark: "m", number: 1 };
-  const { lead } = orchard.mock.project("prj-pack");
-  lead!.needsReview = true;
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
-  await expect(page.getByText("Each use costs money. Your own key. About $3 for an hour.")).toBeVisible();
-  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(send(page)).toHaveAccessibleDescription(/First confirm that you looked at the Lead’s log/);
-  lead!.needsReview = false;
+  await expect(page.getByText("Costs money: Your own key. About $3 for an hour.")).toBeVisible();
   account.available = false;
   account.why = "Signed out.";
   await page.reload();

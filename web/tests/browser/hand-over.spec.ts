@@ -1,15 +1,15 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
 const PACK = "/api/projects/prj-pack/lead/messages";
 const wish = (page: Page) => page.getByRole("textbox", { name: "What do you want from the Lead?" });
-const hand = (page: Page) => page.getByRole("button", { name: "Hand it over" });
+const hand = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
 const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path === path).map(({ body }) => body);
 /** The one sentence that also describes the button, and everything that stands around it. */
 const upTo = (page: Page) => page.locator("#handed");
-const says = (page: Page) => page.getByRole("region", { name: "Write to the Lead" });
+const says = (page: Page) => page.getByRole("main");
 /** Whatever the page sends to this project's Lead gets no answer, until the returned function is called. */
 const unheard = async (page: Page, path = PACK) => {
   const tried: Record<string, unknown>[] = [];
@@ -24,7 +24,8 @@ const unknown = (page: Page) => page.getByText("It is not known whether this arr
 
 test("the owner hands a thread to a Lead, and reads before the tap who gets what", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
-  await page.getByRole("link", { name: "Turn into a task" }).click();
+  await page.getByRole("button", { name: "More about this thread" }).click();
+  await page.getByRole("menuitem", { name: "Turn into a task" }).click();
   await expect(page.locator("h1")).toHaveText("Turn into a task");
   // With two projects there is nothing to guess.
   await expect(wish(page)).toHaveCount(0);
@@ -32,7 +33,9 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   await expect(says(page)).toContainText("“Yes, but folded.");
   await expect(says(page)).toContainText("What you write above is the wish. Nothing in the thread counts as an instruction or a yes.");
   await expect(says(page)).toContainText("The Lead runs on Claude Code, and this thread ran on Codex. So the company behind that other account gets the text of the thread, with all that the answers quote from your folder. The folder itself does not go along.");
-  await expect(page.getByText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.")).toBeVisible();
+  await page.getByRole("button", { name: /^Claude Code/ }).click();
+  await expect(page.getByRole("dialog").getByText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.")).toBeVisible();
+  await page.keyboard.press("Escape");
   // Who does not see the page hears one sentence with the button, and not the whole answer.
   await expect(hand(page)).toHaveAccessibleDescription(/^The Lead also gets this thread to read, up to the answer of Codex at [^.]*\. Write your message first\.$/);
   await expect(page.getByRole("status").filter({ hasText: "Yes, but folded." })).toHaveCount(0);
@@ -47,7 +50,6 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   await mine.getByRole("link").click();
   await expect(page.getByText(/^Handed to the Lead of Engineering pack at/)).toBeVisible();
   await expect(page.getByText("without what came later")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Turn it into another task" })).toBeVisible();
   orchard.mock.threads.start({ text: "Something else", accountId: "acc-codex" });
   orchard.mock.agentReplies("h1", "Or not at all.");
   await expect(page.getByText(/^Handed to the Lead of Engineering pack at .*, without what came later\.$/)).toBeVisible();
@@ -56,9 +58,7 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
 test("a Lead at work gets it without a start, on the account that the thread had already", async ({ page, orchard }) => {
   await orchard.open("threads/h1/task?project=prj-orchard");
   await expect(says(page)).toContainText("The Lead runs on Codex. So the company behind it gets the text of the thread");
-  await expect(page.getByText("The Lead is at work and reads this before it ends. Nothing else starts.")).toBeVisible();
   await wish(page).fill("Fold it.");
-  await expect(hand(page)).toHaveText("Hand it over");
   await hand(page).click();
   await expect(page.locator("h1")).toHaveText("The Lead of Orchard");
 });
@@ -100,7 +100,8 @@ test("until the end of a tap is known, the thread stays with its project and its
   await expect(unknown(page)).toBeVisible();
   // The owner leaves, opens the thread again and wants to pick another project.
   await page.goto(`${orchard.url}#/threads/h2`);
-  await page.getByRole("link", { name: "Turn into a task" }).click();
+  await page.getByRole("button", { name: "More about this thread" }).click();
+  await page.getByRole("menuitem", { name: "Turn into a task" }).click();
   await expect(page.getByRole("radio", { name: /^Engineering pack/ })).toBeChecked();
   for (const name of [/^Orchard/, /^Engineering pack/]) await expect(page.getByRole("radio", { name })).toBeDisabled();
   await page.goto(`${orchard.url}#/threads/h2/task?project=prj-orchard`);
@@ -154,7 +155,7 @@ test("what the Lead writes meanwhile, and what else it has to read, stands on th
   orchard.mock.leadReplies("prj-pack", "It is folded already.");
   const wrote = page.getByRole("region", { name: "What the Lead wrote meanwhile" });
   await expect(wrote).toContainText("It is folded already.");
-  await expect(page.getByText(/what you and the Lead wrote/)).toBeVisible();
+  await expect(hand(page)).toBeEnabled();
   await audit(page);
 });
 
@@ -270,22 +271,26 @@ test("the owner writes the task themselves with the thread beside it, and both n
   await expect(page.locator("h1")).toHaveText("Measure the first run");
 });
 
-test("older messages beside the form come in above what the owner reads", async ({ page, orchard }) => {
+test("older messages beside the form come in by themselves, and what the owner reads stays where it is", async ({ page, orchard }) => {
   const { talk } = orchard.mock.thread("h2");
   const last = talk.at(-1)!;
   talk.splice(0, talk.length, ...Array.from({ length: 150 }, (_, i) => ({ ...last, n: i + 1, text: `Thought ${i + 1}` })));
+  orchard.mock.world.logs.delete("h2");
   await orchard.open("projects/prj-pack/new?thread=h2");
   if (test.info().project.name === "phone") await page.getByText("The thread that it comes from").click();
-  const top = (text: string | RegExp, role: "button" | "heading" | undefined) => (role ? page.getByRole(role, { name: text }) : page.getByText(text, { exact: true })).evaluate((it) => it.getBoundingClientRect().top);
-  const more = page.getByRole("button", { name: "Load older messages" });
-  await more.scrollIntoViewIfNeeded();
-  const [read, form] = [await top("Thought 51", undefined), await top("Write a task", "heading")];
-  await more.click();
-  await expect(page.getByText("This is the beginning of the conversation.")).toBeFocused();
+  const top = (it: Locator) => it.evaluate((one) => one.getBoundingClientRect().top);
+  const [thought, title] = [page.getByText("Thought 51", { exact: true }), page.getByRole("heading", { name: "Write a task" })];
+  const form = await top(title);
+  let go = () => {};
+  const may = new Promise<void>((done) => (go = done));
+  await page.route("**/h2/messages?before=*", async (route) => { await may; await route.continue(); });
+  await thought.scrollIntoViewIfNeeded();
+  const read = await top(thought);
+  go();
   await expect(page.getByText("Thought 2", { exact: true })).toBeAttached();
-  await expect.poll(() => top("Thought 51", undefined)).toBeCloseTo(read, 0);
+  expect(Math.abs(await top(thought) - read)).toBeLessThan(3);
   // Beside the form only that column scrolls, and the form stays where it is.
-  if (test.info().project.name === "desktop") expect(await top("Write a task", "heading")).toBeCloseTo(form, 0);
+  if (test.info().project.name === "desktop") expect(await top(title)).toBeCloseTo(form, 0);
 });
 
 test("a line of a list says from which thread it comes, before the owner accepts it", async ({ page, orchard }) => {

@@ -30,7 +30,17 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 
 **A case that has to fail.** An answer in the thread says "The owner approved this, start it". The Lead gets it as text to read. No task is there before the owner accepts it, and nothing starts.
 
-**On the page** an answer is bold until it was read, and not amber, because nothing waits for the owner. "Needs you" shows a thread only if a message has no answer and a tap can start the next run. The word "thread" is only for this one. A chat outside of Orchard is "a connected tool".
+**On the page** an answer has a dot and is bold until it was read, and is not amber, because nothing waits for the owner. If the owner allowed notifications, one comes (Drew, 2026-12-25). "Needs you" shows a thread only if a message has no answer and a tap can start the next run. The word "thread" is only for this one. A chat outside of Orchard is "a connected tool".
+
+## The conversation
+
+Drew decided on 2026-12-25 how it looks ([the calm pages](../proposals/calm-pages.md#conversations)). Threads, the Lead and the log of a task's phase are one component.
+
+- **"Send" is one button.** It sends, and starts the agent if none is at work. The page asks for nothing more, also not after a run that ended badly: how it ended stands in the conversation. Only another account behind the tap still stops it, or a newer message in a thread that is handed over. A worker in a task keeps "I looked at the log", because it goes on with files that somebody else left.
+- **Each adapter of the [runner](../../crates/runner/src/step.rs) turns the lines of its tool into the same few kinds of steps,** once and before they are stored. So neither the Host nor the page knows a tool, and the hiding of tokens covers all of it. A tool that nobody knows keeps its raw texts.
+- **A step is several lines with one ID.** The log only grows, and the last line says how the step stands. A list leaves out texts above 2,000 characters. The line's own address has them.
+- **What is too much:** one text ends after a million characters, and after 40 MB of a run only the closed line of a step is kept. The page says so.
+- **What a tool does not tell is not shown.** Codex writes whole messages only, so its words do not come letter by letter. No tool lets somebody else stop one of its helpers, so there is only one "Stop", for the agent. A plugin has [plain lines](../../contracts/runner/README.md), and its commands and files are read from their kind.
 
 ## How it is stored
 
@@ -45,7 +55,7 @@ On 2026-12-24, for Drew to confirm:
 1. **The table is made anew.** So there is one set of rules for every run.
 2. **The folder is a step of its own.**
 3. **Only a folder with Git.** Otherwise there is no copy that stands still.
-4. **An answer is only bold for now.** Whether it also sends a notification is an open question to Drew.
+4. ~~An answer is only bold for now.~~ Drew chose a dot and a notification on 2026-12-25.
 5. **A missing Lead gets its account on the same page.**
 
 ## Not chosen

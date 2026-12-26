@@ -11,6 +11,7 @@ use orchard_core::priority::{Priority, SaidBy, Sorted};
 use orchard_store::{Ranks, Refusal, Tapped};
 use program::*;
 use serde_json::{Value, json};
+use std::fs;
 
 const BUILD: &str = "Implement";
 
@@ -133,7 +134,18 @@ fn what_holds_up_others_is_first_and_my_own_order_stays() {
 fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     let place = Place::new();
     place.script("quiet-hours.implement", ASKS);
-    place.script("alarms.implement", "say Looking at the bells.\nhang\n");
+    // Its words come in two parts, and the first one says what this is about.
+    let words = |part: &str| {
+        json!({ "type": "stream_event", "parent_tool_use_id": null, "event":
+        { "type": "content_block_delta", "delta": { "type": "text_delta", "text": part } } })
+    };
+    let said = place.path("said.jsonl");
+    let more = "They ring twice. ".repeat(20);
+    let parts = [format!("Looking at the bells.\n{more}\n"), format!("{more}\n")];
+    let parts = parts.map(|part| words(&part));
+    fs::write(&said, parts.map(|part| format!("{part}\n")).concat()).unwrap();
+    let script = format!("repeat claude {}\nhang\n", said.display());
+    place.script("alarms.implement", &script);
     place.script("lead", LEAD);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
@@ -149,7 +161,7 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
         log.as_array()
             .unwrap()
             .iter()
-            .any(|line| line["kind"] == "said")
+            .any(|line| line["goesOn"] == true)
     });
 
     let item = |inbox: &Value, kind: &str| {
