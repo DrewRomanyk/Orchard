@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, sidebar, standing, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, standing, tapRow, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -49,7 +49,7 @@ test("everything new begins in one menu, and a task goes to the project one is i
   await expect(page.getByLabel("What should be done?")).toBeFocused();
   await newThings(page);
   await audit(page);
-  await menu.getByRole("menuitem", { name: "Project" }).click();
+  await tapRow(menu.getByRole("menuitem", { name: "Project" }));
   await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toBeFocused();
 });

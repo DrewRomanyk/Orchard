@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { about as aboutTask, audit, expect, test } from "./orchard.ts";
+import { about as aboutTask, audit, expect, tapRow, test } from "./orchard.ts";
 
 const CLAUDE = { ...connected("e1", "Claude Code"), mayDraft: true, choice: 1 };
 
@@ -346,7 +346,7 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await expect(page.getByRole("region", { name: "2 drafts for you" })).toBeVisible();
   await audit(page);
   await tool.getByRole("button", { name: "More actions for Claude Code" }).click();
-  await page.getByRole("menuitem", { name: "Disconnect" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Disconnect" }));
   await expect(tool).toContainText("Its 2 waiting drafts will be thrown away.");
   // One that comes while the question stands there was not read yet.
   leave(mock);

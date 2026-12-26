@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { audit, dock, expect, more, sidebar, standing, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, sidebar, standing, step, tapRow, test, type Orchard } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -535,7 +535,7 @@ test("the filled button is what helps now: more work while something is wrong th
   await expect(dock(page)).toContainText("Then it is merged");
   // GitHub may take it all the same, so the menu has it.
   await page.getByRole("button", { name: "More about this task" }).click();
-  await page.getByRole("menuitem", { name: "Merge…" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Merge…" }));
   await expect(page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first()).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
@@ -568,7 +568,7 @@ test("the filled button is what helps now: more work while something is wrong th
   await expect(overview.getByRole("button", { name: "Merge…" })).toHaveCount(0);
   await audit(page);
   await overview.getByRole("button", { name: /^More actions for / }).click();
-  await page.getByRole("menuitem", { name: "Merge…" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Merge…" }));
   await expect(page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);

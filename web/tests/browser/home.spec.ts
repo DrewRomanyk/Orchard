@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Account, Proposal } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, needsYou, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, sidebar, tapRow, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const needs = (page: Page) => page.getByRole("table", { name: "Needs you" });
@@ -10,7 +10,7 @@ const row = (page: Page, title: string) => needs(page).getByRole("row").filter({
 const titles = (table: Locator) => table.getByRole("link").allTextContents();
 const menu = async (page: Page, button: RegExp | string, item: RegExp | string) => {
   await page.getByRole("button", { name: button }).click();
-  await page.getByRole("menuitemradio", { name: item }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: item }));
   await expect(page.getByRole("menu")).toHaveCount(0);
 };
 /** The last question that is with the owner in the story, and the only one that is short. */
@@ -528,7 +528,7 @@ test("the owner gives a priority from the menu or with P, and only there stands 
   await expect(page.getByRole("menuitemradio", { name: "Normal" })).toBeChecked();
   // On a phone the open menu covers what the audit would measure.
   if (!phone()) await audit(page);
-  await page.getByRole("menuitemradio", { name: "High" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "High" }));
   await expect.poll(() => orchard.sent().at(-1)?.body.priority).toBe("high");
   await page.goto(`${orchard.url}#/tasks/t-guide`);
   await expect(page.locator("h1")).toHaveText("Write the first-run guide");
@@ -536,7 +536,7 @@ test("the owner gives a priority from the menu or with P, and only there stands 
   await page.getByRole("button", { name: "More about this task" }).click();
   await expect(page.getByRole("menuitemradio", { name: /^As its project/ })).toBeChecked();
   await expect(page.getByRole("menuitemradio", { name: /^As its project/ })).toContainText("High");
-  await page.getByRole("menuitemradio", { name: "Urgent" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Urgent" }));
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/priority", body: { priority: "urgent" } });
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("was");

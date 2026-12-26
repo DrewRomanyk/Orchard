@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about } from "../browser/orchard.ts";
+import { about, tapRow } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = async (page: Page) => {
@@ -33,7 +33,7 @@ test("the owner asks something without any project, reads the answer and asks on
   // Out of the way, until something is written in it again.
   await row.click();
   await page.getByRole("button", { name: "More about this thread" }).click();
-  await page.getByRole("menuitem", { name: "Put away" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Put away" }));
   await expect(page.getByText("Put away. A message brings it back.")).toBeVisible();
   await page.goto(`${orchard.url}#/threads`);
   await expect(row).toHaveCount(0);
@@ -83,7 +83,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   const thread = page.url().split("/").at(-1)!;
 
   await page.getByRole("button", { name: "More about this thread" }).click();
-  await page.getByRole("menuitem", { name: "Turn into a task" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
   await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");

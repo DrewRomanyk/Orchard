@@ -1,4 +1,4 @@
-import { needsYou } from "../browser/orchard.ts";
+import { needsYou, tapRow } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 // Home against the real Host: its order, one answer in a row, and what the owner said about priorities.
@@ -16,13 +16,13 @@ test("the owner answers in the row, and the Host keeps the order and the priorit
   await rows.last().getByRole("link").click();
   if (page.url().includes("panel=")) await page.getByRole("link", { name: "Open task" }).click();
   await page.getByRole("button", { name: "More about this task" }).click();
-  await page.getByRole("menuitemradio", { name: "Urgent" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Urgent" }));
   await page.goto(`${orchard.url}#/home`);
   await expect(rows.nth(1)).toContainText("Urgent");
   await expect.poll(async () => (await names())[0]).toBe(last);
 
   await page.getByRole("button", { name: "Order: What blocks others first" }).click();
-  await page.getByRole("menuitemradio", { name: "Oldest first" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Oldest first" }));
   await expect.poll(async () => (await names()).at(-1)).toBe(last);
   await page.reload();
   await expect(page.getByRole("button", { name: "Order: Oldest first" })).toBeVisible();

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, standing, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, standing, step, tapRow, test, type Orchard } from "./orchard.ts";
 
 /** A finished task that is not merged, in a project whose work goes to GitHub. */
 function accepted({ mock }: Orchard) {
@@ -262,7 +262,7 @@ test("after a no the page proposes only to accept, and the owner can choose the 
   await expect(no(page)).toBeVisible();
   await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
   await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Accept and open the pull request" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Accept and open the pull request" }));
   await expect(dock(page).getByRole("button", { name: "Accept and open the pull request" })).toBeVisible();
   await expect(result(page)).not.toContainText("proposed this pull request");
 });
