@@ -14,6 +14,7 @@ pub mod loose_words;
 pub mod own_work;
 pub mod phase;
 pub mod point;
+pub mod priority;
 pub mod question;
 #[cfg(test)]
 mod random;

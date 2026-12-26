@@ -33,6 +33,7 @@
             "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
           },
           "thread": { "$ref": "#/$defs/ref", "description": "The thread that this task comes from, by the `threadId` that take_messages gave. Left out, it comes from none." },
+          "priority": { "enum": ["urgent", "high", "normal", "low"], "description": "Only if the owner said how important it is. Left out, it has that of its initiative or project." },
           "waits": {
             "description": "The whole list of what it waits for.",
             "type": "array",

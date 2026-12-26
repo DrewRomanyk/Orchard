@@ -84,6 +84,7 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         initiative: task.initiative,
         flag: task.flag,
         thread: task.thread,
+        priority: task.priority.map(|one| show::by_priority(one).name().into()),
         design: task.design.text,
         accept: task.design.accept,
         starts: task.starts.map(|starts| Suggested {
@@ -310,6 +311,9 @@ impl<'a> Names<'a> {
             approves: line.accept,
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
+            priority: (line.priority.as_deref())
+                .and_then(orchard_core::priority::Priority::named)
+                .map(show::priority),
             came_from: line.thread.as_ref().and_then(|thread| {
                 Some(types::CameFrom {
                     thread_id: thread.clone(),

@@ -19,6 +19,7 @@ use orchard_core::{
     handoff::Blocked,
     phase::{Blocker, Status},
     point::Point,
+    priority::{Priority, SaidBy},
     wait::{Refused, Step},
 };
 use orchard_store::{
@@ -67,6 +68,7 @@ fn line(key: &str, title: &str) -> Line {
         initiative: None,
         flag: None,
         thread: None,
+        priority: None,
         waits: vec![],
         design: format!("How {title} works"),
         accept: false,
@@ -99,6 +101,7 @@ fn example() -> List {
     };
     let button = Line {
         waits: vec![wait(new("format"), Point::Merged)],
+        priority: Some("high".into()),
         ..line("button", "Export button")
     };
     List {
@@ -236,6 +239,7 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
         project,
         message,
         number,
+        at: open[0].at.clone(),
     };
     assert_eq!(open, [there]);
     let shown = store.proposal("home", number).await?.unwrap();
@@ -275,6 +279,12 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     assert_eq!(first.summary.publication.unwrap().by, "drew");
     let second = store.task("home", button).await?.unwrap();
     assert!(second.summary.publication.is_none(), "it is a draft");
+    let ranked = [&first, &second].map(|task| (task.summary.ranked.priority, task.summary.ranked.by));
+    let expected = [
+        (Priority::Normal, SaidBy::Nobody),
+        (Priority::High, SaidBy::Own),
+    ];
+    assert_eq!(ranked, expected, "what the Lead proposed and the owner accepted");
     let waits = &second.summary.plan.waits;
     assert_eq!((&waits[0].wait.on, waits[0].by_owner), (format, true));
 

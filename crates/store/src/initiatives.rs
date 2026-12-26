@@ -6,14 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     initiative::{Facts, Standing, Task, Warning, complete, could_not_check, standing, what_stays},
     point::{self, Point, Reading, Stage},
+    priority::Ranked,
 };
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
-    Store, TaskSummary, Worker,
+    AskingInitiative, Store, TaskSummary, Worker,
     board::{Board, Dropped, Known, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
+    home::Priorities,
     tasks::project_of,
     values::{PhaseFacts, json, new_id},
 };
@@ -48,6 +50,7 @@ pub struct InitiativeView {
     pub running: Vec<Worker>,
     /// What completing it now would mean. Only [`Store::initiative`] works it out.
     pub warning: Option<WarningView>,
+    pub ranked: Ranked,
 }
 
 /// What the owner sees before completing. [`Completing`] sends all of it back.
@@ -345,6 +348,7 @@ impl Store {
         let words = board.words();
         let look = board.look(&words);
         let members = members(&mut tx, space).await?;
+        let priorities = Priorities::read(&mut tx, space).await?;
         let mut views = Vec::new();
         for row in &rows {
             let id: String = row.try_get("id")?;
@@ -370,8 +374,10 @@ impl Store {
                     Some(warning(&mut tx, &board, &members, &states, &id).await?)
                 }
             };
+            let project: String = row.try_get("project")?;
             views.push(InitiativeView {
-                project: row.try_get("project")?,
+                ranked: priorities.of_initiative(&id, &project),
+                project,
                 name: row.try_get("name")?,
                 goal: row.try_get("goal")?,
                 reached_when: row.try_get("reached_when")?,
@@ -420,7 +426,8 @@ pub(crate) async fn asking(
     tx: &mut SqliteConnection,
     space: &str,
     tasks: &[TaskSummary],
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<AskingInitiative>> {
+    let priorities = Priorities::read(tx, space).await?;
     let mut open: Vec<(String, String, Option<i64>)> = sqlx::query_as(
         "SELECT id, project, opened_again FROM initiatives
         WHERE space=? AND confirmed IS NULL ORDER BY rowid",
@@ -444,7 +451,16 @@ pub(crate) async fn asking(
         };
         standing(facts) == Standing::Asks
     });
-    let asks = open.into_iter().map(|(id, project, _)| (id, project));
+    let ended = |task: &Task| match task {
+        Task::Open => None,
+        Task::Done { at } | Task::Dropped { at } => Some(*at),
+    };
+    let asks = open.into_iter().map(|(id, project, _)| AskingInitiative {
+        ranked: priorities.of_initiative(&id, &project),
+        since: known.get(&*id).and_then(|all| all.iter().filter_map(ended).max()),
+        id,
+        project,
+    });
     Ok(asks.collect())
 }
 

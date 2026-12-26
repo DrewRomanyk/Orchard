@@ -704,6 +704,17 @@ async fn no_credential_works_on_the_other_side() {
 /// What each route does behind the Host, as the stand-in notes it.
 const DOES: &[(&str, &str)] = &[
     ("GET /api/inbox", ""),
+    ("POST /api/inbox/sorted", "Drew sort_inbox Oldest 1"),
+    ("POST /api/inbox/looked-at", "Drew look_at_answers r1 r2 1"),
+    (
+        "POST /api/projects/:id/priority",
+        "Drew set_project_priority x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/priority",
+        "Drew set_initiative_priority x 1",
+    ),
+    ("POST /api/tasks/:id/priority", "Drew set_task_priority x 1"),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/accounts/:id/models", "models x"),
@@ -948,10 +959,7 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => {
-            json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "kinds": [], "proposals": [], "threads": [], "drafts": [], "paused": []})
-        }
+        "Inbox" => json!(samples::empty_inbox()),
         "Pausing" => json!(samples::pausing()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),

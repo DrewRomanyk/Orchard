@@ -209,6 +209,17 @@ words! {
     /// `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
     /// helps to find a fault, so it is no problem by itself.
     enum LogKind { Said, Ran, Edited, Orchard, Room, Problem, }
+    enum Priority { Low, Normal, High, Urgent, }
+    /// Who says what a priority is. `nobody` means that it is the normal one.
+    enum PriorityFrom { Own, Initiative, Project, Nobody, }
+    /// What the owner sees first.
+    ///
+    /// - `blocking`: what holds up more tasks, then the priority, then the oldest.
+    /// - `priority`: the priority, then what holds up more tasks, then the oldest.
+    enum Sorted { Blocking, Priority, Oldest, }
+    /// What a line of the inbox is about, and whose ID it has. `list` and `lead` have the project's,
+    /// and `draft` the number of the draft.
+    enum LineOf { Item, Initiative, List, Lead, Thread, Draft, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
     enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
@@ -227,9 +238,13 @@ sent! {
         demo: bool,
     }
 
+    /// A task has its initiative's, and that has its project's, unless it says its own.
+    struct Ranked { level: Priority, from: PriorityFrom, }
+
     struct Project {
         id: Id,
         name: String,
+        priority: Ranked,
         /// Absolute path of a local git repository.
         repo: String,
         /// The repository that folder belonged to when the owner connected it. Orchard uses no
@@ -549,6 +564,7 @@ sent! {
         waited_for_by: Vec<Id>,
         /// It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end.
         only_reads: bool,
+        priority: Ranked,
         ;
         initiative_id: Id,
     }
@@ -762,6 +778,7 @@ sent! {
     struct InitiativeSummary {
         id: Id,
         project_id: Id,
+        priority: Ranked,
         name: String,
         goal: String,
         /// How anybody can see that the goal is reached.
@@ -1231,10 +1248,34 @@ sent! {
         ; phase_id: Id, request_id: Id, artifact_id: Id, action_id: Id,
         /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
         why: String,
+        /// What the worker said or did last, while it is at work.
+        step: LatestStep,
+    }
+
+    /// The first line of it, cut if it is long. `kind` is `said`, `ran` or `edited`.
+    struct LatestStep { kind: LogKind, text: String, at: String, }
+
+    /// One line of what needs the owner.
+    struct InboxLine {
+        of: LineOf,
+        id: Id,
+        priority: Priority,
+        /// How many tasks stand still behind it, also those that wait for one of these.
+        holds_up: i64,
+        ;
+        /// Of a `list`, see `ListWaits`.
+        message: i64,
+        /// Since when it waits, if anybody knows.
+        since: String,
     }
 
     struct Inbox {
+        /// In the order that the owner chose. An answer of the Lead is among them until they looked at it.
         items: Vec<InboxItem>,
+        sorted: Sorted,
+        /// The items under `needs_you`, and `asks`, `leads`, `proposals`, `threads` and `drafts`, all in one
+        /// order. Every view keeps it.
+        lines: Vec<InboxLine>,
         /// The initiatives that ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. One in a paused project is not among them.
         asks: Vec<Id>,
@@ -1461,6 +1502,8 @@ sent! {
         ;
         initiative_id: Id,
         flag: String,
+        /// Absent if it takes that of its initiative or project.
+        priority: Priority,
         /// While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
         /// and absent for a line that asks them first.
         starts: ProposalStarts,
@@ -2676,6 +2719,20 @@ received! {
     struct SeenTask { task_id: Id, state: String, }
 
     struct OpenInitiative { request_id: RequestId, version: i64, }
+
+    /// Of a project, an initiative or a task. It starts nothing.
+    struct SetPriority {
+        request_id: RequestId,
+        /// What it said itself on screen. Absent if that came from above.
+        was: Option<Priority>,
+        /// Absent to take what stands above it.
+        priority: Option<Priority>,
+    }
+
+    struct SortInbox { request_id: RequestId, sorted: Sorted, }
+
+    /// The owner looked at what the Lead answered to these questions. It decides nothing.
+    struct LookedAt { request_id: RequestId, questions: Vec<Id>, }
 
     /// Tasks go only into an open initiative, and only out of an open one.
     struct MoveTask {

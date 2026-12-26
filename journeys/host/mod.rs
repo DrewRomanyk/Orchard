@@ -211,7 +211,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, kinds: vec![], leads: vec![], proposals: vec![], threads: vec![], drafts: vec![], paused: vec![] };
+        show inbox() -> Inbox = samples::empty_inbox();
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -328,6 +328,9 @@ impl OwnerDesk for Desk {
         tap complete(Complete) -> Initiative = samples::initiative();
         tap open_initiative(OpenInitiative) -> Initiative = samples::initiative();
         tap move_task(MoveTask) -> Task = samples::full_task();
+        tap set_project_priority(SetPriority) -> Project = samples::project(None);
+        tap set_initiative_priority(SetPriority) -> Initiative = samples::initiative();
+        tap set_task_priority(SetPriority) -> Task = samples::full_task();
         tap set_plan(SetPlan) -> Task = samples::full_task();
         tap say_point(SayPoint) -> Task = samples::full_task();
         tap drop_task(DropTask) -> Task = samples::full_task();
@@ -337,6 +340,18 @@ impl OwnerDesk for Desk {
         tap send_pull_request(SendPullRequest) -> Task = samples::full_task();
         tap finish_pull_request(FinishPullRequest) -> Task = samples::full_task();
         tap leave_pull_request(LeavePullRequest) -> Task = samples::full_task();
+    }
+
+    async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
+        let tap = sort.request_id.as_str();
+        self.note(format!("{owner} sort_inbox {:?} {tap}", sort.sorted));
+        Ok(samples::empty_inbox())
+    }
+
+    async fn look_at_answers(&self, owner: &str, looked: LookedAt) -> Reply<Inbox> {
+        let (tap, all) = (looked.request_id.as_str(), looked.questions.join(" "));
+        self.note(format!("{owner} look_at_answers {all} {tap}"));
+        Ok(samples::empty_inbox())
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
