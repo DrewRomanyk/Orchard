@@ -345,6 +345,8 @@ test("the page stays where the owner answered, and the question that follows is 
 
 test("a draft that goes only after its question closed leaves the focus to the artifact", async ({ page, orchard }) => {
   const { mock } = orchard;
+  // Else the page says a second later that the news was seen, and that answer has the artifact too.
+  Object.assign(mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
   const draft = page.getByRole("region", { name: "The worker wants to: Answer a comment on a line" });
   const asks = draft.getByRole("button", { name: "Change or send…" });
