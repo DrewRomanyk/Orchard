@@ -31,8 +31,8 @@ async fn a_list_says_what_was_waited_for_and_who_worked_last() -> Result<()> {
     let (older, open) = (desk.ready("Older").await?, desk.ready("Open").await?);
     let task = desk.ready("Update now").await?;
     let later = NewWait {
-        step: Step::Phase(2),
-        ..until(&older, Point::DesignApproved)
+        step: Step::Merging,
+        ..until(&older, Point::Done)
     };
     let waits = [on(&older), later, on(&open)];
     done(desk.set(&task, None, &waits).await?.unwrap());
@@ -46,7 +46,7 @@ async fn a_list_says_what_was_waited_for_and_who_worked_last() -> Result<()> {
         Ok(all.remove(0))
     };
     let before = line(&task).await?;
-    assert_eq!((before.followed.len(), before.waits.len()), (0, 2));
+    assert_eq!((before.followed.len(), before.waits.len()), (0, 3));
     assert_eq!(line(&older).await?.agent, None);
 
     desk.accept_all(&older).await?;
