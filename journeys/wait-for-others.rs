@@ -286,7 +286,13 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
     };
     let mut tasks = Vec::new();
     for title in [
-        "Taken back", "Dropped", "Design", "Waits", "Reopened", "Another worker", "Another person",
+        "Taken back",
+        "Dropped",
+        "Design",
+        "Waits",
+        "Reopened",
+        "Another worker",
+        "Another person",
         "Stays",
     ] {
         let task = desk.ready(title).await?;
@@ -312,15 +318,24 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             working: false,
             outdates: None,
         };
-        let on = |account, asks, plan| GoesOn { account, asks, plan };
-        let high = Asks { model: None, effort: Some("high".into()) };
+        let on = |account, asks, plan| GoesOn {
+            account,
+            asks,
+            plan,
+        };
+        let high = Asks {
+            model: None,
+            effort: Some("high".into()),
+        };
         // Never with anything else than what stood there. Then nothing is recorded either.
         for wrong in [
             on("other", &Asks::NOTHING, 0),
             on("codex", &high, 0),
             on("codex", &Asks::NOTHING, 7),
         ] {
-            let late = store.answer_and_go_on(tap(), choice, receiver, wrong).await?;
+            let late = store
+                .answer_and_go_on(tap(), choice, receiver, wrong)
+                .await?;
             assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{wrong:?}");
         }
         let on = on("codex", &Asks::NOTHING, 0);
@@ -333,7 +348,17 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
         tasks.push((task, number, phase));
     }
     assert_eq!(store.to_start("home").await?.len(), 8);
-    let [back, dropped, design, waits, reopened, worker, person, stays] = &tasks[..] else {
+    let [
+        back,
+        dropped,
+        design,
+        waits,
+        reopened,
+        worker,
+        person,
+        stays,
+    ] = &tasks[..]
+    else {
         unreachable!()
     };
     let late = store.ask_first(tap(), &back.0, back.1 + 100).await?;
@@ -344,7 +369,10 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
     done(store.revise(tap(), &design.0, "Another", 1).await?);
     done(desk.set(&waits.0, Some("flag"), &[]).await?.unwrap());
     let result = desk.phases(&reopened.0).await?.remove(0).3.unwrap();
-    let undoes = Undoes { publication: 1, ..Undoes::default() };
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
     done(store.reopen(tap(), &result, undoes, "Again").await?);
     // The owner did not wait for it.
     let run = done(desk.start(&worker.0, 0).await?).worker;
@@ -357,7 +385,10 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
         store.start_approved("home", phase, "", order, who).await
     };
     let ask = Refusal::Handoff(Blocked::AskOwner);
-    assert_eq!(start(person, Some("somebody else")).await?.unwrap_err(), ask);
+    assert_eq!(
+        start(person, Some("somebody else")).await?.unwrap_err(),
+        ask
+    );
 
     let left = store.to_start("home").await?;
     let left: Vec<_> = left.iter().map(|one| &one.task).collect();
@@ -368,7 +399,10 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
     for one in [back, dropped, design, waits, person] {
         assert!(goes_on(&one.0).await?.unwrap().ended.is_some());
     }
-    assert_eq!(start(stays, Some("drew")).await?.unwrap().worker.generation, 2);
+    assert_eq!(
+        start(stays, Some("drew")).await?.unwrap().worker.generation,
+        2
+    );
     assert_eq!(start(stays, Some("drew")).await?.unwrap_err(), ask, "once");
     assert!(store.to_start("home").await?.is_empty());
     Ok(())
@@ -941,7 +975,10 @@ async fn data_of_number_46_keeps_what_was_approved() -> Result<()> {
     desk.accept(&task, 0).await?;
     let next = desk.phases(&task).await?.remove(1).0;
     let left = desk.store.to_start("home").await?;
-    assert_eq!(left.iter().map(|one| &one.phase).collect::<Vec<_>>(), [&next]);
+    assert_eq!(
+        left.iter().map(|one| &one.phase).collect::<Vec<_>>(),
+        [&next]
+    );
     Ok(())
 }
 

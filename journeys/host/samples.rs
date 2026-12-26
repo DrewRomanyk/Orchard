@@ -1460,6 +1460,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "asks": asks()}),
         ),
         (
+            "SetAgent",
+            json!({"requestId": "1", "agent": {"accountId": "a", "asks": asks()}, "was": {"accountId": "codex"}}),
+        ),
+        (
             "SetAccepts",
             json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
             "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
@@ -1559,7 +1563,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ByItself",
             json!({"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 0, "holds": false},
-            "asks": asks()}),
+            "asks": asks(), "keep": true}),
         ),
         (
             "AwaitedFlag",
@@ -1590,7 +1594,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
-            "asks": {"model": "big", "effort": "high"}}),
+            "asks": {"model": "big", "effort": "high"}, "keep": true}),
         ),
         (
             "Continue",
@@ -1615,7 +1619,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Answer",
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
-            "note": "n", "generation": 1, "working": false, "outdates": "r"}),
+            "note": "n", "generation": 1, "working": false, "outdates": "r",
+            "continues": {"accountId": "a", "asks": asks(), "plan": 1}}),
+        ),
+        (
+            "Continues",
+            json!({"accountId": "a", "asks": asks(), "plan": 1}),
         ),
         (
             "Note",

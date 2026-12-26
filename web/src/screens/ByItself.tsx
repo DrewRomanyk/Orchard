@@ -87,6 +87,13 @@ export function KeepAgent({ project, kept, keep }: { project: Project | undefine
   return project && !project.agent && <Tick checked={kept} onTick={keep}>Take this agent for new work in <Inert text={project.name} /></Tick>;
 }
 
+/** What the owner still has to decide about the money before anything starts. Their yes is kept until then. */
+export function Unspent({ account: { name, budget } }: { account: Account }) {
+  if (budget === "not_set") return <p className="note">Nothing starts before you <a href={href(["accounts"])}>decide what <Inert text={name} /> may spend</a>.</p>;
+  if (budget === "spent") return <p className="note"><Inert text={name} /> has used up what you allowed. Nothing starts before you <a href={href(["accounts"])}>allow it more</a>.</p>;
+  return null;
+}
+
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
 export function Starting({ id, task, accounts, held, of: { phases, chosen, pick, choosing } }: {
   id: string; task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
@@ -114,7 +121,7 @@ export function Starting({ id, task, accounts, held, of: { phases, chosen, pick,
       {account && names.length > 0 && (
         <>
           <p>
-            <Inert text={list(names.map((p) => p.name))} /> {names.length === 1 ? "starts" : "start, one after the other,"} with <b><Inert text={account.name} /></b>, {held ? "once the project goes on" : "as soon as nothing holds it back"}. Who pays: <Inert text={account.pays} />
+            <Inert text={list(names.map((p) => p.name))} /> {names.length === 1 ? "starts" : "start, one after the other,"} with <b><Inert text={account.name} /></b>, {held ? "once the project goes on" : `as soon as ${names.length === 1 ? "it" : "they"} can`}. Who pays: <Inert text={account.pays} />
           </p>
           {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
             <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
@@ -123,8 +130,7 @@ export function Starting({ id, task, accounts, held, of: { phases, chosen, pick,
           <Through account={account} who="worker" />
           <Limit account={account} />
           <Kept account={account} />
-          {account.budget === "not_set" && <p className="note">Nothing starts before you <a href={href(["accounts"])}>decide what <Inert text={account.name} /> may spend</a>.</p>}
-          {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. Nothing starts before you <a href={href(["accounts"])}>allow it more</a>.</p>}
+          <Unspent account={account} />
           <ChooseAsks alone group={`itself ${id}`} phase={task.phaseDetails.find((p) => p.id === names[0]!.id)} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />
         </>
       )}

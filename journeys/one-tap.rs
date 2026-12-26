@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 const WORKS: &str = r#"
 call take_messages {}
 write notes.md New cases live beside the code.
-save "Done"
 call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}
 finish
 "#;
@@ -25,7 +24,7 @@ call finish_phase {"summary": "Read it", "gaps": [], "handled": "$ids"}
 finish
 "#;
 const ASKS: &str = r#"
-call request_help {"kind": "decision", "goal": "g", "situation": "s", "ask": "Which one?", "options": [{"label": "The first", "consequence": "It is quick."}, {"label": "The second", "consequence": "It lasts."}], "blocking": true, "safeDefault": "Wait."}
+call request_help {"kind": "decision", "goal": "g", "situation": "s", "ask": "Which one?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "recommendation": "The first", "options": [{"label": "The first", "consequence": "It is quick."}, {"label": "The second", "consequence": "It lasts."}], "blocking": true, "safeDefault": "Wait."}
 finish
 "#;
 
@@ -209,7 +208,7 @@ fn an_answer_lets_the_same_phase_go_on_once() {
             status,
             open_question(&orchard.task(&task))["state"].as_str()
         ),
-        (422, Some("open")),
+        (400, Some("open")),
         "{why}"
     );
 

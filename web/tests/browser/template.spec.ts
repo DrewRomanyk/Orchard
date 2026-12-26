@@ -1,9 +1,9 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, step, test, type Orchard } from "./orchard.ts";
 
 // A new design starts with the hints of its workflow. Whoever approves it reads which of them still stand there.
 
-const approve = (page: Page) => page.getByRole("button", { name: /^Approve r/ });
+const approve = (page: Page) => dock(page).getByRole("button", { name: /^Approve/ });
 /** Straight from the template, with nothing in it but the outcome. */
 const begin = async (page: Page, orchard: Orchard, outcome: string) => {
   await orchard.open("projects/prj-orchard/write");
@@ -29,6 +29,7 @@ test("a design says beside its approval what still has the words of the template
   await page.getByRole("button", { name: /^Save/ }).click();
   await expect(says).toHaveText("Details still has the words of the template. The agent gets it as it is.");
   await approve(page).click();
+  await step(page, "Design").click();
   await expect(page.getByText("Approved r2", { exact: true })).toBeVisible();
   await expect(says).toHaveCount(0);
 });

@@ -16,7 +16,7 @@ use crate::{
     projects::dispatch,
     threads::{ReadAt, hand_over, read_for_lead},
     values::{PhaseFacts, json, one_line},
-    workers::{Handed, Order, Worker, LOOKED, with_pause},
+    workers::{Handed, LOOKED, Order, Worker, with_pause},
 };
 
 /// How often one run may write to the owner.
@@ -251,12 +251,7 @@ impl Store {
         let thread = word.and_then(|word| word.thread);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
-            (
-                shown.generation,
-                shown.working,
-                LOOKED,
-                shown.newest,
-            ),
+            (shown.generation, shown.working, LOOKED, shown.newest),
         ));
         let what = match thread {
             None => what,

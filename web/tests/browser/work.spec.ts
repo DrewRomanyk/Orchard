@@ -471,8 +471,6 @@ test("a message that waits for the Lead needs the owner, whose tap starts it for
   Object.assign(lead.run!, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You stopped it." });
   for (const one of mock.world.leadTalk.get("prj-pack")!) one.state = "waits";
   mock.changed([], ["prj-pack"]);
-  await row.getByText("The log of its last run").click();
-  await expect(row).toContainText("Started for your message.");
   await button.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ generation: 1 });

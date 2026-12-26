@@ -1174,7 +1174,7 @@ test("a long design says what is not shown, and cannot be approved before that",
   const approve = dock(page).getByRole("button", { name: /^Approve/ });
   await expect(approve).toHaveAttribute("aria-disabled", "true");
   expect(Date.now() - started).toBeLessThan(6000);
-  await expect(page.getByText("Show the whole text first.")).toBeVisible();
+  await expect(approve).toHaveAccessibleDescription("Show the whole text first.");
   await approve.click({ force: true });
   expect(orchard.sent()).toEqual([]);
 });
@@ -1466,7 +1466,7 @@ test("a project's agent stands beside the next approval, and the design can stil
   mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("tasks/t-guide?show=design");
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve).toContainText("with Codex, as soon as nothing holds it back.");
+  await expect(approve).toContainText("with Codex, as soon as they can.");
   await expect(approve.getByRole("radio")).toHaveCount(0);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toHaveAttribute("aria-disabled", "false");

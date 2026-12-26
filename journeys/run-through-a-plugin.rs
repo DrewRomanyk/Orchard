@@ -423,7 +423,8 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     shop.host.tap(&path, &ask);
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let account = &shop.account;
-    shop.host.tap(&format!("/api/accounts/{account}/budget"), &budget);
+    shop.host
+        .tap(&format!("/api/accounts/{account}/budget"), &budget);
     // Its lines come about once a second, so they can be later than its result.
     shop.until_said(&task, "I am done.");
     let last_line = Instant::now();
