@@ -12,7 +12,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { actionOverride, actionPlaces, alsoOrders, canEdit, editedAction, extraOverrideActions, fieldOverride, fieldTypeWord, hiddenDefaultActions, overridePlaces, valueSaid, ruleSaid, whoIn, whoLabel, widerAction, withActionOverride, withFieldReset, withoutActionOverrides, type ActionEdit } from "../ui/kinds.ts";
+import { actionOverride, actionPlaces, alsoOrders, canEdit, editedAction, extraOverrideActions, fieldOverride, fieldTypeWord, hiddenDefaultActions, limitsFrom, overridePlaces, valueSaid, ruleSaid, whoIn, whoLabel, widerAction, withActionOverride, withFieldReset, withoutActionOverrides, type ActionEdit } from "../ui/kinds.ts";
 import { Act, Facts, Field, Missing, More, Title, Wait, When } from "../ui/parts.tsx";
 import { closePanel, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -526,10 +526,11 @@ function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: st
   const hidden = edit.hide ?? base?.hide ?? wider?.hide ?? false;
   const mayNow = base?.who?.may;
   const may = edit.who ?? mayNow ?? "";
-  const itself = mayNow === "by_itself";
+  const itself = limitsFrom(base?.who, wider?.who)?.may === "by_itself";
   const who = may || (place === undefined ? "owner" : "");
   const counts = (who || wider?.who?.may) ?? "owner";
-  const limited = edit.who === undefined && base?.who !== undefined && Object.keys(base.who).length > 1 ? whoIn(kind, actionName, place) : undefined;
+  // Also while the owner is choosing: these are the limits that would be saved.
+  const limited = next?.who && Object.keys(next.who).length > 1 && text !== undefined ? whoIn({ override: { text } }, actionName, place) : undefined;
   const orders = runs && alsoOrders({ ...runs, title: name }, counts);
 
   return (
@@ -566,7 +567,7 @@ function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: st
                     <select {...ids} value={who} onChange={(e) => set({ who: e.target.value as WhoMay | "" })}>
                       {place !== undefined && <option value="">As everywhere ({whoLabel[wider?.who?.may ?? "owner"]})</option>}
                       {/* The conditions of a rule by itself would not go along to an agent, so that is a step of its own. */}
-                      {(itself ? ["owner", "by_itself"] as const : ["owner", "lead", "worker"] as const).map((one) => <option key={one} value={one}>{whoLabel[one]}</option>)}
+                      {(itself ? mayNow === "by_itself" ? ["owner", "by_itself"] as const : ["owner"] as const : ["owner", "lead", "worker"] as const).map((one) => <option key={one} value={one}>{whoLabel[one]}</option>)}
                     </select>
                   )}
                 </Field>

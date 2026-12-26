@@ -1,4 +1,4 @@
-import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Again, Condition, FieldType, How, FromYou, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
+import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Again, Condition, FieldType, How, FromYou, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, KindOverride, RuleHere, WhoMay } from "../api/types.ts";
 import { timeNow } from "./settings.ts";
 import { list } from "./words.ts";
 
@@ -282,7 +282,10 @@ type SaidCondition = Omit<Condition, "field"> & ({ field: string } | { part: str
 type Who = { may: WhoMay; when?: string; again?: Partial<Again>; conditions?: SaidCondition[]; input?: Record<string, Omit<InputLimit, "name">>; everyHours?: number };
 export type OverrideDoc = { defaults?: OverrideLayer; places?: Record<string, OverrideLayer> } & Record<string, unknown>;
 
-export const parseOverride = ({ override }: Pick<Kind, "override">): OverrideDoc => {
+/** All that the words of the owner are read from. */
+type Written = { override?: Pick<KindOverride, "text"> };
+
+export const parseOverride = ({ override }: Written): OverrideDoc => {
   try {
     const parsed = JSON.parse(override?.text ?? "{}") as unknown;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as OverrideDoc) : {};
@@ -308,7 +311,7 @@ export const canEdit = ({ override }: Pick<Kind, "override">): boolean => {
 export const overridePlaces = (kind: Pick<Kind, "override">): string[] => Object.keys(parseOverride(kind).places ?? {});
 
 /** What the owner changed about one action, everywhere or at one place. */
-export function actionOverride(kind: Pick<Kind, "override">, action: string, place?: string): OverrideAction | undefined {
+export function actionOverride(kind: Written, action: string, place?: string): OverrideAction | undefined {
   const { defaults, places = {} } = parseOverride(kind);
   return (place === undefined ? defaults : places[keyOf(places, place)])?.actions?.[action];
 }
@@ -345,7 +348,7 @@ export function fieldOverride(kind: Pick<Kind, "override">, field: string, place
 }
 
 /** Who may trigger an action in the text of the owner, everywhere or at one place. */
-export function whoIn(kind: Pick<Kind, "override">, action: string, place?: string): Omit<Choosing, "scope"> | undefined {
+export function whoIn(kind: Written, action: string, place?: string): Omit<Choosing, "scope"> | undefined {
   const who = actionOverride(kind, action, place)?.who;
   return who && { who: who.may, ...(who.when !== undefined && { when: who.when }), ...(who.again && { again: { ...AGAIN, ...who.again } }), conditions: (who.conditions ?? []).map((one) => { if (!("part" in one)) return one; const { part, ...rest } = one; return { field: `${PART}${part}`, ...rest }; }), input: Object.entries(who.input ?? {}).map(([name, limit]) => ({ name, ...limit })), everyHours: who.everyHours };
 }
@@ -422,6 +425,9 @@ export function widerAction(kind: Pick<Kind, "override">, action: string, place:
   return wide && does !== undefined && does !== (wide.does ?? action) ? (wide.hide === undefined ? undefined : { hide: wide.hide }) : wide;
 }
 
+/** The rule whose limits another agent would take over. */
+export const limitsFrom = (own: Who | undefined, wider: Who | undefined): Who | undefined => (own && own.may !== "owner" ? own : wider);
+
 /** What the owner wrote for an action with this edit in it. All that the edit does not name stays as it is. */
 export function editedAction(saved: OverrideAction | undefined, wider: OverrideAction | undefined, { original, hide, title, who, with: fixed = {} }: ActionEdit): OverrideAction | undefined {
   const next: OverrideAction = original ? {} : { ...saved };
@@ -436,9 +442,11 @@ export function editedAction(saved: OverrideAction | undefined, wider: OverrideA
   }
   if (who === "") delete next.who;
   else if (who !== undefined && who !== next.who?.may) {
-    // Limits hold for whoever acts, so another agent does not get rid of them.
-    const { conditions, input, everyHours } = next.who ?? {};
-    next.who = { may: who, ...(who !== "owner" && { ...(conditions && { conditions }), ...(input && { input }), ...(everyHours !== undefined && { everyHours }) }) };
+    // Limits hold for whoever acts, so another agent does not get rid of them, nor does an exception for a place.
+    const from = limitsFrom(next.who, wider?.who);
+    const { conditions, input, everyHours } = from ?? {};
+    // Those of a rule by itself mean nothing for an agent. So nobody gets it by this.
+    next.who = who === "owner" || from?.may === "by_itself" ? { may: "owner" } : { may: who, ...(conditions && { conditions }), ...(input && { input }), ...(everyHours !== undefined && { everyHours }) };
   }
   const values = Object.entries({ ...next.with, ...fixed }).flatMap(([name, value]) => (value === null ? [] : [[name, value] as const]));
   if (values.length) next.with = Object.fromEntries(values);

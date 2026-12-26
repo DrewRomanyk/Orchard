@@ -214,6 +214,13 @@ test("a form changes only what the owner touched, and gives nobody more than it 
   assert.equal(editedAction({ who: { may: "owner" } }, { who: { may: "lead" } }, { who: "" }), undefined);
   assert.deepEqual(editedAction(undefined, { who: { may: "lead" } }, { who: "owner" }), { who: { may: "owner" } });
 
+  // An exception for a place begins with the limits that count everywhere.
+  assert.deepEqual(editedAction(undefined, saved, { who: "worker" })?.who, { ...saved.who, may: "worker" });
+  assert.deepEqual(editedAction({ who: { may: "owner" } }, saved, { who: "lead" })?.who, saved.who);
+  const itself = { who: { may: "by_itself" as const, when: "all_agreed" } };
+  assert.deepEqual(editedAction(itself, undefined, { who: "lead" })?.who, { may: "owner" });
+  assert.deepEqual(editedAction(undefined, itself, { who: "worker" })?.who, { may: "owner" });
+
   const written = (text: string) => ({ override: { text } as Kind["override"] & object });
   const both = written(JSON.stringify({ defaults: { actions: { merge: { hide: true, title: "All" } } }, places: { here: { actions: { merge: { does: "comment" } } } } }));
   assert.deepEqual(widerAction(both, "merge", "here"), { hide: true });
