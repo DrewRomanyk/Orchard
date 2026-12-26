@@ -140,6 +140,8 @@ test("what takes the place of a list, a result or a question is not decided by a
   mock.changed();
   await tapAsSoonAs(page, "Is five enough?", "No, five are enough");
   await expect(row(page, "Is five enough?")).toContainText("Changed while you were here: the words of the question.");
+  // The list and the inbox arrive one after the other, and the row says it after both.
+  for (const words of ["Ring by night", "Late saves are kept aside."]) await expect(row(page, words)).toContainText("Changed while you were here");
   expect(orchard.sent()).toEqual([]);
 
   // Whoever has read the change decides about the new one.
