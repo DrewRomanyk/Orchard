@@ -4,7 +4,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 ## Decision
 
-**Publishing is a tap of the owner, one for each pull request.** Accepting never does it. No worker, no Lead and no kind of artifact has a word for it. On 2026-12-25 we decided that [the owner can give this right away](#a-right-that-the-owner-can-give). The giving is not built, and the tap stays the start.
+**Publishing is a tap of the owner, one for each pull request.** Accepting never does it. A worker and a Lead can only ask for it. [The owner can give this right away](#a-right-that-the-owner-can-give) for one project, in a sentence that says all of it. The tap stays the start.
 
 **A project first gets a place:** GitHub, `owner/name`, branch. From then on Orchard also reads that branch, and nothing else changes.
 
@@ -85,7 +85,7 @@ Those that were open before this was built, or before the owner allowed a kind, 
 
 ## A right that the owner can give
 
-Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additions.md) has the format.
+Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.md#an-agent-asks-for-one) has the format, and [a journey](../../journeys/ask-to-open.rs) the cases.
 
 **Why it changes.** This page knew no standing permission. Since then the owner can let a merge happen by itself, and an agent that works at night still stopped before its first pull request. Opening one is smaller than merging it: it changes no branch that others use. So it gets the same choice as every other action: only me, the Lead, the worker, by itself.
 
@@ -93,19 +93,30 @@ Decided on 2026-12-25, not built. [The contract](../../contracts/artifact/additi
 
 | What leaves | Why nobody has to read it again |
 |---|---|
-| The files | Exactly the accepted commit, and **only if the owner accepted that result themselves.** Accepting and publishing stay two rights. If the Lead accepted, it is a draft. |
+| The files | Exactly the accepted commit, and **only if the owner accepted that result themselves.** Accepting and publishing stay two rights. If the Lead accepted, it waits for the owner. |
 | The commit | The task's title, which the owner approved with the design, and the credit. Never a word of an agent beside that. |
-| Title and text | Orchard's own sentences: the task, the phases, the checks. The agent's summary and its wishes for both are left out, unless the owner opened these inputs in the choice. Its sentence then says "with words of the agent that you did not read." |
+| Title and text | Orchard's own sentences: the task, the phases, the checks. The agent's summary and gaps are never in it. Its wishes for both are left out, unless the owner opened these inputs in the choice. Its sentence then says "words of the agent that you did not read". |
 
-**It becomes a draft for the owner, with the reason, if**
+**Nothing is pushed, and it waits for the owner with the reason, if**
 
 - a check did not pass at Accept, or there was none,
 - a file below `.github/workflows` changed, because the owner is told of those before the tap,
 - more people can read the repository than when the owner chose, or its base or author is another one,
+- something can now happen there by itself that the sentence did not name,
+- how the kind opens one there has changed,
 - the title has one of the refused words, or anything else would refuse the tap,
 - the branch or a pull request is there and is not ours.
 
 **What stays as it was:** one open pull request for each task, nothing twice, a lost answer is looked up, never a branch of somebody else, no forced push. "Finish" after a stop needs a tap only if the first try did. **A later commit for an open pull request still needs a tap.** People may have reviewed the one before.
+
+**How it is built,** where the design left it open. We took the more careful way each time:
+
+- **The right is for one project and a setting of its own,** not a rule for actions. A rule there has conditions that the owner chooses, and here none of them is a choice. It is only for a kind that the owner agreed to. `gh` alone needs the tap, because no yes to a kind stands behind it.
+- **A new right opens nothing old,** only what was accepted after it, or what somebody asked for since. Each task gets one pull request this way. Pausing the project lets the right rest.
+- **An accept despite a check that did not pass is no yes to sending it.** Neither is one of the Lead, for any phase of the task.
+- **The owner's no is final for the same files,** whoever asks again, until they reopen the task.
+- **After three failed looks it waits for the owner,** for example without the network. If it stopped after it began, Orchard goes on once by itself, if the right still holds and nothing can arrive any more. What fails then waits too.
+- **An agent that wants a draft gets one,** also if the owner allowed one that is none. The other way round the owner's word counts.
 
 **While a merge that was asked for has not ended, Orchard sends no later commit there,** and says so. The bot could merge the new one, which nobody asked for.
 

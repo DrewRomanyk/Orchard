@@ -92,7 +92,7 @@ function Asked({ task, wish: { id, by, state, why, problem, allowed, at } }: { t
 
 /** Whose words stand in the form, so that nobody takes them for Orchard’s. */
 function Theirs({ wish: { by, gave, why, problem }, own, busy }: { wish: WishToSend; own: () => void; busy: boolean }) {
-  const words = gave.filter((name) => name !== "draft").map((name) => `the ${name}`);
+  const words = ["title", "text"].filter((name) => gave.includes(name)).map((name) => `the ${name}`);
   if (by === "rule") return problem ? <p className="note"><b>Your rule covers this, and it waits for you:</b> <Inert text={problem} /></p> : null;
   return (
     <div className="note grid justify-items-start gap-2">

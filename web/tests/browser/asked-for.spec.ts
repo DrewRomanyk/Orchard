@@ -33,7 +33,7 @@ test("what an agent asks for is in the form as its own words, and the owner send
   const title = card(page).getByLabel("Title");
   const text = card(page).getByLabel("Text", { exact: true });
   const draft = card(page).getByRole("checkbox", { name: /draft/ });
-  await expect(card(page)).toContainText("The agent that worked on this asked for this. What stands here as the text and the title is its own. Read it before you send it. It also chose whether this is a draft.");
+  await expect(card(page)).toContainText("The agent that worked on this asked for this. What stands here as the title and the text is its own. Read it before you send it. It also chose whether this is a draft.");
   await expect(title).toHaveValue(WORDS.title);
   await expect(title).toHaveAccessibleDescription(/An agent wrote this/);
   await expect(text).toHaveAccessibleDescription(/An agent wrote this, and nobody checked it/);

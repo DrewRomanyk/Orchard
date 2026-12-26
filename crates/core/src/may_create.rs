@@ -69,9 +69,15 @@ impl Right {
                 said.base, said.host, said.repository, now.base, now.host, now.repository
             )
         } else if reads(now) > reads(said) {
-            format!("More people can read {} now than when you allowed this.", now.repository)
+            format!(
+                "More people can read {} now than when you allowed this.",
+                now.repository
+            )
         } else if said.author != now.author {
-            format!("Its author would be {}, and you allowed {}.", now.author, said.author)
+            format!(
+                "Its author would be {}, and you allowed {}.",
+                now.author, said.author
+            )
         } else if !new.is_empty() {
             format!(
                 "Since you allowed this, {} can happen by itself there too.",
@@ -115,7 +121,11 @@ impl Right {
                     .map(|title| format!("“{title}”"))
                     .collect::<Vec<_>>()
                     .join(" and "),
-                if all.len() > 1 { "themselves" } else { "itself" },
+                if all.len() > 1 {
+                    "themselves"
+                } else {
+                    "itself"
+                },
             ),
         };
         format!(
@@ -187,23 +197,77 @@ mod tests {
             now
         };
         let places = [
-            (with(|one| one.host = "git.acme.test".into()), "you allowed this for main"),
-            (with(|one| one.repository = "tide/clock".into()), "tide/clock"),
+            (
+                with(|one| one.host = "git.acme.test".into()),
+                "you allowed this for main",
+            ),
+            (
+                with(|one| one.repository = "tide/clock".into()),
+                "tide/clock",
+            ),
             (with(|one| one.base = "next".into()), "go to next"),
             (with(|one| one.public = true), "more people"),
             (with(|one| one.internal = true), "more people"),
-            (with(|one| one.author = "Lee <lee@example.com>".into()), "author would be lee"),
-            (with(|one| one.by_itself.push("Close".into())), "“close” can happen"),
+            (
+                with(|one| one.author = "Lee <lee@example.com>".into()),
+                "author would be lee",
+            ),
+            (
+                with(|one| one.by_itself.push("Close".into())),
+                "“close” can happen",
+            ),
         ];
         let programs = [".github/workflows/ci.yml".to_owned()];
         let work = [
-            (Work { lead_accepted: true, ..fine }, "the lead accepted"),
-            (Work { any_check: false, ..fine }, "no check ran"),
-            (Work { all_passed: false, ..fine }, "not every check"),
-            (Work { programs: &programs, ..fine }, "ci.yml"),
-            (Work { programs_unsure: true, ..fine }, "github can run"),
-            (Work { other_branch: true, ..fine }, "not from here"),
-            (Work { title_problem: Some("It says “fixes #1”."), ..fine }, "fixes #1"),
+            (
+                Work {
+                    lead_accepted: true,
+                    ..fine
+                },
+                "the lead accepted",
+            ),
+            (
+                Work {
+                    any_check: false,
+                    ..fine
+                },
+                "no check ran",
+            ),
+            (
+                Work {
+                    all_passed: false,
+                    ..fine
+                },
+                "not every check",
+            ),
+            (
+                Work {
+                    programs: &programs,
+                    ..fine
+                },
+                "ci.yml",
+            ),
+            (
+                Work {
+                    programs_unsure: true,
+                    ..fine
+                },
+                "github can run",
+            ),
+            (
+                Work {
+                    other_branch: true,
+                    ..fine
+                },
+                "not from here",
+            ),
+            (
+                Work {
+                    title_problem: Some("It says “fixes #1”."),
+                    ..fine
+                },
+                "fixes #1",
+            ),
         ];
         let places = places.iter().map(|(now, why)| (Work { now, ..fine }, *why));
         for (work, why) in work.into_iter().chain(places) {
@@ -246,7 +310,10 @@ mod tests {
             assert!(one.says().contains(part), "{part}: {}", one.says());
         }
         one.words = true;
-        assert!(one.says().contains("words of the agent that you did not read"));
+        assert!(
+            one.says()
+                .contains("words of the agent that you did not read")
+        );
         one.bound.public = true;
         assert!(one.says().contains("Everybody can read it"));
         one.who = Who::Owner;

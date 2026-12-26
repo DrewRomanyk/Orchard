@@ -40,7 +40,8 @@ impl WishBy {
 
     fn name(self) -> &'static str {
         let mut all = Self::ALL.iter();
-        all.find(|(one, _)| *one == self).map_or("rule", |(_, name)| name)
+        all.find(|(one, _)| *one == self)
+            .map_or("rule", |(_, name)| name)
     }
 
     /// Whether the right of `who` covers this one.
@@ -197,7 +198,7 @@ async fn stands(
 ) -> Result<WishState> {
     type Facts = (bool, bool, bool, bool, Option<String>, Option<String>);
     let (dropped, newer, undone, declined, own, whole): Facts = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task=?2 AND taken_up IS NULL),
+        "SELECT EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task=?2 AND taken_up IS NULL),
             EXISTS (SELECT 1 FROM workers WHERE space=?1 AND phase=?3 AND generation>?4),
             EXISTS (SELECT 1 FROM results WHERE space=?1 AND phase=?3 AND generation=?4
                 AND (superseded=1 OR decision='sent_back')),
@@ -209,13 +210,13 @@ async fn stands(
             (SELECT files FROM results WHERE space=?1 AND phase=?3 AND generation=?4
                 AND superseded=0 AND decision='accepted'),
             (SELECT files FROM task_results WHERE space=?1 AND task=?2)",
-        )
-        .bind(space)
-        .bind(task)
-        .bind(phase)
-        .bind(generation)
-        .fetch_one(tx)
-        .await?;
+    )
+    .bind(space)
+    .bind(task)
+    .bind(phase)
+    .bind(generation)
+    .fetch_one(tx)
+    .await?;
     Ok(match (own, whole) {
         _ if dropped => WishState::Old(Old::Dropped),
         _ if undone => WishState::Old(Old::NotAccepted),
@@ -287,11 +288,7 @@ async fn end(
     Ok(())
 }
 
-async fn rule(
-    tx: &mut SqliteConnection,
-    space: &str,
-    project: &str,
-) -> Result<Option<CreateRule>> {
+async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<Option<CreateRule>> {
     let row = sqlx::query(
         "SELECT * FROM action_rules WHERE space=? AND project=? AND action=? AND binds IS NOT NULL
         AND ended_at IS NULL",
@@ -455,7 +452,15 @@ impl Store {
         }
         end(&mut tx, space, new.task, "replaced", by.name()).await?;
         let about = (new.task, &*phase, generation);
-        let row = insert(&mut tx, space, about, by, (&input, new.why, new.how, ""), now).await?;
+        let row = insert(
+            &mut tx,
+            space,
+            about,
+            by,
+            (&input, new.why, new.how, ""),
+            now,
+        )
+        .await?;
         let there = view(&mut tx, space, &row).await?;
         tx.commit().await?;
         Ok(Wished::There(Box::new(there)))

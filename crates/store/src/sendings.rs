@@ -729,10 +729,9 @@ impl Store {
                 && old.allowed.as_ref().is_some_and(|one| one.goes_on)
         };
         let old = sending(&mut tx, space, task).await?;
-        let (Some(old), Some(project)) = (
-            old.filter(goes_on),
-            project_of(&mut tx, space, task).await?,
-        ) else {
+        let (Some(old), Some(project)) =
+            (old.filter(goes_on), project_of(&mut tx, space, task).await?)
+        else {
             return Ok(None);
         };
         let touches = Touches::Accepted(&old.what.result);

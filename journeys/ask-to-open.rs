@@ -23,9 +23,9 @@ fn wish(title: &str) -> Value {
         {"name": "text", "value": TEXT}, {"name": "draft", "value": "false"}]})
 }
 
-/// The worker changes a file with these steps, asks for a pull request and hands in.
+/// The worker changes a file with these steps, asks for a pull request twice and hands in.
 fn works(desk: &Desk, steps: &str, wish: Option<&Value>) {
-    let asks = wish.map(|wish| format!("call create_artifact {wish}\n"));
+    let asks = wish.map(|wish| format!("call create_artifact {wish}\n").repeat(2));
     let script = format!(
         "call take_messages {{}}\nappend notes.txt x\n{steps}{}call finish_phase {{\"summary\": \
          \"Secret words of the worker\", \"gaps\": [\"A gap\"], \"handled\": \"$ids\"}}\nfinish\n",
@@ -127,9 +127,15 @@ fn what_a_worker_asks_for_is_in_the_form_of_the_owner_and_leaves_with_their_tap(
     let waiting = orchard.task(&task)["wish"].clone();
     assert_eq!(
         (&waiting["state"], &waiting["by"], &waiting["why"]),
-        (&json!("waits"), &json!("agent"), &json!("The team reads it there."))
+        (
+            &json!("waits"),
+            &json!("agent"),
+            &json!("The team reads it there.")
+        )
     );
     assert_eq!(asks(&orchard), [Value::Null; 0]);
+    let kept = desk.place.number("SELECT count(*) FROM create_wishes");
+    assert_eq!(kept, Some(1), "asked twice is asked once");
     orchard.accept(&task, "Implement", true);
     orchard.accept_all(&task);
 
@@ -145,7 +151,10 @@ fn what_a_worker_asks_for_is_in_the_form_of_the_owner_and_leaves_with_their_tap(
     assert_eq!(would["title"], TITLE);
     let says = text(&would["text"]);
     assert!(says.starts_with("Please read this, "), "{says}");
-    assert!(!says.contains("@kim") && !says.contains("fixes #12"), "{says}");
+    assert!(
+        !says.contains("@kim") && !says.contains("fixes #12"),
+        "{says}"
+    );
     assert!(says.contains("Made with Orchard by"), "{says}");
     assert_eq!(would["textDoes"], Value::Null);
     let shown = &would["wish"];
@@ -248,7 +257,9 @@ fn nothing_leaves_before_the_owner_accepted_or_after_they_sent_it_back() {
     // The next run asks for nothing.
     works(&desk, "", None);
     let task_now = orchard.until(&task, "Implement", |phase| {
-        phase["checks"].as_array().is_some_and(|all| all.iter().all(|one| one["state"] == "pass"))
+        phase["checks"]
+            .as_array()
+            .is_some_and(|all| all.iter().all(|one| one["state"] == "pass"))
     });
     let (path, mut back) = decide(&task_now, "Implement", "send_back");
     back["note"] = "Quieter.".into();
@@ -264,7 +275,10 @@ fn nothing_leaves_before_the_owner_accepted_or_after_they_sent_it_back() {
     assert_eq!(old["state"], "old", "{old}");
     assert_eq!(asks(&orchard), [Value::Null; 0]);
     let would = orchard.get(&pull_request(&task));
-    assert_eq!((&would["wish"], &would["title"]), (&Value::Null, &json!("Alarms")));
+    assert_eq!(
+        (&would["wish"], &would["title"]),
+        (&Value::Null, &json!("Alarms"))
+    );
     let mut send = send_all(&would);
     send["wish"] = first["id"].clone();
     assert_eq!(orchard.refused(&pull_request(&task), &send).0, 409);
@@ -289,7 +303,10 @@ fn waits_after(check: &[&str], steps: &str, title: &str, change: Change, why: &s
     nothing_left(&desk);
     // Their own tap still sends it.
     let would = orchard.get(&pull_request(&task));
-    assert_eq!(would["wish"]["problem"], orchard.task(&task)["wish"]["problem"]);
+    assert_eq!(
+        would["wish"]["problem"],
+        orchard.task(&task)["wish"]["problem"]
+    );
 }
 
 fn no_change(_: &Desk, _: &Orchard, _: &str) {}
@@ -363,7 +380,13 @@ fn a_result_that_only_the_lead_accepted_waits_for_the_owner() {
     for phase in orchard.task(&task)["phases"].as_array().unwrap() {
         orchard.start_phase(&task, text(&phase["name"]));
         orchard.until_status(&task, text(&phase["name"]), "result");
-        if phase == orchard.task(&task)["phases"].as_array().unwrap().last().unwrap() {
+        if phase
+            == orchard.task(&task)["phases"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+        {
             break;
         }
         orchard.accept(&task, text(&phase["name"]), true);
@@ -536,7 +559,10 @@ fn a_right_that_ended_goes_on_with_nothing() {
     accept_all(&orchard, &other);
     let inbox = orchard.get("/api/inbox");
     let items = inbox["items"].as_array().unwrap();
-    assert!(items.iter().any(|one| one["kind"] == "pull_request"), "{inbox}");
+    assert!(
+        items.iter().any(|one| one["kind"] == "pull_request"),
+        "{inbox}"
+    );
     assert_eq!(orchard.task(&other)["pullRequest"], Value::Null);
     assert_eq!(desk.asked("create").len(), 1);
 }
@@ -573,7 +599,10 @@ fn what_is_opened_another_way_since_is_out_of_date_and_nobody_can_send_it() {
     let choices = orchard.get(&may_create(&project))["choices"].clone();
     let choices = choices.as_array().unwrap().clone();
     assert!(!choices.is_empty());
-    assert!(choices.iter().all(|one| one["draft"] == true), "{choices:?}");
+    assert!(
+        choices.iter().all(|one| one["draft"] == true),
+        "{choices:?}"
+    );
     works(&desk, "", Some(&wish("Louder")));
     better(&orchard, &task, "Louder.");
     let log = orchard.log_text(phase(&orchard.task(&task), "Implement"));
@@ -663,7 +692,10 @@ fn the_right_is_one_sentence_that_the_owner_saw() {
         "conditions": [], "shown": shown(&orchard, KIND), "number": 0});
     let (_, why) = orchard.refused(&format!("/api/projects/{project}/rules"), &of_action);
     assert!(why.contains("its own setting"), "{why}");
-    assert_eq!(orchard.get(&format!("/api/projects/{project}/rules"))["rules"], json!([]));
+    assert_eq!(
+        orchard.get(&format!("/api/projects/{project}/rules"))["rules"],
+        json!([])
+    );
     orchard.tap(&format!("/api/projects/{project}/rules/end"), &json!({}));
     assert_eq!(orchard.get(&path)["now"], Value::Null);
 
@@ -702,7 +734,9 @@ fn data_from_right_before_goes_on_and_nothing_of_it_opens_by_itself() {
     let after = desk.place.rows("SELECT title || text FROM sendings");
     assert_eq!(after, before);
     // The numbers of the rules go on.
-    let numbers = desk.place.rows("SELECT number || action FROM action_rules ORDER BY number");
+    let numbers = desk
+        .place
+        .rows("SELECT number || action FROM action_rules ORDER BY number");
     assert_eq!(numbers.last().unwrap(), "2create", "{numbers:?}");
     assert!(fs::metadata(desk.place.data()).is_ok());
 }

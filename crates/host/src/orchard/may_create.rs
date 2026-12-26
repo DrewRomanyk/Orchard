@@ -96,7 +96,9 @@ fn read(input: &[InputAsText], creates: Option<&Effective>) -> Reply<Values> {
         };
         if let Value::Text(text) = &value {
             if text.is_empty() {
-                return refuse(format!("`{name}` is empty. Leave it out if Orchard's own is fine."));
+                return refuse(format!(
+                    "`{name}` is empty. Leave it out if Orchard's own is fine."
+                ));
             }
             if text.chars().count() > most {
                 return refuse(format!("`{name}` can have {most} characters at most."));
@@ -353,7 +355,12 @@ impl Orchard {
         Ok(fresh)
     }
 
-    pub(super) async fn decline_a_wish(&self, owner: &str, task: &str, no: DeclineWish) -> Reply<()> {
+    pub(super) async fn decline_a_wish(
+        &self,
+        owner: &str,
+        task: &str,
+        no: DeclineWish,
+    ) -> Reply<()> {
         let tap = tap(owner, &no.request_id);
         did(self.store.decline_wish(tap, task, &no.wish).await?)?;
         self.changed();
@@ -409,9 +416,8 @@ impl Orchard {
         let now = rule.as_ref().map(|rule| {
             let rests = match &opens {
                 Err(refusal) => Some(refusal.message.clone()),
-                Ok(opens) => (opens.differs_from(rule)).or_else(|| {
-                    rule.right.speaks_against(nothing_against(&opens.bound))
-                }),
+                Ok(opens) => (opens.differs_from(rule))
+                    .or_else(|| rule.right.speaks_against(nothing_against(&opens.bound))),
             };
             MayCreateNow {
                 number: rule.number,
@@ -429,7 +435,9 @@ impl Orchard {
             Err(refusal) => (vec![], Some(refusal.message)),
         };
         let has_lead = view.lead.is_some();
-        let choices = choices.into_iter().filter(|one| has_lead || one.who != Who::Lead);
+        let choices = choices
+            .into_iter()
+            .filter(|one| has_lead || one.who != Who::Lead);
         Ok(MayCreate {
             number: rule.map_or(0, |rule| rule.number),
             choices: choices
@@ -457,7 +465,9 @@ impl Orchard {
         let chosen = set.who.filter(|who| *who != WhoMay::Owner);
         let Some(chosen) = chosen else {
             // This always works, also if nobody can ask GitHub.
-            let ended = self.store.set_create_rule(tap, project, None, set.number, now());
+            let ended = self
+                .store
+                .set_create_rule(tap, project, None, set.number, now());
             did(ended.await?)?;
             self.changed();
             return self.show_may_create(project).await;
@@ -486,7 +496,9 @@ impl Orchard {
         }
         fault::point("create right ready");
         let new = Some((&right, &*says, &*kind, &*digest));
-        let set = self.store.set_create_rule(tap, project, new, set.number, now());
+        let set = self
+            .store
+            .set_create_rule(tap, project, new, set.number, now());
         did(set.await?)?;
         self.changed();
         self.create_soon();
@@ -538,7 +550,9 @@ impl Orchard {
         let wish = self.store.wish(SPACE, &one.task).await?;
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
         let id = wish.as_ref().map(|wish| &*wish.id);
-        let asked = self.store.wait_for_owner(SPACE, one, id, (&how, why), now());
+        let asked = self
+            .store
+            .wait_for_owner(SPACE, one, id, (&how, why), now());
         if asked.await? {
             self.changed();
         }
@@ -634,9 +648,9 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let of = (&*project.id, Some(&*view.summary.id));
         now.by_itself = (self.new_without_a_tap(all.usable(&opens.kind)?, &place, of)).await?;
-        let against = opens.differs_from(&rule).or_else(|| {
-            rule.right.speaks_against(nothing_against(&now))
-        });
+        let against = opens
+            .differs_from(&rule)
+            .or_else(|| rule.right.speaks_against(nothing_against(&now)));
         against.map_or(Ok(()), |why| Err(blocked(why)))
     }
 }
@@ -733,7 +747,10 @@ mod tests {
         for name in ["title", "text"] {
             let one = text(&input, name).unwrap();
             assert!(!one.contains("[skip ci]") && !one.contains("@kim"), "{one}");
-            assert!(!one.contains("fixes #12") && !one.contains('\u{202e}'), "{one}");
+            assert!(
+                !one.contains("fixes #12") && !one.contains('\u{202e}'),
+                "{one}"
+            );
         }
         assert_eq!(title_problem(text(&input, "title").unwrap()), None);
     }
