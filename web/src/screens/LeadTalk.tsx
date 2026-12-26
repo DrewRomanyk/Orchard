@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project } from "../api/types.ts";
 import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Composer, Note, Tool, useWritten } from "../talk/Composer.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
@@ -93,7 +94,7 @@ export function LeadTool({ project: { id, paused }, lead }: { project: Project; 
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
     <>
-      <Tool account={account} asks={lead.asks} who="Lead">
+      <Tool account={account} of={nextAs(lead.asks, lead.run?.accountId === lead.accountId ? lead.run : undefined)} who="Lead">
         {account && <Starts account={account} />}
         <p><a className="text-primary" href={href(["projects", id, "settings"])}>Change the Lead</a></p>
       </Tool>

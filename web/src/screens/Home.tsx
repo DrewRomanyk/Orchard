@@ -9,7 +9,7 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
-import { ToolSign } from "../talk/ToolSign.tsx";
+import { Agent } from "../talk/Agent.tsx";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
@@ -360,7 +360,8 @@ function AtWork({ work: { inbox, tasks } }: { work: Work }) {
 
 function Running({ item, title, agent }: { item: InboxItem; title: string; agent: string | undefined }) {
   const lead = item.section === "waiting";
-  const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === agent);
+  const phase = useRead(lead ? undefined : paths.read.task(item.taskId)).value?.phaseDetails.find(({ id }) => id === item.phaseId);
+  const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === (phase?.run?.accountId ?? agent));
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
@@ -368,8 +369,8 @@ function Running({ item, title, agent }: { item: InboxItem; title: string; agent
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">
         <Now item={item} />
       </p></td>
-      <td role="cell" className="hidden min-w-0 items-center gap-1.75 p-0 text-sm text-muted-foreground @4xl:flex">
-        {!lead && (account ? <><ToolSign kind={account.kind} /><span className="truncate"><Inert text={account.name} /></span></> : <span className="truncate"><Inert text={item.detail.replace(/^On /, "")} /></span>)}
+      <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">
+        {!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.replace(/^On /, "")} />)}
       </td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={item.at} /></td>
     </tr>

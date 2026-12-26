@@ -194,7 +194,7 @@ export function PhaseLog({ phase }: { phase: Phase }): ReactNode {
   return (
     <>
       {phase.run?.ownLogins && <p className="text-sm text-muted-foreground">{OWN_LOGINS}</p>}
-      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run }} accounts={useAccounts().value} opened />
+      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history }} accounts={useAccounts().value} fromTop />
     </>
   );
 }

@@ -13,11 +13,15 @@ import { chunked, type Chunk } from "./chunks.ts";
 import { cardOf, dataOf } from "./Data.tsx";
 import { patchOf } from "./data.ts";
 import { Fold } from "./Fold.tsx";
+import { Time } from "./Time.tsx";
 import { whatScrolls } from "./follow.ts";
-import { inShort, within, type Did, type Shown, type StepDid } from "./steps.ts";
+import { inShort, newestFrom, within, type Did, type Shown, type StepDid } from "./steps.ts";
 
 /** Words of an agent, as one reads them. */
 export const Words = ({ text }: { text: string }) => <div className="text-lg leading-relaxed [&_.doc]:max-w-none"><Doc text={text} top={3} card={cardOf} /></div>;
+
+/** One message of an agent. */
+export const Message = ({ text, at }: { text: string; at: string }) => <div className="grid grid-cols-[minmax(0,1fr)] gap-0.5 py-1.5"><Words text={text} /><Time at={at} /></div>;
 
 const LONG = 100_000;
 
@@ -127,10 +131,11 @@ function Step({ text, step: { does, given, got, edits = [], plan } }: { text: st
 }
 
 /** Everything in a run, in order. Of thousands only what is near the screen is drawn. */
-export function Dids({ all, bare = false, ...place }: { all: Did[]; bare?: boolean } & In) {
-  const shown = useMemo(() => inShort(all), [all]);
+const Dids = ({ all, ...place }: { all: Did[] } & In) => <Lines shown={useMemo(() => inShort(all), [all])} {...place} />;
+
+function Lines({ shown, bare = false, ...place }: { shown: Shown[]; bare?: boolean } & In) {
   const line = (did: Did) => (did.kind === "step" ? <StepLine did={did} {...place} />
-        : did.kind === "said" ? <Words text={did.text} />
+        : did.kind === "said" ? <Message text={did.text} at={did.at} />
         : <p className={`py-1 text-sm ${did.kind === "problem" ? "text-destructive" : "text-muted-foreground"}`}><Inert text={did.text} /></p>);
   return (
     <Chunks all={shown} keyOf={keyOf} tall="h-[100rem]" className={bare ? undefined : "border-l border-border pl-3"}>
@@ -140,12 +145,24 @@ export function Dids({ all, bare = false, ...place }: { all: Did[]; bare?: boole
 }
 const keyOf = ({ key }: Shown) => key;
 
-/** The same, with what a helper did inside that helper. */
-export function Work({ all, log, live, bare }: { all: Did[]; log: Read<LogLine[]>; live: boolean; bare: boolean }) {
+/**
+ * The same, with what a helper did inside that helper. `newest` shows only the last steps, with a tap to the earlier ones. While
+ * more comes in, what the owner is at stays: from their first tap or key in it on, nothing goes from sight, and `hold` hears of it.
+ */
+export function Work({ all, log, live, bare, newest, hold }: { all: Did[]; log: Read<LogLine[]>; live: boolean; bare: boolean; newest: boolean; hold: () => void }) {
   const { top, of } = useMemo(() => within(all), [all]);
-  return <Dids all={top} bare={bare} log={log} live={live} of={of} />;
+  const lines = useMemo(() => inShort(top), [top]);
+  const [everything, show] = useState(false);
+  const [held, keep] = useState<string>();
+  const first = held !== undefined ? Math.max(0, lines.findIndex(({ key }) => key === held)) : newest ? newestFrom(lines.length) : 0;
+  const stays = () => { if (held === undefined && lines[first]) keep(lines[first].key); hold(); };
+  return (
+    <div onClickCapture={stays} onFocusCapture={stays}>
+      {first > 0 && <Button variant="ghost" size="sm" className="-ml-1 font-normal text-muted-foreground" aria-expanded={everything} onClick={() => show(!everything)}>{everything ? "Hide" : "Show"} {count(first, "earlier step")}</Button>}
+      <Lines shown={everything ? lines : lines.slice(first)} bare={bare} log={log} live={live} of={of} />
+    </div>
+  );
 }
-
 const EACH = 50;
 
 /** `tall` is about the height of so many rows, for those that are not drawn yet. */

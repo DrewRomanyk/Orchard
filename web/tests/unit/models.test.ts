@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { inFull, modelName, modelOf, nextAs } from "../../src/talk/models.ts";
+import { clock } from "../../src/ui/words.ts";
+
+test("a model has the name that people read, and one that nobody knows stays as it is", () => {
+  const names = {
+    "claude-opus-5-6": "Opus 5.6", "claude-haiku-5-5-20260701": "Haiku 5.5", "claude-opus-4-20250514": "Opus 4", "claude-3-5-sonnet-20241022": "Sonnet 3.5",
+    "claude-opus-4-6[1m]": "Opus 4.6 (1M)", opus: "Opus", "gpt-5.5": "GPT-5.5", "gpt-6.2-sol": "GPT-6.2 Sol", "gpt-5.1-codex-max": "GPT-5.1 Codex Max", "gemini-3.1-pro": "Gemini 3.1 Pro",
+    "gpt-large": "gpt-large", "qwen3:32b": "qwen3:32b", "acme/claude-opus-5-6": "acme/claude-opus-5-6", "claude-opus-5-6-x": "claude-opus-5-6-x", "": "",
+  };
+  for (const [id, name] of Object.entries(names)) assert.equal(modelName(id), name);
+});
+
+test("a short name says which model it stands for, if the tool's list does", () => {
+  const list = [{ name: "opus", standsFor: "claude-opus-5-6" }, { name: "sonnet" }];
+  assert.deepEqual([inFull("opus", list), inFull("opus", undefined), inFull("sonnet", list)], ["Opus 5.6", "Opus", "Sonnet"]);
+});
+
+test("the model that answered counts, then the one that was asked for, and without either nobody knows", () => {
+  const asks = { model: "opus", effort: "high" };
+  assert.equal(modelOf({ asks, models: [{ name: "b", answered: true }, { name: "a", answered: false }] }), "b");
+  assert.equal(modelOf({ asks, models: [{ name: "a", answered: false }] }), "a");
+  assert.equal(modelOf({ asks }), "opus");
+  assert.equal(modelOf({ asks: { effort: "high" } }), undefined);
+  // The next run is not what the last one was, if it is asked for something else.
+  const last = { asks, models: [{ name: "claude-opus-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
+  assert.equal(modelOf(nextAs({ model: "opus", effort: "high" }, last)), "claude-opus-5-6");
+  assert.equal(modelOf(nextAs({ model: "haiku" }, last)), "haiku");
+  assert.equal(modelOf(nextAs(undefined, last)), undefined);
+});
+
+test("a time has its day only if that is not today", () => {
+  const now = new Date(2026, 11, 26, 15, 0);
+  assert.doesNotMatch(clock(new Date(2026, 11, 26, 9, 5), 24, now), /Dec|26/);
+  assert.match(clock(new Date(2026, 11, 25, 9, 5), 24, now), /25.*09:05|Dec.*09:05/);
+});

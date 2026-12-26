@@ -17,8 +17,9 @@ export type Row<M extends Spoken> =
   /** An agent begins to speak or to work. `by` is the ID of its account, if anything says that. */
   | { kind: "who"; key: string; run: number | undefined; by: string | undefined; at: string }
   | { kind: "answer"; key: string; message: M }
-  | { kind: "said"; key: string; text: string }
-  | { kind: "work"; key: string; run: number; all: Did[]; live: boolean }
+  | { kind: "said"; key: string; text: string; at: string }
+  /** `lasted` is in milliseconds, with the words in between. */
+  | { kind: "work"; key: string; run: number; all: Did[]; live: boolean; lasted: number }
   | { kind: "ended"; key: string };
 
 const CALL = /^orchard (\w+)(?:: ([\s\S]*))?$/;
@@ -132,12 +133,20 @@ export function tally(all: Did[]): Tally {
   return { ...sum, files: files.size };
 }
 
+/** From the first to the last of it. One that began early can end last, but hardly before the last fifty. */
+const lasted = (all: Did[]) => Math.max(...all.slice(-50).map(({ until }) => Date.parse(until))) - Date.parse(all[0]!.at);
+
+/** So many steps of an agent at work are in sight. */
+const NEWEST = 5;
+/** Where the newest steps begin, if it is worth folding what is before them. */
+export const newestFrom = (many: number): number => (many > NEWEST + 1 ? many - NEWEST : 0);
+
 /** Waits in line: no agent has read it. */
 export const isWaiting = ({ from, state }: Spoken) => from === "owner" && state === "waits";
 
 /**
  * The rows of a conversation, oldest first. In a run that is over, everything it did up to the next words of the owner is
- * one line, and below that its answers. Without an answer its last words stay in sight. While it works, its words
+ * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. While it works, its words
  * come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
  */
 export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean): Row<M>[] {
@@ -160,19 +169,17 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       let work: Extract<Row<M>, { kind: "work" }> | undefined;
       for (const one of now.events) {
         if (one.kind === "answer") out.push({ kind: "answer", key: `a${one.message.n}`, message: one.message });
-        else if (one.kind === "said") out.push({ kind: "said", key: one.key, text: one.text });
-        else if (work) { work.all.push(one); continue; }
-        else { out.push(work = { kind: "work", key: `work ${one.key}`, run: one.run, all: [one], live: false }); continue; }
+        else if (one.kind === "said") out.push({ kind: "said", key: one.key, text: one.text, at: one.at });
+        else if (work) { work.all.push(one); work.lasted = lasted(work.all); continue; }
+        else { out.push(work = { kind: "work", key: `work ${one.key}`, run: one.run, all: [one], live: false, lasted: lasted([one]) }); continue; }
         work = undefined;
       }
       return;
     }
     const did = now.events.filter((one) => one.kind !== "answer");
-    // Its last words are the answer where nothing else is.
-    const last = answers.length ? undefined : did.findLast((one) => one.kind === "said");
-    const rest = did.filter((one) => one !== last);
-    if (rest.length) out.push({ kind: "work", key: `work ${rest[0]!.key}`, run: rest[0]!.run, all: rest, live: false });
-    if (last) out.push({ kind: "said", key: last.key, text: last.text });
+    const rest = answers.length ? did : did.filter((one) => one.kind !== "said");
+    if (rest.length) out.push({ kind: "work", key: `work ${rest[0]!.key}`, run: rest[0]!.run, all: rest, live: false, lasted: lasted(did) });
+    if (!answers.length) for (const one of did) if (one.kind === "said") out.push({ kind: "said", key: one.key, text: one.text, at: one.at });
     for (const message of answers) out.push({ kind: "answer", key: `a${message.n}`, message });
   };
   const say = (message: M) => {

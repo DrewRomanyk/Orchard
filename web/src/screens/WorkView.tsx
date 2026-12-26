@@ -9,14 +9,14 @@ import { useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { WORK, type Work } from "../frame/Sidebar.tsx";
 import { groupColor, groupOf, GROUPS, inWords, live, mergedColor, needing, phaseDot, unseenIn, type Group, type State } from "../frame/state.ts";
-import { ToolSign } from "../talk/ToolSign.tsx";
+import { Agent } from "../talk/Agent.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Wait } from "../ui/parts.tsx";
 import { go, href, parse, usePlace } from "../ui/route.ts";
 import { useView, type View } from "../ui/settings.ts";
 import { useDraft, useKeepPlace, useRead } from "../ui/use.ts";
-import { count, phaseWord, priorityWord, withoutOf } from "../ui/words.ts";
+import { count, isRunning, phaseWord, priorityWord, withoutOf } from "../ui/words.ts";
 import { cn } from "cn";
 import { Choice } from "./Choices.tsx";
 import { DependsView } from "./Depends.tsx";
@@ -208,7 +208,7 @@ function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummar
       </div>
       <p className={cn(WHAT, group === "needs" && "text-foreground")}><What one={one} tasks={tasks} artifacts={artifacts} /></p>
       <Dots one={one} className="hidden @4xl:col-start-4 @4xl:flex" />
-      <Agent id={task.agent} />
+      <Who one={one} />
       <p className={SINCE}><Long since={since} /></p>
     </li>
   );
@@ -232,13 +232,11 @@ function Other({ one, tasks, project }: { one: Waiting; tasks: TaskSummary[]; pr
   );
 }
 
-function Agent({ id }: { id: string | undefined }) {
-  const account = useRead(read.accounts).value?.find((one) => one.id === id);
-  return (
-    <p className="hidden min-w-0 items-center gap-1.75 text-sm @4xl:col-start-5 @4xl:flex">
-      {account && <><ToolSign kind={account.kind} /><span className="truncate"><Inert text={account.name} /></span></>}
-    </p>
-  );
+/** Which model it is only its run says. So that is read where one is at work, and elsewhere its sign is enough. */
+function Who({ one: { task, group } }: { one: Shown }) {
+  const account = useRead(read.accounts).value?.find((one) => one.id === task.agent);
+  const run = useRead(account && group === "working" ? read.task(task.id) : undefined).value?.phaseDetails.find((phase) => isRunning(phase))?.run;
+  return <p className="hidden min-w-0 truncate text-sm @4xl:col-start-5 @4xl:block">{account && <Agent account={account} of={run?.accountId === account.id ? run : undefined} bare />}</p>;
 }
 
 /** The word for each point that somebody waits for, after the name of the other task. */

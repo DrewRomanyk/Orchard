@@ -3,10 +3,11 @@ import type { Account, InboxItem, Run, Task } from "../api/types.ts";
 import { cn } from "cn";
 import { Glyph, Sign } from "../frame/Glyph.tsx";
 import { inWords, isQuiet, statesOf, stepColor, unseenIn, type State } from "../frame/state.ts";
+import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { useRead } from "../ui/use.ts";
-import { accountName, count, stateWord } from "../ui/words.ts";
+import { count, stateWord } from "../ui/words.ts";
 import { type At, nextIn, wayOf, type WayStep } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
 import { nextOf } from "./Next.tsx";
@@ -34,6 +35,7 @@ export function Head({ task, accounts, steps, beside = false }: { task: Task; ac
   // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
   const next = nextOf(task);
   const by = next && !next.run ? undefined : task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
+  const account = accounts?.find(({ id }) => id === by?.accountId);
   const unseen = now ? unseenIn(task, now.state, now.about).unseen.map((phase) => phase.unseen!.since).sort()[0] : undefined;
   return (
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start text-base">
@@ -41,7 +43,8 @@ export function Head({ task, accounts, steps, beside = false }: { task: Task; ac
       <p className="mb-1.5 flex min-h-5 w-full flex-wrap items-start gap-x-2 text-sm leading-5">
         {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
         {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
-        {by && accounts && <span className="ml-auto text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
+        {/* While it works, it stands in the field that one writes to it in. */}
+        {by?.endedAt !== undefined && accounts && <span className="ml-auto text-muted-foreground">{account ? <Agent account={account} of={by} /> : <Inert text={by.accountId} />}</span>}
       </p>
       {beside ? <h2 id="title-beside" tabIndex={-1} className="text-xl font-semibold text-balance outline-none"><Inert text={task.title} /></h2>
         : <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>}

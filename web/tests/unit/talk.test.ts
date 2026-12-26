@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { AgentStep, LogLine, Run } from "../../src/api/types.ts";
 import { chunked, type Chunk } from "../../src/talk/chunks.ts";
 import { patchOf, valueIn } from "../../src/talk/data.ts";
-import { beside, inShort, named, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
+import { beside, inShort, named, newestFrom, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
 
 const at = (minute: number) => `2026-12-25T10:${String(minute).padStart(2, "0")}:00Z`;
 let n = 0;
@@ -68,8 +68,13 @@ test("a run that is over is one line and its answers, between the words of the o
     line(21, "said", "Again.", undefined, { run: 2 }), line(22, "said", "That is all.", undefined, { run: 2 }),
   ]);
   const talk = [owner(1, 0), agent(2, 8), owner(3, 20)];
-  assert.deepEqual(shape(talk, all, run(2, { endedAt: at(23), ending: "finished" })), ["Asks 1", "who", "work 3", "Says 2", "Asks 3", "who", "work 1", "said That is all."]);
+  assert.deepEqual(shape(talk, all, run(2, { endedAt: at(23), ending: "finished" })), ["Asks 1", "who", "work 3", "Says 2", "Asks 3", "who", "said Again.", "said That is all."]);
   assert.deepEqual(shape(talk, all, run(2, { endedAt: at(23), ending: "lost" })).at(-1), "ended");
+  // Without an answer its words are what it says to people, so none of them folds, and the rest is one line however often it spoke.
+  const worker = read([line(1, "said", "I look."), line(2, "ran", "ls", {}), line(3, "said", "There it is."), line(6, "ran", "npm test", {}), line(7, "said", "Done.")]).all;
+  assert.deepEqual(shape([], worker, run(1, { endedAt: at(8), ending: "finished" })), ["who", "work 2", "said I look.", "said There it is.", "said Done."]);
+  // The time that it took counts the words too.
+  assert.deepEqual(rows([], worker, run(1, { endedAt: at(8) }), false).flatMap((row): (string | number)[] => (row.kind === "work" ? [row.lasted] : row.kind === "said" ? [row.at] : [])), [6 * 60_000, at(1), at(3), at(7)]);
   // Whoever has no log still sees the talk.
   assert.deepEqual(shape(talk, [], undefined), ["Asks 1", "who", "Says 2", "Asks 3"]);
 });
@@ -78,6 +83,10 @@ test("while it works its words come one by one, and what is at its end is at wor
   const lines = [line(1, "said", "I look."), line(2, "ran", "ls", {}), line(2, "ran", "cat", {}), line(3, "said", "There it is."), line(4, "ran", "npm test", { state: "running" })];
   assert.deepEqual(shape([owner(1, 0)], read(lines).all, run(1), true), ["Asks 1", "who", "said I look.", "work 2", "said There it is.", "work 1 live"]);
   assert.deepEqual(shape([owner(1, 0)], read(lines.slice(0, 4)).all, run(1), true).at(-1), "said There it is.");
+});
+
+test("the newest five steps are in sight, and one alone is not worth a fold", () => {
+  assert.deepEqual([0, 5, 6, 7, 28].map(newestFrom), [0, 0, 0, 2, 23]);
 });
 
 test("what is only between a run and Orchard is one line, as long as nothing else comes between", () => {

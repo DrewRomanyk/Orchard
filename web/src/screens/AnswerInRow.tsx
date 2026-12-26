@@ -43,7 +43,7 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
 /** The tap starts the worker, so who that is and who pays stands beside it. */
 const GoesOn = ({ task, phase, account }: { task: Task; phase: Phase; account: Account }): ReactNode => (
   <>
-    <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} asks={phase.run?.asks} />{account.runsAs !== undefined && ", as whoever is signed in there"}.</p>
+    <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} of={phase.run} />{account.runsAs !== undefined && ", as whoever is signed in there"}.</p>
     {task.design.edit && <p>{goesOnWithOlder(task, true)}</p>}
   </>
 );

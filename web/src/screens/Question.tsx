@@ -5,13 +5,15 @@ import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
+import { Agent } from "../talk/Agent.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
-import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
+import { askedWord, count, requestWord } from "../ui/words.ts";
 import { AgentWords, BeforeStart } from "./AgentLine.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { answering, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
@@ -48,6 +50,7 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
   const canAnswer = decides(r, phase, view.task, correcting);
   const reworded = r.original !== undefined;
   const own = r.original ?? r;
+  const asker = view.accounts?.find(({ id }) => id === r.account);
 
   return (
     <article className="grid grid-cols-[minmax(0,1fr)] gap-4" aria-labelledby={`q-${r.id}`}>
@@ -83,7 +86,7 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
         : byLead && !correcting && r.state === "answered" && <Button variant="outline" className="justify-self-start" onClick={() => setCorrecting(true)}>Correct this</Button>}
       <More title="What it tried">{() => (
         <>
-          <p className="text-sm text-muted-foreground"><Inert text={accountName(view.accounts, r.account)} /> asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.show("design", { rev: r.revision })}>r{r.revision}</button>.</p>
+          <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.show("design", { rev: r.revision })}>r{r.revision}</button>.</p>
           <Said by="The worker’s goal"><Doc text={own.goal} top={5} /></Said>
           {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Prose text={a} /></li>)}</ul></Said>}
         </>
@@ -287,7 +290,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
   const held = isHeld(view.task, view.project);
   return (
     <>
-      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} asks={phase.run?.asks} />.</p>
+      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} of={phase.run} />.</p>
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
@@ -324,7 +327,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
       <p className="text-muted-foreground">
         {starts
-          ? <>Asking starts it with {account ? <AgentWords account={account} asks={lead.asks} /> : <Inert text={lead.accountId} />}.</>
+          ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks, lead.run?.accountId === account.id ? lead.run : undefined)} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
       {lead.waiting.length > 0 && (
