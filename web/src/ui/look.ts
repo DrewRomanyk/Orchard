@@ -4,7 +4,7 @@
 export const KEY = "orchard.settings";
 
 /** Every choice there is, besides the system's and Orchard's own. theme.css has what each changes. */
-export const LOOKS = { scheme: ["light", "dark"], theme: ["lake", "stone"], sidebar: ["folded"] } as const;
+export const LOOKS = { scheme: ["light", "dark"], theme: ["lake", "stone"], text: ["small", "large"], motion: ["reduce"], sidebar: ["folded"] } as const;
 
 export type Look = { -readonly [Name in keyof typeof LOOKS]?: (typeof LOOKS)[Name][number] };
 

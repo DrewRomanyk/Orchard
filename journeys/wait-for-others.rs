@@ -422,7 +422,7 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
     Ok(())
 }
 
-/// Nobody recorded whom the run worked for that asked, as in every run from before number 47. If the way
+/// Nobody recorded whom the run worked for that asked, as in every run from before number 51. If the way
 /// there names somebody now, that can be another payer. So the answer counts, and nothing goes on.
 #[tokio::test]
 async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> {
@@ -784,16 +784,15 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     assert_eq!(silent, Progress::OwnerWaits);
 
     // It dies, and only a tap starts one again. The owner reads that once a tap can.
-    let none: Vec<String> = vec![];
+    let none: Vec<(String, String)> = vec![];
     assert_eq!(store.leads_to_start("home").await?, none, "at work");
     let lost = store.end_run(&first, Ending::Lost, "", None);
     lost.await?;
     assert_eq!(store.leads_to_start("home").await?, none, "still stops");
     store.confirm_stopped(&first).await?;
-    assert_eq!(
-        store.leads_to_start("home").await?,
-        std::slice::from_ref(project)
-    );
+    let waiting = store.leads_to_start("home").await?;
+    let projects: Vec<_> = waiting.iter().map(|(project, _)| project).collect();
+    assert_eq!(projects, [project]);
     let start = store.start_lead("home", project, "base", order.policy, order.reach);
     assert_eq!(start.await?, LeadStarted::NothingWaits);
     let second = write(tap(), None, shown(1, false, 5)).await?;

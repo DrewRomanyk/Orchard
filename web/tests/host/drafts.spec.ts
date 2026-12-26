@@ -12,19 +12,20 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   const project = page.url().split("/projects/")[1]!;
 
   await page.goto(`${orchard.url}#/connected-tools`);
+  await page.getByRole("radiogroup", { name: "Tool" }).getByRole("radio", { name: "Other" }).check();
   await page.getByLabel("Name").fill("My laptop");
-  await page.getByRole("button", { name: "Let it read" }).click();
+  await page.getByRole("button", { name: "Allow reading" }).click();
   const tool = page.getByRole("article", { name: "My laptop" });
-  const line = await tool.locator("code:not(p code)").last().innerText();
+  const line = await tool.locator("code:not(p code)").innerText();
   const given = { project, title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: "## Outcome\n\nQuiet.\n\n## Money\n\nBuy a bell." };
   expect(await asked(line, given)).toContain("it may not leave drafts");
-  await tool.getByText("Let it leave drafts", { exact: true }).click();
-  await tool.getByRole("button", { name: "Let My laptop leave drafts" }).click();
-  await expect(tool).toContainText("It may leave drafts of new tasks.");
+  await tool.getByText("Allow task drafts", { exact: true }).click();
+  await tool.getByRole("button", { name: "Allow My laptop to leave drafts" }).click();
+  await expect(tool).toContainText("Can leave task drafts");
   expect(await asked(line, given)).toContain("/new?draft=1");
 
   await page.goto(`${orchard.url}#/needs-you`);
-  await page.getByRole("link", { name: /Read a draft by My laptop/ }).click();
+  await page.getByRole("link", { name: /^Draft: Quiet/ }).click();
   await expect(page.locator(".note").first()).toContainText("It says something under Money.");
   await expect(page.getByLabel("Title")).toHaveValue("Quiet \\u{202e} hours");
   await page.getByLabel("Title").fill("Quiet hours");
@@ -34,7 +35,8 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await expect(page.getByText("First written by My laptop, a connected tool.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.getByText("Read a draft by")).toHaveCount(0);
+  await expect(page.locator("main [data-slot=many]")).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Draft:/ })).toHaveCount(0);
 });
 
 /** What the tool hears, started with exactly the line that the page shows. */
