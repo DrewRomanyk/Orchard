@@ -71,6 +71,43 @@ enum Found {
     LeftOut(Reason),
 }
 
+/// One small file of a commit.
+pub(crate) enum Small {
+    Missing,
+    Is(Vec<u8>),
+    /// It is there and nobody here reads it: a link, or too large.
+    Closed,
+}
+
+/// The names in one commit, read once.
+pub(crate) struct Tree<'a> {
+    project: &'a Project,
+    entries: HashMap<Vec<u8>, Entry>,
+}
+
+impl Tree<'_> {
+    pub fn paths(&self) -> impl Iterator<Item = &[u8]> {
+        self.entries.keys().map(Vec::as_slice)
+    }
+
+    pub fn small(&self, path: &str, most: u64) -> Result<Small> {
+        let Some(entry) = self.entries.get(path.as_bytes()) else {
+            // A link or a submodule in the place of a folder has no files below it here.
+            let above = path.match_indices('/').map(|(at, _)| &path[..at]);
+            let mut above = above.filter_map(|folder| self.entries.get(folder.as_bytes()));
+            return Ok(match above.any(|entry| !entry.mode.starts_with("100")) {
+                true => Small::Closed,
+                false => Small::Missing,
+            });
+        };
+        if !entry.mode.starts_with("100") || entry.size > most {
+            return Ok(Small::Closed);
+        }
+        let git = self.project.git().args(["cat-file", "blob", &entry.id]);
+        Ok(Small::Is(git.run(b"")?))
+    }
+}
+
 pub(super) struct Entry {
     size: u64,
     pub mode: String,
@@ -292,6 +329,13 @@ impl Project {
             }
         }
         Ok(None)
+    }
+
+    pub(crate) fn names_at(&self, commit: &Commit) -> Result<Tree<'_>> {
+        Ok(Tree {
+            project: self,
+            entries: self.entries(commit)?,
+        })
     }
 
     pub(super) fn entries(&self, commit: &Commit) -> Result<HashMap<Vec<u8>, Entry>> {

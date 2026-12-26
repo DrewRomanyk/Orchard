@@ -132,7 +132,7 @@ impl Bench {
         let home = env::home_dir().unwrap();
         let tools = Toolbox::new(&env::var("PATH").unwrap(), &home);
         let mut tools = tools.for_project(&attempt.copy(), &home);
-        assert_eq!(tools.missing, [""; 0], "Pinned and not installed");
+        assert_eq!(tools.missing, [], "Pinned and not installed");
         tools.readable.push(self.extension.clone());
         let room = CheckRoom {
             copy: attempt.copy(),

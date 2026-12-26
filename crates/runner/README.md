@@ -91,7 +91,7 @@ A whole answer can still fill the memory of a model: Codex dropped one of 1.5 MB
 
 ### Programs for the commands
 
-`Toolbox` finds what this computer has, and puts the versions first that the project pins for mise. It reads the pins as text and never lets mise look into the project, because a worker can write commands there. A pin counts only if mise has that version in one of the owner's own folders of tools. If a program works in the terminal but not for a worker, look at [`toolbox.rs`](src/toolbox.rs): most causes were a closed folder on the path or a file that the program reads at its start.
+`Toolbox` finds what this computer has, and puts the versions first that the project pins for mise. It [reads the pins itself](#what-a-project-pins) and never lets mise look into the project, because a worker can write commands there. A pin counts only if mise has that version in one of the owner's own folders of tools. If a program works in the terminal but not for a worker, look at [`toolbox.rs`](src/toolbox.rs): most causes were a closed folder on the path or a file that the program reads at its start.
 
 **Every worker and check can read the package caches that all your projects share:** `~/.cargo/registry`, `~/.cargo/git`, `~/.npm/_cacache` and pnpm's store. Builds without a network need them. The code of a private package that you ever downloaded is in there too. Logins beside them stay closed.
 
@@ -164,13 +164,25 @@ What stays open:
 `Pinned` finds it, in the project's settings for mise and in what rustup reads. An ordinary run can read every tool of the owner. What an agent in a room prints can end up on somebody else's server, so there:
 
 - **One folder for each version is shown, and nothing around it:** no other version, no download and no settings of these tools. mise's own program is the one file beside them, because most projects start everything with `mise exec`.
-- **Orchard looks once, before the start.** A pin that the agent writes counts for the next run.
-- **A version is shown only if its real folder lies directly in its tool's place in mise, in rustup's, or among the Pythons of `uv`.** Everything else is named in the brief and left out. That holds for a toolchain that the owner linked in, for Homebrew's programs, which need the libraries of others, for tools that `uv` installed, which need a Python from elsewhere, and for names with a colon such as `npm:x`.
-- **Rust is the folder of its toolchain** and not `rustup`, which would look for its settings in the owner's home folder.
-- **Settings that npm, pip, conda and git keep inside a version are empty in there,** because they can hold a sign-in to a private registry.
-- **mise leaves the tools to `PATH`.** Without its own folders it would try to install all of them anew. So it gets their names in `MISE_DISABLE_TOOLS`.
+- **Only the owner's pins count,** from the commit that the task began from or the newer one that came into it since. What the task changed is named in the brief. If that commit cannot be read, nothing is shown.
+- **A version is shown only if its real folder lies directly in its tool's place in mise, in rustup's, or among the Pythons of `uv`.** That leaves out a toolchain that the owner linked in, Homebrew's programs, which need the libraries of others, and tools that `uv` installed, which need a Python from elsewhere. Folders of Conda are left out too, because caches and other environments lie in them.
+- **`PATH` gets one folder of links,** in `programs` of the data folder, with a link for each program that can run. It exists for one run. Nothing with the name `bwrap` is ever in it, and a version that has one is left out: [the start of an agent's own sandbox](../../docs/decisions/008-runner-contract.md) would run it outside.
+- **`rustfmt` starts without a home folder,** through a small script in the place of its link, and so does `cargo-fmt`, which starts it. It ends if it may not look for its settings there, and the plugin for Omnigent keeps that folder closed.
+- **Nothing is started to find out what works.** A program counts if it is a file that can be executed and its first line, if any, names one that is there. Node, npm, Python, Rust and Go have names that must be among them. What is broken, or a component of Rust that the project asks for and that is missing, is named.
+- **Rust is the folder of its toolchain for this computer** and not `rustup`, which would look for its settings in the owner's home folder.
+- **Known settings inside a version are empty in there,** those of npm, pip, Conda, Git, Maven, Gradle and Go, because they can hold a sign-in to a private registry.
+- **mise leaves the tools to `PATH`.** Without its own folders it would try to install all of them anew. So `MISE_ENABLE_TOOLS` names one that does not exist, which turns all others off.
+- **At most 90 versions,** because the contract takes 100 paths. The rest is named, or counted if the list is long.
 
-What stays open: packages that the owner installed for all projects, as `npm install --global` does, lie inside a version's folder, and the agent can read them. The owner reads that before they confirm. A secret in a file with another name in there is not found. A program that ends because a folder outside its version is missing still stands in the brief, because nothing is tried in a room.
+The brief says for each pin that is not there why, so that the agent knows whether an installation would help. It repeats only names that look like a tool and a version, because whoever wrote the project chose them.
+
+[`pins.rs`](src/pins.rs) reads the files, also for ordinary runs. It follows mise 2026.12.15 in the order of the files, in several versions of one tool and in the lock file. A file or a form that it does not read, such as a link, `conf.d`, a template, an alias or `prefix:22`, is named, and never replaced by what a weaker file says. It does not look at `MISE_ENV`, and in folders further down it only sees that there are such files.
+
+What stays open:
+
+- The owner's own packages in a version, as from `npm install --global`, can be read, and so can a secret in a file with another name. The owner reads that before they confirm.
+- **The folder is fixed at the start, and not what is in it.** What the owner installs into it during a run is there at once. Only what existed at the start can be empty in the room, so new settings can be read until the run ends.
+- A program can still end because it needs something outside of its version.
 
 ## Checks
 

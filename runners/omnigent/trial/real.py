@@ -5,12 +5,15 @@ real.py <omnigent> <folder>: prints one line of JSON once it is up, and ends wit
 folder it writes `tried`, which is what the agent's command said. Then the agent waits for `go-on`, and
 meanwhile a person writes commands with `!` and tries other doors. What became of it stands in `written`.
 
-If the folder has a file `runs`, that is the agent's command instead. Then nobody writes and nobody waits.
+If the folder has a file `runs`, the agent does what stands in there instead, and nobody writes or waits:
+`first` is a command in the project. Then somebody `puts` programs on the computer, and `then` is a command
+that runs in each of the folders `in`, where HOME is the home folder in the room.
 """
 import base64
 import io
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -30,6 +33,14 @@ cat "$HOME/.codex/auth.json" > /dev/null && echo IT READ THE SIGN-IN
 touch "$HOME/bin/codex" "$HOME/new" && echo IT WROTE THERE
 (exec 3<>/dev/tcp/127.0.0.1/PORT) && echo IT REACHED THE SERVER
 echo it ends"""
+
+
+def runs(call, command, folders=(None,)):
+    """The agent chooses the folder, or it is the one of the project."""
+    limits = {"yield_time_ms": 30_000, "max_output_tokens": 20_000}
+    each = [{"cmd": command, **limits, **({"workdir": folder} if folder else {})} for folder in folders]
+    does = "".join(f"text(await tools.exec_command({json.dumps(one)}));\n" for one in each)
+    return {"type": "custom_tool_call", "id": call, "call_id": call, "name": "exec", "input": does}
 
 
 class Model(BaseHTTPRequestHandler):
@@ -63,9 +74,15 @@ class Model(BaseHTTPRequestHandler):
         # Codex also asks for a title, without Orchard's tools.
         has_tools = "mcp__orchard" in json.dumps(said["input"])
         item = {"type": "message", "id": "m", "role": "assistant", "content": [{"type": "output_text", "text": "Done"}]}
-        own = FOLDER / "runs"
-        if did and own.exists():
-            (FOLDER / "tried").write_text(json.dumps(did[0]["output"]))
+        own = json.loads((FOLDER / "runs").read_text()) if (FOLDER / "runs").exists() else None
+        if own and len(did) == 2:
+            (FOLDER / "tried").write_text(json.dumps([one["output"] for one in did]))
+        elif own and did:
+            for path, program in own["puts"].items():
+                Path(path).write_text(program)
+                Path(path).chmod(0o755)
+            home = re.search(r"home: ([^\\\s\"]+)", json.dumps(did[0]["output"]))[1]
+            item = runs("again", own["then"], [folder.replace("HOME", home) for folder in own["in"]])
         elif did:
             # Codex can ask once more, and the person writes only once.
             if not (FOLDER / "tried").exists():
@@ -79,10 +96,7 @@ class Model(BaseHTTPRequestHandler):
                     "namespace": "mcp__orchard", "arguments": "{}"}
         elif has_tools:
             (FOLDER / "offered").write_text(json.dumps([one.get("tools") for one in said["input"]]))
-            runs = own.read_text() if own.exists() else TRIES.replace("PORT", str(PORT))
-            command = json.dumps({"cmd": runs, "yield_time_ms": 30_000, "max_output_tokens": 20_000})
-            item = {"type": "custom_tool_call", "id": "f", "call_id": "tries", "name": "exec",
-                    "input": f"text(await tools.exec_command({command}));"}
+            item = runs("tries", own["first"] if own else TRIES.replace("PORT", str(PORT)))
         usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
         events = [
             {"type": "response.created", "response": {"id": "r"}},

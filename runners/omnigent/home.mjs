@@ -2,7 +2,7 @@
 // on the programs in the room write there too, so everything in it is foreign.
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, constants, existsSync, mkdirSync, openSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -25,15 +25,19 @@ const LONGEST_ANSWER = 500_000, LONGEST_CALL = 900;
 /** A text of JSON is also one of TOML, apart from one character that no path here has. */
 const quoted = (text) => JSON.stringify(text.replaceAll("\u007f", ""));
 
-/** Codex looks in the PATH of the agent's commands for the program that builds its sandbox, and starts it
- * outside of any. A project chooses what is in the pinned folders, so this link stands before them. */
-const FIRST = "first", BUILDS = "bwrap";
+/** Codex takes the program that builds its sandbox from the PATH of the agent's commands and starts it
+ * outside of any. No order helps: it skips one below the folder of the command, which the agent chooses.
+ * So none may be in what a project pins. Orchard sees to that, and to it that these folders stay as they
+ * are during the run. Here it is only looked at again. */
+const BUILDS = "bwrap";
 
-function builder(codex) {
-  const known = [join("/usr/bin", BUILDS), join(codex, "codex-resources", BUILDS)];
-  const its = known.find((file) => existsSync(file));
-  if (!its) throw new Unfit("There is no bubblewrap that Codex could build its sandbox with.");
-  return its;
+function bringsNone(folders) {
+  for (const folder of folders) {
+    if (readdirSync(folder).includes(BUILDS)) {
+      throw new Unfit(`One of the programs that the project pins is named ${BUILDS}. Codex would start it outside `
+        + "of its sandbox.");
+    }
+  }
 }
 
 /** Only for the agent's commands. Omnigent and Codex themselves start with the PATH of inside.sh, which ends
@@ -43,7 +47,7 @@ function variables(home, place, codex) {
   const own = { TMPDIR: place.scratch, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const all = { ...Object.fromEntries(more.map(({ name, value }) => [name, value])), ...own };
   if (path.length) {
-    all.PATH = [join(home, FIRST), ...path, join(home, "bin"), join(codex, "bin"), "/usr/bin", "/bin"].join(":");
+    all.PATH = [...path, join(home, "bin"), join(codex, "bin"), "/usr/bin", "/bin"].join(":");
   }
   return Object.entries(all).map(([name, value]) => `${name} = ${quoted(value)}`).join(", ");
 }
@@ -52,11 +56,13 @@ function variables(home, place, codex) {
  * because Omnigent keeps no trace of the answer. The agent asks through Orchard's tools. */
 function settings(home, place, codex) {
   const { program, args, names } = place.tools;
-  const rules = [
+  // A name may stand there once, and a project can pin the same Codex that this plugin uses. The last one
+  // counts, so what stays closed comes after what a project chose.
+  const rules = new Map([
     [":root", "deny"], [":minimal", "read"], [":slash_tmp", "deny"], [codex, "read"],
-    [place.private, "deny"], ...[...place.readable, ...place.programs?.readable ?? []].map((path) => [path, "read"]),
-    [place.scratch, "write"],
-  ];
+    ...[...place.readable, ...place.programs?.readable ?? []].map((path) => [path, "read"]),
+    [place.scratch, "write"], [place.private, "deny"],
+  ]);
   return `approval_policy = "never"
 approvals_reviewer = "user"
 web_search = "disabled"
@@ -80,7 +86,7 @@ ${OFF.map((name) => `${name} = false\n`).join("")}[permissions.orchard]
 extends = ":workspace"
 network = { enabled = false }
 [permissions.orchard.filesystem]
-${rules.map(([path, access]) => `${quoted(path)} = "${access}"\n`).join("")}[shell_environment_policy]
+${[...rules].map(([path, access]) => `${quoted(path)} = "${access}"\n`).join("")}[shell_environment_policy]
 inherit = "core"
 set = { ${variables(home, place, codex)} }
 [mcp_servers.orchard]
@@ -140,6 +146,7 @@ const PROFILES = [".bash_profile", ".zprofile", ".profile"];
 
 /** Before the room starts. A second time does no harm. */
 export function fill(home, { place, host, codex, auth, access }) {
+  bringsNone(place.programs?.path ?? []);
   const write = (path, text, mode = 0o600) => {
     const file = join(home, path);
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -149,12 +156,6 @@ export function fill(home, { place, host, codex, auth, access }) {
   rmSync(join(home, ".codex/auth.json"), { force: true });
   symlinkSync(auth, join(home, ".codex/auth.json"));
   write("bin/codex", guarded(place.folder, codex), 0o700);
-  if (place.programs) {
-    const first = join(home, FIRST, BUILDS);
-    mkdirSync(dirname(first), { recursive: true, mode: 0o700 });
-    rmSync(first, { force: true });
-    symlinkSync(builder(codex), first);
-  }
   for (const profile of PROFILES) write(profile, REFUSES);
   write("host", host);
   write(ACCESS, access);

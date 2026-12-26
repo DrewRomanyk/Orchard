@@ -31,7 +31,6 @@ use super::{
     held_room::{HeldRoom, Own, no_room},
     places,
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
-    programs::Programs,
     reviews::may_read_unheld,
     rooms,
     runs::{End, OutOfSight, Remains, Why, last_words, now},
@@ -207,16 +206,16 @@ impl Orchard {
         let mut pinned = Pinned::default();
         if standing.is_for.task().is_some() {
             let (orchard, folder) = (self.clone(), assignment.folder.clone());
-            let (strange, scratch) = (standing.before.is_some(), assignment.scratch.clone());
+            let strange = standing.before.is_some();
             if rooms::needs_one(&account) {
-                let find =
-                    move || Programs::pinned(&orchard.options.path, &folder, &scratch, strange);
-                let found = blocking(find).await?;
+                let found = self.pinned(worker, &standing, &assignment).await?;
                 // If its room is another one by now, nothing starts.
                 let confirmed = super::attached::confirmed_room(known);
                 let takes = confirmed.is_some_and(|room| room.takes_pinned());
                 self.programs.tell_in_room(worker, &found, takes);
-                if takes {
+                if takes && !found.readable.is_empty() {
+                    let (links, its) = (self.places.programs(worker), found.clone());
+                    super::runner(move || its.link(&links)).await?;
                     pinned = found;
                 }
             } else {
@@ -259,7 +258,7 @@ impl Orchard {
         };
         let title = said(&title).chars().take(200).collect::<String>();
         let role = assignment.task.clone();
-        let readable = self.places.readable(worker);
+        let (readable, links) = (self.places.readable(worker), self.places.programs(worker));
         let demands = Prepare {
             run: ask.run.clone(),
             files: ask.files.clone(),
@@ -282,7 +281,7 @@ impl Orchard {
                     Refusal::new(Problem::Blocked, why)
                 })?),
             },
-            place: Place::Local(local(&assignment, &readable, &pinned)?),
+            place: Place::Local(local(&assignment, &readable, (&pinned, &links))?),
             message: own(role)?,
         };
 
@@ -352,12 +351,13 @@ impl Orchard {
                 // The folder of the token and not the file, because around a single file the room makes a
                 // folder that others could open, and `orchard mcp` refuses that.
                 let token_folder = path.parent().map(Into::into);
+                let links = Some(links).filter(|_| !pinned.readable.is_empty());
                 let own = Own {
                     assignment: &assignment,
                     home: notes.join("home"),
                     token: &token,
                     pinned,
-                    readable: lead.cloned().chain(token_folder).collect(),
+                    readable: lead.cloned().chain(token_folder).chain(links).collect(),
                 };
                 let room = held.insert(self.start_room(id, room, worker, own).await?);
                 patience.room = Some(room.over());
@@ -660,7 +660,11 @@ fn full(path: &Path) -> Reply<FullPath> {
 }
 
 /// Where the agent works. The programs that Orchard found for its own sandboxes are not in it.
-fn local(assignment: &Assignment, readable: &Path, pinned: &Pinned) -> Reply<Local> {
+fn local(
+    assignment: &Assignment,
+    readable: &Path,
+    (pinned, links): (&Pinned, &Path),
+) -> Reply<Local> {
     let wrong = |why: String| {
         let what = format!("Orchard cannot hand this over: {why}");
         Refusal::new(Problem::Failed, what)
@@ -682,12 +686,11 @@ fn local(assignment: &Assignment, readable: &Path, pinned: &Pinned) -> Reply<Loc
                 .try_into()
                 .map_err(wrong)?,
         },
-        programs: match pinned.there.is_empty() {
+        programs: match pinned.readable.is_empty() {
             true => None,
             false => {
-                let all = |paths: &[PathBuf]| paths.iter().map(|one| full(one)).collect();
-                let (readable, path): (Reply<Vec<_>>, Reply<Vec<_>>) =
-                    (all(&pinned.readable), all(&pinned.path));
+                let readable = pinned.readable.iter().map(PathBuf::as_path);
+                let readable = readable.chain([links]).map(full).collect::<Reply<Vec<_>>>();
                 let variables = pinned.env.iter();
                 let variables = variables.map(|(name, value)| {
                     let (name, value) = (own(&**name)?, own(&**value)?);
@@ -695,7 +698,7 @@ fn local(assignment: &Assignment, readable: &Path, pinned: &Pinned) -> Reply<Loc
                 });
                 Some(contract::Programs {
                     readable: readable?.try_into().map_err(wrong)?,
-                    path: path?.try_into().map_err(wrong)?,
+                    path: vec![full(links)?].try_into().map_err(wrong)?,
                     variables: (variables.collect::<Reply<Vec<_>>>()?.try_into()).map_err(wrong)?,
                 })
             }

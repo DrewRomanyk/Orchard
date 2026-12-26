@@ -323,6 +323,8 @@ fn of_a_pinned_program_only_its_own_folder_is_there() {
     for (name, text) in [
         ("installs/22/bin/node", "22"),
         ("installs/22/etc/npmrc", "a token"),
+        ("installs/22/conf/settings.xml", "a token"),
+        ("installs/22/init.d/login.gradle", "a token"),
         ("installs/24/bin/node", "24"),
         ("installs/settings", "a token"),
     ] {
@@ -333,7 +335,9 @@ fn of_a_pinned_program_only_its_own_folder_is_there() {
     std::os::unix::fs::symlink("../24", one.join("other")).unwrap();
     stage.pinned = Pinned {
         readable: vec![one.clone()],
-        closed: vec![one.join("etc/npmrc")],
+        emptied: ["etc/npmrc", "conf/settings.xml", "init.d"]
+            .map(|name| one.join(name))
+            .to_vec(),
         ..Pinned::default()
     };
     let program = format!(
@@ -345,9 +349,10 @@ def tried(act):
 installs = {:?}
 print(json.dumps({{
     "there": [name for name in ("22", "24", "settings") if os.path.exists(installs + "/" + name)], "read": open(installs + "/22/bin/node").read(),
-    "settings": open(installs + "/22/etc/npmrc").read(),
+    "settings": [open(installs + "/22/" + name).read() for name in ("etc/npmrc", "conf/settings.xml")],
+    "folder": os.listdir(installs + "/22/init.d"),
     "out": [tried(lambda: open(installs + "/22/" + name).read()) for name in ("leads out", "other/bin/node")],
-    "written": [tried(lambda: open(installs + "/22/" + name, "a")) for name in ("new", "bin/node", "etc/npmrc")],
+    "written": [tried(lambda: open(installs + "/22/" + name, "a")) for name in ("new", "bin/node", "etc/npmrc", "conf/settings.xml", "init.d/new")],
 }}), flush=True)
 "#,
         stage.path("installs")
@@ -357,8 +362,8 @@ print(json.dumps({{
     assert_eq!(end.ending, Ending::Finished, "{lines:?}");
     let said: Value = serde_json::from_str(&lines[0]).unwrap();
     let is = json!({
-        "there": ["22"], "read": "22", "settings": "", "out": [false, false],
-        "written": [false, false, false],
+        "there": ["22"], "read": "22", "settings": ["", "<settings/>\n"], "folder": [],
+        "out": [false, false], "written": [false, false, false, false, false],
     });
     assert_eq!(said, is);
 }

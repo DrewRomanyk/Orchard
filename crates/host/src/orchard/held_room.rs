@@ -46,7 +46,7 @@ pub(super) struct Own<'a> {
     /// What the plugin prepared.
     pub home: PathBuf,
     pub token: &'a str,
-    /// None if its room does not take them.
+    /// Nothing if its room does not take them.
     pub pinned: Pinned,
     pub readable: Vec<PathBuf>,
 }

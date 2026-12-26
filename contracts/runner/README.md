@@ -21,7 +21,7 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent and T
 | `room`, optional | Says what has to be in the [closed room](#a-room-that-orchard-holds) around the agent | `room`, `refused` | No start |
 | `models`, optional | Lists the [models of an account](#the-models-of-an-account) | `models`, `unknown` | The owner writes the name |
 
-An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing new is required of a call that exists. An Orchard that does not know a new optional field refuses the answer, so a plugin that sends one needs a newer Orchard.
+An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing new is required of a call that exists. An Orchard that does not know a new optional field refuses the answer, so a plugin that sends one needs a newer Orchard. No request says what an Orchard knows. The owner then reads: "Orchard cannot read its answer. A key is missing, unknown or has another form." So a plugin's README says since when it needs a newer one.
 
 **No answer is not `unknown`.** The program died, its time ran out, its line cannot be read, or it contradicts an earlier one. Then the runner is at fault or too slow, and Orchard shows that. About the run it means only what the table says.
 
@@ -106,9 +106,9 @@ A session is what the product names in `_meta.sessionId` of each call, as Codex 
 
 **Always, and never the owner's own:** a network with nothing but itself, terminals, devices, a temporary folder and the home folder above. Beside them are the system's programs, the run's own folders and Orchard's tools. A runner that needs a program of the system looks for it in `describe` and says in `ready` that it is missing.
 
-**The programs that the project pins, if the runner takes them.** Its `room` says so with `pinned`, and the owner confirms that sentence too. Orchard then finds them before the start, puts the folder of each version into the room, and names them in `prepare` under `programs`: what can be read, the folders for `PATH`, and variables. A run whose project pins nothing that is installed has no such field, and a runner that never said `pinned` never gets one.
+**The programs that the project pins, if the runner takes them.** Its `room` says so with `pinned`, and the owner confirms that sentence too. Orchard then finds them before the start, puts the folder of each version into the room, and names them in `prepare` under `programs`: what can be read, the folders for `PATH`, and variables. An Orchard from before this field refuses such a `room`. A run whose project pins nothing that is installed has no such field, and a runner that never said `pinned` never gets one.
 
-**They are for the agent's commands alone.** Whoever can write to the project chooses them. So no program that starts the product, and none that builds a sandbox, may be looked for in these folders. A product can use the `PATH` of its commands for more than the commands: Codex looks there for `bwrap` and starts it outside of its sandbox.
+**They are for the agent's commands alone.** Whoever can write to the project chooses them. So no program that starts the product, and none that builds a sandbox, may be looked for in these folders. A product can use the `PATH` of its commands for more than the commands: Codex looks there for `bwrap` and starts it outside of its sandbox, and no order of the folders prevents that. So the folders for `PATH` hold only links that Orchard wrote for this run. It looked at each name, none is `bwrap`, and nothing in there changes during the run. If a product starts anything else from the `PATH` of its commands, its runner looks for that name right before the start and refuses.
 
 **No way out but the servers.** Each is one name with one port, and the owner confirms where it is: on the internet, in their own network, or on this computer. If the name leads elsewhere later, Orchard does not connect. Programs find the way out through `HTTPS_PROXY` and the like, and one that ignores them reaches nothing.
 

@@ -139,7 +139,7 @@ impl AgentRoom {
         }
 
         let Pinned {
-            readable, closed, ..
+            readable, emptied, ..
         } = needs.pinned;
         for one in readable {
             may_be_shown(one, &home, needs.closed).map_err(not_in_a_room)?;
@@ -161,7 +161,7 @@ impl AgentRoom {
         let shown: Vec<_> = shown.into_iter().map(|(path, how)| (how, path)).collect();
         let door = run.folder("door")?;
         let (bwrap, mut args, made_of) =
-            self.0.around_agent(&shown, closed, &door, needs.folder)?;
+            self.0.around_agent(&shown, emptied, &door, needs.folder)?;
         let inside = serde_json::to_string(&Inside {
             made_of,
             door: DOOR.into(),

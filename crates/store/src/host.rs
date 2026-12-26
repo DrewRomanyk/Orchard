@@ -455,6 +455,27 @@ impl Store {
         ))
     }
 
+    /// The commit of the owner that the task of this phase began from, or the newer one of their base
+    /// branch that came into it since. For a review of a pull request, where that left its branch.
+    /// Never one that a worker made, as the start of a later run is.
+    pub async fn owners_commit(&self, space: &str, phase: &str) -> Result<Option<String>> {
+        let commit = sqlx::query_scalar(
+            "SELECT coalesce(
+                (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task),
+                (SELECT j.start FROM joined j JOIN current_saves s
+                    ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
+                    JOIN phases q ON q.space=j.space AND q.id=j.phase
+                    WHERE q.space=p.space AND q.task=p.task AND q.position<=p.position
+                    ORDER BY q.position DESC, j.save DESC LIMIT 1),
+                (SELECT r.base FROM runs r JOIN phases q ON q.space=r.space AND q.id=r.phase
+                    WHERE q.space=p.space AND q.task=p.task AND q.position=1
+                    ORDER BY r.generation LIMIT 1))
+            FROM phases p WHERE p.space=? AND p.id=?",
+        );
+        let commit = commit.bind(space).bind(phase);
+        Ok(commit.fetch_optional(&self.0).await?.flatten())
+    }
+
     /// The newest save of a phase or a Lead.
     pub async fn save_view(&self, space: &str, phase: &str) -> Result<Option<SaveView>> {
         let row: Option<(i64, String, String, String)> = sqlx::query_as(

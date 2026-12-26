@@ -1266,9 +1266,10 @@ impl Orchard {
         }
         self.note_kept(worker).await?;
         self.keep_tool_log(worker).await?;
-        let used: [PathBuf; 4] = [
+        let used: [PathBuf; 5] = [
             self.places.scratch(worker),
             self.places.readable(worker),
+            self.places.programs(worker),
             self.places.runs().join(places::run_name(worker)),
             self.places.plugin_notes().join(places::run_name(worker)),
         ];

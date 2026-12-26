@@ -245,7 +245,8 @@ class Accounts(Case):
         demands = {"title": "A case", "account": account["id"], "pays": account["pays"],
                    "reach": account["reach"], "setup": "clean", "sandbox": True, "model": "gpt-6-luna",
                    "effort": "low", "place": place, "message": "works", **more}
-        self.assertEqual(self.ask("prepare", **run, **demands)["is"], "prepared")
+        answer = self.ask("prepare", **run, **demands)
+        self.assertEqual(answer["is"], "prepared", answer)
         self.host = (self.files / "home/host").read_text()
         return run
 
@@ -389,24 +390,38 @@ class Accounts(Case):
         self.prepare()
         plain, its = settings()
         self.assertEqual(its, {"TMPDIR": "/some/scratch", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
-        self.assertFalse((self.files / "home/first").exists())
 
-        node, mise = "/some/node 22/22.23.4", "/some/bin/mise"
-        self.prepare(programs={
-            "readable": [node, mise], "path": [f"{node}/bin", "/some/bin"],
-            "variables": [{"name": "MISE_DISABLE_TOOLS", "value": "node"}, {"name": "TMPDIR", "value": "/some/other"}],
-        })
+        links = self.root / "the links"
+        links.mkdir()
+        (links / "node").symlink_to("/some/node 22/22.23.4/bin/node")
+        # The project can pin the Codex that the plugin uses itself. Codex takes no name twice.
+        # And what Orchard keeps closed stays closed.
+        node, own, folder = "/some/node 22/22.23.4", str(self.codex), str(links)
+        programs = {
+            "readable": [node, own, folder, "/some/private"], "path": [folder],
+            "variables": [{"name": "MISE_AUTO_INSTALL", "value": "false"}, {"name": "TMPDIR", "value": "/some/other"}],
+        }
+        self.prepare(programs=programs)
         home = self.files / "home"
         rules, more = settings()
-        self.assertEqual(rules, {**plain, node: "read", mise: "read"})
-        path = [f"{home}/first", f"{node}/bin", "/some/bin", f"{home}/bin", f"{self.codex}/bin", "/usr/bin", "/bin"]
-        self.assertEqual(more, {**its, "MISE_DISABLE_TOOLS": "node", "PATH": ":".join(path)})
-        # Codex takes the first one there for its sandbox. A pinned folder can have one, too.
-        self.assertEqual([one.name for one in (home / "first").iterdir()], ["bwrap"])
-        first = (home / "first/bwrap").resolve(strict=True)
-        self.assertIn(first, [Path("/usr/bin/bwrap").resolve(), self.codex / "codex-resources/bwrap"])
+        self.assertEqual(rules, {**plain, node: "read", own: "read", folder: "read"})
+        path = [folder, f"{home}/bin", f"{self.codex}/bin", "/usr/bin", "/bin"]
+        self.assertEqual(more, {**its, "MISE_AUTO_INSTALL": "false", "PATH": ":".join(path)})
         # The PATH of everything else in the room stays the one that this starts with.
         self.assertIn('export PATH="$HOME/bin:$2:/usr/bin:/bin"', (PLUGIN / "inside.sh").read_text())
+
+    def test_no_pinned_program_builds_codex_s_sandbox(self):
+        """Orchard leaves such a version out. This plugin does not rely on it."""
+        folder = self.root / "pinned"
+        folder.mkdir()
+        programs = {"readable": [str(folder)], "path": [str(folder)], "variables": []}
+        for make in (lambda file: file.touch(mode=0o755), lambda file: file.symlink_to("nowhere")):
+            make(folder / "bwrap")
+            with self.assertRaisesRegex(AssertionError, "(?s)refused.*is named bwrap"):
+                self.prepare(programs=programs)
+            self.assertFalse((self.files / "home/.codex/config.toml").exists())
+            (folder / "bwrap").unlink()
+        self.prepare(programs=programs)
 
     def test_what_codex_would_take_as_a_command_is_no_task(self):
         for message in ("!cat x", " \n!x", "/permissions", "\u200b\u00a0!x", "\x1b!x", "\ufe0f/x"):

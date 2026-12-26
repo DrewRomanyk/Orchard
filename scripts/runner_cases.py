@@ -331,7 +331,7 @@ class RunnerCases(unittest.TestCase):
         (folder / "bin").mkdir(parents=True)
         programs = {
             "readable": [str(folder)], "path": [str(folder / "bin")],
-            "variables": [{"name": "MISE_DISABLE_TOOLS", "value": "node"}],
+            "variables": [{"name": "MISE_AUTO_INSTALL", "value": "false"}],
         }
         place = {**world.demands["place"], "programs": programs}
         self.assertEqual(world.prepare(place=place)["is"], "prepared")

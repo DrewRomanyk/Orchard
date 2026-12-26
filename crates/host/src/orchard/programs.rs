@@ -2,17 +2,17 @@
 //! inside a worker's sandbox.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Outcome, Pinned, Toolbox, Tried, Where, before_mise, mise_ignores,
-    try_programs,
+    Absent, Adapter, Assignment, Commit, Outcome, Pinned, Toolbox, Tried, Where, WhyAbsent,
+    before_mise, mise_ignores, try_programs,
 };
-use orchard_store::{ProjectView, Worker};
+use orchard_store::{ProjectView, Standing, Worker};
 
 use super::{Orchard, Reply, blocking, lock, places::Places, runner, runs};
 use crate::desk::Commands;
@@ -28,8 +28,7 @@ struct Question {
     path: String,
     env: Vec<(String, String)>,
     names: Vec<String>,
-    /// Pinned by the project and not installed.
-    missing: Vec<String>,
+    missing: Vec<Absent>,
 }
 
 #[derive(Default)]
@@ -60,24 +59,18 @@ impl Programs {
         tools
     }
 
-    /// For a closed room, from what is in the folder now. `strange` is the same as above. Blocks.
-    pub fn pinned(path: &str, folder: &Path, scratch: &Path, strange: bool) -> Pinned {
-        Pinned::of(path, &home(), folder, scratch, strange)
-    }
-
     /// The brief of a run through a plugin. Its commands run in the shell of that product, which
     /// knows nothing of what the project pins. So the worker puts it before each command itself.
     pub(super) fn tell_outside(&self, worker: &Worker, product: &str, tools: &Toolbox) {
         let usual = self.here.get().map(|here| (&*here.path, &*here.env));
         let first = usual.and_then(|usual| pinned(tools, usual));
-        let missing = tools.missing.iter().map(|one| not_installed(one));
         let commands = Commands {
             tried_in: format!(
                 "Nothing was tried. Your commands run in {product} and not in Orchard's sandbox, \
                  so what your skills say about the limits of that sandbox need not hold for you."
             ),
             run: vec![],
-            do_not_run: missing.collect(),
+            do_not_run: absent(&tools.missing),
             first,
         };
         lock(&self.told).insert(runs::key(worker), commands);
@@ -103,6 +96,35 @@ fn home() -> PathBuf {
 }
 
 impl Orchard {
+    /// What the project pins, for a closed room, from the commit of the owner that the task began
+    /// from.
+    pub(super) async fn pinned(
+        &self,
+        worker: &Worker,
+        standing: &Standing,
+        assignment: &Assignment,
+    ) -> Reply<Pinned> {
+        let owners = self
+            .store
+            .owners_commit(&worker.space, &worker.phase)
+            .await?;
+        let copy = self.copy_for(standing).await?;
+        let (now, strange) = (Commit::parse(&standing.files), standing.before.is_some());
+        let own = (assignment.folder.clone(), assignment.scratch.clone());
+        let path = self.options.path.clone();
+        runner(move || {
+            let owners = owners.and_then(|commit| Commit::parse(&commit).ok());
+            let commits = (&copy, owners.as_ref(), &now?);
+            Ok(Pinned::of(
+                (&path, &home()),
+                commits,
+                (&own.0, &own.1),
+                strange,
+            ))
+        })
+        .await
+    }
+
     /// Tries the usual programs and those of the project's checks in this worker's sandbox,
     /// unless that was done for this project and account, and puts the answer into its brief.
     /// `strange` means that somebody else can have written what is in its folder.
@@ -199,27 +221,13 @@ fn first(set: &str) -> String {
     )
 }
 
+/// So many of one list are named. The project chooses how long it is.
+const NAMED: usize = 20;
+
 fn in_a_room(pinned: &Pinned, takes: bool) -> Commands {
-    let left_out = match takes {
-        true => &[][..],
-        false => &pinned.there,
-    };
-    let left_out = left_out.iter().map(|one| {
-        format!("{one}: the project pins it, but the plugin of this account does not take it along")
-    });
-    let elsewhere = pinned.elsewhere.iter().map(|one| {
-        format!("{one}: the project pins it, but Orchard cannot show just this one in a room")
-    });
-    let missing = pinned.missing.iter().map(|one| not_installed(one));
     let is_there = takes && !pinned.there.is_empty();
-    let mise = match is_there && pinned.has_mise {
-        true => {
-            " `mise exec` works too. It starts what is in your PATH, also if the project names \
-             another version by now."
-        }
-        false => "",
-    };
-    let there = match is_there {
+    let mut said = vec!["Nothing was tried. Your commands run in a closed room.".to_owned()];
+    said.push(match is_there {
         true => {
             "It has the programs of this computer's system, what the owner confirmed for this \
              account and the pinned versions under run, and no others. Those come first in your \
@@ -230,20 +238,102 @@ fn in_a_room(pinned: &Pinned, takes: bool) -> Commands {
             "It has the programs of this computer's system and what the owner confirmed for this \
              account, and no others."
         }
-    };
+    }.into());
+    if is_there && pinned.has_mise {
+        let mise = "`mise exec` works too. It starts what is in your PATH, also if the project \
+                    names another version by now.";
+        said.push(mise.into());
+    }
+    if pinned.unknown {
+        let unknown = "Orchard could not read the owner's commit that this task began from, so \
+                       nothing that the project pins is there.";
+        said.push(unknown.into());
+    }
+    if !pinned.below.is_empty() {
+        let below = list(&pinned.below, "folder");
+        said.push(format!(
+            "Only the pins of the project's top folder count. These have files for pins of their \
+             own, which Orchard did not look at: {}.",
+            below.join(", ")
+        ));
+    }
+    let last = "So a program that this project needs can be missing. Say so in your result, and do \
+                not try to install it.";
+    said.push(last.into());
+    let mut do_not_run = absent(&pinned.absent);
+    if !takes {
+        let why = "the project pins it, but the plugin of this account does not take it along";
+        do_not_run.extend(
+            list(&pinned.there, "pin")
+                .iter()
+                .map(|one| format!("{one}: {why}")),
+        );
+    }
     Commands {
-        tried_in: format!(
-            "Nothing was tried. Your commands run in a closed room. {there}{mise} So a program that \
-             this project needs can be missing. Say so in your result, and do not try to install it."
-        ),
-        run: (pinned.there.iter().filter(|_| is_there).cloned()).collect(),
-        do_not_run: missing.chain(elsewhere).chain(left_out).collect(),
+        tried_in: said.join(" "),
+        run: match is_there {
+            true => list(&pinned.there, "version"),
+            false => vec![],
+        },
+        do_not_run,
         first: None,
     }
 }
 
-fn not_installed(pinned: &str) -> String {
-    format!("{pinned}: the project pins it, but it is not installed here")
+/// The names, and how many `what` are left.
+fn list(names: &[Option<String>], what: &str) -> Vec<String> {
+    let mut said: Vec<_> = names.iter().flatten().take(NAMED).cloned().collect();
+    let more = names.len() - said.len();
+    let s = if more == 1 { "" } else { "s" };
+    let other = if said.is_empty() { "" } else { "other " };
+    said.extend((more > 0).then(|| format!("{more} {other}{what}{s}")));
+    said
+}
+
+fn absent(all: &[Absent]) -> Vec<String> {
+    let mut by_reason = BTreeMap::<_, Vec<_>>::new();
+    for one in all {
+        by_reason.entry(one.why).or_default().push(one.name.clone());
+    }
+    let lines = by_reason.iter().flat_map(|(why, names)| {
+        let why = in_short(*why);
+        list(names, "pin")
+            .into_iter()
+            .map(move |one| format!("{one}: {why}"))
+    });
+    lines.collect()
+}
+
+/// So that whoever reads it knows whether an installation would help.
+fn in_short(why: WhyAbsent) -> &'static str {
+    match why {
+        WhyAbsent::NotInstalled => "the project pins it, but it is not installed here",
+        WhyAbsent::Form => {
+            "the project says it in a form that Orchard does not read. A weaker file does not count \
+             in its place"
+        }
+        WhyAbsent::NotWhole => {
+            "it is installed here, but one of its main programs is missing or cannot run"
+        }
+        WhyAbsent::LeadsOut => {
+            "it is installed here, but not as one folder of its own, so Orchard cannot show just \
+             this one in a room"
+        }
+        WhyAbsent::Conda => {
+            "it is installed here, but a folder of Conda also holds other environments, so Orchard \
+             keeps it closed"
+        }
+        WhyAbsent::BuildsRooms => {
+            "it is installed here with a program named bwrap, which could run outside of your \
+             sandbox, so Orchard keeps it closed"
+        }
+        WhyAbsent::TooMany => "the project pins more versions than a closed room can take",
+        WhyAbsent::Changed => {
+            "this task changed the pin. The change counts once the owner has taken it into the \
+             project"
+        }
+        WhyAbsent::Part => "it is missing there or cannot run. The rest of that version works",
+    }
 }
 
 /// What the tools of this project have before the usual path and beyond the usual variables, for a
@@ -274,7 +364,7 @@ fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
+fn in_words(place: Where, tried: &[Tried], missing: &[Absent]) -> Commands {
     let mut commands = Commands {
         tried_in: match place {
             Where::OwnSandbox => "The sandbox that your commands run in.",
@@ -284,7 +374,7 @@ fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
         }
         .into(),
         run: vec![],
-        do_not_run: missing.iter().map(|pinned| not_installed(pinned)).collect(),
+        do_not_run: absent(missing),
         first: None,
     };
     for Tried { name, outcome } in tried {
@@ -314,7 +404,8 @@ mod tests {
             name: name.into(),
             outcome,
         });
-        let commands = in_words(Where::OwnSandbox, &tried, &["uv 9".into()]);
+        let missing = [one("uv 9", WhyAbsent::NotInstalled)];
+        let commands = in_words(Where::OwnSandbox, &tried, &missing);
         assert_eq!(commands.run, ["node v22.1.0", "make"]);
         let not = [
             "uv 9: the project pins it, but it is not installed here",
@@ -324,33 +415,46 @@ mod tests {
         assert_eq!(commands.do_not_run, not);
     }
 
+    fn one(name: &str, why: WhyAbsent) -> Absent {
+        let name = Some(name.to_owned()).filter(|name| !name.is_empty());
+        Absent { name, why }
+    }
+
     #[test]
     fn the_brief_of_a_closed_room_says_what_is_there_and_why_the_rest_is_not() {
-        let one = |name: &str| vec![name.to_owned()];
         let mut pinned = Pinned {
-            there: one("node 22.23.4, pinned as 22"),
-            missing: one("go 1.2"),
-            elsewhere: one("lychee 1"),
+            there: vec![Some("node 22.23.4, pinned as 22".into()), None],
+            absent: vec![
+                one("lychee 1", WhyAbsent::LeadsOut),
+                one("go 1.2", WhyAbsent::NotInstalled),
+                one("", WhyAbsent::NotInstalled),
+            ],
             has_mise: true,
             ..Pinned::default()
         };
         let not = [
             "go 1.2: the project pins it, but it is not installed here",
-            "lychee 1: the project pins it, but Orchard cannot show just this one in a room",
+            "1 other pin: the project pins it, but it is not installed here",
+            "lychee 1: it is installed here, but not as one folder of its own, so Orchard cannot \
+             show just this one in a room",
         ];
         let brief = in_a_room(&pinned, true);
-        assert_eq!(brief.run, pinned.there);
+        assert_eq!(brief.run, ["node 22.23.4, pinned as 22", "1 other version"]);
         assert_eq!(brief.do_not_run, not);
         for said in ["in a closed room", "under run", "`mise exec` works"] {
             assert!(brief.tried_in.contains(said), "{}", brief.tried_in);
         }
+        for unsaid in ["top folder", "began from"] {
+            assert!(!brief.tried_in.contains(unsaid), "{}", brief.tried_in);
+        }
         // A plugin from before that was possible.
         let brief = in_a_room(&pinned, false);
         assert_eq!(brief.run, [""; 0]);
-        assert_eq!(brief.do_not_run[..2], not);
+        assert_eq!(brief.do_not_run[..3], not);
         let left_out = "node 22.23.4, pinned as 22: the project pins it, but the plugin of this \
                         account does not take it along";
-        assert_eq!(brief.do_not_run[2..], [left_out]);
+        assert_eq!(brief.do_not_run[3], left_out);
+        assert!(brief.do_not_run[4].starts_with("1 other pin: "));
         for brief in [brief, in_a_room(&Pinned::default(), true)] {
             assert!(!brief.tried_in.contains("under run"), "{}", brief.tried_in);
             assert!(!brief.tried_in.contains("mise"), "{}", brief.tried_in);
@@ -358,6 +462,36 @@ mod tests {
         pinned.has_mise = false;
         let brief = in_a_room(&pinned, true);
         assert!(!brief.tried_in.contains("mise"), "{}", brief.tried_in);
+        let elsewhere = Pinned {
+            unknown: true,
+            below: vec![Some("web".into()), None, None],
+            ..Pinned::default()
+        };
+        let said = in_a_room(&elsewhere, true).tried_in;
+        assert!(said.contains("could not read the owner's commit"), "{said}");
+        assert!(
+            said.contains("did not look at: web, 2 other folders."),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_long_list_of_pins_stays_short_in_the_brief() {
+        let many = |why| (0..300).map(move |n| one(&format!("tool{n} 1"), why));
+        let pinned = Pinned {
+            there: (0..90).map(|n| Some(format!("tool{n} 1"))).collect(),
+            absent: many(WhyAbsent::TooMany)
+                .chain(many(WhyAbsent::NotInstalled))
+                .collect(),
+            ..Pinned::default()
+        };
+        let brief = in_a_room(&pinned, true);
+        assert_eq!(
+            (brief.run.len(), brief.do_not_run.len()),
+            (NAMED + 1, 2 * NAMED + 2)
+        );
+        assert_eq!(brief.run.last().unwrap(), "70 other versions");
+        assert!(brief.do_not_run[NAMED].starts_with("280 other pins: the project pins it"));
     }
 
     #[test]

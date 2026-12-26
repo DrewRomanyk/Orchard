@@ -67,7 +67,7 @@
           "required": ["readable", "path", "variables"],
           "properties": {
             "readable": { "description": "The folder of each version, or one file. In a room they are there already.", "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/path" } },
-            "path": { "description": "They come first in the PATH of the agent's commands, in this order.", "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/path" } },
+            "path": { "description": "They come first in the PATH of the agent's commands, in this order. They hold only links that Orchard wrote for this run, none of them named bwrap, and they do not change during it.", "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/path" } },
             "variables": {
               "description": "Also only for the agent's commands. No name is there twice.",
               "type": "array",

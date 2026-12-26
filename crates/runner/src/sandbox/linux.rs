@@ -364,10 +364,20 @@ fn agent(
     all.extend(folders(shown, &sandbox.private, Way::Whole));
     // No device: the agent's own sandbox opens none, and a program can end over a file that it sees
     // and may not read.
-    let nothing = &sandbox.how.written.nothing;
-    all.extend(
-        (emptied.iter()).flat_map(|file| ["--ro-bind".into(), nothing.clone(), file.clone()]),
-    );
+    let Written {
+        nothing, settings, ..
+    } = &sandbox.how.written;
+    for path in emptied {
+        let (is_xml, path) = (
+            path.extension().is_some_and(|end| end == "xml"),
+            path.clone(),
+        );
+        all.extend(match (path.is_dir(), is_xml) {
+            (true, _) => ["--tmpfs".into(), path.clone(), "--remount-ro".into(), path].to_vec(),
+            (false, true) => vec!["--ro-bind".into(), settings.clone(), path],
+            (false, false) => vec!["--ro-bind".into(), nothing.clone(), path],
+        });
+    }
     all.extend(["--ro-bind".into(), door.into(), DOOR.into()]);
     all.extend(ending(Way::Whole).map(PathBuf::from));
     all.extend(["--chdir".into(), folder.into(), "--".into()]);
@@ -566,6 +576,8 @@ struct Written {
     hosts: PathBuf,
     /// An empty file.
     nothing: PathBuf,
+    /// Settings that say nothing, for Maven, which ends over an empty file.
+    settings: PathBuf,
 }
 
 const HOSTS: &str = "127.0.0.1 localhost\n::1 localhost\n";
@@ -590,6 +602,7 @@ impl Written {
             agents_filter: write("agent-filter", &agents_filter)?,
             hosts: write("check-hosts", HOSTS.as_bytes())?,
             nothing: write("nothing", b"")?,
+            settings: write("no-settings.xml", b"<settings/>\n")?,
         })
     }
 }

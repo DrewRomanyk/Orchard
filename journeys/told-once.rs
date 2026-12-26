@@ -247,6 +247,11 @@ async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result
 
     let standing = desk.two.standing(&next.worker).await?.unwrap();
     assert_eq!((standing.after, &*standing.files), (2, "both"));
+    // For the rest of the task too.
+    for phase in &desk.phases {
+        let owners = desk.two.owners_commit("home", phase).await?;
+        assert_eq!(owners.as_deref(), Some("newer"));
+    }
     let apart = desk.two.joined_apart("home", &build).await?;
     assert_eq!((apart.len(), apart[0].settled), (1, false));
     assert_eq!((&*apart[0].work, &*apart[0].commit), ("c1", "newer"));
@@ -267,6 +272,54 @@ async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result
         .fetch_one(&desk.raw)
         .await?;
     assert_eq!(who, ("c1".into(), "Drew".into()));
+    Ok(())
+}
+
+/// What it names opens the owner's programs to an agent. A later run begins at a commit that an agent
+/// made, so that one is never it.
+#[tokio::test]
+async fn the_owners_commit_is_never_one_that_a_worker_saved() -> Result<()> {
+    let desk = Desk::open().await?;
+    let build = desk.phases[0].clone();
+    let owners = async || desk.two.owners_commit("home", &build).await;
+    assert_eq!(owners().await?, None, "nothing began");
+    let mut worker = desk.start(0, "base").await?;
+    for (run, saves) in ["c1", "c2"].into_iter().enumerate() {
+        let after = i64::try_from(run).unwrap();
+        desk.one.save(&worker, saving(after, saves)).await?;
+        desk.one.fence(&worker).await?;
+        desk.one.confirm_stopped(&worker).await?;
+        let waiting = desk.waiting(&build).await?;
+        let shown = Shown {
+            generation: after + 1,
+            base: "base",
+            save: after + 1,
+            set_aside: None,
+            reviewed: false,
+            earlier: &[],
+            waiting: &waiting,
+            newer: None,
+            joins: None,
+        };
+        let next = desk
+            .one
+            .resume(tap(), &build, shown, Desk::order(1))
+            .await?;
+        worker = done(next).worker;
+        let standing = desk.two.standing(&worker).await?.unwrap();
+        assert_eq!(standing.files, saves, "the run begins there");
+        assert_eq!(owners().await?.as_deref(), Some("base"));
+    }
+    // Where a strange branch left the owner's.
+    sqlx::query(
+        "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
+        SELECT space,task,'github.com','ann/shop','7','theirs','owners',0,'others_copy'
+        FROM phases WHERE id=?",
+    )
+    .bind(&build)
+    .execute(&desk.raw)
+    .await?;
+    assert_eq!(owners().await?.as_deref(), Some("owners"));
     Ok(())
 }
 

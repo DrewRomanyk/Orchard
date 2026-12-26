@@ -15,6 +15,7 @@ use crate::{
     adapter::{Adapter, Assignment, answer, asked},
     error::Result,
     git::{empty_repository, unique},
+    pins::{Absent, Files, Pins, SETTINGS, WhyAbsent, said, said_as},
     run::Launch,
     sandbox::{CheckRoom, Network, Sandbox},
     text::one_line,
@@ -25,19 +26,6 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// It needs a hundredth of a second and no network.
 const MISE_ANSWERS: Duration = Duration::from_secs(5);
-
-/// Where a project pins versions for mise. The others in [`MISE_ASKS`] are rare for that.
-const MISE: [&str; 3] = ["mise.toml", ".mise.toml", ".config/mise.toml"];
-/// More settings that mise uses only in a folder that it trusts. One in a folder below, or in
-/// `conf.d`, is not looked for.
-const MISE_ASKS: [&str; 6] = [
-    "mise.local.toml",
-    ".mise.local.toml",
-    "mise/config.toml",
-    ".mise/config.toml",
-    ".config/mise/config.toml",
-    ".config/mise/config.local.toml",
-];
 
 /// mise keeps such a tool in another place for some of them, so without this choice of the owner it
 /// takes an installed one for missing. No other setting is passed on.
@@ -54,8 +42,8 @@ pub struct Toolbox {
     pub readable: Vec<PathBuf>,
     /// Single files that they need. Apart, because a tool can remove one of its cache at any time.
     pub files: Vec<PathBuf>,
-    /// What the project pins and this computer does not have, such as `node 99`.
-    pub missing: Vec<String>,
+    /// What the project pins and its commands do not get.
+    pub missing: Vec<Absent>,
 }
 
 impl Toolbox {
@@ -108,24 +96,44 @@ impl Toolbox {
     #[must_use]
     pub fn for_project(&self, project: &Path, home: &Path) -> Self {
         let mut toolbox = self.clone();
-        if chooses_npm(project) {
+        let files = Files::in_folder(project);
+        if files.choose_npm() {
             toolbox.env.retain(|(name, _)| name != NPM_BY);
         }
-        let mut folders = Vec::new();
-        for (tool, version) in pins(project) {
-            match installed_version(home, &tool, &version) {
-                Some(folder) => folders.push(folder),
-                None => {
-                    toolbox.missing.push(format!("{tool} {version}"));
+        let pins = Pins::of(&files);
+        let (mut folders, mut missing, mut rust) = (Vec::new(), Vec::new(), None);
+        let form = |name| Absent {
+            name,
+            why: WhyAbsent::Form,
+        };
+        missing.extend(pins.closed.map(|file| form(Some(file.into()))));
+        // Outside of a room rustup reads its own files.
+        for pin in pins.tools.iter().filter(|pin| !pin.by_rustup) {
+            let tool = &*pin.tool;
+            for asked in &pin.versions {
+                let Some(version) = &asked.version else {
+                    missing.push(form(said(tool, &asked.said).or_else(|| said(tool, ""))));
                     continue;
+                };
+                let Some(folder) = installed_version(home, tool, version) else {
+                    missing.push(Absent {
+                        name: said_as(tool, version, &asked.said),
+                        why: WhyAbsent::NotInstalled,
+                    });
+                    continue;
+                };
+                folders.push(folder);
+                if tool == "rust" {
+                    rust = rust.or(Some(version.clone()));
                 }
             }
-            if tool == "rust" {
-                toolbox.env.push(("RUSTUP_TOOLCHAIN".into(), version));
-            }
         }
+        toolbox
+            .env
+            .extend(rust.map(|version| ("RUSTUP_TOOLCHAIN".into(), version)));
         folders.dedup();
         toolbox.path = first(folders, &self.path);
+        toolbox.missing = missing;
         toolbox
     }
 }
@@ -199,8 +207,8 @@ fn choice_for_npm(mise: &Path, home: &Path, private: &Path) -> Option<String> {
 /// `mise exec` and `mise run` also save the trust, and fail if they cannot. The second variable
 /// sends that into `scratch`, so nothing reaches the owner's own list of trusted folders.
 pub fn mise_trust(project: &Path, scratch: &Path) -> Vec<(String, String)> {
-    let mut names = MISE.iter().chain(&MISE_ASKS);
-    if !names.any(|name| small_file(project, name).is_some()) {
+    let mut names = SETTINGS.iter();
+    if !names.any(|(name, _)| small_file(project, name).is_some()) {
         return vec![];
     }
     // mise takes a colon for the start of another folder.
@@ -362,8 +370,12 @@ fn before(path: &str, own: &Path, more: &[PathBuf]) -> String {
         .unwrap_or(path.into())
 }
 
-/// A link on the way could lead to another file of the owner.
 pub fn small_file(folder: &Path, name: &str) -> Option<String> {
+    small_file_of(folder, name, 64 * 1024)
+}
+
+/// A link on the way could lead to another file of the owner.
+pub(crate) fn small_file_of(folder: &Path, name: &str, most: u64) -> Option<String> {
     let plain = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let mut at = openat(
         CWD,
@@ -378,8 +390,8 @@ pub fn small_file(folder: &Path, name: &str) -> Option<String> {
     let file = File::from(at);
     let facts = file.metadata().ok()?;
     let mut text = String::new();
-    let small = facts.is_file() && facts.len() < 64 * 1024;
-    let read = small.then(|| file.take(64 * 1024).read_to_string(&mut text))?;
+    let small = facts.is_file() && facts.len() <= most;
+    let read = small.then(|| file.take(most).read_to_string(&mut text))?;
     read.is_ok().then_some(text)
 }
 
@@ -418,74 +430,6 @@ fn open_first(path: &str, readable: &[PathBuf]) -> String {
         .unwrap_or_else(|| path.into())
 }
 
-pub(crate) fn pins(project: &Path) -> Vec<(String, String)> {
-    let mut pins: Vec<(String, String)> = Vec::new();
-    for (tool, version) in listed(project) {
-        let new = pins.iter().all(|(known, _)| *known != tool);
-        if new && plain_name(&tool) && plain_name(&version) {
-            pins.push((tool, version));
-        }
-    }
-    pins
-}
-
-/// All that its files name, also what is no plain name.
-pub(crate) fn listed(project: &Path) -> Vec<(String, String)> {
-    let read = |name: &str| small_file(project, name);
-    let settings = MISE.iter().filter_map(|name| read(name));
-    let versions = read(".tool-versions");
-    let listed = settings.flat_map(|text| mise_tools(&text)).chain(
-        versions
-            .iter()
-            .flat_map(|text| text.lines())
-            .filter_map(|line| {
-                let mut words = line.split('#').next()?.split_whitespace();
-                Some((words.next()?.to_owned(), words.next()?.to_owned()))
-            }),
-    );
-    let known = |tool: String| match &*tool {
-        "nodejs" => "node".into(),
-        "golang" => "go".into(),
-        _ => tool,
-    };
-    listed
-        .map(|(tool, version)| (known(tool), version))
-        .collect()
-}
-
-/// They become part of a path and of the environment.
-pub(crate) fn plain_name(text: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
-    text.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && text.len() < 64
-        && text.chars().all(plain)
-}
-
-/// The forms `node = "22"`, `node = ["22", "20"]` and `node = { version = "22" }`, of which the
-/// first version counts. Skips every other form.
-fn mise_tools(text: &str) -> Vec<(String, String)> {
-    let mut inside = false;
-    let mut tools = Vec::new();
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            inside = line
-                .split('#')
-                .next()
-                .is_some_and(|l| l.trim() == "[tools]");
-        } else if inside && let Some((tool, value)) = line.split_once('=') {
-            let value = match value.trim().starts_with('{') {
-                true => value.split_once("version").map_or("", |(_, rest)| rest),
-                false => value,
-            };
-            if let Some(version) = value.split(['"', '\'']).nth(1) {
-                let tool = tool.trim().trim_matches(['"', '\'']);
-                tools.push((tool.into(), version.into()));
-            }
-        }
-    }
-    tools
-}
-
 /// Only what is really in the owner's own folders of tools, whatever the project says. mise links
 /// to what it leaves to others: Rust to rustup, and the rest perhaps to Homebrew.
 fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> {
@@ -502,28 +446,6 @@ fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> 
     let known = installed(home);
     let known = known.iter().any(|folder| programs.starts_with(folder));
     known.then_some(programs)
-}
-
-/// Whether the project may say itself who installs tools from npm. That counts more than the owner's
-/// choice, but not more than a variable. Rather one time too often, because without the variable
-/// everything is as if the owner had chosen nothing.
-fn chooses_npm(project: &Path) -> bool {
-    let speaks = |text: String| {
-        let plain = |c: &char| !c.is_whitespace() && !"\"'".contains(*c);
-        let text: String = text.to_lowercase().chars().filter(plain).collect();
-        let words = [
-            "package_manager",
-            "shell_out",
-            "settings.npm",
-            "npm.bun",
-            "npm={",
-        ];
-        words.iter().any(|word| text.contains(word))
-    };
-    MISE.iter().chain(&MISE_ASKS).any(|name| {
-        let there = || fs::symlink_metadata(project.join(name)).is_ok();
-        small_file(project, name).map_or_else(there, speaks)
-    })
 }
 
 /// The folder with the programs of a version without `bin`: the one with mise's own links to them, or
@@ -727,6 +649,11 @@ mod tests {
         }
     }
 
+    fn absent((name, why): (&str, WhyAbsent)) -> Absent {
+        let name = Some(name.into());
+        Absent { name, why }
+    }
+
     #[test]
     fn what_a_project_pins_comes_before_everything_else() {
         let (home, project) = (home(), tempfile::tempdir().unwrap());
@@ -748,7 +675,13 @@ mod tests {
              ~/.local/share/mise/installs/lychee/1:/opt/homebrew/bin:/usr/bin"
         );
         assert_eq!(toolbox.env, [("RUSTUP_TOOLCHAIN".into(), "1.95.0".into())]);
-        assert_eq!(toolbox.missing, ["uv 9", "go 1.2"]);
+        let missing = [
+            ("npm:x 1", WhyAbsent::Form),
+            ("lychee 0", WhyAbsent::NotInstalled),
+            ("uv 9", WhyAbsent::NotInstalled),
+            ("go 1.2", WhyAbsent::NotInstalled),
+        ];
+        assert_eq!(toolbox.missing, missing.map(absent));
         // The agent tool gets `env` outside its sandbox, where nobody may trust a worker's file.
         let (folder, scratch) = (project.path(), Path::new("/it's"));
         let trust = format!(
@@ -783,7 +716,11 @@ mod tests {
         fs::remove_file(at.join("mise.toml")).unwrap();
         fs::write(at.join("other"), "[tools]\nnode = '22'\n").unwrap();
         std::os::unix::fs::symlink("other", at.join("mise.toml")).unwrap();
-        assert_eq!(plain().for_project(at, home.path()), plain(), "a link");
+        let named = Toolbox {
+            missing: vec![absent(("mise.toml", WhyAbsent::Form))],
+            ..plain()
+        };
+        assert_eq!(plain().for_project(at, home.path()), named, "a link");
     }
 
     #[test]
@@ -793,7 +730,11 @@ mod tests {
         fs::write(other.path().join("mise.toml"), "[tools]\nnode = '22'\n").unwrap();
         let config = project.path().join(".config");
         std::os::unix::fs::symlink(other.path(), &config).unwrap();
-        assert_eq!(plain().for_project(project.path(), home.path()), plain());
+        let named = Toolbox {
+            missing: vec![absent((".config/mise.toml", WhyAbsent::Form))],
+            ..plain()
+        };
+        assert_eq!(plain().for_project(project.path(), home.path()), named);
         fs::remove_file(&config).unwrap();
         fs::create_dir(&config).unwrap();
         fs::copy(other.path().join("mise.toml"), config.join("mise.toml")).unwrap();
@@ -853,7 +794,7 @@ mod tests {
         std::os::unix::fs::symlink(uv.parent().unwrap(), installs.join("9")).unwrap();
         fs::write(project.path().join("mise.toml"), "[tools]\nuv = '9'\n").unwrap();
         let toolbox = plain().for_project(project.path(), home.path());
-        assert_eq!(toolbox.missing, [""; 0]);
+        assert_eq!(toolbox.missing, []);
         let uv = uv.canonicalize().unwrap();
         assert!(toolbox.path.starts_with(uv.to_str().unwrap()));
     }
@@ -896,7 +837,11 @@ mod tests {
             "links/1/.mise-bins:deep/1/deep-x86_64:flat/1:two/1:out/1:colon/1:\
              part/1.2.3:/opt/homebrew/bin:/usr/bin"
         );
-        assert_eq!(toolbox.missing, ["away 1"]);
+        let missing = [
+            ("away 1", WhyAbsent::NotInstalled),
+            ("npm:x 1", WhyAbsent::Form),
+        ];
+        assert_eq!(toolbox.missing, missing.map(absent));
     }
 
     fn program(at: &Path, script: &str) {

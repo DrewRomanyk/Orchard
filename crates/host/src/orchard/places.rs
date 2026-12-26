@@ -116,6 +116,11 @@ impl Places {
         self.root.join("readable").join(run_name(worker))
     }
 
+    /// Links to the programs that the project pins, for a run in a closed room.
+    pub fn programs(&self, worker: &Worker) -> PathBuf {
+        self.root.join("programs").join(run_name(worker))
+    }
+
     /// Folders with something that no save can hold, moved here as they were.
     pub fn kept(&self, worker: &Worker) -> PathBuf {
         self.root.join("kept").join(run_name(worker))
@@ -152,7 +157,7 @@ impl Places {
 
     /// Every run that left a folder of any kind.
     pub fn left_over(&self, space: &str) -> Vec<Worker> {
-        let folders = ["work", "scratch", "readable"].map(|name| self.root.join(name));
+        let folders = ["work", "scratch", "readable", "programs"].map(|name| self.root.join(name));
         let mut found: Vec<(String, i64)> = folders
             .iter()
             .chain([&self.runs(), &self.plugin_notes()])

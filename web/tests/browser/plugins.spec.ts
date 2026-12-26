@@ -508,7 +508,7 @@ test("the owner reads all that is in the closed room of an agent before they con
   await expect(room).toContainText("/opt/agent/bin/host --server https://agents.example.com");
   const beside = (text: string) => room.getByRole("listitem").filter({ hasText: text });
   await expect(beside("/home/drew/.codex/auth.json")).toContainText("Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it.");
-  await expect(beside("The versions of programs that a project pins, only to read.")).toContainText("and the program mise.");
+  await expect(beside("The versions of programs that a project pins, only to read, and the program mise.")).toContainText("So the agent can also read the packages and settings that you put into it.");
   await expect(beside("agents.example.com:443")).toContainText("This server is in your own network.");
   await expect(beside("chatgpt.com:443")).toContainText("This server is on the internet.");
   await expect(room).toContainText("Whoever runs one of these servers can steer the program in this room.");

@@ -47,8 +47,10 @@ pub(super) const REACH: &str = "Orchard keeps the agent in a closed room. It can
     check what it puts there.";
 
 /// Beside the places that the owner confirms, if the plugin takes these programs.
-const PINNED: &str = "The versions of programs that a project pins, only to read. That is the whole \
-    folder of each version, also with packages that you added there, and the program mise.";
+const PINNED: &str = "The versions of programs that a project pins, only to read, and the program \
+    mise. Of each version that is the whole folder. So the agent can also read the packages and \
+    settings that you put into it. The known settings of npm, pip, Git, Maven, Gradle and Go in \
+    there are empty for it.";
 
 /// How long a plugin may take to say what belongs in one room.
 const ASK: Duration = Duration::from_secs(10);

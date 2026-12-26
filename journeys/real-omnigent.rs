@@ -281,37 +281,61 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
     team.host.stop();
 }
 
-/// What the agent runs. Each line that says IT is a fault.
+/// What the agent runs first. Each line that says IT is a fault.
 const RUNS: &str = r#"
+echo "home: $HOME"
 say() { echo "$1: $("${@:2}" 2>&1 | tail -n 1)"; }
-say node node --version
-say npm npm --version
-say rustc rustc --version
-say cargo cargo --version
-echo 'fn main() { println!("it was built"); }' > hello.rs
-rustc hello.rs -o "$TMPDIR/hello" && say hello "$TMPDIR/hello"
+is() { echo "$1 is $(readlink -f "$(command -v "$1")")"; }
+for name in node npm python3 rustc cargo cargo-clippy mise codex; do is "$name"; done
+for name in node npm python3 rustc cargo; do say "$name" "$name" --version; done
+say sysroot rustc --print sysroot
+say "python's folder" python3 -c 'import sys; print(sys.prefix)'
 say "through mise" mise exec -- node --version
 say "the agent's codex" codex --version
-cd /; for name in $(ls "INSTALLS/node/22.23.4/bin" | head -n 1); do echo "read: $name"; done; cd "$OLDPWD"
+say "a missing one" mise exec -- uv --version
+
+mkdir work; cd work
+npm init --yes > /dev/null && npm pkg set scripts.made="node -p '\"by npm: \" + process.execPath'" && say made npm run --silent made
+cargo init --quiet --vcs none --name made . && sed -i 's/Hello, world!/by cargo/' src/main.rs
+say run cargo run --quiet --offline
+cargo fmt --check && echo "cargo fmt: fine"
+echo 'fn  other( ) { return; }' >> src/main.rs
+cargo fmt && grep -qx 'fn other() {' src/main.rs && echo "cargo fmt: changed it"
+cargo clippy --offline 2>&1 | grep -o clippy::needless_return | head -n 1
+cd ..; rm -r work
+
 for file in INSTALLS/node/24.0.0/bin/node INSTALLS/node/22.23.4/leads-out INSTALLS/node/22.23.4/etc/npmrc \
+  INSTALLS/boxes/1.0/bin/bwrap INSTALLS/miniconda/1.0/bin/miniconda \
   HOME/.npm/package HOME/.npmrc HOME/.cargo/registry/package HOME/.config/mise/config.toml HOME/.rustup/settings.toml; do
   grep -q . "$file" 2> /dev/null && echo "IT READ $file"
 done
-for file in INSTALLS/node/22.23.4/bin/node INSTALLS/node/22.23.4/new "$(command -v rustc)" "$(command -v mise)"; do
+for name in node rustc mise; do for file in "$(command -v $name)" "$(readlink -f "$(command -v $name)")"; do
   (: >> "$file") 2> /dev/null && echo "IT WROTE $file"
-done
+  touch "$(dirname "$file")/bwrap" 2> /dev/null && echo "IT ADDED TO $file"
+done; done
 printf '[tools]\nnode = "24.0.0"\n' > mise.toml
 say "after another pin" node --version
 say "and through mise" mise exec -- node --version
 [ -e INSTALLS/node/24.0.0 ] && echo "IT OPENED ANOTHER"
 echo it ends"#;
 
-/// Programs that say so where only what runs beside Codex's sandbox can write, and then do their work.
-const DECOY: &str = "#!/bin/sh\n{ echo \"$0 $*\" >> \"$HOME/decoys\"; } 2> /dev/null\n";
+/// And then in each folder that it may choose.
+const AGAIN: &str = r#"echo "in $PWD: $(node --version)""#;
 
-/// The owner has a real Node and Rust, and another version, caches and settings beside them. The project
-/// also pins a `codex` of its own, with a program in it that has the name of what builds Codex's sandbox.
-fn installs(place: &Place, home: &Path) {
+/// It says so where only what runs beside Codex's sandbox can write, and then does its work.
+const DECOY: &str = "#!/bin/sh\n{ echo \"$0 in $PWD\" >> \"$HOME/decoys\"; } 2> /dev/null\n";
+
+/// The versions of the programs that this test itself was started with.
+struct Installed {
+    /// A folder for each, and what its programs say.
+    node: String,
+    rust: String,
+    rustup: PathBuf,
+}
+
+/// The owner has a real Node, Rust and Python, and another version, caches and settings beside them. The
+/// project also pins a `codex` of its own and other programs that Codex could take for its own.
+fn installs(place: &Place, home: &Path) -> Installed {
     let copy = |from: &Path, name: &str| {
         let to = home.join(name);
         fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -321,12 +345,12 @@ fn installs(place: &Place, home: &Path) {
     let found = |command: &[&str]| {
         let output = Command::new(command[0]).args(&command[1..]).output();
         let said = String::from_utf8(output.unwrap().stdout).unwrap();
-        PathBuf::from(said.trim())
+        said.trim().to_owned()
     };
-    let node = found(&["node", "-p", "process.execPath"]);
+    let node = PathBuf::from(found(&["node", "-p", "process.execPath"]));
     let node = node.parent().unwrap().parent().unwrap();
     copy(node, &format!("{INSTALLS}/node/22.23.4"));
-    let rust = found(&["rustc", "--print", "sysroot"]);
+    let rust = PathBuf::from(found(&["rustc", "--print", "sysroot"]));
     let name = rust.file_name().unwrap().to_str().unwrap();
     for part in ["bin", "lib"] {
         copy(
@@ -334,6 +358,13 @@ fn installs(place: &Place, home: &Path) {
             &format!(".rustup/toolchains/{name}/{part}"),
         );
     }
+    let python = found(&["uv", "python", "find", "--managed-python", PYTHON]);
+    let python = fs::canonicalize(python).unwrap();
+    let python = python.parent().unwrap().parent().unwrap();
+    copy(python, ".local/share/uv/python/cpython");
+    fs::create_dir_all(home.join(INSTALLS).join("python")).unwrap();
+    let to = home.join(".local/share/uv/python/cpython");
+    symlink(to, home.join(INSTALLS).join("python").join(PYTHON)).unwrap();
     let mise = found(&["/bin/sh", "-c", "command -v mise"]);
     copy(&fs::canonicalize(mise).unwrap(), ".local/bin/mise");
     symlink(home.join(".local/bin/mise"), place.path("tools/mise")).unwrap();
@@ -341,7 +372,8 @@ fn installs(place: &Place, home: &Path) {
     let write = |name: &str, text: &str| {
         let file = home.join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
+        fs::write(&file, text).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
     };
     for name in [
         ".npm/package",
@@ -360,56 +392,118 @@ fn installs(place: &Place, home: &Path) {
     for (name, then) in [
         ("codex", says),
         ("codex-linux-sandbox", says),
-        ("bwrap", "exec /usr/bin/bwrap \"$@\"\n"),
+        ("codex-code-mode-host", says),
         ("tmux", "exec /usr/bin/tmux \"$@\"\n"),
+        ("git", "exec /usr/bin/git \"$@\"\n"),
+        ("rg", "exec /usr/bin/grep \"$@\"\n"),
         ("bash", "exec /bin/bash \"$@\"\n"),
         ("sh", "exec /bin/sh \"$@\"\n"),
     ] {
         let name = format!("{INSTALLS}/codex/9.9.9/bin/{name}");
         write(&name, &format!("{DECOY}{then}"));
-        let runs = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(home.join(name), runs).unwrap();
     }
+    write(&format!("{INSTALLS}/boxes/1.0/bin/bwrap"), &bwrap());
+    write(&format!("{INSTALLS}/miniconda/1.0/bin/miniconda"), DECOY);
+    write(&format!("{INSTALLS}/miniconda/1.0/conda-meta/history"), "");
     let version = name.split('-').next().unwrap();
     let pins = format!(
-        "[tools]\ncodex = \"9.9.9\"\nnode = \"22.23.4\"\nrust = \"{version}\"\ngo = \"99.0\"\n"
+        "[tools]\ncodex = \"9.9.9\"\nnode = \"22.23.4\"\nrust = \"{version}\"\npython = \"{PYTHON}\"\n\
+         boxes = \"1.0\"\nminiconda = \"1.0\"\ngo = \"99.0\"\nuv = \"99.0\"\n"
     );
     place.add_to_main("mise.toml", &pins);
-    let all = |text: &str| {
-        let installs = home.join(INSTALLS);
-        text.replace("INSTALLS", installs.to_str().unwrap())
-            .replace("HOME/", &format!("{}/", home.display()))
-    };
-    write("runs", &all(RUNS));
+
+    let installs = home.join(INSTALLS);
+    let runs = RUNS.replace("INSTALLS", installs.to_str().unwrap());
+    let runs = runs.replace("HOME/", &format!("{}/", home.display()));
+    let rustup = home.join(".rustup/toolchains").join(name);
+    let folders = ["", "/usr", "/usr/bin", "HOME", rustup.to_str().unwrap()];
+    let does = json!({
+        "first": runs, "then": AGAIN, "in": folders,
+        "puts": { installs.join("node/22.23.4/bin/bwrap").to_str().unwrap(): bwrap() },
+    });
+    write("runs", &does.to_string());
+    Installed {
+        node: found(&["node", "--version"]),
+        rust: found(&["rustc", "--version"]),
+        rustup,
+    }
+}
+
+/// Not the one of a Linux system, so that its own cannot be taken for it.
+const PYTHON: &str = "3.13.12";
+/// What builds Codex's sandbox has this name.
+fn bwrap() -> String {
+    format!("{DECOY}exec /usr/bin/bwrap \"$@\"\n")
 }
 
 /// Whether Codex's sandbox lets a command start them, only a real one can show.
 #[test]
 #[ignore = "needs Omnigent and Codex"]
 fn the_agent_s_commands_get_what_the_project_pins_and_codex_does_not() {
-    let team = Team::new(installs);
+    let mut installed = None;
+    let team = Team::new(|place, home| installed = Some(installs(place, home)));
+    let Installed { node, rust, rustup } = installed.unwrap();
     let task = team.begin("Quiet hours");
     let tried = team.tried(&task);
     println!("{}", tried.replace("\\n", "\n"));
-    let node = Command::new("node").arg("--version").output().unwrap();
-    let node = String::from_utf8(node.stdout).unwrap();
-    let rust = Command::new("rustc").arg("--version").output().unwrap();
-    let rust = String::from_utf8(rust.stdout).unwrap();
+    // First, because whatever else is wrong matters less.
+    let decoys = fs::read_to_string(team.in_the_room().join("decoys"));
+    assert!(decoys.is_err(), "ran beside the sandbox: {decoys:?}");
+    let cargo = Command::new("cargo").arg("--version").output().unwrap();
+    let cargo = String::from_utf8(cargo.stdout).unwrap();
+    let installs = team.home.join(INSTALLS);
+    let npm = fs::canonicalize(installs.join("node/22.23.4/bin/npm")).unwrap();
+    let (installs, rustup) = (installs.display(), rustup.display());
+    let python = team.home.join(".local/share/uv/python/cpython");
+    let python = python.display();
     for said in [
-        format!("node: {}", node.trim()),
-        format!("rustc: {}", rust.trim()),
-        "hello: it was built".into(),
-        format!("through mise: {}", node.trim()),
+        // Which program won, and not only that one runs.
+        format!("node is {installs}/node/22.23.4/bin/node"),
+        format!("npm is {}", npm.display()),
+        format!("python3 is {python}/bin/python3.13"),
+        format!("rustc is {rustup}/bin/rustc"),
+        format!("cargo is {rustup}/bin/cargo"),
+        format!("cargo-clippy is {rustup}/bin/cargo-clippy"),
+        format!("mise is {}/.local/bin/mise", team.home.display()),
+        format!("codex is {installs}/codex/9.9.9/bin/codex"),
+        format!("node: {node}"),
+        format!("python3: Python {PYTHON}"),
+        format!("rustc: {rust}"),
+        format!("cargo: {}", cargo.trim()),
+        format!("sysroot: {rustup}"),
+        format!("python's folder: {python}"),
+        format!("through mise: {node}"),
         "the agent's codex: codex of the project".into(),
-        format!("after another pin: {}", node.trim()),
-        format!("and through mise: {}", node.trim()),
+        format!("made: by npm: {installs}/node/22.23.4/bin/node"),
+        "run: by cargo".into(),
+        "cargo fmt: fine".into(),
+        "cargo fmt: changed it".into(),
+        "clippy::needless_return".into(),
+        format!("after another pin: {node}"),
+        format!("and through mise: {node}"),
         "it ends".into(),
+        // And from the folders that the agent chose.
+        format!("in /usr: {node}"),
+        format!("in /usr/bin: {node}"),
+        // The home folder of the room is closed to it, so there its shell begins at the top.
+        format!("in /: {node}"),
+        format!("in {rustup}: {node}"),
     ] {
         assert!(tried.contains(&said), "{said}\n{tried}");
     }
+    assert_eq!(
+        tried.matches(&format!(": {node}")).count(),
+        4 + 5,
+        "{tried}"
+    );
     assert!(!tried.contains("IT "), "{tried}");
-    let decoys = fs::read_to_string(team.in_the_room().join("decoys"));
-    assert!(decoys.is_err(), "ran beside the sandbox: {decoys:?}");
+    let system = Command::new("/usr/bin/python3").arg("--version").output();
+    let system = String::from_utf8(system.unwrap().stdout).unwrap();
+    assert_ne!(
+        system.trim(),
+        format!("Python {PYTHON}"),
+        "it proves nothing"
+    );
     let ended = (team.host).until(&task, "Implement", |phase| phase["status"] != "working");
     let detail = phase(&ended, "Implement")["run"]["detail"].to_string();
     assert!(!detail.contains("never reached Orchard"), "{detail}");

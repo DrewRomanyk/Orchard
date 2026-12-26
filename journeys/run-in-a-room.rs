@@ -13,6 +13,7 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpListener,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread::{scope, sleep, spawn},
@@ -244,9 +245,12 @@ def looks_at_what_is_pinned():
             return act()
         except OSError:
             return "no"
+    links = [Path(folder) for folder in (session["programs"] or {"path": []})["path"]]
     print("Pinned:", json.dumps({
         "versions": [name for name in ("22.23.4", "24.1.0") if (installs / "node" / name).exists()],
-        "says": tried(lambda: (installs / "node/22.23.4/bin/node").read_text()),
+        "links": [one.name for folder in links for one in sorted(folder.iterdir())],
+        "says": tried(lambda: subprocess.check_output([links[0] / "node"], text=True).strip() if links else "no"),
+        "adds": [tried(lambda: (folder / "new").touch()) for folder in links],
         "settings": tried(lambda: (installs / "node/22.23.4/etc/npmrc").read_text()),
         "writes": tried(lambda: (installs / "node/22.23.4/new").write_text("x")),
         "cache": tried(lambda: os.listdir(agent.parent / ".npm")),
@@ -461,7 +465,10 @@ impl Workshop {
             let folder = fs::read_dir(self.place.data().join(folder));
             folder.map_or(0, Iterator::count)
         };
-        let all = || left("work") + left("private/plugin-notes") + left("private/runs");
+        let all = || {
+            let own = ["work", "programs", "private/plugin-notes", "private/runs"];
+            own.map(left).iter().sum::<usize>()
+        };
         until(|| all() == 0, || "something of it is left".into());
         let wrong = fs::read_to_string(self.place.path("wrong"));
         assert!(wrong.is_err(), "{wrong:?}");
@@ -944,8 +951,19 @@ fn installs_node(place: &Place) -> PathBuf {
     };
     let node = ".local/share/mise/installs/node";
     for version in ["22.23.4", "24.1.0"] {
-        write(&format!("{node}/{version}/bin/node"), version);
+        for program in ["node", "npm", "npx"] {
+            let name = format!("{node}/{version}/bin/{program}");
+            write(&name, &format!("#!/bin/sh\necho {version}\n"));
+            let runs = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(place.path("owner").join(name), runs).unwrap();
+        }
     }
+    // The first one in Orchard's PATH, and none of the places that count. So it stays out of the room,
+    // and whether this computer has one of its own changes nothing.
+    let mise = place.path("tools/mise");
+    fs::create_dir_all(mise.parent().unwrap()).unwrap();
+    fs::write(&mise, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(mise, fs::Permissions::from_mode(0o755)).unwrap();
     write(&format!("{node}/22.23.4/etc/npmrc"), "a token");
     write(".npm/package", "from elsewhere");
     place.path("owner").join(node)
@@ -974,15 +992,17 @@ fn commands(shop: &Workshop, task: &str) -> Value {
 #[test]
 fn what_a_project_pins_is_in_the_room_and_no_other_version() {
     let looks = "looks at what is pinned";
-    let script = "call get_brief {}\nwrite .tool-versions node 24.1.0\nsay Written.\nhang\n";
+    let script = "call get_brief {}\nwrite .tool-versions node 24.1.0\n\
+                  call save_progress {\"note\": \"Another one\"}\nsay Written.\nhang\n\
+                  == run 3\ncall get_brief {}\nsay Written.\nhang\n";
     let shop = Workshop::with(&json!({ "pinned": true }), looks, script);
     let node = installs_node(&shop.place);
     // So far it pins nothing.
     let task = shop.begin();
     until(|| seen(&shop, &task).len() == 2, || shop.log(&task));
     let nothing = json!({
-        "versions": [], "says": "no", "settings": "no", "writes": "no", "cache": "no",
-        "programs": null,
+        "versions": [], "links": [], "says": "no", "adds": [], "settings": "no", "writes": "no",
+        "cache": "no", "programs": null,
     });
     assert_eq!(seen(&shop, &task), [nothing.clone(), nothing]);
     let said = commands(&shop, &task);
@@ -1002,16 +1022,41 @@ fn what_a_project_pins_is_in_the_room_and_no_other_version() {
     let task = shop.begin();
     until(|| seen(&shop, &task).len() == 2, || shop.log(&task));
     let version = node.join("22.23.4");
-    let there = json!({
-        "versions": ["22.23.4"], "says": "22.23.4", "settings": "", "writes": "no", "cache": "no",
-        "programs": { "readable": [version], "path": [version.join("bin")], "variables": [] },
-    });
+    let there = |run: i64| {
+        let phase = text(&phase(&shop.host.task(&task), "Implement")["id"]).to_owned();
+        let links = shop.place.data().join(format!("programs/{phase}-{run}"));
+        json!({
+            "versions": ["22.23.4"], "links": ["node", "npm", "npx"], "says": "22.23.4", "adds": ["no"],
+            "settings": "", "writes": "no", "cache": "no",
+            "programs": { "readable": [version, links], "path": [links], "variables": [] },
+        })
+    };
     // Also after the agent pinned another version.
-    assert_eq!(seen(&shop, &task), [there.clone(), there]);
+    assert_eq!(seen(&shop, &task), [there(1), there(1)]);
     let said = commands(&shop, &task);
     assert_eq!(said["run"], json!(["node 22.23.4"]));
     let missing = "go 1.2: the project pins it, but it is not installed here";
     assert_eq!(said["doNotRun"], json!([missing]));
+    shop.stop(&task);
+    shop.ended(&task);
+    shop.until_clean();
+
+    // The next run begins with what the agent saved, and still only the owner's pins count.
+    shop.go_on(&task);
+    until(
+        || seen(&shop, &task)[2..] == [there(2), there(2)],
+        || format!("{:#?}", seen(&shop, &task)),
+    );
+    let said = commands(&shop, &task);
+    assert_eq!(said["run"], json!(["node 22.23.4"]));
+    let changed = "this task changed the pin. The change counts once the owner has taken it into the \
+                   project";
+    let not = [
+        missing.to_owned(),
+        format!("go: {changed}"),
+        format!("node 24.1.0: {changed}"),
+    ];
+    assert_eq!(said["doNotRun"], json!(not));
     shop.stop(&task);
     shop.ended(&task);
     shop.until_clean();
@@ -1056,7 +1101,8 @@ fn an_older_plugin_works_without_what_is_pinned_and_a_newer_one_asks_again() {
     let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
     shop.host.refused(&path, &body);
     let shown = text(&offered["room"]["pinned"]);
-    let agreed = "The versions of programs that a project pins, only to read.";
+    let agreed =
+        "The versions of programs that a project pins, only to read, and the program mise. Of each";
     assert!(shown.starts_with(agreed), "{shown}");
     let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
     shop.host.tap("/api/plugins/workshop/accounts", &confirm);
