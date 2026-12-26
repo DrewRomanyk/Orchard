@@ -1396,6 +1396,8 @@ fn what_codex_does_beside_its_words() {
     assert_eq!(of("h1")["got"], "Only `src/list.ts` uses it.");
     assert_eq!(of("item_0")["plan"][1]["state"], "done");
     assert_eq!(of("item_2")["got"], "12 passed\n");
+    let states = ["item_2", "item_6"].map(|id| of(id)["state"].clone());
+    assert_eq!(states, ["done", "failed"]);
 }
 
 /// What each line of the tool says about the model, as the page is told.
