@@ -5,7 +5,8 @@ test.use({ prepared: true });
 
 test("words that ask for changes go back with the result, and the worker goes on without another tap", async ({ page, orchard }) => {
   await orchard.open("needs-you");
-  await page.getByRole("main").getByRole("link", { name: "Review the result of Implement" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Result:" }).click();
+  await page.getByRole("link", { name: "Open the whole task" }).click();
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await dock(page).getByRole("textbox").fill("Say the hours in words too.");
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
