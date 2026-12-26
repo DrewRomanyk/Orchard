@@ -79,7 +79,8 @@ pub const WORKER: &str = concat!(
      after a summary of your conversation, call get_brief again before you go on. After the \
      brief, call take_messages. Work only in this folder. Save with save_progress. Where your \
      result can be seen or measured, show it to the owner with attach_evidence: pictures, before \
-     and after, or data as a chart. End with finish_phase when the proof is complete, or with request_help when only someone else can \
+     and after, or data as a chart. End with finish_phase when the proof is complete, or with \
+     request_help when only someone else can \
      settle something, and then end your turn. What you did not save or send through these tools \
      is lost."
 );
