@@ -54,7 +54,7 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const accounts = useAccounts().value;
   const artifact = params.get("artifact");
   // Without room beside the task it is a page of its own, at the same address.
-  if (!useBeside(params) && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
+  if (!useRoom() && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (
@@ -64,8 +64,7 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   );
 }
 
-/** Whether there is room for something beside the task. A panel of the frame takes it. */
-const useBeside = (params: URLSearchParams) => useWide("(min-width: 67.5rem)") && !params.has("panel");
+const useRoom = () => useWide("(min-width: 67.5rem)");
 
 const TITLES: Record<Tab, string> = { changes: "Changes", checks: "Checks" };
 
@@ -84,9 +83,11 @@ export const stepsOf = (task: Task, project: Project | undefined, at: At, panel?
 function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
-  const wide = useBeside(params);
   const { at, tab, log, phase } = placeIn(task, project, params);
-  const artifact = params.get("artifact") ?? undefined;
+  // A panel of the frame takes the room beside the task. What stood there comes back when it closes.
+  const panel = params.get("panel") ?? undefined;
+  const wide = useRoom() && !panel;
+  const artifact = panel ? undefined : params.get("artifact") ?? undefined;
   const opener = useRef<HTMLElement | null>(null);
   const dropped = task.stage === "dropped";
 
@@ -97,7 +98,6 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (all.show !== "changes") delete all.of;
     return href(["tasks", task.id], all);
   };
-  const panel = params.get("panel") ?? undefined;
   const place = (to: At | undefined, more: Params = {}) => addressIn(task, to, { panel, ...more });
   const show: TaskView["show"] = (what, more) => {
     if (!tab) opener.current = document.activeElement as HTMLElement | null;
@@ -106,9 +106,10 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (what === "changes" || what === "checks") scrollTo(0, 0);
     else focusOn(what === "log" ? "did" : "design");
   };
+  const toArtifact = (one: string) => address({ artifact: one, panel: undefined });
   const openArtifact = (one: string) => {
     opener.current = document.activeElement as HTMLElement | null;
-    go(address({ artifact: one }), wide ? { replace: artifact !== undefined } : { opened: true });
+    go(toArtifact(one), { ...(wide ? { replace: artifact !== undefined } : { opened: true }), closes: true });
     if (wide) focusOn("beside");
   };
   const close = () => {
@@ -127,11 +128,11 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     task, project, projectUnread, accounts, show,
     open: (next) => { go(place(next && { phase: next.id })); focusOn("title"); },
   };
-  const artifacts: Opens = { chosen: artifact, open: openArtifact, to: (one) => address({ artifact: one }) };
+  const artifacts: Opens = { chosen: artifact, open: openArtifact, to: toArtifact };
   const key = keyOf(at);
   const above = typeof at !== "string" || at === "ok";
   return (
-    <div className={`grid min-h-[calc(100dvh-var(--bar))] bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
           <TaskBar task={task} view={view} phase={phase} />

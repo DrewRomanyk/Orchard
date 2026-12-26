@@ -271,7 +271,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
   const starts = !written || !atWork;
   const text = written?.text.trim() ?? "";
   // Until there is something to send, nobody decides about anything, so nothing can change under them.
-  const idle = !text && (thread !== undefined || !(starts && waiting(talk).length > 0));
+  const idle = !text && (calm || thread !== undefined || !(starts && waiting(talk).length > 0));
   const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
   const shown = useShown(account && (written || !atWork) ? {
     payer: payer.facts, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number }, thread: thread && { newest: written?.told?.thread?.newest ?? thread.newest },

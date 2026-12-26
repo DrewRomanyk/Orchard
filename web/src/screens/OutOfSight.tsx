@@ -20,9 +20,6 @@ export function AtNow({ task, state, about }: { task: TaskSummary; state: State;
   );
 }
 
-/** The same behind the word for one phase. */
-export const PhaseUnseen = ({ phase: { unseen } }: { phase: TaskSummary["phases"][number] }) => unseen && <CannotSee since={unseen.since} />;
-
 /** What the owner can do about it, on the card of the worker. */
 export function Unseen({ phase, task }: { phase: Phase; task: Task }) {
   const unseen = task.phases.find(({ id }) => id === phase.id)?.unseen;

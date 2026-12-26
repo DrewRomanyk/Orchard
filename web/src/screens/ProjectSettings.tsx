@@ -61,7 +61,6 @@ function Form({ project }: { project: Project }) {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
         <Title name={`Settings of ${project.name}`} className="font-sans text-xl font-bold tracking-normal">Settings of <Inert text={project.name} /></Title>
         <p className="text-sm"><a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></p>
       </div>
