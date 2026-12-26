@@ -17,6 +17,13 @@
     "repo": "/code/orchard"
   },
   {
+    "agent": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "base": "main",
     "checks": [
       {
@@ -42,7 +49,6 @@
       "accountId": "codex",
       "had": 9,
       "isEnding": false,
-      "needsReview": false,
       "startsItself": true,
       "status": "idle",
       "waiting": [
@@ -102,6 +108,13 @@
     }
   },
   {
+    "agent": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "base": "main",
     "checks": [
       {
@@ -132,7 +145,6 @@
       "detail": "It is busy.",
       "had": 9,
       "isEnding": false,
-      "needsReview": false,
       "run": {
         "accountId": "codex",
         "asks": {
@@ -141,6 +153,7 @@
         },
         "generation": 2,
         "lastSign": "2026-12-21T22:20:00Z",
+        "ownLogins": true,
         "publication": 3,
         "revision": 1,
         "startedAt": "2026-12-21T22:20:00Z"
@@ -204,6 +217,13 @@
     }
   },
   {
+    "agent": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "base": "main",
     "checks": [
       {
@@ -229,7 +249,6 @@
       "accountId": "codex",
       "had": 9,
       "isEnding": false,
-      "needsReview": true,
       "startsItself": true,
       "status": "stopped",
       "waiting": [

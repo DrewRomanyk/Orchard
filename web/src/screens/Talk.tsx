@@ -6,7 +6,7 @@ import type { Account, LeadMessage, Paused, Run, ThreadMessage, WriteInThread, W
 import { Button } from "../components/button.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
-import { Act, More, When } from "../ui/parts.tsx";
+import { Act, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useDraft, useHost, VoiceContext, type Change } from "../ui/use.ts";

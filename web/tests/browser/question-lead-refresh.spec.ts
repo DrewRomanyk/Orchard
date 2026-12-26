@@ -67,6 +67,22 @@ test("readiness keeps the receipt and still requires a separate Lead request", a
   });
 });
 
+test("a Lead is not asked while Orchard still cleans up after its last run", async ({ page, orchard }) => {
+  const lead = orchard.mock.project("prj-pack").lead!;
+  const at = "2026-12-21T09:00:00Z";
+  Object.assign(lead, {
+    status: "stopped", isEnding: true,
+    run: { generation: 3, accountId: lead.accountId, ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
+  });
+  await orchard.open("tasks/t-council");
+  const ask = page.getByRole("article", { name: question }).getByRole("button", { name: "Ask the Lead" });
+  await expect(ask).toHaveAttribute("aria-disabled", "true");
+  await expect(ask).toHaveAccessibleDescription(/^Orchard still cleans up after the last run\./);
+  lead.isEnding = false;
+  orchard.mock.changed([], ["prj-pack"]);
+  await expect(ask).toHaveAttribute("aria-disabled", "false");
+});
+
 test("the owner can ask the tool again where they write to the Lead, and goes on with what they wrote", async ({ page, orchard }) => {
   const { mock } = orchard;
   pending(orchard);

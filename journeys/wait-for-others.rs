@@ -915,6 +915,36 @@ async fn data_from_before_gets_the_new_rule_about_reading_again() -> Result<()> 
     Ok(())
 }
 
+/// What the owner approved with number 46 is still once for each phase, also the one that ran before.
+#[tokio::test]
+async fn data_of_number_46_keeps_what_was_approved() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("A").await?;
+    done(desk.by_itself(&task, &[0, 1]).await?);
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    let before = "DROP TRIGGER projects_agent; ALTER TABLE projects DROP COLUMN agent_account;
+        ALTER TABLE projects DROP COLUMN agent_model; ALTER TABLE projects DROP COLUMN agent_effort;
+        ALTER TABLE beforehand DROP COLUMN answers; ALTER TABLE runs DROP COLUMN signed_in;
+        ALTER TABLE beforehand_phases DROP COLUMN follows; PRAGMA user_version = 46;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let build = desk.phases(&task).await?.remove(0).0;
+    let run = Worker {
+        space: "home".into(),
+        phase: build,
+        generation: 1,
+    };
+    desk.store.fence(&run).await?;
+    desk.store.confirm_stopped(&run).await?;
+    assert!(desk.store.to_start("home").await?.is_empty(), "it ran once");
+    done(desk.start(&task, 0).await?);
+    desk.accept(&task, 0).await?;
+    let next = desk.phases(&task).await?.remove(1).0;
+    let left = desk.store.to_start("home").await?;
+    assert_eq!(left.iter().map(|one| &one.phase).collect::<Vec<_>>(), [&next]);
+    Ok(())
+}
+
 /// Every version before this one ignores the number, so it only helps from now on.
 #[tokio::test]
 async fn data_of_a_newer_orchard_is_left_alone() -> Result<()> {
