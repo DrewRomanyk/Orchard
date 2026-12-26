@@ -20,10 +20,10 @@ const OF_TASK: Record<string, string> = { changes: "Changes", checks: "Checks" }
 
 type Known = Pick<Work, "projects" | "tasks" | "threads" | "initiatives">;
 
-/** Whether something above this page is still loading, so that nobody can name it yet. */
-export function wayComes([first, id]: string[], { projects, tasks, threads, initiatives }: Known): boolean {
+/** Whether something above this page is still loading, so that nobody can name it yet. A task says itself what it is, so only its changes and checks have a way above them. */
+export function wayComes([first, id]: string[], { projects, tasks, threads, initiatives }: Known, show?: string | null): boolean {
   if (id === undefined || id === "new") return false;
-  if (first === "tasks") return !tasks || !projects;
+  if (first === "tasks") return Object.hasOwn(OF_TASK, show ?? "") && (!tasks || !projects);
   if (first === "initiatives") return (!initiatives.value && !initiatives.refusal) || !projects;
   return (first === "projects" && !projects) || (first === "threads" && !threads);
 }

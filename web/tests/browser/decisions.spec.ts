@@ -793,8 +793,9 @@ test.describe("while the accounts load", () => {
   test.use({ serviceWorkers: "block" });
   /** The page is connected before it asks for them. Else it says first that Orchard does not answer. */
   const connected = async (page: Page, orchard: Orchard) => {
-    await orchard.open("projects/prj-orchard/settings");
-    await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+    // This page asks for none.
+    await orchard.open("settings/appearance");
+    await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
   };
 
   test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {

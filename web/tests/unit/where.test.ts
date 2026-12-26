@@ -24,7 +24,9 @@ test("the bar on top names the way to each page, and only somebody's own words a
 
 test("a way that is still loading is awaited, and one that nobody will name is not", () => {
   const none = { initiatives: {} } as never;
-  for (const path of ["tasks/t", "initiatives/i", "projects/p", "projects/p/write", "threads/h"]) {
+  assert.deepEqual([undefined, "log", "changes", "checks"].map((show) => wayComes(["tasks", "t"], none, show)), [false, false, true, true]);
+  assert.equal(wayComes(["tasks", "t"], work, "changes"), false);
+  for (const path of ["initiatives/i", "projects/p", "projects/p/write", "threads/h"]) {
     assert.equal(wayComes(path.split("/"), none), true, path);
     assert.equal(wayComes(path.split("/"), work), false, path);
   }

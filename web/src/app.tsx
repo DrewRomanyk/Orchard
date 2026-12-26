@@ -52,7 +52,8 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
-  const steps = whereIs(path, work, query.get("show") ?? query.get("beside"));
+  const show = query.get("show") ?? query.get("beside");
+  const steps = whereIs(path, work, show);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
@@ -84,7 +85,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
           : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
-          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work)} />}
+          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work, show)} />}
           <Offline />
           <Old />
           <Demo />
