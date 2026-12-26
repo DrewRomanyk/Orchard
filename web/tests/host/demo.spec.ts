@@ -40,7 +40,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   });
   const go = await open(page, start);
   await go("needs-you");
-  await expect(heading(page)).toHaveText("5 things need you", { timeout: 1000 });
+  await expect(heading(page)).toHaveText("8 things need you", { timeout: 1000 });
   const main = page.getByRole("main");
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("row");
   const first = await rows.allTextContents();
@@ -50,7 +50,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   await expect(main.getByRole("listitem").filter({ hasText: "Sell day passes to guests" })).toContainText("Accepted");
   await expect(main.getByRole("listitem").filter({ hasText: "Show the day pass as a code for the door" })).toContainText("Waiting");
   await go("needs-you");
-  await expect(heading(page)).toHaveText("5 things need you");
+  await expect(heading(page)).toHaveText("8 things need you");
   await expect(rows).toHaveText(first);
   expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
 
@@ -68,7 +68,7 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   await tap(page, "Send and start the Lead");
   await expect(main.getByText("Two things are open that no task is about")).toBeVisible();
   await go("needs-you");
-  await expect(heading(page)).toHaveText("6 things need you");
+  await expect(heading(page)).toHaveText("9 things need you");
   await main.getByRole("link", { name: /^Accept the Lead’s list of 2 new tasks/ }).click();
   await tap(page, "Accept all 2 tasks");
   await expect(main.getByRole("link", { name: "Tell the desk who did not come" })).toBeVisible();
@@ -88,7 +88,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 
-/** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. */
+/** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. What was approved beforehand then starts by itself. */
 async function lookNow(page: Page, waiting: string) {
   // One that the reload cuts off never gets its answer, and Playwright does not know all its headers.
   const [answer] = await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/tasks") && one.ok()), page.reload()]);
@@ -99,9 +99,8 @@ async function lookNow(page: Page, waiting: string) {
   await expect(async () => {
     const { design, plan, phases: [first] } = await read(`/${id}`);
     const data = { requestId: crypto.randomUUID(), accountId: "claude", signedIn: "claude", publication: design.publication.number, plan: plan.version, generation: 1, baseCommit: "0".repeat(40), earlier: [], waiting: [] };
-    const tried = await page.request.post(new URL(`/api/phases/${first.id}/start`, asked.url()).href, { headers, data });
-    expect(await tried.json()).toMatchObject({ message: expect.stringContaining("has had a worker") });
-    expect((await read(`/${id}`)).phases[0].status).toBe("ready");
+    if (first.status === "waits") expect((await page.request.post(new URL(`/api/phases/${first.id}/start`, asked.url()).href, { headers, data })).ok()).toBe(false);
+    expect((await read(`/${id}`)).phases[0].status).toMatch(/^(working|result)$/);
   }).toPass({ timeout: 30_000, intervals: [1000] });
 }
 
@@ -123,16 +122,15 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   if (await look.isVisible()) await look.click();
   await merge.click();
   await expect(panel.getByText("Merged into main", { exact: true })).toBeVisible();
-  await go("needs-you");
-  await lookNow(page, "Round to what a scale shows");
-  const next = main.getByRole("link", { name: "Start Implement" });
-  await expect(next).toBeVisible();
-  await next.click();
-  await page.getByRole("region", { name: "Start Implement" }).getByRole("radio", { name: /^Stand-in/ }).check();
-  await tap(page, "Start with Stand-in");
+  await go("projects");
+  await lookNow(page, "Show the day pass as a code for the door");
+  await task(page, "ridgeline-web", "Show the day pass as a code for the door");
   await tap(page, "Try it");
   const [tried] = await Promise.all([page.waitForEvent("popup"), main.getByRole("link", { name: "Open the page in a new tab" }).click()]);
-  await expect(tried.getByText("water: 233 g")).toBeVisible();
+  // This one is of what was merged, and the code is of the work that waited for it.
+  await tried.getByLabel("Name").fill("Noor");
+  await tried.getByRole("button", { name: "Buy for" }).click();
+  await expect(tried.getByText(/^Pass 1 for Noor is good for all three gyms on .*Door code: \w{3}-\w{3}$/)).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
 });

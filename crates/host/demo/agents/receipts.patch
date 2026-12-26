@@ -4,7 +4,7 @@ index 0000000..73d8438
 --- /dev/null
 +++ b/src/receipts.js
 @@ -0,0 +1,7 @@
-+const euros = (cents) => `${(cents / 100).toFixed(2)} €`;
++const euros = (cents) => `€${(cents / 100).toFixed(2)}`;
 +
 +/** The text of the mail. It names where the money goes, because that is what people ask at the desk. */
 +export function receipt({ number, name, cents, why, to, days = 5 }) {
@@ -26,7 +26,7 @@ index 0000000..10aba30
 +test("the mail says how much, for what and when it arrives", () => {
 +  const { subject, text } = receipt({ ...REFUND, to: "card" });
 +  assert.equal(subject, "Your refund R-2027-000412");
-+  assert.match(text, /24\.00 € back for Lead climbing\. It is on your card within 5 working days\./);
++  assert.match(text, /€24\.00 back for Lead climbing\. It is on your card within 5 working days\./);
 +});
 +
 +test("credit is there at once", () => {
