@@ -96,11 +96,15 @@ test("a page that arrives leaves the open sidebar its focus", async ({ page, orc
   await page.waitForTimeout(100);
   await expect(link).toBeFocused();
   // The search that is opened from there closes on the page that came meanwhile.
-  await page.getByRole("dialog").evaluate((drawer: HTMLElement) => { drawer.style.transitionDuration = "500ms"; });
+  await page.getByRole("dialog").evaluate((drawer: HTMLElement) => { drawer.style.transitionDuration = "800ms"; });
   await nav.getByRole("button", { name: "Search", exact: true }).click();
   await expect(field(page)).toBeFocused();
   // The sidebar goes away while the search still closes, and leaves it to the search where the focus goes.
-  await page.getByRole("dialog", { name: "Search" }).evaluate((popup: HTMLElement) => { popup.style.transitionDuration = "900ms"; });
+  await page.getByRole("dialog", { name: "Search" }).evaluate(async (popup: HTMLElement) => {
+    // One that is still opening would close faster than this says.
+    await Promise.all(popup.getAnimations().map((one) => one.finished));
+    popup.style.transitionDuration = "1600ms";
+  });
   await closeSearch(page);
   await expect(title(page)).toBeFocused();
 });
