@@ -1137,7 +1137,7 @@ fn own_tap_held(what: &str, point: &str, opener: &str) {
         desk.is_there_once(&orchard, &task);
         return;
     }
-    let half = ended(&orchard, &task, 1 + before as i64);
+    let half = ended(&orchard, &task, if before == 0 { 1 } else { 2 });
     let why = text(&half["problem"]);
     let about = format!("{what}, {point}, {opener}: {why}");
     assert_eq!(half["state"], "half", "{about}");
