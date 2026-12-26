@@ -239,6 +239,7 @@ impl Orchard {
             end.entry = entry.as_deref();
             end.made = made.as_ref().map(|made| MadeArtifact {
                 theirs: &made.id,
+                place: made.place.as_deref(),
                 title: &made.title,
                 link: made.link.as_deref(),
             });

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Becomes, FinishPullRequest, KindAction, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
+import type { Becomes, DeclineWish, FinishPullRequest, KindAction, LeavePullRequest, LeftBranch, LetRuleCount, Project, PullRequest, PutWishAway, SaidNo, Sends, SendPullRequest, SentPullRequest, Task, Wish, WishBy, WishToSend } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { seen } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { Act, Facts, Field, OldWords, When } from "../ui/parts.tsx";
+import { Act, Facts, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { heard } from "../ui/points.ts";
 import { same, useShown, type Shown } from "../ui/shown.ts";
@@ -42,9 +42,13 @@ export function PullRequestPart({ task, project, chosen, open: openOne, to, ...o
         <Sent task={task} project={project} sent={sent} result={result} may={may} {...open} />
         {sent.notLinked && <p className="text-muted-foreground">Orchard does not follow it under this task yet. It looks for it again by itself.</p>}
         <Rows of={task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId)} chosen={chosen} open={openOne} to={to} />
+        {task.wish && open.looking === undefined && <Asked task={task} wish={task.wish} />}
+        {task.saidNo && open.looking === undefined && <No task={task} no={task.saidNo} />}
       </Card>
     );
   }
+  const asked = <>{task.wish && <Asked task={task} wish={task.wish} />}{task.saidNo && <No task={task} no={task.saidNo} />}</>;
+  if (!may && (task.wish || task.saidNo)) return <Card>{asked}</Card>;
   if (!may || !project) return null;
   if (!project.upstream) {
     return <p id={HEAD} tabIndex={-1} className="text-muted-foreground">To open a pull request for this task from here, name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>.</p>;
@@ -52,10 +56,97 @@ export function PullRequestPart({ task, project, chosen, open: openOne, to, ...o
   if (open.looking) return <Card><Proposal task={task} project={project} look={open.look} /></Card>;
   return (
     <Card>
+      {asked}
       <p>{without ? <>This task is accepted<Inert text={without} />.</> : "Everything of this task is accepted."} Orchard can send it to <Name of={project.upstream.repository} /> as one commit on a branch of its own.</p>
       <Button className="justify-self-start" onClick={() => { open.look("1"); focusOn(HEAD); }}>Open a pull request…</Button>
       <p className="text-sm text-muted-foreground">First you see all that would be sent. None of it leaves this computer before you send it.</p>
     </Card>
+  );
+}
+
+const WHO: Record<Exclude<WishBy, "rule">, string> = { agent: "The agent that worked on this", lead: "The Lead" };
+
+/** What somebody else wants to open. It only says so. What would leave is in the form, where the owner reads all of it. */
+function Asked({ task, wish: { id, by, state, why, problem, allowed, at } }: { task: Task; wish: Wish }) {
+  const change = useChange();
+  const shown = useShown({ id }, { id: "what is out of date" });
+  const old = state === "old";
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-b border-border pb-3" role="group" aria-label="Asked for">
+      <p>
+        <b>{by === "rule" ? "By your rule, Orchard would open a pull request for this." : `${WHO[by]} ${old ? "asked" : "asks"} for a pull request.`}</b> <span className="text-sm text-muted-foreground"><When at={at} /></span>
+      </p>
+      {why && <p>The reason given: <Quote text={why} /></p>}
+      {problem && <p className="note"><b>{old ? "It is out of date, so nobody can send it." : "It waits for you, although your rule covers it."}</b> <Inert text={problem} /></p>}
+      {!old && !problem && (
+        <p className="text-muted-foreground">
+          {allowed ? "You allowed this for the project. Orchard opens it as soon as you accepted everything, unless something speaks against it."
+            : state === "waits" ? "Nothing leaves this computer. You decide once everything of the task is accepted."
+            : "Nothing has left this computer. What it proposes is in the form below, before you send it."}
+        </p>
+      )}
+      {old ? (
+        <Act change={change} shown={shown} onAct={(was) => void change.send<Task, PutWishAway>(paths.task(task.id) + "/wish/put-away", { wish: was.id }, {
+          say: "It is put away", shows: paths.read.task(task.id), focus: HEAD,
+        })}>Put it away</Act>
+      ) : (
+        <>
+          <Decline task={task} wish={id} />
+          <p className="text-sm text-muted-foreground">{HOLDS}</p>
+        </>
+      )}
+      {old && <p className="text-sm text-muted-foreground">That only takes it off this page.</p>}
+    </div>
+  );
+}
+
+const HOLDS = "A no holds for this task: no rule of yours opens a pull request for it, whatever comes later, until you send one yourself or let the rule count here again. An agent can ask again once you accepted something new, and that waits for your tap.";
+
+/** The same no for what waits and for what a rule is just sending. */
+function Decline({ task, wish }: { task: Task; wish: string }) {
+  const change = useChange();
+  const shown = useShown({ wish }, { wish: "what was asked for" });
+  return <Act change={change} shown={shown} onAct={(was) => void change.send<Task, DeclineWish>(paths.task(task.id) + "/wish/decline", { wish: was.wish }, {
+    say: "No rule opens it", shows: paths.read.task(task.id), focus: HEAD,
+  })}>No, do not open it</Act>;
+}
+
+/** What the no of the owner still does, and how it ends. */
+function No({ task, no: { id, at, rule, says } }: { task: Task; no: SaidNo }) {
+  const change = useChange();
+  const shown = useShown({ id, rule }, { id: "what you said no to", rule: "your rule" });
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-b border-border pb-3" role="group" aria-label="Your no">
+      <p><b>You said no to a pull request for this task.</b> <span className="text-sm text-muted-foreground"><When at={at} /></span></p>
+      <p className="text-muted-foreground">{HOLDS}</p>
+      {rule !== undefined && says && (
+        <>
+          <p>The rule of the project: <Inert text={says} /></p>
+          <Act change={change} shown={shown} onAct={(was) => void change.send<Task, LetRuleCount>(paths.task(task.id) + "/wish/let-rule-count", { no: was.id, rule: was.rule ?? 0 }, {
+            say: "The rule counts here again", shows: paths.read.task(task.id), focus: HEAD,
+          })}>Let the rule count here again</Act>
+          <p className="text-sm text-muted-foreground">Then it is for what you accept or somebody asks for from then on. What is accepted already still waits for your tap.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Whose words stand in the form, so that nobody takes them for Orchard’s. */
+function Theirs({ wish: { by, gave, why, problem }, own, busy }: { wish: WishToSend; own: () => void; busy: boolean }) {
+  const words = ["title", "text"].filter((name) => gave.includes(name)).map((name) => `the ${name}`);
+  if (by === "rule") return problem ? <p className="note"><b>Your rule covers this, and it waits for you:</b> <Inert text={problem} /></p> : null;
+  return (
+    <div className="note grid justify-items-start gap-2">
+      <p>
+        <b>{WHO[by]} asked for this.</b>{" "}
+        {words.length > 0 ? <>What stands here as {list(words)} is its own. Read it before you send it.</> : "The words below are not its own."}
+        {gave.includes("draft") && " It also chose whether this is a draft."}
+      </p>
+      {why && <p>The reason given: <Quote text={why} /></p>}
+      {problem && <p><b>Your rule covers this, and it waits for you:</b> <Inert text={problem} /></p>}
+      {gave.length > 0 && <Button variant="outline" aria-disabled={busy} onClick={() => { if (!busy) own(); }}>Take Orchard’s proposal instead</Button>}
+    </div>
   );
 }
 
@@ -136,10 +227,10 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   // Up here, so that what the owner read is still known after a refusal in between.
   const shown = useShown<Read>(value && factsOf(value), {
     sends: sendsChanged, instead: "how far the earlier one came", changes: "the files", leaves: "the branches that stay there",
-    title: "the title that Orchard proposes", text: "the text that Orchard proposes", programsUnsure: "whether GitHub takes such files from you", mergedUnsure: "whether what was merged before is still there",
+    title: "the title that is proposed", text: "the text that is proposed", wish: "what somebody asked for", programsUnsure: "whether GitHub takes such files from you", mergedUnsure: "whether what was merged before is still there",
   });
   const leave = () => { look(undefined); focusOn(HEAD); };
-  if (value) return <Proposed task={task} of={value} shown={shown} again={sent?.resultId === value.sends.resultId && !sent.onto} leave={leave} />;
+  if (value) return <Proposed task={task} of={value} shown={shown} again={sent?.resultId === value.sends.resultId && !sent.onto && sent.allowedBy === undefined} leave={leave} />;
   if (!refusal) return <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub what is there. Nothing is sent.</p>;
   return (
     <>
@@ -153,8 +244,8 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   );
 }
 
-type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; programsUnsure: boolean; mergedUnsure: boolean };
-const factsOf = ({ sends, instead, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
+type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; wish: string | undefined; programsUnsure: boolean; mergedUnsure: boolean };
+const factsOf = ({ sends, instead, wish, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, wish: wish?.id, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
 
 /** Where one reads it, if that is at the host that Orchard sent it to. */
 const addressOf = (sent: SentPullRequest | undefined) => (sent?.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined);
@@ -176,7 +267,7 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
 }
 
 function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullRequest; shown: Shown<Read>; again: boolean; leave: () => void }) {
-  const { sends, changes, leaves, instead } = of;
+  const { sends, changes, leaves, instead, wish } = of;
   const { onto, becomes } = sends;
   const key = `send ${task.id}`;
   const [kept, keep] = useDraft<Written>(key);
@@ -195,7 +286,14 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
   const without = withoutOf(task.phaseDetails);
   const says = text.includes("**Not done:**");
   const own = of.create?.from["starts.text"];
-  const whose = again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.`
+  const theirs = (name: "title" | "text") => wish?.gave.includes(name) && word(name) === of[name];
+  const takeOwn = () => {
+    if (!wish) return;
+    const { ownTitle: title, ownText: text, ownDraft: draft } = wish;
+    write({ title, ...(!onto && { text, draft }) });
+  };
+  const whose = theirs("text") ? "An agent wrote this, and nobody checked it. Orchard took words apart that would do something on GitHub. What you write yourself is sent as it is."
+    : again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.`
     : own ? `It begins with your own words, ${fromWord(own, place)}. It is sent as it is.`
     : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is.";
   return (
@@ -208,8 +306,9 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       ]} />
       {instead && task.pullRequest?.state === "half" && <p className="note">It takes the place of the one that did not get to the end.</p>}
       <Branches all={leaves} now />
+      {wish && <Theirs wish={wish} own={takeOwn} busy={change.busy} />}
       {written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text.replaceAll("\n", " ") }), oldTitle: "" })} />}
-      <Field label={onto ? "First line of the commit" : "Title"} hint={`${onto ? "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit."}${always("title") ?? ""}`}>
+      <Field label={onto ? "First line of the commit" : "Title"} hint={`${theirs("title") ? "An agent wrote this. " : ""}${onto ? theirs("title") ? "Say in it what changed." : "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit."}${always("title") ?? ""}`}>
         {(ids) => <input {...ids} value={title} readOnly={change.busy || always("title") !== undefined} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
       </Field>
       {problem && <p className="note bad"><Inert text={problem} /></p>}
@@ -258,7 +357,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
         {!of.create?.risk && <p className="text-muted-foreground">Mails about it cannot be taken back.</p>}
         <div className="btns">
           <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem ? "Change the title first." : seen(title) !== title && "Take the signs that one cannot see out of the title first."} late="Still asking GitHub…" onAct={(was) =>
-            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(draft && { draft }) }, {
+            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), ...(was.wish !== undefined && { wish: was.wish }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(draft && { draft }) }, {
               say: "Orchard is sending it", shows: paths.read.task(task.id), sent: key, next: leave,
             })}><span>Send it to <Inert text={sends.repository} /></span></Act>
           <Button variant="outline" onClick={leave}>Not now</Button>
@@ -347,8 +446,15 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
         [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
         ["Branch", <><Name of={sent.branch} /> for <Name of={sent.base} /></>],
         ["Commit", <code>{short(sent.commit)}</code>],
-        ["You sent it", <><When at={sent.sentAt} />{sent.draft && ", as a draft"}</>],
+        [sent.allowedBy ? "Sent" : "You sent it", <><When at={sent.sentAt} />{sent.draft && ", as a draft"}</>],
       ]} />
+      {sent.allowedBy && <p className="text-muted-foreground"><b>Orchard sent it without your tap.</b> You allowed that for this project: <Inert text={sent.allowedBy} /></p>}
+      {sent.wish && (
+        <div className="grid justify-items-start gap-2">
+          <Decline task={task} wish={sent.wish} />
+          <p className="text-sm text-muted-foreground">You can still stop it before it is open. Its branch can be at GitHub already, and stays there. {HOLDS}</p>
+        </div>
+      )}
       <Branches all={sent.left} now={false} />
       {next && project && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
@@ -410,7 +516,7 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
   };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
-      {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text you agreed to.</p>}
+      {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text {sent.allowedBy ? "that it began with" : "you agreed to"}.</p>}
       {own && becomes && <Counts of={becomes} follows="Orchard follows it under this task once it is there." />}
       <div className="btns">
         {own && <Act look="go" change={change} shown={shown} late="Still asking GitHub…" onAct={(was) =>

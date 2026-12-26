@@ -231,6 +231,7 @@ const forOrchard = (pull) => ({
 
 /** What `gh api` answers to Orchard itself. */
 export function rest(method, path, query, body) {
+  if (path === "user") return { login: "you", id: people.you };
   if (path === `repos/${CRUMB}`) return { full_name: CRUMB, private: true, visibility: "private", archived: false, permissions: { push: true } };
   const [, number, commits] = path.match(new RegExp(`^repos/${CRUMB}/pulls(?:/(\\d+)(/commits)?)?$`)) ?? [];
   const isPlace = path.startsWith(`repos/${CRUMB}/pulls`);

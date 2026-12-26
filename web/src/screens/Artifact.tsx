@@ -19,6 +19,7 @@ import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { Note, takesNotes } from "./Note.tsx";
+import { beginForm } from "./NewTask.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
@@ -109,10 +110,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const unsure = actions.filter(isOpen);
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
   const beginTask = () => {
-    const key = `new-task ${task.projectId}`;
-    // What the owner began to write there stays.
-    if (host.draft(key) === undefined) host.setDraft(key, { title: "", outcome: `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n` });
-    go(href(["projects", task.projectId, "new"]));
+    beginForm(host, task.projectId, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
+    go(href(["projects", task.projectId, "write"]));
   };
   const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId);
   // What a rule still waits for stays in sight, also while it cannot work.
@@ -309,13 +308,14 @@ export function ActsThen({ of }: { of: WillAct[] }) {
 
 export const actsChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what your rules do by themselves" : undefined);
 
-/** An agent linked it, or Orchard did for one that the owner opened. Until the owner says yes, no rule counts for it. */
+/** An agent linked it, or Orchard did for one that the owner opened or that an action made. Until the owner says yes, no rule counts for it. */
 function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact }) {
+  const from = link.madeBy;
   const change = useChange();
   const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged });
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
-      <p><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />. Your rules do not count for it before you say that it belongs here.</p>
+      <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { artifact: from.artifactId })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
       <ActsThen of={link.byItself ?? []} />
       <Act change={change} shown={shown} onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>

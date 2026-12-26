@@ -18,9 +18,16 @@ export const ChevronDown = (props: Props) => <Icon {...props}><path d="m4 6 4 4 
 export const ChevronRight = (props: Props) => <Icon {...props}><path d="m6 4 4 4-4 4" /></Icon>;
 export const Close = (props: Props) => <Icon {...props}><path d="m4 4 8 8M12 4l-8 8" /></Icon>;
 export const Menu = (props: Props) => <Icon {...props}><path d="M3 4.5h10M3 8h10M3 11.5h10" /></Icon>;
+export const MoreHorizontal = (props: Props) => <Icon {...props}><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none" /></Icon>;
 export const Plus = (props: Props) => <Icon {...props}><path d="M8 3.5v9M3.5 8h9" /></Icon>;
 export const Search = (props: Props) => <Icon {...props}><circle cx="7" cy="7" r="4.2" /><path d="m10.2 10.2 3.3 3.3" /></Icon>;
 export const SidePanel = (props: Props) => <Icon {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M9.8 3v10" /></Icon>;
+export const Sidebar = (props: Props) => <Icon {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M6.2 3v10" /></Icon>;
+export const Home = (props: Props) => <Icon {...props}><path d="M2.8 7.6 8 3l5.2 4.6M4.3 6.6v6.2h7.4V6.6" /></Icon>;
+export const List = (props: Props) => <Icon {...props}><path d="M6 4.5h7M6 8h7M6 11.5h7M3 4.5h.1M3 8h.1M3 11.5h.1" /></Icon>;
+export const Folder = (props: Props) => <Icon {...props}><path d="M2.5 12.5v-9h3.7l1.5 1.8h5.8v7.2z" /></Icon>;
+export const Talk = (props: Props) => <Icon {...props}><path d="M3 3.5h10v7H7.5l-3 2.6v-2.6H3z" /></Icon>;
+export const Gear = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="1.9" /><path d="M8 2.2v1.7M8 12.1v1.7M2.2 8h1.7M12.1 8h1.7M3.9 3.9l1.2 1.2M10.9 10.9l1.2 1.2M12.1 3.9l-1.2 1.2M5.1 10.9l-1.2 1.2" /><circle cx="8" cy="8" r="4.1" /></Icon>;
 export const PullRequest = (props: Props) => <Icon {...props}><circle cx="4.5" cy="4" r="1.7" /><circle cx="4.5" cy="12" r="1.7" /><circle cx="11.5" cy="12" r="1.7" /><path d="M4.5 5.7v4.6M11.5 10.3V6.5a2 2 0 0 0-2-2H7.7M9.2 2.8 7.5 4.5l1.7 1.7" /></Icon>;
 export const Switch = (props: Props) => <Icon {...props}><rect x="1.8" y="4.5" width="12.4" height="7" rx="3.5" /><circle cx="10.7" cy="8" r="1.5" fill="currentColor" /></Icon>;
 export const Ticket = (props: Props) => <Icon {...props}><path d="M2.5 4.5h11v2.2a1.4 1.4 0 0 0 0 2.6v2.2h-11V9.3a1.4 1.4 0 0 0 0-2.6zM9.5 6.5v3" /></Icon>;

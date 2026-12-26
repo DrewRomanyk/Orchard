@@ -3,18 +3,22 @@ import { expect, sidebar, test } from "./orchard.ts";
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 type Address = [address: string, heading: string, place: string | undefined];
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a page got a panel": [
+    ["#/projects/prj-orchard/write", "Write a task", undefined],
+    ["#/projects/prj-orchard/proposal?message=3", "No new tasks from the Lead", "Orchard"],
+  ],
   "from when artifacts came": [
     ["#/kinds", "Kinds of artifacts", "Settings"],
   ],
   "from when a thread could become a task": [
     ["#/threads/h2/task", "Turn into a task", "Why do people leave the first run?"],
     ["#/threads/h2/task?project=prj-orchard", "Turn into a task", "Why do people leave the first run?"],
-    ["#/projects/new?thread=h2", "Add a project", "New project"],
+    ["#/projects/new?thread=h2", "Add a project", undefined],
     ["#/projects/prj-orchard/new?thread=h2", "Write a task", undefined],
   ],
   "from when threads came": [
-    ["#/threads", "Threads", "All threads"],
-    ["#/threads/new", "New thread", "New thread"],
+    ["#/threads", "Threads", "Threads"],
+    ["#/threads/new", "New thread", "Threads"],
     ["#/threads/h2", "Why do people leave the first run?", "Why do people leave the first run?"],
   ],
   "from when a pull request of others could be reviewed": [
@@ -23,6 +27,10 @@ const ADDRESSES: Record<string, Address[]> = {
   ],
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
+    ["#/settings/appearance", "Appearance", "Settings"],
+    ["#/settings/notifications", "Notifications", "Settings"],
+    ["#/settings/connected-tools", "Connected tools", "Settings"],
+    ["#/settings/projects", "Projects", "Settings"],
     ["#/work", "All work", "All work"],
     ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
   ],
@@ -58,8 +66,8 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/inbox", "8 things need you", "Needs you"],
     ["#projects", "Projects", "Settings"],
     ["#/projects/", "Projects", "Settings"],
-    ["#/projects/new", "Add a project", "New project"],
-    ["#/projects/prj-orchard/new", "Write a task", undefined],
+    ["#/projects/new", "Add a project", undefined],
+    ["#/projects/prj-orchard/new", "New task", undefined],
     ["#/tasks/t-late?phase=t-late-build&show=changes", "Refuse late saves from a stopped worker", "Refuse late saves"],
     ["#/accounts", "Accounts", "Settings"],
     ["#/packs", "Packs and bundles", "Settings"],
@@ -96,7 +104,9 @@ test("back and forward go through a project, a task and what needs you", async (
   };
   await (await sidebar(page)).getByRole("link", { name: "Settings" }).click();
   await step("#/settings", "Settings");
-  await page.getByRole("link", { name: "Projects" }).click();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Projects" }).click();
+  await step("#/settings/projects", "Projects");
+  await page.getByRole("link", { name: "All projects" }).click();
   await step("#/projects", "Projects");
   await page.getByRole("main").getByRole("link", { name: "Orchard", exact: true }).click();
   await step("#/projects/prj-orchard", "Orchard");
@@ -182,10 +192,11 @@ test("opening another phase leaves the page where it is", async ({ page, orchard
   const build = page.getByRole("button", { name: /^Build/ });
   await expect(build).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-  await page.evaluate(() => scrollTo(0, 100));
+  // Further down, the test's own click would scroll it clear of the bar on top.
+  await page.evaluate(() => scrollTo(0, 60));
   await build.click();
   await expect(build).toHaveAttribute("aria-expanded", "true");
-  expect(await page.evaluate(() => scrollY)).toBe(100);
+  expect(await page.evaluate(() => scrollY)).toBe(60);
 });
 
 test("a query before the # changes nothing", async ({ page, orchard }) => {

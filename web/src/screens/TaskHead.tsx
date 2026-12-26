@@ -1,10 +1,9 @@
 import * as paths from "../api/paths.ts";
-import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
-import { Glyph } from "../frame/Glyph.tsx";
-import { isQuiet, needing, phaseColor, statesOf } from "../frame/state.ts";
+import type { Account, Phase, Run, Task } from "../api/types.ts";
+import { Sign } from "../frame/Glyph.tsx";
+import { needing, phaseColor, phaseWordColor, statesOf } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, isStopping, phaseWord } from "../ui/words.ts";
 import { FromThread } from "./HandOver.tsx";
@@ -16,28 +15,19 @@ function useAbout(task: Task) {
   return useRead(paths.read.inbox).value?.items.filter((item) => item.taskId === task.id);
 }
 
-const ABOVE = "inline-flex min-h-8 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch";
-
-/** Where a task belongs, what it is at, who worked on it last, and what it is about. */
-export function Head({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
+/** What a task is at, who worked on it last, and what it is about. */
+export function Head({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
   const about = useAbout(task);
-  const group = useRead(task.initiativeId === undefined ? undefined : paths.read.initiatives).value?.find((one) => one.id === task.initiativeId);
   const state = about && statesOf([task], about).get(task.id);
   // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
   const next = nextOf(task);
   const by = next && !next.run ? undefined : task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
   return (
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 font-sans text-base">
-      <div className="-my-1.5 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
-        <a href={href(["projects", task.projectId])} className={ABOVE}>{project ? <Inert text={project.name} /> : "Project"}</a>
-        {task.initiativeId !== undefined && <><span aria-hidden="true">/</span><a href={href(["initiatives", task.initiativeId])} className={ABOVE}>{group ? <Inert text={group.name} /> : "Initiative"}</a></>}
-      </div>
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
       <p className="flex min-h-5 flex-wrap items-start gap-x-2 leading-5">
         {state && (
-          <span className={`flex gap-1.5 font-semibold ${isQuiet(state) ? "" : "text-needs"}`}>
-            <span className="flex h-5 items-center"><Glyph state={state} /></span><span><AtNow task={task} state={state} about={about} /></span>
-          </span>
+          <Sign state={state}><AtNow task={task} state={state} about={about} /></Sign>
         )}
         {state && by && <span className="text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
       </p>
@@ -71,7 +61,7 @@ export function Phases({ task, chosen, choose }: { task: Task; chosen: string | 
               <span className={`h-1 forced-color-adjust-none ${phaseColor(phase, needs)}`} />
               <span className="px-1.5 pt-1 pb-1.5">
                 <span className="block text-base text-muted-foreground group-aria-expanded:font-semibold group-aria-expanded:text-foreground"><Inert text={phase.name} /></span>
-                <span className={`block text-xs ${needs.has(phase.id) ? "text-needs" : "text-muted-foreground"}`}>{wordOf(phase, task)}</span>
+                <span className={`block text-xs ${phaseWordColor(phase, needs)}`}>{wordOf(phase, task)}</span>
               </span>
             </button>
           </li>

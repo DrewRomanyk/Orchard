@@ -255,6 +255,10 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "A pull request stopped halfway. The page says how far it came.",
             None,
         ),
+        InboxKind::Wish => (
+            "Decide whether a pull request is opened for accepted work. The page has what was proposed.",
+            None,
+        ),
         // These need nobody.
         InboxKind::Working | InboxKind::Waiting | InboxKind::LeadAnswered | InboxKind::Done => {
             return None;
@@ -548,6 +552,7 @@ impl Orchard {
             &known.tasks,
             &self.around(None).await?,
             &self.half_sent().await?,
+            &self.wishes_for_owner().await?,
         );
         let lists = self.store.open_proposals(SPACE).await?.into_iter();
         let talks = self.store.threads(SPACE).await?;

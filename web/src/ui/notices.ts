@@ -37,7 +37,7 @@ export function placeOf(item: InboxItem): string {
  * a pull request has the try in it.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" ? id : kind === "news" ? at : "";
+  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" ? at : "";
   return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? actionId ?? artifactId ?? "", which]);
 }
 
@@ -60,11 +60,11 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.title),
       to: placeOf(item),
     })),
-    ...proposals.map(({ projectId: id, message }) => ({
-      thing: JSON.stringify(["list", id, message]),
-      title: inProject("New tasks", id),
+    ...proposals.map(({ projectId, message }) => ({
+      thing: JSON.stringify(["list", projectId, message]),
+      title: inProject("New tasks", projectId),
       body: "The Lead proposes a list of new tasks",
-      to: href(["projects", id, "proposal"], { message }),
+      to: href(["projects", projectId, "proposal"], { message }),
     })),
     ...drafts.map((number) => ({
       thing: JSON.stringify(["draft", number]),

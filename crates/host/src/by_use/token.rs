@@ -17,6 +17,10 @@ const LONGEST: usize = 16 * 1024;
 pub struct Token(String);
 
 impl Token {
+    pub fn new(text: &str) -> Self {
+        Self(text.into())
+    }
+
     pub fn text(&self) -> &str {
         &self.0
     }

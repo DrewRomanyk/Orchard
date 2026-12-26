@@ -5,6 +5,7 @@ import type { Artifact, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } 
 import { Button } from "../components/button.tsx";
 import { Close, ChevronRight } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
+import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -68,7 +69,7 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
           </>)}
         </p>
       </div>
-      {waits ? <span className="shrink-0 rounded-full bg-needs-soft px-2 text-sm font-semibold text-needs">Needs you</span>
+      {waits ? <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>
         : unseen > 0 && <span className="shrink-0 text-sm text-muted-foreground">{unseen} new</span>}
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
     </li>

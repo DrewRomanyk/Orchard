@@ -438,6 +438,72 @@ fn one_that_was_read_without_a_place_can_turn_out_to_be_at_any() {
     });
 }
 
+/// A rule triggered it, and nobody read what the rules let happen at the new one.
+#[test]
+fn what_an_action_makes_waits_for_the_owner() {
+    let desk = Desk::open(Orchard::start);
+    desk.set(&tells("Tell the shop"));
+    desk.agree();
+    let kitchen = json!({"board": "acme/kitchen", "agreed": true});
+    for name in ["next", "mine"] {
+        desk.write(name, kitchen.clone());
+    }
+    let mine = desk.link("mine");
+    let makes = |name: &str, place: &str| json!({"agreed": true, "makes": {"id": desk.file(name), "place": place}});
+    desk.write("menu", makes("next", "acme/kitchen"));
+    let menu = desk.link("menu");
+    let next = until("the next one is there", || {
+        let all = desk.host.get("/api/artifacts");
+        let mut all = all.as_array().unwrap().iter();
+        all.find(|one| one["title"] == "next").cloned()
+    });
+    let shown = desk.waits(&next);
+    let link = &shown["links"][0];
+    let from = json!({"artifactId": menu["id"], "artifact": "menu", "action": "Tell the shop"});
+    assert_eq!(
+        (&link["confirmed"], &link["madeBy"]),
+        (&json!(false), &from),
+        "{shown}"
+    );
+    assert_eq!(titles(link), ["Tell the kitchen"]);
+    assert_eq!(
+        shown["rules"][0]["rests"],
+        "You did not confirm this link yet. Do that first."
+    );
+    assert_eq!(desk.comments("next"), [""; 0]);
+    let confirm = format!("/api/links/{}", text(&link["id"]));
+    let mut yes = json!({"number": link["number"], "role": link["role"], "wants": []});
+    let (code, why) = desk.host.refused(&confirm, &yes);
+    assert_eq!((code, &*why), (409, NOT_READ));
+    yes["byItself"] = link["byItself"].clone();
+    desk.host.tap(&confirm, &yes);
+    until("the kitchen heard of it", || {
+        (desk.comments("next") == ["Tell the kitchen"]).then_some(())
+    });
+
+    // One that the owner linked before stays confirmed.
+    desk.write("again", makes("mine", "acme/kitchen"));
+    let again = desk.link("again");
+    until("it was made", || {
+        let now = desk.host.get(&at(&again, ""));
+        (now["actions"][0]["made"] == mine["id"]).then_some(())
+    });
+    let links = desk.host.get(&at(&mine, ""))["links"].clone();
+    assert_eq!(links, mine["links"]);
+
+    // Its kind said another place than the first reading.
+    desk.write("other", kitchen);
+    desk.write("third", makes("other", "acme/shop"));
+    desk.link("third");
+    let other = until("the other one is there", || {
+        let all = desk.host.get("/api/artifacts");
+        let mut all = all.as_array().unwrap().iter();
+        all.find(|one| one["title"] == "other").cloned()
+    });
+    let shown = desk.host.get(&at(&other, ""));
+    assert_eq!(shown["placeBefore"], "acme/shop", "{shown}");
+}
+
 /// What the owner chose is read only once nothing else of theirs can be saved.
 #[test]
 fn what_becomes_different_during_a_tap_needs_a_yes_of_its_own() {

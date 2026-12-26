@@ -643,7 +643,8 @@ impl<'a> Said<'a> {
             ))
         } else if self.who.is_some_and(|choice| choice.who != Who::Owner) {
             Some(format!(
-                "Only your own tap can open something new, so `who` of `{name}` can only be the owner."
+                "Who may open something new is chosen in the settings of a project, because that names the \
+                 place and the author. So `who` of `{name}` can only be the owner here."
             ))
         } else if self.with.values().chain(self.starts.values()).any(version) {
             Some(format!(
@@ -1956,8 +1957,8 @@ mod tests {
             ("create", runs("comment", &[]), "stand in for it"),
             ("open", runs("create", &[]), "no other action"),
             ("comment", runs("create", &[]), "no other action"),
-            ("create", lets(Who::Worker), "Only your own tap"),
-            ("create", lets(Who::ByItself), "Only your own tap"),
+            ("create", lets(Who::Worker), "settings of a project"),
+            ("create", lets(Who::ByItself), "settings of a project"),
             (
                 "create",
                 runs("create", &[("text", "At {version}")]),

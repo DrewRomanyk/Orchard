@@ -21,7 +21,7 @@ import { LeadWaits } from "./LeadWaits.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { DraftWaits } from "./Drafts.tsx";
 import { Holding } from "./Plugins.tsx";
-import { ListWaits } from "./Proposal.tsx";
+import { WaitingList } from "./Proposal.tsx";
 import { Chosen, TakeOver } from "./Question.tsx";
 
 /** What stops work until the owner has read and decided. Everything else can wait for a good moment. */
@@ -36,13 +36,11 @@ function byTask(items: InboxItem[]): InboxItem[] {
 }
 
 const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", unseen: "Workers not seen", action: "Something to send", news: "News to read", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
-/** The sign its rows have. */
-const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", draft: "approve_design", start: "start", unseen: "unseen", action: "action", news: "news", lead: "start", thread: "start", initiative: "complete" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
 const kindOf: Partial<Record<InboxItem["kind"], Kind>> = {
-  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start", unseen: "unseen", action: "action", news: "news",
+  question: "question", result: "result", branch: "result", pull_request: "result", approve_design: "design", start: "start", continue: "start", stopped: "start", unseen: "unseen", action: "action", wish: "action", news: "news",
 };
 
 /** What is chosen stands in the address, so that Back from a task finds it again. */
@@ -65,7 +63,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const shown = needs?.filter(fits);
   const completes = asks.filter((one) => (kind === undefined || kind === "initiative") && (only === undefined || one.projectId === only));
   const talks = inbox.value?.leads.filter((project) => (kind === undefined || kind === "lead") && (only === undefined || project === only)) ?? [];
-  const lists = inbox.value?.proposals.filter(({ projectId }) => (kind === undefined || kind === "list") && (only === undefined || projectId === only)) ?? [];
+  const lists = inbox.value?.proposals.filter((one) => (kind === undefined || kind === "list") && (only === undefined || one.projectId === only)) ?? [];
   // They belong to no project. The one that waits the longest comes first.
   const threads = (work.threads ?? []).filter((one) => inbox.value?.threads.includes(one.id) && (kind === undefined || kind === "thread") && only === undefined)
     .sort((a, b) => (a.waits ?? "").localeCompare(b.waits ?? ""));
@@ -78,7 +76,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const all = inbox.value !== undefined && (inbox.value.asks.length === 0 || work.initiatives.value !== undefined) && (inbox.value.threads.length === 0 || work.threads !== undefined);
   const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || isFirst(item) && item.section === "waiting") ?? [];
   const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.asks.length ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : one === "thread" ? inbox.value?.threads.length ?? 0 : one === "list" ? inbox.value?.proposals.length ?? 0 : one === "draft" ? inbox.value?.drafts.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
-    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
+    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})` }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
   return (
@@ -117,7 +115,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
             {many > 0 ? (
               <Things name={{ "aria-label": "Needs you" }} of={about.map((one, i) => (i ? one.replace(/^[IT]/, (first) => first.toLowerCase()) : one)).join(" or ")} what="What you decide" at="Waiting since">
                 {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
-                {lists.map((one) => <ListWaits key={`${one.projectId} ${one.message}`} of={one} project={work.projects?.find(({ id }) => id === one.projectId)} />)}
+                {lists.map((of) => <WaitingList key={`${of.projectId} ${of.message}`} of={of} project={work.projects?.find((one) => one.id === of.projectId)} />)}
                 {left.map(({ number, draft }) => <DraftWaits key={number} number={number} draft={draft} project={work.projects?.find((one) => one.id === draft?.projectId)} />)}
                 {talks.map((id) => <LeadWaits key={id} id={id} project={work.projects?.find((one) => one.id === id)} />)}
                 {threads.map((one) => <ThreadWaits key={one.id} thread={one} />)}
@@ -166,6 +164,7 @@ function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
   if (item.kind === "question") return <><span className="sr-only">Question: </span><Inert text={item.title} /></>;
   if (item.kind === "approve_design") return "Read and approve the design";
   if (item.kind === "pull_request") return "Look at the pull request that stopped halfway";
+  if (item.kind === "wish") return "Decide about a pull request for this work";
   if (item.kind === "action" || item.kind === "news") return <Inert text={item.title} />;
   if (!task) return stateWord[item.kind];
   const phase = task.phases.find((one) => one.id === item.phaseId)?.name;
