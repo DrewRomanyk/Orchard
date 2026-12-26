@@ -143,6 +143,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const [tried] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Open the page in a new tab" }).click()]);
   await expect(tried.getByText("water: 233 g")).toBeVisible();
   await tried.close();
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   // The stand-in asked for a pull request on its way. That is no row before all of it is accepted.
   await expect(main.getByRole("group", { name: "Asked for" })).toContainText("You decide once everything of the task is accepted.");
   const accept = async () => {
